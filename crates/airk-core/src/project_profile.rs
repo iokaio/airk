@@ -27,6 +27,12 @@ pub const PROFILE_SCHEMA: &str = "airk.profile/1";
 pub const BRIEF_BYTES: usize = 4_096;
 /// Components in one briefing, each with one citation.
 pub const BRIEF_COMPONENTS: usize = 5;
+/// Entry points in one unfocused briefing.
+pub const BRIEF_ENTRY_POINTS: usize = 1;
+/// Distinct languages in one unfocused briefing.
+pub const BRIEF_LANGUAGES: usize = 3;
+/// Loose test files in one unfocused briefing.
+pub const BRIEF_TEST_FILES: usize = 2;
 /// Default and largest number of claims per section on one page.
 pub const PROFILE_PAGE: usize = 8;
 pub const MAX_PROFILE_PAGE: usize = 32;
@@ -137,6 +143,9 @@ pub enum Property {
     EntryPoint,
     BuildTarget,
     TestCommand,
+    /// A recognized test file outside a declared test project. Its value is
+    /// the file's path; it is never a test project or a test run.
+    TestFile,
     Prerequisite,
     GuidanceStatus,
     RequirementId,
@@ -340,7 +349,9 @@ pub struct ProfileRequest {
     /// The compact briefing of at most [`BRIEF_BYTES`], instead of the detail.
     pub brief: bool,
     /// Claims per section on one page, 1 to [`MAX_PROFILE_PAGE`]. A briefing
-    /// shows at most [`BRIEF_COMPONENTS`] components whatever the limit.
+    /// shows at most [`BRIEF_COMPONENTS`] components and [`BRIEF_TEST_FILES`]
+    /// test files whatever the limit; an unfocused briefing also caps entry
+    /// points at [`BRIEF_ENTRY_POINTS`] and languages at [`BRIEF_LANGUAGES`].
     pub limit: usize,
 }
 

@@ -430,6 +430,7 @@ fn clean_break_capture_enumerates_two_catalog_indexes_and_all_raw_roots_without_
             setup_watch: position == 0,
             exclusions: vec![],
             moves: None,
+            generated_files: None,
         };
         let reserved = registry.reserve_index_setup(&request)?;
         // Only the physical native preparation proof is substituted in this
@@ -566,5 +567,54 @@ fn clean_break_refuses_a_predecessor_with_an_unfinished_catalog_upgrade_without_
         before,
         "refusal changes no predecessor file"
     );
+    Ok(())
+}
+
+#[test]
+fn a_rebuild_saves_the_setting_for_generated_files_only_if_the_index_has_one() -> Result<()> {
+    const ON: &[u8] = br#"{"schema":1,"rule":1}"#;
+    let fixture = fixture()?;
+    let setting = fixture
+        .collection
+        .selected_store()?
+        .directory()
+        .join("generated-files.json");
+    for capture in [capture, capture_clean_break] {
+        let roster = capture(&fixture.control)?;
+        assert_eq!(roster.indexes[0].saved_files.len(), 4, "an older index");
+        fs::write(&setting, ON)?;
+        let roster = capture(&fixture.control)?;
+        let saved = &roster.indexes[0].saved_files;
+        assert_eq!(saved["generated-files.json"].as_deref(), Some(ON));
+        fs::write(&setting, br#"{"schema":1,"rule":2}"#)?;
+        let error = capture(&fixture.control).err().context("another rule")?;
+        assert!(
+            format!("{error:#}").contains("setting for generated files"),
+            "{error:#}"
+        );
+        fs::remove_file(&setting)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_clean_break_does_not_lose_choices_about_generated_files() -> Result<()> {
+    use airk_core::generated_files::GeneratedFilesChoices;
+    let policy: SourcePolicy = serde_json::from_value(serde_json::json!({
+        "schema": "airk.source-policy/1",
+        "index_id": format!("idx_{}", "1".repeat(32)),
+        "owner_binding": "2".repeat(64),
+        "namespace": "collections-1.4",
+        "collection": "fixture",
+        "epoch": 1,
+        "roots": [],
+        "positive_includes": null,
+        "denies": []
+    }))?;
+    assert!(chooses_nothing(&policy));
+    assert!(!chooses_nothing(&SourcePolicy {
+        generated_files: Some(GeneratedFilesChoices::turned_on()),
+        ..policy
+    }));
     Ok(())
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use airk_core::{
     readiness::IndexProgress,
-    service_progress::{WorkPhase, WorkProgress},
+    service_progress::{WorkActivity, WorkPhase, WorkProgress},
     service_resources::WorkAllowance,
 };
 use std::time::{Duration, Instant};
@@ -31,6 +31,11 @@ impl Tracker {
                 grant: grant.id,
                 sequence: 0,
                 phase: WorkPhase::Starting,
+                activity: None,
+                work: None,
+                unit: None,
+                can_stop: None,
+                retry: None,
                 paused: false,
                 stalled: false,
                 elapsed_ms: 0,
@@ -38,6 +43,7 @@ impl Tracker {
                 phase_totals_ms: Default::default(),
                 last_advance_age_ms: None,
                 unpaused_idle_ms: 0,
+                discovered_files: None,
                 captured_files: 0,
                 extracted_files: 0,
                 prepared_changes: 0,
@@ -129,6 +135,35 @@ impl Tracker {
         }
         if !paused && let Some(since) = self.paused_since.take() {
             self.paused_duration += now.duration_since(since);
+            self.changed();
+        }
+    }
+    pub(super) fn activity(&mut self, activity: Option<WorkActivity>) {
+        if self.finished.is_some() {
+            return;
+        }
+        if self.snapshot.activity != activity {
+            self.snapshot.activity = activity;
+            self.changed();
+        }
+    }
+    pub(super) fn discovered(&mut self, count: u64, now: Instant) {
+        if count > 0 {
+            let current = self.snapshot.discovered_files.unwrap_or(0);
+            self.snapshot.discovered_files = Some(current.saturating_add(count));
+            self.advance(now);
+        }
+    }
+    /// Work went on that has no count of its own.
+    pub(super) fn went_on(&mut self, now: Instant) {
+        self.advance(now);
+    }
+    pub(super) fn total_files(&mut self, total: Option<u64>) {
+        if self.finished.is_some() {
+            return;
+        }
+        if self.snapshot.total_files != total {
+            self.snapshot.total_files = total;
             self.changed();
         }
     }

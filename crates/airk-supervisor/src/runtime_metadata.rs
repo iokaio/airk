@@ -185,6 +185,8 @@ pub fn project_worker_hooks() -> crate::project_worker::Hooks {
     crate::project_worker::Hooks {
         rebuild_observation: airk_installer::runtime_install::rebuild_observation_for_control,
         watch: Default::default(),
+        #[cfg(test)]
+        hold_idle_exit: None,
     }
 }
 
@@ -413,6 +415,9 @@ mod tests {
             fencing_generation: 7,
             attempts: 0,
             outcome: None,
+            work: None,
+            can_stop: None,
+            retry: None,
         };
         let progress = || {
             Some(ControlResponse::Progress {

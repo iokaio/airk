@@ -69,7 +69,9 @@ export async function browserHarness(onProtocolEvent) {
     browser.once('exit', (code, signal) => Object.assign(observation,
       { exit_observed: true, exit_code: code, exit_signal: signal, exited_at_utc: new Date().toISOString() }));
   }
-  let socket, browserSocket, browserCall;
+  let socket, browserSocket, browserCall, saved;
+  /** Fulfilled when the first file that a page saves is written. */
+  const download = new Promise(done => { saved = done; });
   let closing;
   const close = () => closing ??= shutdown();
   async function shutdown() {
@@ -112,7 +114,14 @@ export async function browserHarness(onProtocolEvent) {
     startup('opening browser CDP socket');
     browserSocket = new WebSocket(`ws://127.0.0.1:${port}${browserEndpoint}`);
     await once(browserSocket, 'open');
-    browserCall = cdpCall(browserSocket, observation);
+    browserCall = cdpCall(browserSocket, observation, { onProtocolEvent: (method, { state } = {}) => {
+      if (method === 'Browser.downloadProgress' && state === 'completed') saved();
+    } });
+    // Without this, Chromium writes the files that a page saves into the
+    // Downloads folder of the person. It holds as long as this socket is open.
+    observation.downloads = join(userDataDir, 'downloads');
+    await mkdir(observation.downloads);
+    await browserCall('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: observation.downloads, eventsEnabled: true });
     startup('browser CDP connected, creating fixture page');
     // Edge can open its own startup tabs before its debugger endpoint is ready.
     const target = await createFixtureTarget(browserCall, async () =>
@@ -130,6 +139,6 @@ export async function browserHarness(onProtocolEvent) {
     const observed = condition => evaluate(`new Promise((resolve,reject)=>{const deadline=performance.now()+5000;const observe=()=>{
       if(${condition})return resolve(true);if(performance.now()>deadline)return reject(Error('DOM observation deadline'));requestAnimationFrame(observe);};observe();})`);
     startup('browser harness ready');
-    return { close, call, evaluate, observed, observation };
+    return { close, call, evaluate, observed, observation, download };
   } catch (error) { await close(); throw error; }
 }

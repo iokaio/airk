@@ -34,6 +34,12 @@ pub fn refusal_guidance(code: &str) -> Option<&'static str> {
         "index_setup_too_many_exclusions" => {
             "A folder with more than 64 exclusions cannot be set up in one step. Add the others with 'airk folder edit --exclude'. To move an index, combine some of them first."
         }
+        "generated_files_too_many_places" => {
+            "AIRK keeps the generated files of at most 64 places in one index, and these do not fit. Keep a directory above several of them instead, or index all generated files with '--leave-out-generated off'."
+        }
+        "generated_files_place_invalid" => {
+            "AIRK cannot keep the generated files of one of these places. Name a directory inside the folder, or all directories of one name in the subfolders of another, as in 'runs/*/logs/'."
+        }
         "index_setup_path_redirected" => {
             "This path crosses a symbolic link, junction, or mounted folder. Choose a path without redirection."
         }
@@ -52,6 +58,9 @@ pub fn refusal_guidance(code: &str) -> Option<&'static str> {
         }
         "index_purge_pending" => "AIRK is already deleting this index.",
         "index_already_purged" => "AIRK has already deleted this index.",
+        "exclusion_job_not_cancelable" => {
+            "AIRK is applying an exclusion. Stopping it would leave the folder unsearchable, so wait for it to finish."
+        }
         _ => return None,
     })
 }

@@ -221,6 +221,7 @@ fn a_change_seen_by_the_live_check_contradicts_current() -> anyhow::Result<()> {
             truncated: false,
             text: "one".into(),
             verification,
+            staleness: None,
             citation: EvidenceCitation::new(
                 place(3, "a.rs"),
                 revision,

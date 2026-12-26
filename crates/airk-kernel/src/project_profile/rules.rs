@@ -161,6 +161,17 @@ pub const TESTS: RuleSupport = RuleSupport {
     abstains: "Projects without test files, and a marker that stands in a comment or outside the standing structure. CMakeLists.txt and Package.swift need a marker that no project reader recognizes, so they make the section a lower bound, as does a project or test file that cannot be read. The value is the catalog's command template with its placeholders unfilled, inert data whose arguments are the claim's subject, labeled inferred: discovery never counts as execution.",
 };
 
+pub const TEST_FILES: RuleSupport = RuleSupport {
+    id: "test-files",
+    version: 1,
+    sections: &[Tests],
+    accepts: "Admitted files that the test catalog classifies as tests, outside fixture folders and not covered by a recognized test project.",
+    work: "One pass over the listed files; shares the 128 saved-text reads of the tests rule, and emits at most 8 test files per component or folder.",
+    direction: "None. The claim is about the component or folder that owns the file.",
+    conditions: "None.",
+    abstains: "Files covered by a test project, fixture folders (fixtures, testdata, examples, samples), and unreadable or empty files. Leaving out an uncovered test file in a fixture folder, an unreadable file, or more than 8 test files for one owner makes the section a lower bound. A test file is never a test project or a test that ran.",
+};
+
 pub const ENTRIES: RuleSupport = RuleSupport {
     id: "entry-names",
     version: 1,
@@ -218,16 +229,22 @@ pub const RULES: &[RuleSupport] = &[
     GO,
     LOCKFILES,
     TESTS,
+    TEST_FILES,
     ENTRIES,
     GUIDANCE,
     REQUIREMENTS,
     OFFICE,
 ];
 
-/// The sorted version names the overview depends on: its shape and every
-/// rule. The service binds these into each page's state digest.
+/// The compact briefing selection version bound into overview page tokens.
+pub const BRIEF_VERSION: &str = "airk.profile.brief/2";
+
+/// The sorted version names the overview depends on: its shape, its briefing
+/// selection and every rule. The service binds these into each page's state
+/// digest.
 pub fn rule_versions() -> Vec<String> {
     let mut names: Vec<String> = RULES.iter().map(RuleSupport::version_name).collect();
+    names.push(BRIEF_VERSION.to_owned());
     names.push(PROFILE_SCHEMA.to_owned());
     names.sort();
     names

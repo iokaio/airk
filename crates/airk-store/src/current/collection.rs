@@ -32,6 +32,7 @@ mod policy_configuration_tests {
         let before = CollectionConfiguration {
             retained_profile: None,
             source_policy_digest: None,
+            generated_files_digest: None,
             roots: Default::default(),
             extractor_version: "fixture/1".into(),
             extraction_policy_digest: Sha256Digest::from_bytes([1; 32]),
@@ -41,6 +42,7 @@ mod policy_configuration_tests {
         };
         let mut marker = before.clone();
         marker.source_policy_digest = Some(Sha256Digest::from_bytes([2; 32]));
+        marker.generated_files_digest = Some(Sha256Digest::from_bytes([4; 32]));
         assert!(before.retains_existing_artifacts(&marker)?);
         let mut changed = marker.clone();
         changed.extractor_version = "fixture/2".into();
@@ -70,6 +72,12 @@ pub struct StoredConfiguration<M> {
     pub retained_profile: Option<airk_core::retention::RetainedProfile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_policy_digest: Option<Sha256Digest>,
+    /// [`GeneratedFilesSetting::digest`] of the last complete scan. Absent while
+    /// the rule was only suggested, as in every older index.
+    ///
+    /// [`GeneratedFilesSetting::digest`]: airk_core::generated_files::GeneratedFilesSetting::digest
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated_files_digest: Option<Sha256Digest>,
     pub roots: BTreeMap<String, String>,
     pub extractor_version: String,
     pub extraction_policy_digest: Sha256Digest,
@@ -107,11 +115,13 @@ impl CollectionConfiguration {
         )
     }
     /// A policy attestation fences native admission and changes no extractor,
-    /// source binding, model or retained representation. Every other serialized
+    /// source binding, model or retained representation. The setting for
+    /// generated files only decides which files a scan takes. Every other serialized
     /// field (including future additions) still requires complete replacement.
     fn retains_existing_artifacts(&self, next: &Self) -> Result<bool> {
         let mut before = self.clone();
         before.source_policy_digest = next.source_policy_digest;
+        before.generated_files_digest = next.generated_files_digest;
         Ok(serde_json::to_vec(&before)? == serde_json::to_vec(next)?)
     }
     pub fn validate(&self) -> Result<()> {
@@ -288,6 +298,8 @@ struct PlainConfiguration {
     retained_profile: Option<airk_core::retention::RetainedProfile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_policy_digest: Option<Sha256Digest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generated_files_digest: Option<Sha256Digest>,
     roots: BTreeMap<String, String>,
     extractor_version: String,
     extraction_policy_digest: Sha256Digest,
@@ -318,6 +330,7 @@ impl CollectionState {
             configuration: PlainConfiguration {
                 retained_profile: config.retained_profile,
                 source_policy_digest: config.source_policy_digest,
+                generated_files_digest: config.generated_files_digest,
                 roots: config.roots.clone(),
                 extractor_version: config.extractor_version.clone(),
                 extraction_policy_digest: config.extraction_policy_digest,
@@ -351,6 +364,7 @@ impl CollectionState {
             configuration: CollectionConfiguration {
                 retained_profile: config.retained_profile,
                 source_policy_digest: config.source_policy_digest,
+                generated_files_digest: config.generated_files_digest,
                 roots: config.roots,
                 extractor_version: config.extractor_version,
                 extraction_policy_digest: config.extraction_policy_digest,
@@ -631,6 +645,7 @@ mod selected_configuration_guard_tests {
                 extracted_bytes: 0,
                 facts: 0,
                 profile: Some(selected),
+                older_extractor: false,
             }),
         };
         let mut plan = CollectionPlan {

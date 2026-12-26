@@ -260,8 +260,56 @@ pub(crate) fn read_installation() -> Result<Option<Installed>> {
     read_installation_at_pointer(&pointer_path()?, false)
 }
 
-pub(super) fn read_installation_for_placement() -> Result<Option<Installed>> {
-    read_installation_at_pointer(&pointer_path()?, true)
+pub(super) fn read_pointer_at(path: &Path) -> Result<Option<InstallPointer>> {
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+        Ok(_) => {}
+    }
+    let folder = path.parent().context("install pointer parent")?;
+    let bytes = private_record::read_private(folder, POINTER_FILE, MAX_POINTER_BYTES)?
+        .context("install pointer disappeared")?;
+    let pointer = InstallPointer::decode(&bytes)
+        .map_err(|refusal| anyhow::anyhow!("installation_unverified: {}", refusal.code()))?;
+    Ok(Some(pointer))
+}
+
+pub(super) fn read_record_for_pointer(
+    pointer: &InstallPointer,
+    detect_predecessor: bool,
+) -> Result<InstallRecord> {
+    read_record(pointer, detect_predecessor)
+}
+
+fn format_drive_disconnected(path: &Path, drive: &str) -> String {
+    format!(
+        "installation_drive_disconnected: AIRK cannot check {} because drive {drive} is not connected. Reconnect {drive} and run Setup again. If {drive} no longer exists, remove the leftover AIRK install pointer at {} (and the Windows uninstall entry if present) and run Setup again.",
+        super::display_path(path),
+        pointer_path()
+            .map(|p| super::display_path(&p))
+            .unwrap_or_else(|_| "current.json".into())
+    )
+}
+
+fn format_folder_unreadable(path: &Path, detail: &str) -> String {
+    format!(
+        "installation_folder_unreadable: AIRK cannot inspect {} ({detail}). Fix permissions or remove any symbolic link or junction on that path and run Setup again.",
+        super::display_path(path)
+    )
+}
+
+pub(super) fn probe_installation_path(
+    path: &Path,
+) -> Result<airk_installer::path_absence::PathProbe> {
+    use airk_installer::path_absence::{PathProbe, probe_path};
+    let probe = probe_path(path);
+    match &probe {
+        PathProbe::DriveDisconnected { drive } => {
+            bail!("{}", format_drive_disconnected(path, drive))
+        }
+        PathProbe::Unreadable { detail } => bail!("{}", format_folder_unreadable(path, detail)),
+        PathProbe::Present | PathProbe::DefinitelyMissing => Ok(probe),
+    }
 }
 
 pub(super) fn read_installation_at_pointer(

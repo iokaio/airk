@@ -97,7 +97,7 @@ pub fn is_read_contention(error: &anyhow::Error) -> bool {
 
 mod integrity_guard;
 mod jobs;
-pub use jobs::CommittedScan;
+pub use jobs::{CommittedScan, ExclusionJobNotCancelable};
 pub(crate) mod owner_session;
 pub use integrity_guard::{AuditDrainProof, AuditEvidence, IntegrityAuditState};
 mod progress;
@@ -111,7 +111,10 @@ mod inspection;
 mod maintenance;
 
 mod background;
-pub use background::audit::AutomaticAuditContext;
+pub use background::audit::{
+    APPLY_SUSPEND_MS, AutomaticAuditContext, AutomaticAuditPreempt, REVIEW_AUDIT_SUSPEND_MS,
+    YieldAuditObservation,
+};
 mod recovery;
 pub use recovery::{
     HelperRecoveryClear, HelperRecoverySnapshot, RecoveryBudget, RecoveryCondition, WaitingRecovery,

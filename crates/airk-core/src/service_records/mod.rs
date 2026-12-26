@@ -83,7 +83,7 @@ pub struct RegisteredProject {
     pub paused: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum JobKind {
     Inspect,
@@ -99,6 +99,19 @@ pub enum JobKind {
 }
 
 impl JobKind {
+    pub const ALL: [Self; 10] = [
+        Self::Inspect,
+        Self::PlanInspect,
+        Self::Repair,
+        Self::Index,
+        Self::Reconcile,
+        Self::Configure,
+        Self::Verify,
+        Self::Rebuild,
+        Self::Recover,
+        Self::Maintain,
+    ];
+
     pub fn code(self) -> &'static str {
         match self {
             Self::Inspect => "inspect",
@@ -111,6 +124,22 @@ impl JobKind {
             Self::Rebuild => "rebuild",
             Self::Recover => "recover",
             Self::Maintain => "maintain",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        match code {
+            "inspect" => Some(Self::Inspect),
+            "plan_inspect" => Some(Self::PlanInspect),
+            "repair" => Some(Self::Repair),
+            "index" => Some(Self::Index),
+            "reconcile" => Some(Self::Reconcile),
+            "configure" => Some(Self::Configure),
+            "verify" => Some(Self::Verify),
+            "rebuild" => Some(Self::Rebuild),
+            "recover" => Some(Self::Recover),
+            "maintain" => Some(Self::Maintain),
+            _ => None,
         }
     }
 }
@@ -145,6 +174,27 @@ pub enum JobOutcome {
     Canceled,
 }
 
+/// Native classification of what a service job is doing (Decision 196).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum JobWork {
+    Indexing,
+    ApplyingExclusion,
+    FolderSettings,
+    Checking,
+    CleaningUp,
+    Recovering,
+}
+
+/// Whether AIRK has scheduled automatic retry for this job or its pending
+/// cleanup (Decision 196).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum JobRetry {
+    Automatic,
+    None,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JobRecord {
@@ -155,6 +205,12 @@ pub struct JobRecord {
     pub fencing_generation: u64,
     pub attempts: u32,
     pub outcome: Option<JobOutcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<JobWork>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_stop: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry: Option<JobRetry>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

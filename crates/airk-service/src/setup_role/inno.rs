@@ -10,6 +10,8 @@ use airk_core::install_record::{inno_handoff::InnoHandoff, setup_recovery::Insta
 #[cfg(windows)]
 pub(super) mod locked_data;
 #[cfg(windows)]
+pub(super) mod registration;
+#[cfg(windows)]
 mod temporaries;
 
 #[cfg(windows)]
@@ -799,6 +801,7 @@ pub(super) fn finish_removal_with(
             );
         }
         if cleanup.is_ok()
+            && !plan::purges(operation.kind, &operation.options)
             && let Some(notice) = removal_copies::prune(&pointer, &operation)?
         {
             predecessor_roster::retain_bounded(
@@ -1031,12 +1034,41 @@ fn require_custody_with(
     }
     #[cfg(windows)]
     {
-        let root = airk_process::directory::OpenedDirectory::open(Path::new(
-            &image.record.locations.program,
-        ))?;
+        use airk_installer::path_absence::PathProbe;
+
+        let program = Path::new(&image.record.locations.program);
+        if repairing && files::probe_installation_path(program)? == PathProbe::DefinitelyMissing {
+            ensure!(
+                transaction::has_settled_placement(&files::pointer_path()?, image)?,
+                "installation_in_progress: finalized Inno custody is not sealed"
+            );
+            return Ok(());
+        }
+        let root = airk_process::directory::OpenedDirectory::open(program)?;
         let raw =
-            airk_ipc::private_record::read_private_at(&root, HANDOFF_FILE, MAX_HANDOFF_BYTES)?
-                .context("installation_in_progress: finalized Inno custody is not sealed")?;
+            airk_ipc::private_record::read_private_at(&root, HANDOFF_FILE, MAX_HANDOFF_BYTES)?;
+        let Some(raw) = raw else {
+            if repairing && transaction::has_settled_placement(&files::pointer_path()?, image)? {
+                // Verify signature of any surviving Inno uninstaller executable so a
+                // tampered present uninstaller is still refused.
+                for entry in std::fs::read_dir(program)? {
+                    let entry = entry?;
+                    let name = entry.file_name();
+                    let Some(name) = name.to_str() else {
+                        continue;
+                    };
+                    let lower = name.to_ascii_lowercase();
+                    if lower.starts_with("unins") && lower.ends_with(".exe") {
+                        let candidate = entry.path();
+                        signature(&image.record.signing, &[candidate.as_path()]).map_err(
+                            |error| anyhow::anyhow!("inno_custody_unverified: {error:#}"),
+                        )?;
+                    }
+                }
+                return Ok(());
+            }
+            bail!("installation_in_progress: finalized Inno custody is not sealed");
+        };
         let handoff = InnoHandoff::decode(&raw, image)
             .map_err(|error| anyhow::anyhow!("inno_custody_unverified: {}", error.code()))?;
         handoff
@@ -1045,9 +1077,7 @@ fn require_custody_with(
         if verify_wrapper_pair(&root, &handoff, repairing)? {
             signature(
                 &image.record.signing,
-                &[Path::new(&image.record.locations.program)
-                    .join(&handoff.uninstaller.path)
-                    .as_path()],
+                &[program.join(&handoff.uninstaller.path).as_path()],
             )?;
         }
         Ok(())

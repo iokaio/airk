@@ -206,7 +206,14 @@ pub(crate) fn scan_values(
         .iter()
         .filter_map(|(path, stat)| Some((path.clone(), stamp(stat)?)))
         .collect();
-    let refused = stored
+    let refused = scan_refusals(stored);
+    (entries, refused)
+}
+
+/// Only the stored refusals in the scan's form, so full reads can still
+/// recognize held refused files without leaving any readable file unopened.
+pub(crate) fn scan_refusals(stored: &StoredFiles) -> BTreeMap<String, Refusal> {
+    stored
         .refusals
         .iter()
         .filter_map(|(path, refusal)| {
@@ -219,8 +226,7 @@ pub(crate) fn scan_values(
                 },
             ))
         })
-        .collect();
-    (entries, refused)
+        .collect()
 }
 
 fn stamp(stat: &FileStat) -> Option<FileStamp> {

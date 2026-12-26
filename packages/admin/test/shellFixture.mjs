@@ -13,11 +13,11 @@ const hex = (digits, length) => digits.repeat(length / digits.length);
 const HOME = 'C:\\Users\\Public\\airk';
 const minutesAgo = minutes => Date.now() - minutes * 60_000;
 
-/** One approved folder. `health` is ready, indexing, first, partial, stale, paused, missing, damaged, never or unread. */
+/** One approved folder. `health` is ready, indexing, first, partial, stale, paused, missing, damaged, oversized, never or unread. `also` holds further source folders. `generated` is what the status says about generated files, and `choice` what the person chose. */
 export function folder(number, name, path, more = {}) {
   const pair = String(number).padStart(2, '0');
   return { id: 'idx_' + hex(pair, 32), root: 'src_' + hex(pair, 32), binding: hex(pair, 64), name, path, storage: `${HOME}\\${name.toLowerCase()}`,
-    health: 'ready', files: 128, leftOut: 0, commit: `${pair}ab71e2`, watching: true, sharing: null, denies: [], removed: null, ...more };
+    health: 'ready', files: 128, leftOut: 0, commit: `${pair}ab71e2`, watching: true, sharing: null, denies: [], also: [], removed: null, generated: null, choice: null, ...more };
 }
 export const group = (number, name, rules, more = {}) => ({ id: 'prj_' + hex(String(number).padStart(2, '0'), 32), name, rules, ...more });
 export const rule = (owner, path = '', mode = 'subtree') => ({ id: 'rule_' + hex('9c', 32), at: { index_id: owner.id, source_root_id: owner.root, path }, mode, reviewed_root: hex('9e', 64) });
@@ -32,17 +32,18 @@ export function payments() {
 
 const row = (kind, value) => ({ kind, value });
 const count = (own, mode) => own.rules.filter(entry => entry.mode === mode).length;
-function catalogRows(state, { kind, index_id: index }) {
+function catalogRows(state, { kind, index_id: index, project_id: project }) {
   switch (kind) {
-    case 'indexes': return state.folders.map(item => row('index', { id: item.id, name: item.name, tombstone: item.removed !== null, definition_revision: 5, source_revision: 6, policy: null, source_import: 'complete',
+    case 'indexes': return state.folders.map(item => row('index', { id: item.id, name: item.name, tombstone: item.removed !== null, definition_revision: item.definitionRevision ?? 5, source_revision: 6, policy: item.denies.length ? { epoch: 2, digest: policyDigest } : null, source_import: 'complete',
       backing: { binding: item.binding, root: `\\\\?\\${item.path}`, data_root: item.storage, collection: item.name.toLowerCase() }, ...(item.removed ? { index_data: item.removed } : {}) }));
-    case 'projects': return state.groups.map(own => row('project', { id: own.id, name: own.name, definition_revision: 9, scope_revision: 10, defaults_revision: 9, default_indexes: [],
-      group: { rules: own.rules.length, repositories: count(own, 'repository'), exclusions: count(own, 'exclude') } }));
-    case 'memberships': return state.groups.flatMap(own => [...new Set(own.rules.map(entry => entry.at.index_id))].map(id =>
-      row('membership', { project_id: own.id, index_id: id, revision: 10, rules: own.rules.filter(entry => entry.at.index_id === id) })));
+    case 'projects': return state.groups.map(own => row('project', { id: own.id, name: own.name, definition_revision: own.definitionRevision ?? 9, scope_revision: own.scopeRevision ?? 10, defaults_revision: 9, default_indexes: [],
+      group: { rules: own.rules.length, repositories: count(own, 'repository'), exclusions: count(own, 'exclude'), ...(own.review ? { review: own.review } : {}) } }));
+    case 'memberships': return state.groups.filter(own => !project || own.id === project).flatMap(own => [...new Set(own.rules.map(entry => entry.at.index_id))].map(id =>
+      row('membership', { project_id: own.id, index_id: id, revision: own.scopeRevision ?? 10, rules: own.rules.filter(entry => entry.at.index_id === id) })));
     case 'availability': return state.folders.filter(item => item.sharing).map(item => row('availability', { index_id: item.id, revision: item.sharing.revision, enabled: item.sharing.enabled,
       roots: [], exclusions: item.sharing.exclusions.map(path => ({ id: 'rule_' + hex('8b', 32), at: { index_id: item.id, source_root_id: item.root, path }, witness: null })), ...(item.sharing.review ? { review: item.sharing.review } : {}) }));
-    case 'sources': return state.folders.filter(item => item.id === index).map(item => row('source', { id: item.root, index_id: item.id, canonical_path: `\\\\?\\${item.path}`, owner: true, enabled: true, aliases: [] }));
+    case 'sources': return state.folders.filter(item => item.id === index).flatMap(item => [{ id: item.root, path: item.path }, ...item.also].map(({ id, path, alias }) =>
+      row('source', { id, index_id: item.id, canonical_path: `\\\\?\\${path}`, owner: alias === undefined, enabled: true, aliases: alias === undefined ? [] : [alias] })));
     default: return [];
   }
 }
@@ -53,16 +54,41 @@ export function evidenceFolders() {
   return { folders, groups: [group(55, 'Payments', folders.map(item => rule(item)))], defaults: [] };
 }
 
+const policyDigest = hex('68', 64);
 const FRESH = {
   ready: { state: 'current' }, indexing: { state: 'refreshing' }, first: { state: 'refreshing' }, partial: { state: 'changes_detected' },
   stale: { state: 'unknown', reason: 'watch_gap' }, paused: { state: 'unknown', reason: 'paused' }, missing: { state: 'unknown', reason: 'reconciliation_failed', failure: 'source_unavailable' },
-  damaged: { state: 'unknown', failure: 'index_damaged' }, never: { state: 'unknown', reason: 'never_indexed' }, unread: { state: 'unknown', reason: 'evidence_unavailable' },
+  damaged: { state: 'unknown', failure: 'index_damaged' }, oversized: { state: 'unknown', reason: 'reconciliation_failed', failure: 'source_limit_exceeded' }, never: { state: 'unknown', reason: 'never_indexed' }, unread: { state: 'unknown', reason: 'evidence_unavailable' },
 };
+/** An exclusion that AIRK made because the folder is over the limit of 4 GB. */
+let made = 0;
+export const auto = (owner, path, source_bytes, files, more = {}) => ({ rule_id: `deny_${String(++made).padStart(32, '0')}`, source_root_id: owner.root, kind: 'subtree', path, reason: 'size', created_epoch: 2,
+  size: { limit: 'source_bytes', allowed: 4_294_967_296, measured: 9_663_676_416, source_bytes, files }, ...more });
+/** The status names the 16 largest of them. */
+function leftOut(item) {
+  const rules = item.denies.filter(rule => rule.reason === 'size').sort((a, b) => b.size.source_bytes - a.size.source_bytes), alias = rule => item.also.find(root => root.id === rule.source_root_id)?.alias;
+  return rules.length === 0 ? {} : { left_out_for_size: { total: rules.length, truncated: rules.length > 16, folders: rules.slice(0, 16).map(rule => ({ path: `${alias(rule) ? `@${alias(rule)}/` : ''}${rule.path}`, ...rule.size })) } };
+}
+/** A folder with generated files, as the status names it. */
+export const written = (owner, place, folders, files, source_bytes, more = {}) => ({ root: owner.root, place, folders, reason: 'generated_files', files, source_bytes, ...more });
+export const generated = (state, places, more = {}) => {
+  const sum = key => places.reduce((all, own) => all + own[key], 0);
+  return { rule: 1, state, ...(places.length ? { [state === 'on' ? 'left_out' : 'suggested']: { files: sum('files'), source_bytes: sum('source_bytes'), total_folders: sum('folders'), places } } : {}), ...more };
+};
+/** Whether a kept place holds this folder, or lies in it. */
+const meets = (kept, path) => {
+  const inside = (inner, outer) => outer === '' || `${inner}/`.startsWith(`${outer}/`);
+  if (kept.path !== undefined) return inside(path, kept.path) || inside(kept.path, path);
+  if (!inside(path, kept.parent)) return inside(kept.parent, path);
+  const below = path.slice(kept.parent ? kept.parent.length + 1 : 0).split('/').filter(Boolean);
+  return below.length < 2 || below[1] === kept.name;
+};
+const without = (own, change) => own.denies.filter(rule => rule.reason !== 'size' || !change.kept.some(kept => kept.root === rule.source_root_id && meets(kept, rule.path)));
 const at = item => `airk-r1:${hex('0e', 32)}:7:${item.commit.padEnd(64, '0')}`;
 function status(item) {
   const published = !['first', 'never', 'damaged', 'unread'].includes(item.health);
   return { schema: 'airk.status/2', freshness: { checked_unix_ms: minutesAgo(1), ...FRESH[item.health] },
-    ...(published ? { index_state: 'available', files: item.files, publication: { token: at(item) }, ...(item.leftOut ? { omissions: { files: item.leftOut } } : {}) }
+    ...(published ? { index_state: 'available', files: item.files, publication: { token: at(item) }, ...(item.leftOut ? { omissions: { files: item.leftOut } } : {}), ...leftOut(item), ...(item.generated ? { generated_files: item.generated } : {}) }
       : { index_state: 'unavailable', index_error: { code: { damaged: 'index_damaged', unread: 'index_status_unavailable' }[item.health] ?? 'index_not_published' } }) };
 }
 const job = (item, state) => ({ id: item.binding, project: item.binding, kind: 'index', state, fencing_generation: 3, attempts: 1, outcome: null });
@@ -107,24 +133,54 @@ export function answer(operation, body, state) {
   const known = binding => state.folders.find(item => item.binding === binding);
   switch (operation) {
     case 'service.health': return { status: 'health', observation: { instance: state.instance, version: '1.10.0', uptime_ms: 7_500_000 } };
-    case 'catalog.page': return { status: 'catalog_page', page: { namespace: hex('07', 32), revision: state.revision, items: catalogRows(state, body.catalog_page.request), continuation: null }, capabilities: {} };
+    case 'catalog.page': {
+      const request = body.catalog_page.request;
+      const group = request.kind === 'memberships' && state.groups.find(item => item.id === request.project_id);
+      const missing = !request.after && group ? group.missingExclusions : undefined;
+      return { status: 'catalog_page', page: { namespace: hex('07', 32), revision: state.revision,
+        items: catalogRows(state, request), continuation: null,
+        ...(missing ? { missing_exclusions: missing } : {}) }, capabilities: {} };
+    }
+    case 'catalog.missing_exclusions': {
+      const { request } = body.catalog_missing_exclusions;
+      const own = state.folders.find(item => item.id === request.index_id);
+      return { status: 'catalog_missing_exclusions', policy_digest: policyDigest,
+        ...(own?.missingExclusions ? { missing_exclusions: own.missingExclusions } : {}) };
+    }
     case 'catalog.preview': { const change = body.catalog_preview.request.operation; return { status: 'catalog_preview', preview_digest: hex('0d', 64), preview: preview(state, change) }; }
     case 'catalog.source_draft': {
       const { index_id: id, change } = body.catalog_source_mutation_draft.selection, request = { expected_catalog_revision: state.revision, operation: { operation: 'begin_index_source_change', id, change: change.operation, ...change, ...{ operation: 'begin_index_source_change' } } };
+      // The real request holds the whole new policy.
+      if (change.operation === 'choose_generated_files') request.operation.configuration = { configuration: { operation: 'apply_source_policy', policy: { denies: without(state.folders.find(item => item.id === id), change) } } };
       return { status: 'catalog_source_mutation_draft', draft: { request, preview_digest: hex('0d', 64), preview: preview(state, request.operation) } };
     }
     case 'catalog.apply': {
       const change = body.method.catalog_apply.request.operation, own = state.folders.find(item => item.id === change.id);
-      if (change.change === 'trim_path') own.denies.push({ rule_id: 'rule_' + hex(String(own.denies.length + 41), 32), source_root_id: change.source_root_id, kind: change.kind, path: change.path });
+      const exclude = ({ source_root_id, kind, path }) => {
+        // An exclusion takes the place of what AIRK left out below it.
+        own.denies = own.denies.filter(entry => !(entry.reason === 'size' && kind === 'subtree' && entry.source_root_id === source_root_id && `${entry.path}/`.startsWith(`${path}/`)));
+        own.denies.push({ rule_id: 'rule_' + hex(String(own.denies.length + 41), 32), source_root_id, kind, path, reason: 'trim' });
+      };
+      if (change.change === 'trim_path') exclude(change);
+      if (change.change === 'replace_size_exclusions') { own.denies = own.denies.filter(entry => !change.removed.includes(entry.rule_id)); change.added.forEach(exclude); }
       if (change.change === 'unblock_path') own.denies = own.denies.filter(entry => entry.rule_id !== change.rule_id);
+      // The next complete check brings the numbers.
+      if (change.change === 'choose_generated_files') { own.denies = without(own, change); own.choice = { rule: 1, on: change.on, kept: change.kept }; own.generated = { rule: 1, state: change.on ? 'on' : 'off', kept: change.kept.map(({ root, ...place }) => ({ root, place })), pending: true }; }
       applyChange(state, change);
       return applied(state);
     }
-    case 'catalog.policy_status': return { status: 'catalog_policy_status', snapshot: { policy: { denies: state.folders.find(item => item.id === body.catalog_policy_status.index_id).denies } }, job: null };
+    case 'catalog.policy_status': {
+      const own = state.folders.find(item => item.id === body.catalog_policy_status.index_id);
+      const roots = [{ id: own.root, owner: true, aliases: [] }, ...own.also.map(root => ({ id: root.id, owner: false, aliases: [root.alias] }))];
+      return { status: 'catalog_policy_status', snapshot: { policy: { roots, denies: own.denies, ...(own.choice ? { generated_files: own.choice } : {}) } }, job: null };
+    }
+    case 'catalog.policy_measure': return { status: 'catalog_policy_measured', request_digest: hex('0c', 64), size_check: { state: 'fits', limits: { source_bytes: 4_294_967_296, files: 100_000 }, measured: { source_bytes: 2_147_483_648, files: 40_000 } } };
     case 'catalog.index_setup_draft': {
       const { selection } = body.catalog_index_setup_draft;
-      return { status: 'catalog_index_setup_draft', likely_omitted: [], draft: { preview_digest: hex('0d', 64), request: { name: selection.name, registration: { root: selection.primary_root, data_root: selection.data_root, collection: selection.collection }, setup_watch: selection.setup_watch, ...(selection.exclusions ? { exclusions: selection.exclusions } : {}) } } };
+      return { status: 'catalog_index_setup_draft', likely_omitted: [], draft: { preview_digest: hex('0d', 64), request: { name: selection.name, registration: { root: selection.primary_root, data_root: selection.data_root, collection: selection.collection }, setup_watch: selection.setup_watch, ...(selection.exclusions ? { exclusions: selection.exclusions } : {}),
+        ...(selection.generated_files ? { generated_files: { rule: 1, on: selection.generated_files.on, ...(selection.generated_files.kept ? { kept: selection.generated_files.kept.map(({ place }) => ({ source: selection.primary_root, place })) } : {}) } } : {}) } } };
     }
+    case 'catalog.index_setup_measure': return { generated_files: { rule: 1, state: body.method.catalog_index_setup_measure.draft.request.generated_files?.on === false ? 'off' : 'on' }, status: 'catalog_index_setup_measured', request_digest: hex('0c', 64), size_check: { state: 'fits', limits: { source_bytes: 4_294_967_296, files: 100_000 }, measured: { source_bytes: 3_145_728, files: 214 } } };
     case 'catalog.index_move_draft': {
       const { index_id: id, data_root } = body.catalog_index_move_draft.selection, own = state.folders.find(item => item.id === id);
       return { status: 'catalog_index_setup_draft', draft: { preview_digest: hex('0d', 64), request: { name: own.name, registration: { root: `\\\\?\\${own.path}`, data_root, collection: own.name.toLowerCase() }, setup_watch: own.watching,

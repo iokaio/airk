@@ -7,7 +7,9 @@ exception text.
 
 Index and Reconcile call the same native Kernel entry point. Corrupt plain
 scope metadata yields `index_current_scope_metadata_incomplete` at the scope
-read before publication. The exact private
+read before publication. The store marks proven damage of an index as
+`CorruptIndex` on top of the JSON, SQLite or file system error that shows it, so
+the code still comes from that error. The exact private
 cause, typed recovery markers, SourceUnavailable recovery and Repair's
 approved-source mapping remain with their existing owners.
 
@@ -88,6 +90,33 @@ project worker restart to clear the saved count. A
 service restart reloads the durable budget and clears a volatile circuit for
 a project whose durable count is zero.
 
+## Giving up an idle resident place
+
+When a foreground read needs a resident place, the supervisor may ask the least
+recently used eligible owner to leave. Real grants, connections and jobs drive
+the order. Polling status and renewing a lease do not change it. Background
+jobs do not ask owners to leave. The normal 15-second idle timeout still applies
+when no foreground read needs the place.
+
+The owner checks its live connections, active queries, issued grants,
+uncollected job results, pending and running jobs and maintenance before
+agreeing. A job that a departed owner left running counts, because this owner
+may still wait to settle it. The supervisor asks no owner with such a job. An
+installed selection with no session or pending grant does not keep an owner
+resident. The supervisor serializes the offer against the full scope-install
+and grant turn. If a new setup arrives before the owner agrees, it cancels the
+offer. After the owner agrees, setup for that folder waits for the exact
+generation to exit and takes a new grant within its original deadline.
+
+The supervisor retains the resident charge and custody until the native exit
+and reap are proved. A clean idle exit does not count as a worker failure.
+An offer belongs to a live setup attempt. Cancellation, expiry or abandonment
+before agreement removes its authority to retire the owner. Single-call
+brokerage holds its offer for up to one second from issue. If another owner
+frees a place while an offer is provisional, admission withdraws it. An
+accepted exit uses the ordinary stop, drain and quarantine deadlines, and
+the supervisor tracks the exact owner until its charge is released.
+
 ## Synchronous optional-control callbacks and async IO
 
 Focus application/ranking and Context application/action/next-read callbacks
@@ -165,6 +194,15 @@ for the envelope. `service::native_reply_frame` chooses it for the worker that
 writes the reply and the client that reads it. The worker ends the payload at
 the bytes that the request names, so a full page is a stated cut and never an
 oversized frame.
+
+## An index over a size limit
+
+After a scan failed for a size limit, `project_worker::oversized` measures what to
+leave out while the job is still claimed, and the supervisor hands the result to
+the owner of the registry (`OversizedIndexReporter`). The worker changes nothing.
+While the queue of the owner is full, the supervisor keeps the result and offers
+it again. The rules are in the
+[service contract](../../../airk-service/src/service_runtime/CONTRACT.md#a-folder-over-a-size-limit-decision-194).
 
 ## Retired project cleanup
 

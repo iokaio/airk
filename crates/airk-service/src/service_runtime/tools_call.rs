@@ -423,7 +423,7 @@ pub(super) async fn open_folder_session(
     };
     let owner = Arc::clone(state);
     let connect: airk_frontend::project_client::SelectionConnector = Arc::new(
-        move || -> airk_frontend::project_client::SelectionGrantFuture {
+        move |demand| -> airk_frontend::project_client::SelectionGrantFuture {
             let owner = Arc::clone(&owner);
             let request = request.clone();
             Box::pin(async move {
@@ -431,7 +431,21 @@ pub(super) async fn open_folder_session(
                 super::evidence_read::delivery_gate::trace(format_args!(
                     "broker grant started {index_id}"
                 ));
-                let delivery = owner.management.connect_open(request).await;
+                let delivery = owner.management.connect_open(request, demand.clone()).await;
+                use airk_supervisor::project_supervisor::ConnectionSetupPending as Pending;
+                if let Err(error) = &delivery
+                    && !matches!(
+                        error.downcast_ref(),
+                        Some(
+                            Pending::ResidentCap { .. }
+                                | Pending::ResidentTurn
+                                | Pending::ResidentMemoryBudget
+                                | Pending::ResidentMemoryReclaim
+                        )
+                    )
+                {
+                    demand.withdraw();
+                }
                 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
                 super::evidence_read::delivery_gate::trace(format_args!(
                     "broker grant returned {index_id} granted={}",

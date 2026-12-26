@@ -5,6 +5,7 @@ use super::*;
 use crate::service::ProjectLease;
 use airk_core::{
     catalog_fences::{FencePlan, FencePreparation},
+    catalog_source_change::SourceChangeBusy,
     service::JobOutcome,
     source_policy::SourceRoot,
 };
@@ -987,5 +988,78 @@ fn retirement_reference_revision_exhaustion_refuses_complete_preview_without_eff
         registry.catalog_state()?.unwrap().revision,
         request.expected_catalog_revision
     );
+    Ok(())
+}
+
+#[test]
+fn waiting_automatic_check_yields_in_source_change_while_manual_verify_blocks() -> Result<()> {
+    let (_temp, mut registry, request) = fixture()?;
+    let plan = source_plan(&request);
+    let project = plan.registration.binding;
+    let head = crate::current::CurrentToken {
+        incarnation: Incarnation::from_bytes([71; 16]),
+        sequence: 0,
+        digest: Sha256Digest::from_bytes([72; 32]),
+    };
+    let intent = serde_json::to_vec(&serde_json::json!({
+        "version": 1,
+        "head": head,
+        "allowance": 512u64 << 20
+    }))?;
+    registry.connection.execute(
+        "INSERT INTO service_background_audit(project,revision,campaign,job,parked,manual,intent,coverage,blocked,next_ms)
+         VALUES(?1,1,0,NULL,0,0,?2,NULL,NULL,0)",
+        params![project.to_string(), intent],
+    )?;
+    let auto_job = registry.enqueue_automatic_audit(
+        project,
+        1,
+        Incarnation::from_bytes([73; 16]),
+        Incarnation::from_bytes([74; 16]),
+        0,
+    )?;
+
+    // Preview and fence preparation succeed while the automatic check is waiting.
+    let preview = registry.catalog_preview(&request)?.identity()?;
+    let fence_plan = FencePlan::new(Incarnation::from_bytes([19; 16]), 1, vec![])?;
+    let FencePreparation::Prepared(prepared) =
+        registry.catalog_prepare_fence(&request, preview, &fence_plan)?
+    else {
+        anyhow::bail!("fresh fence expected");
+    };
+    assert_eq!(registry.job(auto_job.id)?.state, JobState::Pending);
+    registry.catalog_record_fence_confirmations(
+        request.caller,
+        &request.key,
+        prepared.prepared_digest,
+        &[],
+    )?;
+    // Apply cancels the waiting automatic check in the same transaction.
+    registry.catalog_apply_fenced(&request, preview, prepared.prepared_digest)?;
+    assert_eq!(registry.job(auto_job.id)?.state, JobState::Canceled);
+
+    // User-started Verify still blocks source changes with structured BlockingJob info.
+    let (_temp2, mut registry2, request2) = fixture()?;
+    let plan2 = source_plan(&request2);
+    let manual_key = RequestKey {
+        nonce: Incarnation::from_bytes([75; 16]),
+        ..request2.key.clone()
+    };
+    let manual = registry2.enqueue(
+        plan2.registration.binding,
+        request2.caller,
+        &manual_key,
+        JobKind::Verify,
+    )?;
+    let failure = registry2.catalog_preview(&request2).unwrap_err();
+    let busy = failure
+        .downcast_ref::<SourceChangeBusy>()
+        .context("manual verify must return typed SourceChangeBusy")?;
+    assert_eq!(busy.pending_jobs, 1);
+    assert_eq!(busy.jobs.len(), 1);
+    assert_eq!(busy.jobs[0].id, manual.id);
+    assert_eq!(busy.jobs[0].kind, JobKind::Verify);
+    assert_eq!(busy.jobs[0].state, JobState::Pending);
+    assert!(!busy.jobs[0].automatic);
     Ok(())
 }

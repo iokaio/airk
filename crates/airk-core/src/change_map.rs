@@ -17,7 +17,8 @@
 use crate::{
     evidence_reference::belongs,
     evidence_report::EvidenceCitation,
-    index_catalog::unique_bounded,
+    index_catalog::{relative_path, unique_bounded},
+    location_selection::Location,
     project_profile::{
         CitedSource, ClaimBasis, ClaimGap, MAX_CLAIM_TEXT, Relation, RelationTarget,
         RelationshipFocus, RuleRef, Subject,
@@ -34,7 +35,7 @@ pub mod member;
 pub const RELATED_SCHEMA: &str = "airk.agent.related/2";
 /// What a folder's worker finds for the rules and how it binds it. A page token
 /// binds it beside the version of each rule that ran.
-pub const MAP_EVIDENCE_VERSION: &str = "airk.map.evidence/1";
+pub const MAP_EVIDENCE_VERSION: &str = "airk.map.evidence/3";
 /// A symbol, indexed path, path and line, phrase or requirement ID, in bytes.
 pub const MAX_TARGET_BYTES: usize = 4_096;
 /// A written change, in bytes.
@@ -214,6 +215,11 @@ pub enum MissingKind {
     /// A bound cut the evidence the map read, or a folder of the selection
     /// gave none. Results are a lower bound.
     Coverage,
+    /// The requested line number is past the end of the admitted file.
+    LineOutOfRange,
+    /// An admitted file imports the target under a different name; uses under
+    /// that alias are not followed.
+    RenamedImport,
 }
 
 /// A check that could settle missing evidence. AIRK suggests it and never
@@ -231,9 +237,9 @@ pub enum ResolvingCheck {
     ConsumerCheck,
     /// Feed the producer's output to the consumer in a test.
     EndToEndTest,
-    /// Add or find an assertion that names the target.
+    /// Consider adding a test before you change this code.
     TestAssertion,
-    /// Find the document that governs the target.
+    /// Find the document that governs this code, or confirm there is none.
     RequirementReview,
     /// Read the test to see what it checks.
     ReadTest,
@@ -243,16 +249,95 @@ pub enum ResolvingCheck {
     NarrowRequest,
     /// Look at the reply's status: it names the folder that gave no evidence.
     FolderStatus,
+    /// Choose a line within the file's lines, or another file if it has none.
+    ChooseValidLine,
+}
+
+/// The admitted file's line count, carried when a requested line is past its end.
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct LineLimit {
+    /// Relative path of the admitted file.
+    pub path: String,
+    /// Total lines in the pinned publication of the file (0 for an empty file).
+    pub total_lines: u64,
+}
+
+/// The first admitted renamed import (or local export alias) of a target.
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct RenamedImportSite {
+    /// Location of the admitted file (index, source folder, path).
+    pub at: Location,
+    /// One-based line number of the import or export statement.
+    pub line: u64,
 }
 
 #[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "UncheckedMissingEvidence")]
+#[schemars(!try_from, deny_unknown_fields)]
 pub struct MissingEvidence {
     pub gap: ClaimGap,
     pub evidence: MissingKind,
     pub check: ResolvingCheck,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_limit: Option<LineLimit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renamed_import: Option<RenamedImportSite>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UncheckedMissingEvidence {
+    gap: ClaimGap,
+    evidence: MissingKind,
+    check: ResolvingCheck,
+    #[serde(default)]
+    line_limit: Option<LineLimit>,
+    #[serde(default)]
+    renamed_import: Option<RenamedImportSite>,
+}
+
+impl TryFrom<UncheckedMissingEvidence> for MissingEvidence {
+    type Error = anyhow::Error;
+    fn try_from(value: UncheckedMissingEvidence) -> Result<Self> {
+        let entry = Self {
+            gap: value.gap,
+            evidence: value.evidence,
+            check: value.check,
+            line_limit: value.line_limit,
+            renamed_import: value.renamed_import,
+        };
+        entry.validate()?;
+        Ok(entry)
+    }
+}
+
+impl MissingEvidence {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.line_limit.is_some() == (self.evidence == MissingKind::LineOutOfRange),
+            "line_limit is present if and only if evidence is line_out_of_range"
+        );
+        if let Some(limit) = &self.line_limit {
+            claim_text(&limit.path)?;
+        }
+        ensure!(
+            self.renamed_import.is_none() || self.evidence == MissingKind::RenamedImport,
+            "renamed_import is present only when evidence is renamed_import"
+        );
+        if let Some(site) = &self.renamed_import {
+            ensure!(site.line > 0, "renamed_import line must be positive");
+            relative_path(&site.at.path, false)?;
+        }
+        Ok(())
+    }
 }
 
 /// One relationship of the map. `relation` is directed from `subject` to
@@ -348,6 +433,9 @@ impl Relationship {
             "too many citations at one end"
         );
         unique_bounded(&self.missing, MAX_MISSING)?;
+        for entry in &self.missing {
+            entry.validate()?;
+        }
         ensure!(
             self.basis == ClaimBasis::Unknown || !self.citations.is_empty(),
             "a supported relationship cites its own end"
@@ -510,6 +598,9 @@ impl ChangeMapReply {
             relationship.validate()?;
         }
         unique_bounded(&self.missing, MAX_MISSING)?;
+        for entry in &self.missing {
+            entry.validate()?;
+        }
         ensure!(
             self.rules.windows(2).all(|pair| pair[0] < pair[1]),
             "rules are not ascending"
@@ -597,24 +688,24 @@ const GUARDED: &str = "Every written guard on the cited use, including one on it
 
 pub const RULE_TARGET: RuleSupport = RuleSupport {
     id: "map.target",
-    version: 1,
+    version: 2,
     roles: &[],
     input: "A bare or qualified symbol (`a::b`, `a.b`), kept as written; an indexed path or `path:line`, which names every definition that starts on the line; the distinct identifier-shaped words of a written change, in written order; or a phrase or requirement ID, which names the document passages that define it: a recorded requirement ID, or text such as `phrase: text`. A symbol that no indexed definition has names the fields, constants and local variables that declare it in source code.",
     work: "At most 24 distinct words of a change, counted before any is dropped; at most 5 admitted definitions looked up per name, which detects a fifth; at most 4 targets.",
     direction: "None: it chooses the definitions the other rules start from.",
     conditions: "None.",
-    abstains: "A symbol or path with no admitted definition, found by a complete lookup, reports a missing definition, or `outside_selection` when the whole written name is that of exactly one authorized definition that the selection excludes; a denied one is reported as absent. A symbol with 2 to 4 definitions maps each and reports the ambiguity. A name that is found only through a module whose path ends like the written one has candidates and no start: the map reports the ambiguity and maps nothing. A symbol or path with more than 4 definitions, or a path with copies in more than one admitted member, reports it and maps nothing. A `path:line` whose line is zero or too large reports a missing definition and is never read as the whole file. An incomplete lookup is a cut where it is read: the map reports partial coverage, offers no continuation and never claims a missing, outside-only or unique definition from it; a path then maps nothing, and a symbol maps each definition that the lookup did prove, at most 4. While a selected folder gives no evidence, no definition is unique, and a name found nowhere else is not reported as missing or outside; the map names that folder's gap. A word with several definitions is reported as ambiguous and skipped; a word whose lookup is incomplete is skipped. More than 24 distinct words, or more than 4 uniquely defined words, keeps the first in written order and reports a partial map. A request that resolves nothing abstains.",
+    abstains: "A symbol or path with no admitted definition, found by a complete lookup, reports a missing definition, or `outside_selection` when the whole written name is that of exactly one authorized definition that the selection excludes; a denied one is reported as absent. A symbol with 2 to 4 definitions maps each and reports the ambiguity. A name that is found only through a module whose path ends like the written one has candidates and no start: the map reports the ambiguity and maps nothing. A symbol or path with more than 4 definitions, or a path with copies in more than one admitted member, reports it and maps nothing. A `path:line` whose line is zero or overflows reports a missing definition and is never read as the whole file. For one admitted line-based file with no unread folder beside it, a line past the file's end reports `line_out_of_range` with the file's path and line count; an excluded or withheld file gives the same reply as for a line inside it. An incomplete lookup is a cut where it is read: the map reports partial coverage, offers no continuation and never claims a missing, outside-only or unique definition from it; a path then maps nothing, and a symbol maps each definition that the lookup did prove, at most 4. While a selected folder gives no evidence, no definition is unique, and a name found nowhere else is not reported as missing or outside; the map names that folder's gap. A word with several definitions is reported as ambiguous and skipped; a word whose lookup is incomplete is skipped. More than 24 distinct words, or more than 4 uniquely defined words, keeps the first in written order and reports a partial map. A request that resolves nothing abstains.",
 };
 
 pub const RULE_BINDING: RuleSupport = RuleSupport {
     id: "map.binding",
-    version: 1,
+    version: 2,
     roles: &[],
     input: "The evidence seam over the canonical resolved selection: references to a target and calls inside a definition, each with its syntax kind (assignment, read, call, import, assertion, mention or document definition), its written name, its binding and its written guards; and admitted definitions by written name or path, each with the guards under which it exists.",
     work: "At most 64 references per target and 16 calls per definition, counted only after admission.",
     direction: "None: it decides whether a written name is bound. A binding is positive evidence that ties the name to one admitted definition, to a disclosable definition outside the selection, or to something that is not a definition (a local, a parameter or a library item). Without it the binding is unproven.",
     conditions: "None.",
-    abstains: "A spelling alone never binds. A type or a receiver written with a path binds only to the same path. A Rust module with `#[path]` or under a `cfg` condition (exactly `#[cfg(test)]` is none for a test file inside the module), a JavaScript name that is exported under another name and a Python import with more than one possible place bind nothing. An unproven binding gives a candidate with the admitted definitions of the written name, the same whether a matching definition is absent or denied. An incomplete lookup of those definitions is disclosed on the candidate and reported as partial coverage of the map, which a filter or a page cannot hide. An item outside the admitted selection fails the read.",
+    abstains: "A spelling alone never binds. A type or a receiver written with a path binds only to the same path. A Rust module with `#[path]` or under a `cfg` condition (exactly `#[cfg(test)]` is none for a test file inside the module), a JavaScript name that is exported under another name and a Python import with more than one possible place bind nothing. An admitted renamed import (Python `from … import x as y`, JS/TS `import`/`export { x as y } from …`, Rust `use …::x as y`) whose binding is proven to the target or unproven (wherever an ordinary import of the same form would appear as a possible relationship), as well as a local JS/TS `export { x as y }` without a source whose exported name binds (or may bind) to the target, is detected and reported via `renamed_import` with partial coverage, without following uses under the alias; an import bound to another definition or to a library states nothing. When `missing` carries `evidence: \"renamed_import\"`, the optional `renamed_import` field (`{ at: Location, line }`, valid only with `evidence: \"renamed_import\"`) names one admitted place: the first import tied to the target, and only if there is none, the first unproven one, ordered by index, source folder, path and line; the same request yields the same place on every page and with every filter, and old replies without it stay valid. An unproven binding gives a candidate with the admitted definitions of the written name, the same whether a matching definition is absent or denied. An incomplete lookup of those definitions is disclosed on the candidate and reported as partial coverage of the map, which a filter or a page cannot hide. An item outside the admitted selection fails the read.",
 };
 
 pub const RULE_DEFINITION: RuleSupport = RuleSupport {
@@ -797,4 +888,78 @@ fn condition_text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<S
         claim_text(text).map_err(D::Error::custom)?;
     }
     Ok(value)
+}
+
+#[cfg(test)]
+mod renamed_import_validation_tests {
+    use super::*;
+    use crate::{
+        identity::Incarnation,
+        index_catalog::{IndexId, SourceRootId},
+    };
+    use serde_json::json;
+
+    fn sample_loc(path: &str) -> Location {
+        Location {
+            index_id: IndexId::from_identity(Incarnation::from_bytes([1; 16])),
+            source_root_id: SourceRootId::from_identity(Incarnation::from_bytes([2; 16])),
+            path: path.into(),
+        }
+    }
+
+    #[test]
+    fn renamed_import_site_is_optional_and_strictly_validated() {
+        // Old replies without renamed_import stay valid.
+        let legacy: MissingEvidence = serde_json::from_value(json!({
+            "gap": "no_supporting_evidence",
+            "evidence": "renamed_import",
+            "check": "read_source"
+        }))
+        .expect("legacy renamed_import without site must decode");
+        assert!(legacy.renamed_import.is_none());
+
+        // With valid site: accepted and round-trips.
+        let site = RenamedImportSite {
+            at: sample_loc("use1.py"),
+            line: 1,
+        };
+        let with_site = MissingEvidence {
+            gap: ClaimGap::NoSupportingEvidence,
+            evidence: MissingKind::RenamedImport,
+            check: ResolvingCheck::ReadSource,
+            line_limit: None,
+            renamed_import: Some(site.clone()),
+        };
+        with_site.validate().expect("valid renamed_import site");
+        let encoded = serde_json::to_value(&with_site).unwrap();
+        let decoded: MissingEvidence = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded.renamed_import, Some(site.clone()));
+
+        // Wrong evidence kind with renamed_import -> refused.
+        let wrong_kind = json!({
+            "gap": "no_supporting_evidence",
+            "evidence": "test",
+            "check": "test_assertion",
+            "renamed_import": site,
+        });
+        assert!(serde_json::from_value::<MissingEvidence>(wrong_kind).is_err());
+
+        // Line 0 -> refused.
+        let zero_line = json!({
+            "gap": "no_supporting_evidence",
+            "evidence": "renamed_import",
+            "check": "read_source",
+            "renamed_import": { "at": sample_loc("use1.py"), "line": 0 },
+        });
+        assert!(serde_json::from_value::<MissingEvidence>(zero_line).is_err());
+
+        // Empty root path -> refused.
+        let root_path = json!({
+            "gap": "no_supporting_evidence",
+            "evidence": "renamed_import",
+            "check": "read_source",
+            "renamed_import": { "at": sample_loc(""), "line": 1 },
+        });
+        assert!(serde_json::from_value::<MissingEvidence>(root_path).is_err());
+    }
 }

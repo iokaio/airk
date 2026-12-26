@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Independent permanent-policy fence on a request-held native reader.
 use super::CurrentRead;
-use airk_core::{identity::Sha256Digest, source_policy::SourcePolicy};
+use airk_core::{
+    identity::Sha256Digest,
+    source_policy::{DenyRule, SourcePolicy},
+};
 use anyhow::{Result, ensure};
 use std::sync::{
     Arc,
@@ -44,6 +47,8 @@ impl SourcePolicyReadUnavailable {
 pub(super) struct ReadPolicy {
     pub policy: Arc<SourcePolicy>,
     pub restricts: bool,
+    /// Whether anything but the size of the index restricts it.
+    pub withholds: bool,
     primary_root: String,
     aliases: std::collections::BTreeMap<String, String>,
     predicate: NativePolicyPredicate,
@@ -79,17 +84,19 @@ impl CurrentRead {
         ensure!(sources.has_configuration, SourcePolicyReadUnavailable);
         let primary_root = sources.primary_root.clone();
         let aliases = sources.aliases.clone();
-        let restricts = !policy.denies.is_empty()
+        let withholds = policy.denies.iter().any(|rule| rule.size.is_none())
             || policy.positive_includes.is_some()
             || !predicate(&policy, &primary_root, "", true)
             || !aliases
                 .values()
                 .all(|root| predicate(&policy, root, "", true));
+        let restricts = withholds || !policy.denies.is_empty();
         let candidate = ReadPolicy {
             policy,
             predicate,
             revoked,
             restricts,
+            withholds,
             primary_root,
             aliases,
         };
@@ -135,6 +142,20 @@ impl CurrentRead {
             .get()
             .map(|policy| policy.policy.identity())
             .transpose()
+    }
+
+    /// The folders that AIRK left out of this index because it was over a size
+    /// limit, in the order of the policy.
+    pub fn left_out_for_size(&self) -> Result<Vec<&DenyRule>> {
+        self.require_source_policy_live()?;
+        Ok(self.source_policy.get().map_or_else(Vec::new, |policy| {
+            policy
+                .policy
+                .denies
+                .iter()
+                .filter(|rule| rule.size.is_some())
+                .collect()
+        }))
     }
 
     pub fn source_policy_allows_source(&self, root: &str, path: &str) -> bool {

@@ -459,6 +459,8 @@ KEYS = {
     "catalog.index_setup_draft": ("generate", None, "selection.key"),
     "catalog.index_move_draft": ("generate", None, "selection.key"),
     "catalog.source_draft": ("generate", None, "selection.key"),
+    "catalog.index_setup_measure": ("review", "draft.request.caller", "draft.request.key"),
+    "catalog.policy_measure": ("review", "request.caller", "request.key"),
     "catalog.apply": ("review", "request.caller", "request.key"),
     "catalog.index_setup_apply": ("review", "draft.request.caller", "draft.request.key"),
     "catalog.receipt": ("review", "caller", "key"),
@@ -488,9 +490,14 @@ def operations():
         ("catalog.receipt", "CatalogReceipt", MGMT), ("catalog.index_setup_draft", "CatalogIndexSetupDraft", MGMT),
         # The storage of an index; approval and receipt are those of a setup.
         ("catalog.index_move_draft", "CatalogIndexMoveDraft", MGMT),
+        # The size of the folders in a reviewed draft. It names that review.
+        ("catalog.index_setup_measure", "CatalogIndexSetupMeasure", MGMT),
+        # The same for a reviewed change of the exclusions of an index.
+        ("catalog.policy_measure", "CatalogPolicyMeasure", MGMT),
         ("catalog.index_setup_receipt", "CatalogIndexSetupReceipt", MGMT),
         ("catalog.retirement_evidence", "CatalogIndexRetirementEvidence", LOCAL),
         ("catalog.policy_status", "CatalogPolicyStatus", ALL4), ("events.page", "Events", RELAYED),
+        ("catalog.missing_exclusions", "CatalogMissingExclusions", MGMT),
         # Split completion (U97, U98): every catalog read the Index library uses.
         ("catalog.source_draft", "CatalogSourceMutationDraft", MGMT),
         ("catalog.source_observation", "CatalogSourceChangeObservation", LOCAL),

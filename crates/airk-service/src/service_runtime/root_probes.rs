@@ -163,7 +163,7 @@ fn drive(root: &Path) -> PathBuf {
 }
 
 impl RootProbes {
-    fn bounded(most: usize, most_on_a_drive: usize) -> Self {
+    pub(super) fn bounded(most: usize, most_on_a_drive: usize) -> Self {
         Self {
             running: Arc::new(Running {
                 roots: Mutex::default(),

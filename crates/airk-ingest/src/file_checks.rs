@@ -223,11 +223,25 @@ pub struct Stored<'a> {
     pub refused: &'a BTreeMap<String, Refusal>,
 }
 
+/// Stored refusals that a scan may consult only when a file cannot be opened
+/// because another program holds it. Unlike [`Stored`], this never leaves a
+/// readable file unopened, so full reads still open every readable file.
+pub struct StoredRefusals<'a> {
+    /// The inputs the stored refusals were taken under.
+    pub inputs: Sha256Digest,
+    /// Files without an index entry that indexing previously refused.
+    pub refused: &'a BTreeMap<String, Refusal>,
+}
+
 /// What a scan does with file values.
 pub struct FileChecks<'a> {
     pub values: &'a mut dyn ValueSource,
     /// `None` opens every file: a full read.
     pub stored: Option<Stored<'a>>,
+    /// Stored refusals consulted only when a file is held in use, including on
+    /// full reads (explicit refresh, first check after restart, daily full
+    /// read). Never leaves a readable file unopened.
+    pub held_refusals: Option<StoredRefusals<'a>>,
     /// What locates the global git configuration, normally
     /// [`Environment::native`].
     pub environment: Environment,

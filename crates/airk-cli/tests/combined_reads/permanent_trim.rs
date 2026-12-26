@@ -307,7 +307,7 @@ async fn policy_index_status(f: &Fixture) -> Result<Value> {
     };
     common::native::body(&result)
 }
-async fn wait_policy(f: &Fixture) -> Result<airk_core::catalog_policy::PolicySnapshot> {
+pub(super) async fn wait_policy(f: &Fixture) -> Result<airk_core::catalog_policy::PolicySnapshot> {
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
         let response = crate::common::registry::request(
@@ -357,7 +357,7 @@ async fn wait_policy(f: &Fixture) -> Result<airk_core::catalog_policy::PolicySna
 /// Read the policy Index (Project 2, Index 2) after a policy change. Reads go
 /// through a window granted at the service's current catalog revision, so the
 /// session names only the membership atoms.
-fn trim_selector() -> SourceMutationSelection {
+pub(super) fn trim_selector() -> SourceMutationSelection {
     SourceMutationSelection::TrimPath {
         source_root_id: SourceRootId::from_identity(Incarnation::from_bytes([52; 16])),
         kind: PathScope::Subtree,

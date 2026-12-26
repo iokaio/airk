@@ -2076,7 +2076,9 @@ async fn start_with_observation_clock(
         control.as_os_str().to_owned(),
     ];
     let mut command = Command::new(&service_executable);
+    let directory = airk_process::detached::service_working_directory()?;
     command
+        .current_dir(&directory)
         .args(&arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -2096,7 +2098,11 @@ async fn start_with_observation_clock(
         Some(stderr) => {
             airk_process::detached::spawn_detached_fixture(&service_executable, &arguments, stderr)
         }
-        None => airk_host::native_process::spawn_detached(&service_executable, &arguments),
+        None => airk_process::detached::spawn_detached_at(
+            &service_executable,
+            &arguments,
+            Some(&directory),
+        ),
     };
     #[cfg(all(windows, not(all(debug_assertions, feature = "test-i4-fixture"))))]
     let launched = airk_process::detached::spawn_detached_service(&service_executable, &arguments);

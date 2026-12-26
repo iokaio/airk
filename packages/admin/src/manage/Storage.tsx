@@ -19,11 +19,12 @@ export const storedIn = (preview: Rec): { path: string; size: string }[] => recs
   return path === null || bytes === null || files === null ? [] : [{ path: readableFolderPath(path), size: `${kept.complete === false ? 'at least ' : ''}${size(bytes)} in ${plural(files, 'file')}` }];
 });
 export function Storage({ catalog, folder, health, show, reload, reloadHealth, purging }: PageProps & { folder: Folder }): JSX.Element {
-  const renamed = `rename/${folder.id}`, draft = useDraft(renamed, () => ({ name: folder.name })), { name } = draft.value, [staged, setStaged] = useState<{ kind: 'remove' | 'purge'; change: Reviewed } | null>(null), [saved, setSaved] = useState('');
+  const renamed = `rename/${folder.id}`, draft = useDraft(renamed, () => ({ name: folder.name, from: folder.name })), { name, from } = draft.value, [staged, setStaged] = useState<{ kind: 'remove' | 'purge'; change: Reviewed } | null>(null), [saved, setSaved] = useState('');
   const renaming = useSent<Applied>(), work = useAction(), state = health.get(folder.id) ?? null, done = (text: string) => { setStaged(null); setSaved(text); reload(); reloadHealth(); };
+  const renameConflict = draft.id !== null && folder.name !== from && name.trim() !== folder.name;
   const purge = () => void work.run(() => review(catalog.revision, { operation: 'purge_index', id: folder.id, expected_definition_revision: folder.definitionRevision }, `deleting the stored index of ${folder.name}`), value => setStaged({ kind: 'purge', change: value }));
   const remove = () => void work.run(() => reviewSource(catalog.revision, folder.id, { operation: 'retire_index' }, `removing ${folder.name}`), value => setStaged({ kind: 'remove', change: value }));
-  const rename = () => renaming.send(oneStep(catalog.revision, { operation: 'rename_index', id: folder.id, expected_definition_revision: folder.definitionRevision, name: name.trim() }, `renaming ${folder.name}`, draft.id), named);
+  const rename = () => { if (!renameConflict) renaming.send(oneStep(catalog.revision, { operation: 'rename_index', id: folder.id, expected_definition_revision: folder.definitionRevision, name: name.trim() }, `renaming ${folder.name}`, draft.id), named); };
   const named = () => { done(`The folder is now called ${name.trim()}.`); };
   return <div class="narrow-page">
     <nav class="crumbs" aria-label="Location"><Button look="link" onClick={() => show(LIST)}>Folders</Button><span aria-hidden="true">/</span><span>{folder.name}</span></nav>
@@ -54,14 +55,21 @@ export function Storage({ catalog, folder, health, show, reload, reloadHealth, p
       : <>
         <section class="card"><h3>Name</h3>
           <form class="field-row" onSubmit={event => { event.preventDefault(); rename(); }}>
-            <Field label="Folder name" value={name} onInput={name => draft.set({ name })} /><Button type="submit" busy={renaming.busy} disabled={name.trim() === '' || name.trim() === folder.name || !!renaming.failure?.unknown}>Rename</Button></form>
+            <Field label="Folder name" value={name} onInput={name => { if (!renaming.failure?.unknown) renaming.clear(); draft.set({ name }); }} /><Button type="submit" busy={renaming.busy} disabled={renameConflict || name.trim() === '' || name.trim() === folder.name || !!renaming.failure?.unknown}>Rename</Button></form>
+          {renameConflict && !renaming.busy && <Notice action={<><Button look="link" onClick={() => { draft.set({ from: folder.name }); if (!renaming.failure?.unknown) renaming.clear(); }}>Keep my name</Button><Button look="link" onClick={() => { draft.clear(); renaming.clear(); }}>Keep {folder.name}</Button></>}>
+            This folder was renamed to {folder.name} in another window. Your draft name is {name.trim() || name}.
+          </Notice>}
           <Trouble failure={renaming.failure} check={() => renaming.check(named)} /></section>
         <section class="card"><h3>Index</h3>
-          <dl class="summary"><dt>Private storage</dt><dd class="mono">{folder.storage}</dd>{state && <><dt>State</dt><dd>{state.label}. {state.text}</dd></>}</dl>
-          <div class="actions">
+          <dl class="summary">
+            <dt>Private storage</dt><dd class="mono">{folder.storage}</dd>
+            <dt>State</dt><dd class="storage-state">{state ? `${state.label}. ${state.text}` : 'Checking…'}</dd>
+          </dl>
+          <div class="actions storage-actions">
             <Button busy={work.busy} disabled={!state || state.job !== null} onClick={() => void work.run(() => actions.rebuild(folder), () => done('AIRK is building the index again.'))}>Rebuild index</Button>
             <Button onClick={() => show({ name: 'move', folder: folder.id })}>Move index</Button>
-            {state && <Button look="link" busy={work.busy} onClick={() => void work.run(() => actions.pause(folder, !state.paused), () => done(state.paused ? 'Indexing continues.' : 'Indexing is paused. Searches use the last index.'))}>{state.paused ? 'Resume indexing' : 'Pause indexing'}</Button>}</div></section>
+            <Button look="link" busy={work.busy} disabled={!state} onClick={() => state && void work.run(() => actions.pause(folder, !state.paused), () => done(state.paused ? 'Indexing continues.' : 'Indexing is paused. Searches use the last index.'))}>{state?.paused ? 'Resume indexing' : 'Pause indexing'}</Button>
+          </div></section>
         <section class="card"><h3>Remove folder</h3><p>AIRK stops searching the folder. Your files and the stored index stay.</p>
           <div class="actions"><Button id="remove-index" busy={work.busy} onClick={remove}>Review removal</Button></div></section>
         <Trouble failure={work.failure} />

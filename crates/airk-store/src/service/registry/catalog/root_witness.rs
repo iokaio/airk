@@ -193,6 +193,26 @@ fn boundaries(db: &Connection, index: IndexId, disk: Disk<'_>) -> Result<Option<
     })
 }
 
+/// The last complete scan proves root identities even after a later batch
+/// publishes in the same index incarnation.
+pub fn exclusion_roots_digest(
+    registration: &airk_core::service::ProjectRegistration,
+) -> Result<Option<Sha256Digest>> {
+    let Some(read) = current_read(
+        Path::new(&registration.data_root),
+        &registration.root,
+        &registration.collection,
+    )?
+    else {
+        return Ok(None);
+    };
+    let incarnation = read.token()?.incarnation;
+    Ok(read
+        .reconciliation()?
+        .filter(|scan| scan.publication.incarnation == incarnation)
+        .and_then(|scan| scan.roots))
+}
+
 /// The current read of a folder's index, or `None` before its first publication.
 pub(super) fn current_read(
     data: &Path,

@@ -203,6 +203,7 @@ mod tests {
                 setup_watch: false,
                 exclusions: vec![],
                 moves: None,
+                generated_files: None,
             },
             original_registration,
             origin_sha256: digest,

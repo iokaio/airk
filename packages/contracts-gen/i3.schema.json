@@ -1063,6 +1063,10 @@
       ],
       "type": "string"
     },
+    "Incarnation": {
+      "pattern": "^[0-9a-f]{32}$",
+      "type": "string"
+    },
     "IndexId": {
       "pattern": "^idx_[0-9a-f]{32}$",
       "type": "string"
@@ -1122,6 +1126,27 @@
       "required": [
         "start",
         "end"
+      ],
+      "type": "object"
+    },
+    "Location": {
+      "additionalProperties": false,
+      "description": "One indexed position. `path` is relative to the source root and `\"\"` is the\nroot itself. It never carries a root alias or an absolute path.",
+      "properties": {
+        "index_id": {
+          "$ref": "#/$defs/IndexId"
+        },
+        "path": {
+          "type": "string"
+        },
+        "source_root_id": {
+          "$ref": "#/$defs/SourceRootId"
+        }
+      },
+      "required": [
+        "index_id",
+        "source_root_id",
+        "path"
       ],
       "type": "object"
     },
@@ -1219,6 +1244,54 @@
         "user"
       ],
       "type": "string"
+    },
+    "MissingExclusions": {
+      "additionalProperties": false,
+      "properties": {
+        "paths": {
+          "items": {
+            "$ref": "#/$defs/Location"
+          },
+          "type": "array"
+        },
+        "total": {
+          "description": "Number of confirmed misses. A lower bound when the observation is truncated.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "total",
+        "truncated",
+        "paths"
+      ],
+      "type": "object"
+    },
+    "MissingExclusionsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "expected_catalog_revision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "index_id": {
+          "$ref": "#/$defs/IndexId"
+        },
+        "namespace": {
+          "$ref": "#/$defs/Incarnation"
+        }
+      },
+      "required": [
+        "index_id",
+        "namespace",
+        "expected_catalog_revision"
+      ],
+      "type": "object"
     },
     "MutationPreparation": {
       "additionalProperties": false,
@@ -2672,6 +2745,10 @@
         }
       ]
     },
+    "SourceRootId": {
+      "pattern": "^src_[0-9a-f]{32}$",
+      "type": "string"
+    },
     "Stage": {
       "description": "The stages in their order. The first one that does not pass ends the test.",
       "oneOf": [
@@ -3439,6 +3516,8 @@
     "AdminCode",
     "OpeningRequest",
     "IndexStatusRequest",
+    "MissingExclusionsRequest",
+    "MissingExclusions",
     "OperationRow",
     "LogKind",
     "PreviousServiceExit",

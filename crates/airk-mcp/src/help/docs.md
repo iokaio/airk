@@ -95,7 +95,7 @@ For `airk: alternate streams require manual recovery`, unblock the ZIP before ex
 
 Approve source folders in **Admin**. The copy keeps its storage in `.airk-portable`. If another copy is running, stop it from its own **Admin** first.
 
-The launcher also accepts `doctor` and `service stop`. Read the bundled skills with `.\rk.cmd skills list`, `.\rk.cmd skills show NAME`, or `.\rk.cmd skills guide CLIENT` on Windows and `./rk skills list`, `./rk skills show NAME`, or `./rk skills guide CLIENT` on Linux and macOS. Other commands need an installed AIRK.
+The launcher also accepts `doctor`, `.\rk.cmd service stop` (`./rk service stop`), and bundled skills: `.\rk.cmd skills list`, `.\rk.cmd skills show NAME`, or `.\rk.cmd skills guide CLIENT` on Windows and `./rk skills list`, `./rk skills show NAME`, or `./rk skills guide CLIENT` on Linux and macOS. Other commands need an installed AIRK.
 
 ## upgrades
 action: Upgrade to a new version
@@ -167,7 +167,7 @@ If you see `airk: alternate streams require manual recovery`, unblock the ZIP be
 
 The new copy starts with empty storage. Approve your source folders again and build their indexes. To go back, stop the new copy and start the old one. Keep each copy in its original folder. If its path or drive letter changes, move it back or extract a new copy and add your folders again.
 
-Use the launcher with `open`, `doctor` and `service stop`. To read bundled skills, use `.\rk.cmd skills list`, `.\rk.cmd skills show NAME` and `.\rk.cmd skills guide CLIENT` on Windows, or `./rk skills list`, `./rk skills show NAME` and `./rk skills guide CLIENT` on Linux and macOS.
+Use the launcher with `open`, `doctor`, and `.\rk.cmd service stop` (`./rk service stop`). To read bundled skills, use `.\rk.cmd skills list`, `.\rk.cmd skills show NAME` and `.\rk.cmd skills guide CLIENT` on Windows, or `./rk skills list`, `./rk skills show NAME` and `./rk skills guide CLIENT` on Linux and macOS.
 
 ## upgrade-vsix
 action: Upgrade when the VS Code package came first
@@ -185,9 +185,11 @@ Before and after the upgrade, follow the checks in `airk help upgrades`.
 
 ## repair
 action: Repair an installation
-words: repair, damaged installation, missing program file, changed program file, broken install, reinstall, checksum, sha256
+words: repair, damaged installation, missing program file, changed program file, broken install, reinstall, checksum, sha256, deleted by hand, leftover uninstall entry
 
 Run `airk service repair` to see what is wrong. It names each missing or changed program file and the installer that you need. Then run the installer for the installed version again, or add `--installer` and the path of that file to the command. On Linux also add `--sha256` and the SHA-256 value from the SHA256SUMS file on the release page. If the installer finds damage it offers **Repair**, which places the program files again and keeps your indexes, settings and shortcut. If a program file was changed, setup names the file and stops. Move that file away and run the installer again.
+
+If installed AIRK files were deleted by hand on Windows, running Setup again replaces the leftover AIRK **Installed apps** entry, sign-in startup task, user `PATH` entry and Start menu shortcut once Setup confirms the deleted folder and uninstaller are gone on a connected, readable drive. If that drive is disconnected or no longer exists, a folder cannot be read, or the uninstall entry was modified, Setup stops and names the exact step that unblocks it. On Linux and macOS, Setup replaces a dangling `~/.local/bin/airk` link, orphaned CLI shortcut and leftover `airk-service-*` sign-in unit pointing to a deleted AIRK folder while leaving unrelated commands untouched.
 
 ## uninstall-airk
 action: Remove AIRK
@@ -203,6 +205,10 @@ Removing the extension leaves the AIRK service, the `airk` command and your data
 - **Portable copy.** Stop it with its own launcher, then delete its folder. Its indexes and settings are inside that folder.
 
 Removing AIRK never deletes your source files.
+
+After a finished installation, update or removal, Setup clears verified copies from earlier finished runs too. If Setup cannot delete a file, it shows where it is, its size if known and what you can do. Keep recovery folders for an installation or removal that still needs to finish.
+
+On Windows, older setup copies are under `%LOCALAPPDATA%\airk-setup-recovery-*`. On Linux and macOS, look for `~/.airk-setup-recovery.*`. If Setup names an old Linux or macOS folder that has only a setup image and logs without a request, you can delete that folder when all AIRK Setup and removal programs are closed. Leave the small lock files, records that protect kept data, and any folder that holds files you need.
 
 ## privacy
 action: What stays on this computer
@@ -247,10 +253,10 @@ words: index, index a folder, add folder, folder add, approve, first index, inde
 An index is a private, searchable copy of the text in one folder. AIRK creates it only after you approve the folder.
 
 1. Open **Admin**, then **Folders**, and select **Add folder**.
-2. Choose the folder. Check its exact location, what to leave out, where the index is stored and whether AIRK watches for changes.
-3. Select **Review folder**, read the summary, then select **Approve and index**.
+2. Choose the folder. Check its location, what to leave out, where the index is stored and whether AIRK watches it.
+3. Select **Review folder**, read it, then select **Approve and index**. The review notes overlapping folders and generated files (`airk help generated-files`). Too large? See `airk help folder-size`.
 
-In a terminal, `airk folder add` shows the same review and asks before it starts. Add `--exclude docs/old/` to leave something out from the start:
+In a terminal, `airk folder add` shows the same review and asks first. Add `--exclude docs/old/` to leave paths out:
 
 ```
 airk folder add ./exporter --name Exporter
@@ -265,7 +271,7 @@ To see your folders, use `airk folder list`. `airk folder show Exporter` gives t
 - Text and Markdown
 - Word, Excel and PowerPoint files
 
-PDF files are not indexed. Diagnostics and search results say when a folder holds formats that AIRK does not read, so a missing PDF does not look like an empty result. Scanned pages and pictures have no searchable text.
+PDF files are not indexed. Diagnostics and search results say when a folder holds formats that AIRK does not read, so a missing PDF does not look like an empty result. Scans and pictures have no searchable text.
 
 To leave something out, see `airk help index-exclude`.
 
@@ -277,7 +283,7 @@ Watching is on for a new folder unless you turn it off. You can always update a 
 airk index refresh --in Exporter --wait
 ```
 
-Use `airk index rebuild --in Exporter` only when AIRK says that an index needs it. It reads every file again. To see first how much disk space the new index needs, without changing anything:
+Use `airk index rebuild --in Exporter` only when AIRK says so. It reads every file again. To see first how much disk space the new index needs, without changing anything:
 
 ```
 airk index rebuild --in Exporter --preview --json
@@ -302,11 +308,65 @@ airk folder edit Exporter --exclude docs/drafts/
 ```
 
 - Give a path inside the folder and use `/` between its parts. A slash at the end names a subfolder with everything in it.
-- An exclusion names one path. It does not accept wildcards such as `*.pdf`. For patterns use an ignore file: `airk help ignore-files`.
+- An exclusion follows the path you selected. If you rename or move a folder or file, exclude its new path to keep it out. It does not accept wildcards such as `*.pdf`. For patterns, use an ignore file: `airk help ignore-files`.
 - Indexed text of an excluded path leaves the index. Your files stay as they are.
 - An exclusion always wins over an ignore file.
+- AIRK adds some when a folder is too large: `airk help folder-size`.
+- For logs and the like, see `airk help generated-files`.
+
+When AIRK can confirm that an excluded path is gone, **Folders**, **Exclusions**, and `airk index status` show a note. Admin checks after the page appears. The CLI checks for up to one second after index status succeeds. If the path was renamed or moved, its files may now be indexed. Open **Exclusions** to exclude the new path or remove the old exclusion. If the original path returns, the saved exclusion applies again.
 
 To keep a subfolder searchable for yourself but closed to agents, use an exception instead: `airk help sharing`.
+
+## folder-size
+action: Index a folder that is too large
+words: too large, too big, size limit, file limit, large folder, big folder, too many files, leave out subfolders, left out because of the size, choose what to leave out, measure, folder does not fit
+
+AIRK can index only so many files and so much text from one folder.
+
+**When you add a folder,** the review measures it. If it is too large, AIRK marks enough subfolders to leave out. Change the marks if you want and select **Leave out and review again**. If you leave out nothing, the first indexing stops, and AIRK then tries to leave out enough by itself. In a terminal, `airk folder add` prints the `--exclude` options to add.
+
+**When a folder you added is too large,** AIRK leaves out subfolders by itself and refreshes the index. Searches do not find what is in them. **Folders** in Admin and `airk index status` name each one with its size and the limit.
+
+To leave out something else, select **Choose what to leave out**, then **Choose something else**. Pick files or a folder further down. The review shows whether the folder then fits. When you confirm, AIRK refreshes the index. In a terminal:
+
+```
+airk folder edit Exporter --replace-size-exclusion testdata/ --exclude testdata/raw/
+```
+
+- AIRK never changes your own exclusions. What it left out stays out until you change it.
+- Generated files go first: `airk help generated-files`.
+- If you only remove such an exclusion and the folder is still too large, AIRK leaves the subfolder out again.
+- If no choice is enough, or the next refresh fails for size too, AIRK says so and changes nothing. Exclude some of the folder yourself, then refresh it.
+- Measuring ends after about 25 seconds. The review then says that it is not known whether the folder fits.
+- One limit counts the text that AIRK takes out of the files. It is checked only while AIRK indexes, so a folder that fits in the review can still be too large.
+
+For your own exclusions, see `airk help index-exclude`.
+
+## generated-files
+action: Leave out logs and other generated files, or keep them
+words: generated files, generated, logs, log files, run output, written by a program, keep logs, missing logs, index logs, site-packages, python packages, suggestion, leave them out, index them all
+
+Generated files are files that a program wrote by itself, such as logs. AIRK leaves them out of a new folder, and searches do not find what is in them. Your files stay as they are.
+
+AIRK knows them by their names, such as `run-2026-12-01T10-30-00.123.json`, and only if a folder has at least 50 of them and almost nothing else. The installed packages of a Python environment count too. Source code and documents stay in the index.
+
+**In Admin,** the review of a new folder shows what is left out, with the number of files and their size. **Keep in the index** beside a folder keeps it. **Index them all** turns this off. Later you find the same choices in **Folders** under **Review exclusions**.
+
+An index from an earlier version keeps these files. AIRK only suggests to leave them out, except when the folder is over a size limit. Then it leaves them out first.
+
+In a terminal, `airk index status --in Exporter` lists them. To keep one folder:
+
+```
+airk folder edit Exporter --keep-generated runs/nightly/logs/
+```
+
+- `--keep-generated 'runs/*/logs/'` keeps every `logs` folder in a subfolder of `runs`, later ones too.
+- `--stop-keeping-generated` with the same folder takes that back.
+- `--leave-out-generated off` indexes all of them, and `on` leaves them out again. What you kept stays kept.
+- `airk folder add` takes `--keep-generated` and `--leave-out-generated` too.
+
+What you exclude yourself stays out, also in a folder that you keep.
 
 ## ignore-files
 action: Leave files out by pattern
@@ -419,6 +479,8 @@ words: group, groups, several folders, multiple repositories, project, combine, 
 
 A group is a name for a set of folders, or for parts of them. Use it to search a service, its specifications and its consumers at once. You need no group to search one folder. AIRK creates none for you.
 
+If a path you left out is gone, the group page and `airk group show` say so. Files moved or renamed to a new path may now appear in the group's searches. Choose **Edit locations** to exclude the new path or remove the old exclusion.
+
 In **Admin**, open **Groups** and select **New group**. Then choose folders and subfolders. In a terminal:
 
 ```
@@ -462,7 +524,7 @@ airk search write_payout_row --in Exporter --kind definition
 
 Type a few words that stand together in the text. A full question often finds nothing, because no passage holds every word of it.
 
-Names such as `settlementDate` and `settlement_date` also match each other. An exact spelling comes first.
+With `--match terms` or `--match exact`, search matches whole words (and identifier parts such as `settlementDate` and `settlement_date`), not partial words; `--match phrase` finds a shorter piece inside a word too. An exact spelling comes first.
 
 ### Search expressions (Preview)
 
@@ -619,6 +681,8 @@ For a short version to give to a colleague or an agent:
 airk overview --brief --in group:Payments --markdown
 ```
 
+The briefing stays within 4,096 bytes. Alongside components, test projects, requirements and guidance, it adds a starting file, up to three languages and up to two test files as space allows without pushing out those earlier facts. Recognized test files that belong to no test project appear as inferred test files rather than test projects, and AIRK runs no tests. Test files inside fixture, example or sample folders are left out and leave the test total as a lower bound so AIRK does not claim there are none.
+
 If a project declares nothing about a subject, the overview says that it is unknown. It does not guess. A Word, Excel or PowerPoint file is listed as a place to look for requirements. The overview does not read its content; a search or a preview does.
 
 ## map-change
@@ -642,7 +706,7 @@ The map starts with up to four different kinds of location: the place to edit, a
 
 Follow one kind only with `--focus callers`, `callees`, `tests`, `contracts`, `consumers` or `trace`. Add `--strict` when a script must fail on an incomplete map. `airk help map-rules` lists the rules that put a place in the map.
 
-AIRK runs no tests. A test in the map was found, not passed. A short map does not prove that a change is safe.
+AIRK runs no tests. A test in the map was found, not passed. A short map does not prove that a change is safe. If a requested line is past the end of the indexed copy, AIRK states the indexed line count, for example: "The indexed copy of fees.rs has only 4 lines. Choose a line from 1 to 4, or refresh the index if the file changed."
 
 ## map-rules
 title: Why is a place in the map of a change?
@@ -896,6 +960,8 @@ It shows the versions, service and service state folder. Use `--json` for the ex
 - Your agent shows no AIRK tools: `airk help ts-agent-no-tools`
 - The program files are damaged: `airk help repair`
 
+On a computer that can keep only a few folders in memory, AIRK can give a waiting search, overview or status check the place of an idle folder. If all places are busy, try again when another read or indexing job has finished.
+
 If the problem persists, see Report a problem with `airk help report-a-problem`.
 
 ## report-a-problem
@@ -973,7 +1039,7 @@ Check these in order.
 2. **Is its index ready?** Run `airk index status --in Exporter`. The first index takes time.
 3. **Are you searching there?** Look at **Where** above the results, or give `--in`.
 4. **Does a filter hide it?** Select **Clear filters**, or remove `--ext`, `--type` and the exclusions.
-5. **Is the file left out?** Check the folder's exclusions in Admin and the ignore files in the folder. PDF files and very large files are not indexed.
+5. **Is the file left out or in use?** Open the folder in **Folders** in Admin or run `airk index status --in Exporter` to see omitted formats, files held open by another program (which AIRK skips and retries automatically while keeping any earlier text marked as possibly out of date), and example file names (including text files that could not be read as UTF-8), and check the folder's exclusions and ignore files. PDF files and very large files are not indexed. If the folder is too large, AIRK leaves out subfolders: `airk help folder-size`.
 6. **Is it the agent that sees nothing?** Check that the folder is available to agents: `airk help sharing`.
 
 If all of these are right, try fewer words or `--match exact` with one identifier.

@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Static checks of installers/windows/airk-service.iss that ISCC would otherwise
 report only during a full local build."""
+import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -172,7 +174,7 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("IndexesAgain := Storage = 'kept_reindex';", plan)
         self.assertIn("end else if Storage <> 'new' then\n      RaiseException(", plan)
         self.assertIn("if PreservedIndexes then", text)
-        self.assertIn("Your indexes and settings were kept.", text)
+        self.assertIn("Your indexes and saved service settings were kept.", text)
         self.assertIn("Result := 'Open AIRK Management';", text)
 
     def test_a_resumed_setup_reports_what_it_does_with_kept_indexes(self):
@@ -186,8 +188,10 @@ class ServiceInstallerSource(unittest.TestCase):
     def test_the_finish_page_names_new_indexes_only_after_the_native_receipt(self):
         text = SCRIPT.read_text(encoding="utf-8")
         post = text[text.index("procedure CurStepChanged"):text.index("function GetCustomSetupExitCode")]
-        read = post.index("if IndexesAgain then ReadIndexOutcome(RecoveryField(SetupOperation, 'keeps-indexes'));")
-        self.assertLess(post.index("CompleteSetup(PreflightImage(SetupOperation), SetupOperation)"), read)
+        read = post.index("if KeepsIndexes or IndexesAgain then ReadIndexOutcome(RecoveryField(Backup, 'keeps-indexes'));")
+        retained = post.index(r"Backup := ExtractFileDir(SetupOperation) + '\operation-request.json';")
+        self.assertLess(post.index("CompleteSetup(PreflightImage(SetupOperation), SetupOperation)"), retained)
+        self.assertLess(retained, read)
         self.assertLess(read, post.index("FinalizationSucceeded := True;"))
 
     def test_a_changed_storage_choice_needs_a_new_review(self):
@@ -200,8 +204,11 @@ class ServiceInstallerSource(unittest.TestCase):
         text = SCRIPT.read_text(encoding="utf-8")
         post = text[text.index("procedure CurStepChanged"):text.index("function GetCustomSetupExitCode")]
         self.assertLess(post.index("CompleteSetup(PreflightImage"), post.index("StartConfirmed := StartAfterSetup and not StaysStopped;"))
-        self.assertIn("StaysStopped := FileExists(ExtractFileDir(SetupOperation) + '\\stays-stopped.txt');", post)
-        self.assertRegex(post, r"\n      end;\n      \{[^\n]*\}\n      StaysStopped := FileExists")
+        self.assertIn("StaysStopped := FileExists(ExtractFileDir(Backup) + '\\stays-stopped.txt');", post)
+        self.assertLess(
+            post.index(r"Backup := ExtractFileDir(SetupOperation) + '\operation-request.json';"),
+            post.index("StaysStopped := FileExists"),
+        )
         self.assertIn("'AIRK stays stopped, as you chose. To start it, run airk service start.'", text)
         self.assertIn("CommandPathAvailable := CommandOnUserPath;", post)
         self.assertIn("Result := HasPathEntry(ReadUserPath(PathExists), UserPathEntry);", text)
@@ -324,7 +331,7 @@ class ServiceInstallerSource(unittest.TestCase):
         cancellation = uninstall[uninstall.index("if Cancelled then"):uninstall.index("Failure := GetExceptionMessage;")]
         self.assertIn("DiscardCancelledUninstallFolder;", cancellation)
         self.assertIn("Abort;", cancellation)
-        self.assertNotIn("RecoveryUninstallRequest", cancellation)
+        self.assertNotIn("ExistingOperationRequest", cancellation)
         disposal = text[text.index("procedure DiscardCancelledUninstallFolder"):text.index("procedure CurUninstallStepChanged")]
         self.assertIn("if PrivateFolder = '' then Exit;", disposal)
         self.assertNotIn("SetupPrivateFolder", disposal)
@@ -364,10 +371,14 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("if (SettledPredecessor = '') and not PlacementRegistrationAllowed then begin", plan)
         start = text.index("function PrepareToInstall")
         prepare = text[start:text.index("\nend;", start)]
-        ordinary = prepare.index("if not (FreshInstall and (SettledPredecessor <> '')) and not PlacementRegistrationAllowed")
+        replan = prepare.index("ReviewOperation,\n        '--plan --managed-placement-review")
+        ordinary = prepare.index("if not PlacementRegistrationAllowed then begin")
         settled = prepare.index("if (SettledPredecessor <> '') and OriginalUninstallRegistrationPresent")
-        # Another installer's finished work is settled before its registration can refuse this run.
-        self.assertLess(prepare.index("'--confirm-review'"), ordinary)
+        # Another installer's finished work is settled before its registration can refuse this run,
+        # and the fresh-install second native plan runs before PlacementRegistrationAllowed so a
+        # drive disconnect since review surfaces the fresh native refusal.
+        self.assertLess(prepare.index("'--confirm-review'"), replan)
+        self.assertLess(replan, ordinary)
         self.assertLess(ordinary, prepare.index("Admitted := True;", ordinary))
         self.assertLess(ordinary, prepare.index("PrepareDefaultRoot;"))
         self.assertLess(prepare.index("'--retire-predecessor'"), settled)
@@ -375,20 +386,30 @@ class ServiceInstallerSource(unittest.TestCase):
         start = text.index("function PlacementRegistrationAllowed")
         registration = text[start:text.index("\nend;", start)]
         self.assertIn("if PlacementKind = 'install' then begin", registration)
-        self.assertIn("Result := (not OriginalUninstallRegistrationPresent) or RetiredRegistrationMatches;", registration)
+        self.assertIn("Result := (not OriginalUninstallRegistrationPresent) or RetiredRegistrationMatches or\n      OrphanedRegistrationMatches(OrphanProgram);", registration)
         retired = text[text.index("function RetiredRegistrationMatches"):start]
         for value in ("Inno Setup: App Path", "UninstallString", "QuietUninstallString"):
             self.assertIn(value, retired)
         self.assertIn("(GetArrayLength(Subkeys) <> 0) then Exit;", retired)
-        match = prepare.index("if not RetiredRegistrationMatches")
+        match = prepare.index("if RetiredRegistrationMatches then begin")
         self.assertLess(prepare.index("AcquireWrapperLease(PreflightImage(SetupOperation)"), match)
-        self.assertLess(prepare.index("ReviewOperation,\n        '--plan --managed-placement-review", ordinary), match)
+        self.assertLess(replan, match)
         self.assertLess(match, prepare.index("if not DeleteRetiredRegistration"))
+        self.assertIn("RetireOrphanRegistration(OrphanProgram);", prepare)
         self.assertIn("Result := RegDeleteKeyIncludingSubkeys(HKCU, AppKey);", retired)
         self.assertIn("'Inno Setup: App Path', RegisteredProgram", registration)
         # {app} has no value yet while an interrupted replacement is being resumed.
         self.assertIn("RemoveBackslashUnlessRoot(WizardDirValue)", registration)
         self.assertNotIn("{app}", registration)
+
+    def test_missing_app_key_allows_repair_and_upgrade_contract(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        start = text.index("function PlacementRegistrationAllowed")
+        registration = text[start:text.index("\nend;", start)]
+        after_install = registration[registration.index("Exit;"):]
+        self.assertIn("not OriginalUninstallRegistrationPresent", after_install)
+        self.assertIn("RegQueryStringValue(HKCU, AppKey, 'Inno Setup: App Path', RegisteredProgram)", after_install)
+        self.assertIn("CompareText(RemoveBackslashUnlessRoot(RegisteredProgram)", after_install)
 
     def test_removing_a_live_earlier_installation_needs_the_gui_choice_or_exact_silent_consent(self):
         text = SCRIPT.read_text(encoding="utf-8")
@@ -507,6 +528,218 @@ class ServiceInstallerSource(unittest.TestCase):
         prepare = text[start:text.index("\nend;", start)]
         self.assertRegex(prepare, r"if WizardSilent and \(RecoveryOperation = ''\) then begin\s+Usable := LoadPlan\(Text\);")
 
+    def test_shortcut_probe_displays_the_same_waiting_page_until_both_checks_finish(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        page = source.split("function NextButtonClick", 1)[1].split("if CurPageID = DataPage.ID", 1)[0]
+        self.assertIn("PlanProgressPage.Show;", page)
+        self.assertIn("PlanProgressPage.Animate;", page)
+        self.assertIn("PlanProgressPage.Hide;", page)
+        self.assertLess(page.index("PlanProgressPage.Show;"), page.index("ProbeAlias(AliasFlags)"))
+        self.assertLess(page.index("ProbeAlias('--auto-cli-alias"), page.index("PlanProgressPage.Hide;"))
+        self.assertLess(page.index("PlanProgressPage.Hide;"), page.index("MsgBox("))
+        self.assertRegex(page, r"finally\s+PlanProgressPage.Hide;")
+    def test_finished_windows_wrappers_retire_recovery_after_finalization(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        start = text.index("procedure CurStepChanged")
+        install = text[start:text.index("\nend;", start)]
+        self.assertLess(install.index("DeliverResult"), install.index("RetireFinishedSetup("))
+        self.assertLess(install.index("RetireFinishedSetup("), install.index("ShowCompletedSetupLeftovers("))
+        start = text.index("procedure CurUninstallStepChanged")
+        uninstall = text[start:text.index("\nend;", start)].split("if CurUninstallStep = usDone", 1)[1]
+        self.assertLess(uninstall.index("'complete'"), uninstall.index("RetireFinishedSetup("))
+
+    def test_windows_cleanup_starts_the_verified_image_in_its_protected_folder(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        cleanup = source.split("function RetireFinishedSetup", 1)[1].split("procedure ShowCompletedSetupLeftovers", 1)[0]
+        self.assertIn("PinCleanupParents(Parent, ParentHandles)", cleanup)
+        self.assertIn("Parent := ExpandConstant('{localappdata}')", cleanup)
+        self.assertIn("RestrictToUser(Stage)", cleanup)
+        self.assertIn("CopyFileW(Source, Helper, True)", cleanup)
+        self.assertIn("OpenOwnedRelayWithSharing(Helper, False, False, 1)", cleanup)
+        self.assertIn("ExecAndCaptureOutput(Helper, Arguments, Stage,", cleanup)
+        self.assertLess(cleanup.index("RestrictToUser(Stage)"), cleanup.index("CopyFileW(Source, Helper, True)"))
+        self.assertLess(cleanup.index("GetSHA256OfFile(Helper)"), cleanup.index("ExecAndCaptureOutput("))
+        self.assertLess(cleanup.index("ewWaitUntilTerminated"), cleanup.index("DeleteFile(Helper)"))
+        self.assertIn("RemoveDir(Stage)", cleanup)
+        for caller, boundary in (
+            ("procedure CurStepChanged", "if CurStep = ssPostInstall"),
+            ("procedure CurUninstallStepChanged", "if CurUninstallStep = usDone"),
+        ):
+            with self.subTest(caller=caller):
+                invocation = source.split(caller, 1)[1].split("\nend;", 1)[0]
+                self.assertIn("RetireFinishedSetup(", invocation.split(boundary, 1)[1])
+
+    def test_missing_private_cleanup_folder_preserves_the_completed_result(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        cleanup = source.split("function RetireFinishedSetup", 1)[1].split("procedure ShowCompletedSetupLeftovers", 1)[0]
+        stage_failure = re.search(
+            r"if not CreateDir\(Candidate\) then\s*RaiseException\('[^']+'\);",
+            cleanup,
+        )
+        self.assertIsNotNone(stage_failure)
+        self.assertLess(stage_failure.end(), cleanup.index("CopyFileW(Source, Helper, True)"))
+        self.assertLess(cleanup.index("CopyFileW(Source, Helper, True)"), cleanup.index("ReleaseWrapperLease;"))
+        self.assertLess(cleanup.index("ReleaseWrapperLease;"), cleanup.index("ExecAndCaptureOutput("))
+        self.assertIn("Setup finished and kept the recovery files in ", cleanup)
+        self.assertIn("Diagnostic := Text;", cleanup)
+        self.assertNotRegex(cleanup, r"\b(?:FinalizationFailed|ResultUndelivered|FinalizationSucceeded)\s*:=")
+        self.assertNotIn("ReportFailure(", cleanup)
+
+    def test_finished_unix_wrappers_retire_after_publishing_result(self):
+        finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
+        start = finish.index("finish_run()")
+        trap = finish[start:finish.index("\n}", start)]
+        self.assertLess(trap.index("publish_result"), trap.index("retire_finished_setup"))
+        self.assertIn("--retire-finished-setup", finish)
+        for path in ("linux/install.sh.in", "macos/Install AIRK.command.in"):
+            with self.subTest(wrapper=path):
+                text = (ROOT / "installers" / path).read_text(encoding="utf-8")
+                self.assertIn("trap finish_run EXIT", text)
+                self.assertIn("report_complete", text)
+
+    def test_cli_final_cleanup_waits_for_receipt_check_and_delivery(self):
+        cli = (ROOT / "crates/airkctl/src/uninstall.rs").read_text(encoding="utf-8")
+        setup = (ROOT / "crates/airk-service/src/setup_role/mod.rs").read_text(encoding="utf-8")
+        finish = cli.split("impl RemovalProcess", 1)[1].split("fn confirm_removal_receipt", 1)[0]
+        self.assertIn("confirm_removal_receipt(", finish)
+        self.assertNotIn("retire_finished_setup(", finish)
+        delivery = (ROOT / "crates/airkctl/src/cli/private.rs").read_text(encoding="utf-8")
+        report = delivery.split("fn report_uninstall(", 1)[1].split("fn record_error(", 1)[0]
+        self.assertIn("result.retire(cx.io.stderr)", report)
+        self.assertLess(report.index("json_line(cx, value)"), report.index("result.retire(cx.io.stderr)"))
+        self.assertNotIn("after_native_removal(", setup)
+
+    def test_records_use_setup_keep_selection_and_leave_the_current_owner_until_last(self):
+        source = (ROOT / "crates/airk-service/src/setup_role/recovery_cleanup/records.rs").read_text(encoding="utf-8")
+        self.assertIn("kept::newest_by_storage(", source)
+        self.assertIn("retire_removal_operations(", source)
+        self.assertLess(source.index("retire_removal_operations("), source.index("remove_private_at(&authority, transaction::ACTIVE_FILE"))
+
+    def test_removal_kit_requires_settled_cli_proof_and_checks_owned_files(self):
+        source = (ROOT / "crates/airk-service/src/setup_role/recovery_cleanup/records.rs").read_text(encoding="utf-8")
+        self.assertIn("fn check_kit(", source)
+        check = source.split("fn check_kit(", 1)[1].split("fn inventory_items(", 1)[0]
+        self.assertIn('record.stage == Stage::Settled && record.operation.requested_by == "airkctl"', check)
+        self.assertIn("let Target::Remove", check)
+        self.assertIn("open_regular_file", check)
+        self.assertIn("require_owned", check)
+
+    def test_inner_unix_finish_never_retires_records(self):
+        source = (ROOT / "crates/airk-service/src/setup_role/recovery_cleanup.rs").read_text(encoding="utf-8")
+        sweep = source.split("fn sweep(", 1)[1].split("fn sweep_one(", 1)[0]
+        self.assertRegex(sweep, r"if final_cleanup\s*&&\s*super::plan::purges")
+        self.assertLess(sweep.index("if final_cleanup"), sweep.index("retire_records("))
+
+    def test_failed_headless_run_drops_only_its_verified_image(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        relay = source.split("procedure RetireHeadlessRelay", 1)[1].split("function InitializeSetup", 1)[0]
+        self.assertIn("OpenOwnedRelay", relay)
+        self.assertIn("SameRelayObject(Image, ExpectedImage)", relay)
+        self.assertIn("SameRelayObject(Root, ExpectedRoot)", relay)
+        self.assertIn("RetireHeadlessRelay(Relay, HeadlessLog, Code = 0, RelayRoot, RelayImage);", source)
+        self.assertIn("if not Succeeded then begin", relay)
+        failure = relay.index("if not Succeeded then begin")
+        self.assertLess(relay.index("RemoveOwnedRelayFile(Image)"), failure)
+        self.assertLess(failure, relay.index("RemoveOwnedRelayFile(LogFile)"))
+        self.assertIn("if ExternalLog and not RemoveOwnedRelayFile(Root)", relay[failure:])
+        caller = source.split("function RetireFinishedSetup", 1)[1].split("procedure ShowCompletedSetupLeftovers", 1)[0]
+        self.assertIn("ExpandConstant('{srcexe}')", caller)
+        self.assertIn("SetCleanupEnvironment('AIRK_SETUP_RUNNING_RELAY', RelaySource)", caller)
+        self.assertIn("if Succeeded then begin", relay)
+        self.assertNotRegex(relay, r"\bDeleteFile\(")
+        proof = source.split("function OpenOwnedRelay", 1)[1].split("function RemoveOwnedRelayFile", 1)[0]
+        self.assertIn("$02200000", proof)
+        self.assertIn("Info.Links = 1", proof)
+        self.assertIn("OwnedByRelayUser(Handle)", proof)
+        owner = source.split("function OwnedByRelayUser", 1)[1].split("function OpenOwnedRelay", 1)[0]
+        self.assertIn("RelayTokenUser(Token, 1, User", owner)
+        self.assertIn("RelayTokenUser(Token, 4, DefaultOwner", owner)
+        self.assertIn("RelayEqualSid(Owner, User.SID) or RelayEqualSid(Owner, DefaultOwner.SID)", owner)
+
+    def test_uninstall_paths_guard_setup_only_constants(self):
+        source = (ROOT / "installers/windows/airk-service.iss").read_text(encoding="utf-8")
+        pascal = source.split("[Code]", 1)[1]
+        literals_or_comments = re.compile(r"'(?:''|[^'\n])*'|\{[^}]*\}|\(\*.*?\*\)|//[^\n]*", re.S)
+        code = literals_or_comments.sub(lambda token: token[0] if token[0].startswith("'") else "", pascal)
+        routines = {
+            name.lower(): body
+            for name, body in re.findall(
+                r"^(?:function|procedure)\s+(\w+)\b((?:(?!^(?:function|procedure)\s).)*?^end;)",
+                code,
+                re.I | re.M | re.S,
+            )
+        }
+        # Inno 6.7.1's NoUninstallConsts in Setup.MainFunc.pas.
+        forbidden = re.compile(
+            r"\bExpandConstant\s*\(\s*'\{(?:src|srcexe|userinfoname|userinfoorg|userinfoserial|hwnd|wizardhwnd)\}",
+            re.I,
+        )
+        setup_relay = re.compile(
+            r"^\s*if not IsUninstaller then RelaySource := ExpandConstant\('\{srcexe\}'\);$",
+            re.I | re.M,
+        )
+        todo = ["initializeuninstall", "curuninstallstepchanged", "deinitializeuninstall"]
+        seen = set()
+        while todo:
+            name = todo.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            body = setup_relay.sub("", routines[name])
+            self.assertNotRegex(body, forbidden, f"setup-only constant reachable through {name}")
+            calls = set(re.findall(r"\b\w+\b", literals_or_comments.sub("", body).lower()))
+            todo.extend(calls & routines.keys() - seen)
+        self.assertIn("retirefinishedsetup", seen)
+
+    def test_windows_cleanup_collects_diagnostics_before_showing_one_notice(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        cleanup, display = source.split("function RetireFinishedSetup", 1)[1].split("procedure ShowCompletedSetupLeftovers", 1)
+        display = display.split("function SetupCompletionFailure", 1)[0]
+        self.assertNotIn("ShowSetupNotice", cleanup)
+        self.assertIn("Diagnostic := Text", cleanup)
+        self.assertIn("Diagnostic + Summary", display)
+        native = (ROOT / "crates/airk-service/src/setup_role/recovery_cleanup.rs").read_text(encoding="utf-8")
+        self.assertIn("The full list is available while this window is open.", native)
+
+    def test_packaged_mac_bundle_inventory_is_shared_with_cleanup(self):
+        source = (ROOT / "scripts/build-service-runtime.py").read_text(encoding="utf-8")
+        cleanup = (ROOT / "crates/airk-service/src/setup_role/recovery_cleanup/names.rs").read_text(encoding="utf-8")
+        self.assertIn('"installers/macos/bundle-files.txt"', source)
+        self.assertIn('installers/macos/bundle-files.txt")', cleanup)
+        manifest = (ROOT / "installers/macos/bundle-files.txt").read_text(encoding="utf-8")
+        self.assertIn("Contents/Library/LaunchAgents/io.iokaio.airk.service.stable.plist", manifest)
+        self.assertIn("Contents/Library/LaunchAgents/io.iokaio.airk.service.preview.plist", manifest)
+
+    def test_finished_recovery_inventory_covers_wrapper_and_native_names(self):
+        setup = ROOT / "crates/airk-service/src/setup_role"
+        name_rules = (setup / "recovery_cleanup/names.rs").read_text(encoding="utf-8")
+        cleanup = (setup / "recovery_cleanup.rs").read_text(encoding="utf-8")
+        fields = (setup / "recovery.rs").read_text(encoding="utf-8")
+        names = set(re.findall(r'"([^"\n]+)"', name_rules + cleanup))
+        names.update(
+            "recovery-" + field + ".txt"
+            for field in re.findall(r'"([a-z-]+)" => Self::', fields)
+        )
+        windows = set(re.findall(
+            r"(?:SetupPrivateFolder|PrivateFolder|ProbeFolder|"
+            r"ExtractFileDir\((?:Operation|SetupOperation|Backup|SavedRequest)\))"
+            r" \+ '\\([a-z][a-z0-9.-]*)",
+            SCRIPT.read_text(encoding="utf-8"),
+        ))
+        windows = {name.rstrip(".") for name in windows} - {"airk-setup-", "recovery-"}
+        unix = set()
+        for path in ("unix-finish.sh.in", "linux/install.sh.in", "macos/Install AIRK.command.in"):
+            shell = (ROOT / "installers" / path).read_text(encoding="utf-8")
+            unix.update(re.findall(r"\$(?:work|folder)/([A-Za-z][A-Za-z0-9.-]*)", shell))
+        unix -= {"operation-", "plan-"}
+        native = set()
+        for filename in ("in_place.rs", "leftovers.rs", "mod.rs", "reuse.rs", "recovery.rs"):
+            text = (setup / filename).read_text(encoding="utf-8")
+            constants = dict(re.findall(r'const (\w+): &str = "([^"]+)";', text))
+            for token in re.findall(r'write_(?:scalar|owner_file)\(\s*folder,\s*("[^"]+"|[A-Z][A-Z_]+)\s*,', text):
+                native.add(token.strip('"') if token.startswith('"') else constants[token])
+        self.assertEqual((windows | unix | native) - names, set())
+
     def test_leftovers_use_a_scrollable_summary_and_reachable_ok(self):
         text = SCRIPT.read_text(encoding="utf-8")
         start = text.index("function ShowSetupNotice")
@@ -531,9 +764,10 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("The AIRK leftover summary is unavailable.", caller)
         start = text.index("procedure CurStepChanged")
         post_install = text[start:text.index("\nend;", start)]
-        self.assertRegex(post_install, r"if not WizardSilent then begin\s+try\s+ShowSetupLeftovers\(SetupOperation\);")
+        self.assertRegex(post_install, r"if not WizardSilent then begin\s+try\s+ShowCompletedSetupLeftovers\(ReportOperation, NoticeFolder, CleanupDiagnostic\);")
         self.assertNotIn("MsgBox(FinalizationError", post_install)
-        self.assertIn("if IsUninstaller then NoticeParent := UninstallProgressForm.Handle", dialog)
+        self.assertIn("if IsUninstaller then NoticeParent := GetDesktopWindow", dialog)
+        self.assertNotIn("UninstallProgressForm", dialog)
 
     def test_partial_uninstall_error_describes_saved_removal(self):
         text = SCRIPT.read_text(encoding="utf-8")
@@ -822,8 +1056,9 @@ end;
                     .replace(r"ExpandConstant('{app}\service\airksvc.exe')", r"FixtureProgram + '\service\airksvc.exe'"))
         installed = text[text.index("function InstalledBinary"):text.index("{ Recognize the compact native hook report")]
         installed = installed.replace(r"ExpandConstant('{app}\' + Relative)", r"FixtureProgram + '\' + Relative")
-        missing = text[text.index("function GetFileAttributesW"):text.index("procedure ReadRetiredRegistration")]
-        registration = text[text.index("function RetiredRegistrationMatches"):text.index("function DeleteRetiredRegistration")]
+        get_attr = text[text.index("function GetFileAttributesW"):text.index("function ReadScalar")]
+        missing = get_attr + "\n" + text[text.index("function DefinitelyMissing"):text.index("procedure ReadRetiredRegistration")]
+        registration = text[text.index("function RetiredRegistrationMatches"):text.index("function DriveConnected")]
         registration = registration.replace("RegQueryStringValue(HKCU, AppKey, ", "ProbeValue(")
         registration = registration.replace("RegGetSubkeyNames(HKCU, AppKey, Subkeys)", "ProbeSubkeys(Subkeys)")
         registration = registration.replace("ExpandConstant('{app}')", "FixtureProgram")
@@ -1016,6 +1251,165 @@ end;
             self.assertFalse(scratch.exists())
             self.assertEqual((original / "airk-setup.exe").read_bytes(), b"fixture")
 
+    @unittest.skipUnless(sys.platform == "win32" and os.environ.get("AIRK_TEST_ISCC"),
+                         "requires the pinned Windows fixture compiler")
+    def test_compiled_cleanup_staging_refusal_keeps_the_success(self):
+        iscc = Path(os.environ["AIRK_TEST_ISCC"]).resolve(strict=True)
+        self.harness.inno_setup.compiler_identity(iscc)
+        text = SCRIPT.read_text(encoding="utf-8")
+
+        def routines(first, following):
+            return text[text.index(first):text.index(following, text.index(first))]
+
+        types = routines("  TRelayTokenUser = record", "procedure GetSystemTimeAsFileTime")
+        declarations = routines("function CloseHandle", "function MoveFileW")
+        files = routines("function CopyFileW", "procedure ExitProcess")
+        security = routines("function RelayCurrentProcess", "function RemoveOwnedRelayFile")
+        restrict = routines("procedure RestrictToUser", "// The setup temporary folder")
+        cleanup = routines("type\n  TCleanupHandles", "procedure ShowCompletedSetupLeftovers")
+        cleanup = cleanup.replace("ExpandConstant('{localappdata}')", "FixtureRoot")
+        cleanup = cleanup.replace("AddBackslash(Parent) + 'airk-setup-cleanup-' + NewOperationId",
+                                  "FixtureStage")
+        cleanup = cleanup.replace("ExecAndCaptureOutput(", "ObserveLaunch(")
+
+        with tempfile.TemporaryDirectory() as directory, self.harness.private_desktop() as desktop:
+            root = Path(directory)
+            recovery = root / "recovery"
+            request = recovery / "operation" / "operation-request.json"
+            request.parent.mkdir(parents=True)
+            request.write_bytes(b"untouched fake request")
+            image = recovery / "airk-setup.exe"
+            shutil.copyfile(Path(os.environ["SystemRoot"]) / "System32/whoami.exe", image)
+            digest = hashlib.sha256(image.read_bytes()).hexdigest()
+            blocked = root / "blocked"
+            blocked.write_text("occupied", encoding="utf-8")
+            allowed = root / "staging"
+            script = root / "cleanup-stage-probe.iss"
+            report = root / "result.txt"
+            script.write_text(f"""
+#define AirkBinarySHA "{digest}"
+[Setup]
+AppName=AIRK inert cleanup staging probe
+AppVersion=1
+CreateAppDir=no
+Uninstallable=no
+CreateUninstallRegKey=no
+PrivilegesRequired=lowest
+OutputDir={root}
+OutputBaseFilename=cleanup-stage-probe
+[Code]
+const
+  FixtureRoot = '{root}';
+  SetupNoticeTextLimit = 8192;
+type
+{types}
+var
+  FixtureStage: String;
+  Launches, Releases: Integer;
+{declarations}
+{files}
+{security}
+{restrict}
+function SetupPrivateFolder: String;
+begin
+  Result := '{recovery}';
+end;
+function PrivateProjectionOperation(Operation: String): String;
+begin
+  RaiseException('unexpected projection');
+end;
+function QuoteArgument(Argument: String): String;
+begin
+  Result := '"' + Argument + '"';
+end;
+procedure ReleaseWrapperLease;
+begin
+  Releases := Releases + 1;
+end;
+function SetCleanupEnvironment(Name, Value: String): Boolean;
+begin
+  Result := True;
+end;
+function ParseFixtureDescriptor(Source: String; Revision: Cardinal; var Descriptor: THandle;
+  var Size: Cardinal): Boolean;
+  external 'ConvertStringSecurityDescriptorToSecurityDescriptorW@advapi32.dll stdcall';
+function ReadFixtureOwner(Descriptor: THandle; var Owner: THandle; var Defaulted: Cardinal): Boolean;
+  external 'GetSecurityDescriptorOwner@advapi32.dll stdcall';
+function ReadFixtureDacl(Descriptor: THandle; var Present: Cardinal; var Dacl: THandle;
+  var Defaulted: Cardinal): Boolean;
+  external 'GetSecurityDescriptorDacl@advapi32.dll stdcall';
+function ObserveLaunch(Helper, Arguments, WorkingFolder: String; Show: Integer;
+  Wait: TExecWait; var Code: Integer; var Output: TExecOutput): Boolean;
+begin
+  Launches := Launches + 1;
+  Result := False;
+  if (WorkingFolder <> FixtureStage) or
+    (Helper <> AddBackslash(FixtureStage) + 'airk-setup.exe') or
+    (GetSHA256OfFile(Helper) <> '{digest}') or (Wait <> ewWaitUntilTerminated) then Exit;
+  Result := ExecAndCaptureOutput(Helper, '', WorkingFolder, Show, Wait, Code, Output);
+  if Result then Result := (Code = 0) and (GetArrayLength(Output.StdOut) > 0);
+end;
+{cleanup}
+function ProbeDescriptor(Source: String; DirectParent, VolumeRoot: Boolean): Boolean;
+var
+  Token, Descriptor, Owner, Dacl: THandle;
+  User: TRelayTokenUser;
+  Written, Present, Defaulted: Cardinal;
+begin
+  Result := False;
+  if not RelayOpenToken(RelayCurrentProcess, $0008, Token) then Exit;
+  try
+    if not RelayTokenUser(Token, 1, User, 100, Written) then Exit;
+    if not ParseFixtureDescriptor(Source, 1, Descriptor, Written) then Exit;
+    try
+      if not ReadFixtureOwner(Descriptor, Owner, Defaulted) then Exit;
+      if not ReadFixtureDacl(Descriptor, Present, Dacl, Defaulted) or (Present = 0) then Exit;
+      Result := CleanupProtectedAcl(Dacl, Owner, User.SID, 0, DirectParent, VolumeRoot);
+    finally
+      RelayFree(Descriptor);
+    end;
+  finally
+    CloseHandle(Token);
+  end;
+end;
+function InitializeSetup: Boolean;
+var
+  Notice, Operation, Diagnostic, Modify: String;
+begin
+  Result := False;
+  Modify := 'O:SYD:(A;OICI;0x001301BF;;;AU)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)';
+  if not ProbeDescriptor(Modify, False, True) or ProbeDescriptor(Modify, False, False) or
+    ProbeDescriptor(Modify, True, True) or ProbeDescriptor('O:SYD:(A;OICI;FA;;;WD)', False, True) then begin
+    Log('The volume root ACL boundary did not hold.');
+    Exit;
+  end;
+  FixtureStage := '{blocked}';
+  Notice := RetireFinishedSetup('{request}', Operation, Diagnostic);
+  if (Notice <> '') or (Launches <> 0) or (Releases <> 0) or
+    (Operation <> '{request}') or not FileExists('{request}') or
+    (Pos('Setup finished and kept the recovery files in ', Diagnostic) <> 1) or
+    (Pos('could not create its private cleanup program folder.', Diagnostic) = 0) then Exit;
+  FixtureStage := '{allowed}';
+  Notice := RetireFinishedSetup('{request}', Operation, Diagnostic);
+  if (Launches <> 1) or (Releases <> 1) or (Diagnostic <> '') or
+    DirExists(FixtureStage) then Exit;
+  SaveStringToFile('{report}', 'passed', False);
+end;
+""", encoding="utf-8-sig")
+            compiled = subprocess.run([iscc, "/Qp", script], capture_output=True, timeout=60)
+            self.assertEqual(compiled.returncode, 0, (compiled.stdout + compiled.stderr).decode(errors="replace"))
+            environment = {**os.environ, "TEMP": str(root), "TMP": str(root)}
+            log = root / "probe.log"
+            command = self.harness.fixture_command(root, root / "cleanup-stage-probe.exe", [f"/LOG={log}"])
+            result = self.harness.run_on_desktop(command, desktop, root, 20, environment)
+            detail = log.read_text(encoding="utf-8-sig", errors="replace") if log.is_file() else ""
+            self.assertNotEqual(result.returncode, 0, detail)
+            self.assertTrue(report.is_file(), detail)
+            self.assertEqual(report.read_text(encoding="utf-8"), "passed", detail)
+            self.assertEqual(request.read_bytes(), b"untouched fake request")
+            self.assertEqual(blocked.read_text(encoding="utf-8"), "occupied")
+            self.assertFalse(allowed.exists())
+
     def test_fresh_and_recovery_launches_require_silent_flags_and_refuse_ambient_paths(self):
         with tempfile.TemporaryDirectory() as directory:
             parent = Path(directory)
@@ -1034,6 +1428,28 @@ end;
                 self.harness.fixture_command(scenario, image, ["--silent"])
             with self.assertRaisesRegex(ValueError, "outside its own root"):
                 self.harness.fixture_command(scenario, outside / "fixture.exe", [])
+
+    def test_fixture_install_step_probes_preserve_optional_local_variables(self):
+        header = "procedure CurStepChanged(CurStep: TSetupStep);\n"
+        body = "begin\n  if CurStep = ssPostInstall then begin\n    Log('fixture');\n  end;\nend;\n"
+        for previous in ("", "var\n  CleanupDiagnostic: String;\n"):
+            with self.subTest(previous=previous):
+                source = self.harness.add_hook_report_checks(header + previous + body)
+                source = self.harness.add_install_step_probe(
+                    source, "  PairEvent := 'fixture';\n", variables="  PairEvent: String;\n",
+                )
+                event = source.split(header, 1)[1]
+                declarations = previous or "var\n"
+                self.assertEqual(
+                    event,
+                    declarations + "  PairEvent: String;\nbegin\n"
+                    "  PairEvent := 'fixture';\n"
+                    "  if CurStep = ssInstall then CheckHookRemovalReports;\n" + body[len("begin\n"):],
+                )
+        for invalid in (body, header + "begin\nend;\n", header + body + header + body):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(ValueError, "fixture lost .*CurStepChanged"):
+                    self.harness.add_hook_report_checks(invalid)
 
     def test_compiled_source_has_no_ambient_registry_or_default_location(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1249,6 +1665,405 @@ if child.stdout.readline().strip() != b"ready":
             self.assertEqual(probe().returncode, 0)
             self.assertRegex(json.loads((private / "plan.json").read_bytes())["blockers"][0],
                              "^clean_break_uninstall_required:")
+
+    def test_orphaned_uninstall_entry_path_and_shortcut_recovery_contract(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("function GetDriveTypeW", text)
+        self.assertIn("function CreateFileW", text)
+        self.assertIn("function DriveConnected(", text)
+        self.assertIn("function DirectoryReadable(", text)
+        self.assertIn("function PathDefinitelyMissingOnConnectedDrive(", text)
+        self.assertIn("function OrphanedRegistrationMatches(", text)
+        self.assertIn("function RemoveSinglePathEntry(", text)
+        self.assertIn("procedure RemoveOrphanUserPath(", text)
+        self.assertIn("function MatchesManagementShortcut(", text)
+        self.assertIn("procedure RetireOrphanManagementShortcut(", text)
+        self.assertIn("procedure RetireOrphanRegistration(", text)
+        self.assertIn("function RegisteredUninstallerPresent", text)
+
+        # DirectoryReadable must handle both regular directories (FindFirst/FindClose)
+        # and empty openable drive roots (CreateFileW with FILE_LIST_DIRECTORY).
+        dir_readable = text[
+            text.index("function DirectoryReadable(") : text.index(
+                "function PathDefinitelyMissingOnConnectedDrive("
+            )
+        ]
+        self.assertIn("FindFirst(", dir_readable)
+        self.assertIn("FindClose(", dir_readable)
+        self.assertIn("CreateFileW(", dir_readable)
+        self.assertIn("CloseHandle(", dir_readable)
+        path_check = text[
+            text.index("function PathDefinitelyMissingOnConnectedDrive(") : text.index(
+                "function StockInnoUninstallerPath("
+            )
+        ]
+        self.assertIn("DirectoryReadable(Parent)", path_check)
+        self.assertNotIn("Result := True;", path_check)
+
+        orphan = text[text.index("function OrphanedRegistrationMatches("):text.index("function RegisteredUninstallerPresent")]
+        for required in (
+            "'DisplayName'",
+            "'AIRK Service'",
+            "'Publisher'",
+            "'Ioka LLC'",
+            "'Inno Setup: App Path'",
+            "'UninstallString'",
+            "'QuietUninstallString'",
+            "PathDefinitelyMissingOnConnectedDrive(",
+        ):
+            self.assertIn(required, orphan)
+
+        # Simplified design (Astra A4/A5, Fable d; round 3 points 2-3):
+        # - No ClaimOrphan, no OrphanedRegistrationProgram.
+        # - RemoveOrphanUserPath & RetireOrphanManagementShortcut raise if the old folder is no longer proved gone.
+        # - RetireOrphanRegistration re-verifies OrphanedRegistrationMatches for the exact same folder
+        #   directly before DeleteRetiredRegistration.
+        # - Fresh-install second native --plan runs before PlacementRegistrationAllowed and surfaces
+        #   plan.txt blockers directly; "Finish the original Windows uninstall" is guarded by RegisteredUninstallerPresent.
+        self.assertNotIn("OrphanedRegistrationProgram", text)
+        self.assertNotIn("ClaimOrphan", text)
+        retire_orphan = text[text.index("procedure RetireOrphanRegistration("):text.index("procedure AddOwnedUserPath")]
+        self.assertIn("RemoveOrphanUserPath(OrphanProgram);", retire_orphan)
+        self.assertIn("RetireOrphanManagementShortcut(OrphanProgram);", retire_orphan)
+        self.assertIn("CompareText(ConfirmedProgram, OrphanProgram) <> 0", retire_orphan)
+        self.assertLess(
+            retire_orphan.index("RemoveOrphanUserPath(OrphanProgram);"),
+            retire_orphan.index("CompareText(ConfirmedProgram, OrphanProgram) <> 0"),
+        )
+        self.assertLess(
+            retire_orphan.index("RetireOrphanManagementShortcut(OrphanProgram);"),
+            retire_orphan.index("CompareText(ConfirmedProgram, OrphanProgram) <> 0"),
+        )
+        self.assertLess(
+            retire_orphan.index("CompareText(ConfirmedProgram, OrphanProgram) <> 0"),
+            retire_orphan.index("DeleteRetiredRegistration"),
+        )
+        remove_orphan_path = text[text.index("procedure RemoveOrphanUserPath("):text.index("function MatchesManagementShortcut(")]
+        self.assertIn("RaiseException(", remove_orphan_path)
+        retire_orphan_shortcut = text[text.index("procedure RetireOrphanManagementShortcut("):text.index("procedure RetireOrphanRegistration(")]
+        self.assertIn("RaiseException(", retire_orphan_shortcut)
+
+        prepare = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
+        self.assertIn("RetireOrphanRegistration(OrphanProgram);", prepare)
+        self.assertLess(
+            prepare.index("AcquireWrapperLease(PreflightImage(SetupOperation)"),
+            prepare.index("RetireOrphanRegistration(OrphanProgram);"),
+        )
+        self.assertIn("if RegisteredUninstallerPresent then", prepare)
+        load_plan = text[text.index("function LoadPlan("):text.index("function UserPathEntry")]
+        self.assertIn("if RegisteredUninstallerPresent then", load_plan)
+
+        # No new scalar file retired-registration-kind.txt per Decision 198.
+        self.assertNotIn("retired-registration-kind.txt", text)
+
+    @unittest.skipUnless(sys.platform == "win32" and os.environ.get("AIRK_TEST_ISCC"),
+                         "requires the pinned Windows fixture compiler")
+    def test_compiled_orphaned_path_absence_and_cleanup_selection(self):
+        iscc = Path(os.environ["AIRK_TEST_ISCC"]).resolve(strict=True)
+        self.harness.inno_setup.compiler_identity(iscc)
+        text = SCRIPT.read_text(encoding="utf-8")
+        close_decl = "function CloseHandle(Handle: THandle): Boolean;\n  external 'CloseHandle@kernel32.dll stdcall';"
+        self.assertIn(close_decl, text)
+        drive_decl = text[text.index("function GetDriveTypeW"):text.index("procedure ExitProcess")]
+        attr_decl = text[text.index("function GetFileAttributesW"):text.index("function ReadScalar")]
+        definitely_missing = text[text.index("function DefinitelyMissing"):text.index("procedure ReadRetiredRegistration")]
+        orphan_block = text[text.index("function DriveConnected"):text.index("function DeleteRetiredRegistration")]
+        orphan_block = orphan_block.replace("RegQueryStringValue(HKCU, AppKey, ", "ProbeValue(")
+        orphan_block = orphan_block.replace("RegGetSubkeyNames(HKCU, AppKey, Subkeys)", "ProbeSubkeys(Subkeys)")
+        dir_readable_forced = text[
+            text.index("function DirectoryReadable(") : text.index(
+                "function PathDefinitelyMissingOnConnectedDrive("
+            )
+        ]
+        dir_readable_forced = (
+            dir_readable_forced
+            .replace("function DirectoryReadable(", "function DirectoryReadable_ForceEmptyRoot(")
+            .replace("FindFirst(", "ForceEmptyRootFindFirst(")
+        )
+        path_helpers = text[text.index("function PathParts("):text.index("function WithPathEntry(")]
+        remove_single = text[text.index("function RemoveSinglePathEntry("):text.index("procedure RemoveOrphanUserPath(")]
+        shortcut_match = text[text.index("function MatchesManagementShortcut("):text.index("procedure RetireOrphanManagementShortcut(")]
+        retire_orphan = text[text.index("procedure RetireOrphanRegistration("):text.index("procedure AddOwnedUserPath")]
+        retire_orphan_probe = (
+            retire_orphan
+            .replace("procedure RetireOrphanRegistration(", "procedure RetireOrphanRegistration_Probe(")
+            .replace("OrphanedRegistrationMatches(", "RaceOrphanedMatches(")
+            .replace("RemoveOrphanUserPath(", "RaceRemoveOrphanPath(")
+            .replace("RetireOrphanManagementShortcut(", "RaceRetireOrphanShortcut(")
+            .replace("DeleteRetiredRegistration", "RaceDeleteRetiredRegistration")
+        )
+        reg_allowed_start = text.index("function PlacementRegistrationAllowed")
+        reg_allowed_block = text[reg_allowed_start:text.index("\nend;", reg_allowed_start) + 5]
+        reg_allowed_probe = (
+            reg_allowed_block
+            .replace("function PlacementRegistrationAllowed", "function PlacementRegistrationAllowed_Probe")
+            .replace("PlacementKind", "ProbePlacementKind")
+            .replace("OriginalUninstallRegistrationPresent", "ProbeRegPresent")
+            .replace("RetiredRegistrationMatches", "False")
+            .replace("OrphanedRegistrationMatches(OrphanProgram)", "False")
+            .replace("RegQueryStringValue(HKCU, AppKey, 'Inno Setup: App Path', RegisteredProgram)", "ProbeQueryRegAppPath(RegisteredProgram)")
+            .replace("WizardDirValue", "ProbeWizardDir")
+        )
+
+        with tempfile.TemporaryDirectory() as directory, self.harness.private_desktop() as desktop:
+            root = Path(directory)
+            present_dir = root / "present-program"
+            present_dir.mkdir()
+            present_unins = present_dir / "unins000.exe"
+            present_unins.write_bytes(b"stub-uninstaller")
+            empty_dir = root / "empty-parent"
+            empty_dir.mkdir()
+            junction_target = root / "junction-target"
+            junction_target.mkdir()
+            junction_parent = root / "junction-parent"
+            mklink = subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(junction_parent), str(junction_target)],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(mklink.returncode, 0, mklink.stdout + mklink.stderr)
+            locked_parent = root / "locked-parent"
+            locked_parent.mkdir()
+            whoami = subprocess.run(["whoami", "/user"], capture_output=True, text=True, timeout=15)
+            self.assertEqual(whoami.returncode, 0, whoami.stderr)
+            user_sid = whoami.stdout.strip().splitlines()[-1].split()[-1]
+            deny = subprocess.run(
+                ["icacls", str(locked_parent), "/deny", f"*{user_sid}:(RD)"],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(deny.returncode, 0, deny.stdout + deny.stderr)
+            try:
+                unused_drive = ""
+                for letter in "ZYXWVUTSRQPONMLKJIHGFEDCBA":
+                    if not Path(f"{letter}:\\").exists():
+                        unused_drive = f"{letter}:\\AIRK\\program"
+                        break
+                deleted_program = root / "deleted-program"
+                deleted_unins = deleted_program / "unins000.exe"
+                report = root / "orphan-probe-result.txt"
+                script = root / "orphan-probe.iss"
+                script.write_text(f"""
+[Setup]
+AppName=AIRK inert orphan probe
+AppVersion=1
+CreateAppDir=no
+Uninstallable=no
+CreateUninstallRegKey=no
+PrivilegesRequired=lowest
+OutputDir={root}
+OutputBaseFilename=orphan-probe
+[Code]
+var
+  ProbeAppPath, ProbeCommand: String;
+  ProbePlacementKind, ProbeRegAppPath, ProbeWizardDir: String;
+  ProbeRegPresent: Boolean;
+  RaceMode, RaceMatchCalls, RaceDeleteCalls: Integer;
+
+function ProbeQueryRegAppPath(var Value: String): Boolean;
+begin
+  Result := ProbeRegPresent and (ProbeRegAppPath <> '');
+  if Result then Value := ProbeRegAppPath;
+end;
+
+function ProbeValue(const Name: String; var Value: String): Boolean;
+begin
+  Result := True;
+  if Name = 'DisplayName' then Value := 'AIRK Service'
+  else if Name = 'Publisher' then Value := 'Ioka LLC'
+  else if Name = 'Inno Setup: App Path' then Value := ProbeAppPath
+  else if Name = 'UninstallString' then Value := ProbeCommand
+  else if Name = 'QuietUninstallString' then Value := ProbeCommand + ' /SILENT'
+  else Result := False;
+end;
+
+function ProbeSubkeys(var Subkeys: TArrayOfString): Boolean;
+begin
+  SetArrayLength(Subkeys, 0);
+  Result := True;
+end;
+
+function ForceEmptyRootFindFirst(const FileName: String; var FindRec: TFindRec): Boolean;
+begin
+  // Simulate an empty Windows drive root where FindFirst('E:\\*') returns False
+  // because drive roots have no . or .. entries.
+  Result := False;
+end;
+
+function RaceOrphanedMatches(var OrphanProgram: String): Boolean;
+begin
+  RaceMatchCalls := RaceMatchCalls + 1;
+  OrphanProgram := 'C:\\Deleted\\AIRK';
+  if (RaceMode = 3) and (RaceMatchCalls >= 2) then begin
+    OrphanProgram := '';
+    Result := False;
+    Exit;
+  end;
+  if (RaceMode = 4) and (RaceMatchCalls >= 2) then begin
+    OrphanProgram := 'C:\\Other\\AIRK';
+    Result := True;
+    Exit;
+  end;
+  Result := True;
+end;
+
+procedure RaceRemoveOrphanPath(const OrphanProgram: String);
+begin
+  if RaceMode = 1 then
+    RaiseException('The deleted AIRK folder ' + OrphanProgram + ' changed during setup. Review the folder and run Setup again.');
+end;
+
+procedure RaceRetireOrphanShortcut(const OrphanProgram: String);
+begin
+  if RaceMode = 2 then
+    RaiseException('The deleted AIRK folder ' + OrphanProgram + ' changed during setup. Review the folder and run Setup again.');
+end;
+
+function RaceDeleteRetiredRegistration: Boolean;
+begin
+  RaceDeleteCalls := RaceDeleteCalls + 1;
+  Result := True;
+end;
+
+{close_decl}
+{drive_decl}
+{attr_decl}
+{definitely_missing}
+{orphan_block}
+{dir_readable_forced}
+{path_helpers}
+{remove_single}
+{shortcut_match}
+{retire_orphan_probe}
+{reg_allowed_probe}
+
+function RunRaceCase(const Mode: Integer; var CaughtMessage: String): Boolean;
+var
+  Orphan: String;
+begin
+  RaceMode := Mode;
+  RaceMatchCalls := 0;
+  RaceDeleteCalls := 0;
+  CaughtMessage := '';
+  Orphan := '';
+  Result := True;
+  try
+    RetireOrphanRegistration_Probe(Orphan);
+  except
+    CaughtMessage := GetExceptionMessage;
+    Result := False;
+  end;
+end;
+
+function InitializeSetup: Boolean;
+var
+  Orphan, Cleaned, Caught: String;
+begin
+  Result := False;
+  // 1. Gone on connected readable parent
+  if not PathDefinitelyMissingOnConnectedDrive('{deleted_program}') then Exit;
+  if not PathDefinitelyMissingOnConnectedDrive('{deleted_unins}') then Exit;
+  ProbeAppPath := '{deleted_program}\\';
+  ProbeCommand := '"{deleted_unins}"';
+  if not OrphanedRegistrationMatches(Orphan) then Exit;
+  if CompareText(Orphan, '{deleted_program}') <> 0 then Exit;
+  if RegisteredUninstallerPresent then Exit;
+
+  // 2. Present folder and uninstaller are NOT gone; RegisteredUninstallerPresent is True
+  if PathDefinitelyMissingOnConnectedDrive('{present_dir}') then Exit;
+  ProbeAppPath := '{present_dir}\\';
+  ProbeCommand := '"{present_unins}"';
+  if OrphanedRegistrationMatches(Orphan) then Exit;
+  if not RegisteredUninstallerPresent then Exit;
+
+  // 3. Ordinary empty subdirectory is readable via FindFirst
+  if not DirectoryReadable('{empty_dir}') then Exit;
+  if not PathDefinitelyMissingOnConnectedDrive('{empty_dir}\\AIRK') then Exit;
+
+  // 4. Empty drive root route: FindFirst forced to False proves the CreateFileW
+  //    (FILE_LIST_DIRECTORY) fallback returns True for an openable empty dir and
+  //    False for an ACL-denied or missing dir.
+  if not DirectoryReadable_ForceEmptyRoot('{empty_dir}') then Exit;
+  if DirectoryReadable_ForceEmptyRoot('{locked_parent}') then Exit;
+  if DirectoryReadable_ForceEmptyRoot('{deleted_program}') then Exit;
+
+  // 5. Junction parent is rejected
+  if PathDefinitelyMissingOnConnectedDrive('{junction_parent}\\deleted\\program') then Exit;
+
+  // 6. Unlistable (ACL-denied) parent is rejected
+  if DirectoryReadable('{locked_parent}') then Exit;
+  if PathDefinitelyMissingOnConnectedDrive('{locked_parent}\\deleted\\program') then Exit;
+
+  // 7. Disconnected drive is rejected and RegisteredUninstallerPresent is False
+  if ('{unused_drive}' <> '') then begin
+    if PathDefinitelyMissingOnConnectedDrive('{unused_drive}') then Exit;
+    ProbeAppPath := '{unused_drive}\\';
+    ProbeCommand := '"{unused_drive}\\unins000.exe"';
+    if RegisteredUninstallerPresent then Exit;
+  end;
+
+  // 8. RemoveSinglePathEntry: 0, 1 leading/middle/trailing/sole, and duplicate
+  if RemoveSinglePathEntry('C:\\X;C:\\Y', 'C:\\Old\\bin', Cleaned) then Exit;
+  if Cleaned <> 'C:\\X;C:\\Y' then Exit;
+  if not RemoveSinglePathEntry('C:\\Old\\bin;C:\\X;C:\\Y', 'C:\\Old\\bin', Cleaned) then Exit;
+  if Cleaned <> 'C:\\X;C:\\Y' then Exit;
+  if not RemoveSinglePathEntry('C:\\X;c:\\old\\bin\\', 'C:\\Old\\bin', Cleaned) then Exit;
+  if Cleaned <> 'C:\\X' then Exit;
+  if not RemoveSinglePathEntry('"C:/Old/bin"', 'C:\\Old\\bin', Cleaned) then Exit;
+  if Cleaned <> '' then Exit;
+  if RemoveSinglePathEntry('C:\\Old\\bin;C:\\X;C:\\Old\\bin', 'C:\\Old\\bin', Cleaned) then Exit;
+  if Cleaned <> 'C:\\Old\\bin;C:\\X;C:\\Old\\bin' then Exit;
+
+  // 9. MatchesManagementShortcut
+  if not MatchesManagementShortcut('C:\\Old\\bin\\airk.exe', 'c:\\old\\bin\\airk.exe', 'open', 'Open the AIRK admin pages in your browser') then Exit;
+  if MatchesManagementShortcut('C:\\Other\\bin\\airk.exe', 'C:\\Old\\bin\\airk.exe', 'open', 'Open the AIRK admin pages in your browser') then Exit;
+  if MatchesManagementShortcut('C:\\Old\\bin\\airk.exe', 'C:\\Old\\bin\\airk.exe', 'serve', 'Open the AIRK admin pages in your browser') then Exit;
+  if MatchesManagementShortcut('C:\\Old\\bin\\airk.exe', 'C:\\Old\\bin\\airk.exe', 'open', 'Custom shortcut') then Exit;
+
+  // 10. RetireOrphanRegistration changing probe during cleanup: zero delete calls
+  //     and exception names the folder and asks the person to run Setup again.
+  if RunRaceCase(1, Caught) then Exit;
+  if (RaceDeleteCalls <> 0) or (Pos('C:\\Deleted\\AIRK', Caught) = 0) or (Pos('run Setup again', Caught) = 0) then Exit;
+  if RunRaceCase(2, Caught) then Exit;
+  if (RaceDeleteCalls <> 0) or (Pos('C:\\Deleted\\AIRK', Caught) = 0) or (Pos('run Setup again', Caught) = 0) then Exit;
+  if RunRaceCase(3, Caught) then Exit;
+  if (RaceDeleteCalls <> 0) or (RaceMatchCalls <> 2) or (Pos('C:\\Deleted\\AIRK', Caught) = 0) or (Pos('run Setup again', Caught) = 0) then Exit;
+  if RunRaceCase(4, Caught) then Exit;
+  if (RaceDeleteCalls <> 0) or (RaceMatchCalls <> 2) or (Pos('C:\\Deleted\\AIRK', Caught) = 0) or (Pos('run Setup again', Caught) = 0) then Exit;
+  // Stable probe succeeds after two match checks and calls DeleteRetiredRegistration once.
+  if not RunRaceCase(0, Caught) then Exit;
+  if (RaceDeleteCalls <> 1) or (RaceMatchCalls <> 2) then Exit;
+
+  // 11. Row 10: PlacementRegistrationAllowed for repair/upgrade with missing, matching, and foreign AppKey.
+  ProbeWizardDir := 'C:\\Users\\alice\\AIRK\\program';
+  ProbeRegPresent := False;
+  ProbeRegAppPath := '';
+  ProbePlacementKind := 'repair';
+  if not PlacementRegistrationAllowed_Probe then Exit;
+  ProbePlacementKind := 'upgrade';
+  if not PlacementRegistrationAllowed_Probe then Exit;
+  ProbeRegPresent := True;
+  ProbeRegAppPath := 'C:\\Users\\alice\\AIRK\\program\\';
+  ProbePlacementKind := 'repair';
+  if not PlacementRegistrationAllowed_Probe then Exit;
+  ProbeRegAppPath := 'C:\\Users\\alice\\OtherAIRK\\program\\';
+  if PlacementRegistrationAllowed_Probe then Exit;
+
+  SaveStringToFile('{report}', 'passed', False);
+end;
+""", encoding="utf-8-sig")
+                compiled = subprocess.run([iscc, "/Qp", script], capture_output=True, timeout=60)
+                self.assertEqual(compiled.returncode, 0, (compiled.stdout + compiled.stderr).decode(errors="replace"))
+                image = root / "orphan-probe.exe"
+                environment = {**os.environ, "TEMP": str(root), "TMP": str(root)}
+                command = self.harness.fixture_command(root, image, [])
+                result = self.harness.run_on_desktop(command, desktop, root, 20, environment)
+                self.assertNotEqual(result.returncode, 0, "probe should stop before setup")
+                self.assertTrue(report.is_file(), "compiled orphan path/cleanup check failed")
+                self.assertEqual(report.read_text(encoding="utf-8"), "passed")
+            finally:
+                subprocess.run(
+                    ["icacls", str(locked_parent), "/remove:d", f"*{user_sid}"],
+                    capture_output=True, text=True, timeout=15,
+                )
 
 
 if __name__ == "__main__":

@@ -83,7 +83,7 @@ macro_rules! words {
 pub(crate) use words;
 
 words!(RuleReviewReason {
-    /// The included directory no longer exists.
+    /// The included directory was missing when checked.
     LocationMissing = "location_missing",
     /// The root is another directory, or its witness cannot be checked.
     RootReplaced = "root_replaced",

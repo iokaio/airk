@@ -158,6 +158,25 @@ pub fn response_budget(method: &ControlMethod) -> Duration {
     } else if let Some((operation, _)) = native_read(method) {
         // The read keeps its native allowance plus 10 seconds for this reply.
         airk_core::read_attempt::read_budget_for_tool(operation) + Duration::from_secs(10)
+    } else if matches!(
+        method,
+        ControlMethod::CatalogApply { request, .. }
+            if matches!(
+                request.operation,
+                airk_core::catalog_management::CatalogOperation::ChangeIndexPolicy { .. }
+                    | airk_core::catalog_management::CatalogOperation::BeginIndexSourceChange { .. }
+            )
+    ) {
+        // Folder changes may wait briefly (up to 5 s) for a running automatic
+        // check to yield at a safe point before applying the change.
+        Duration::from_secs(12)
+    } else if matches!(
+        method,
+        ControlMethod::CatalogIndexSetupMeasure { .. } | ControlMethod::CatalogPolicyMeasure { .. }
+    ) {
+        // The registry checks the review first. The service then measures for
+        // at most 27 seconds and answers with what it has.
+        Duration::from_secs(35)
     } else if method.is_registry_observation() {
         airk_core::service::REGISTRY_OBSERVATION_REPLY_BUDGET + Duration::from_secs(2)
     } else {

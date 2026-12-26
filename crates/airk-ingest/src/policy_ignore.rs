@@ -848,7 +848,9 @@ mod tests {
                 rule_id: DenyId::from_identity(Incarnation::from_bytes([4; 16])),
                 reason: DenyReason::Trim,
                 created_epoch: CatalogRevision::INITIAL,
+                size: None,
             }],
+            generated_files: None,
         };
         Ok((owned, policy))
     }

@@ -423,6 +423,8 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
             "about-inspiration",
             "indexing",
             "index-exclude",
+            "folder-size",
+            "generated-files",
             "ignore-files",
             "index-watching",
             "index-move",
@@ -560,7 +562,7 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
             } else if args["topic"] == "portable" {
                 let guide = body["content"].as_str().context("portable Help")?;
                 assert!(guide.contains(r".\rk.cmd open") && guide.contains("./rk open"));
-                assert!(guide.contains("Approve each source folder in Admin."));
+                assert!(guide.contains("Approve source folders in **Admin**."));
                 assert!(!guide.contains("airk service setup"));
             } else if args["command"] == "airk" {
                 let output = fixture_child_command(&installation.airkctl)

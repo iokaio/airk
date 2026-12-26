@@ -53,7 +53,9 @@ COPY packages/admin/src/dataRootDefault.ts ./packages/admin/src/dataRootDefault.
 COPY packages/admin/src/preparedMutations.ts ./packages/admin/src/preparedMutations.ts
 COPY packages/ui/src/nativeSessionLifetime.ts ./packages/ui/src/nativeSessionLifetime.ts
 COPY packages/ui/src/apiPort.ts ./packages/ui/src/apiPort.ts
+COPY packages/ui/src/displayPath.ts ./packages/ui/src/displayPath.ts
 COPY fixtures/split/i4/inno_handoff.json ./fixtures/split/i4/inno_handoff.json
+COPY installers/macos/bundle-files.txt ./installers/macos/bundle-files.txt
 COPY fixtures/split/native_admin/chunks.json ./fixtures/split/native_admin/chunks.json
 COPY fixtures/split/catalog/split_grouping.json ./fixtures/split/catalog/split_grouping.json
 COPY fixtures/split/i4/wrapper_utf8_operation.json ./fixtures/split/i4/wrapper_utf8_operation.json
@@ -161,8 +163,12 @@ COPY packages/admin/src/manage/Defaults.tsx ./packages/admin/src/manage/Defaults
 COPY packages/admin/src/manage/Diagnostics.tsx ./packages/admin/src/manage/Diagnostics.tsx
 COPY packages/admin/src/manage/Exclusions.tsx ./packages/admin/src/manage/Exclusions.tsx
 COPY packages/admin/src/manage/Folders.tsx ./packages/admin/src/manage/Folders.tsx
+COPY packages/admin/src/manage/Generated.tsx ./packages/admin/src/manage/Generated.tsx
 COPY packages/admin/src/manage/Groups.tsx ./packages/admin/src/manage/Groups.tsx
+COPY packages/admin/src/manage/LeftOut.tsx ./packages/admin/src/manage/LeftOut.tsx
+COPY packages/admin/src/manage/MissingExclusions.tsx ./packages/admin/src/manage/MissingExclusions.tsx
 COPY packages/admin/src/manage/Sharing.tsx ./packages/admin/src/manage/Sharing.tsx
+COPY packages/admin/src/manage/SizeReview.tsx ./packages/admin/src/manage/SizeReview.tsx
 COPY packages/admin/src/manage/Storage.tsx ./packages/admin/src/manage/Storage.tsx
 COPY packages/admin/src/manage/Usage.tsx ./packages/admin/src/manage/Usage.tsx
 COPY packages/admin/src/manage/UsageFolderPicker.tsx ./packages/admin/src/manage/UsageFolderPicker.tsx
@@ -170,7 +176,9 @@ COPY packages/admin/src/manage/UsageTable.tsx ./packages/admin/src/manage/UsageT
 COPY packages/admin/src/manage/actions.ts ./packages/admin/src/manage/actions.ts
 COPY packages/admin/src/manage/catalog.ts ./packages/admin/src/manage/catalog.ts
 COPY packages/admin/src/manage/change.ts ./packages/admin/src/manage/change.ts
+COPY packages/admin/src/manage/generatedFiles.ts ./packages/admin/src/manage/generatedFiles.ts
 COPY packages/admin/src/manage/health.ts ./packages/admin/src/manage/health.ts
+COPY packages/admin/src/manage/sizeCheck.ts ./packages/admin/src/manage/sizeCheck.ts
 COPY packages/admin/src/manage/native.ts ./packages/admin/src/manage/native.ts
 COPY packages/admin/src/manage/parts.tsx ./packages/admin/src/manage/parts.tsx
 COPY packages/admin/src/manage/paths.tsx ./packages/admin/src/manage/paths.tsx

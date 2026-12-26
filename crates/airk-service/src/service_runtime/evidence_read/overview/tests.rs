@@ -510,6 +510,10 @@ fn a_page_token_binds_the_version_of_every_rule() {
     let state = |context| sequence_state(&operation, context, None).unwrap();
     assert_eq!(
         state(&context).to_string(),
+        "6a9d60ec27271af2a3d5390451cb5384b5f1ff63f9f7dfe6cac1121b750bb04a"
+    );
+    assert_ne!(
+        state(&context).to_string(),
         "25daf331786cf696f10676962015aaa768e0ab57599ab21664178ddce1b89ff1"
     );
     assert_ne!(state(&context), context.state(SEARCH_VERSIONS).unwrap());

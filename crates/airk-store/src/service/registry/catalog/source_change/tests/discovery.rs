@@ -166,6 +166,7 @@ fn pending_without_begin_is_absent_only_for_current_canonical_native_setup() -> 
         setup_watch: false,
         exclusions: vec![],
         moves: None,
+        generated_files: None,
     };
     let reserved = registry.reserve_index_setup(&setup)?;
     assert!(

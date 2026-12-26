@@ -30,6 +30,8 @@ pub enum CoverageState {
     Partial,
 }
 
+pub use crate::in_use_files::ContentStaleness;
+
 /// Why a read could not examine everything it was asked to. A further page is
 /// not a gap. A gap that names a folder, path or count is reported only to a
 /// caller who may see that fact. Anyone else gets `Restricted`.
@@ -73,6 +75,78 @@ pub enum CoverageGap {
         )]
         files: Option<u64>,
     },
+    /// Folders inside or around the selection that AIRK left out of the index
+    /// because it was over a size limit. `folders` counts them, and `paths`
+    /// names the largest ones as the index spells paths. Both are absent for a
+    /// caller who may not read the whole folder.
+    LeftOutForSize {
+        index_id: IndexId,
+        #[serde(
+            default,
+            deserialize_with = "counted",
+            skip_serializing_if = "Option::is_none"
+        )]
+        folders: Option<u64>,
+        #[serde(
+            default,
+            deserialize_with = "named_paths",
+            skip_serializing_if = "Vec::is_empty"
+        )]
+        paths: Vec<String>,
+    },
+    /// Files another program held during the last scan or live read. With
+    /// `files`, the roster proves the count for this selection; without it,
+    /// some admitted files are held and no count is disclosed.
+    FilesInUse {
+        index_id: IndexId,
+        #[serde(
+            default,
+            deserialize_with = "counted",
+            skip_serializing_if = "Option::is_none"
+        )]
+        files: Option<u64>,
+        #[serde(
+            default,
+            deserialize_with = "stated",
+            skip_serializing_if = "Option::is_none"
+        )]
+        stale_files: Option<u64>,
+    },
+    /// Symbolic links or Windows junctions skipped during the last complete
+    /// scan. With `links`, the roster proves the count for this selection;
+    /// without it, some admitted links were skipped and no count is disclosed.
+    SkippedLinks {
+        index_id: IndexId,
+        #[serde(
+            default,
+            deserialize_with = "counted",
+            skip_serializing_if = "Option::is_none"
+        )]
+        links: Option<u64>,
+        #[serde(
+            default,
+            deserialize_with = "counted",
+            skip_serializing_if = "Option::is_none"
+        )]
+        directories: Option<u64>,
+    },
+    /// Files that a program wrote, such as logs, that the last complete scan left
+    /// out. With `files`, the count is proved for this selection; without it,
+    /// such files are missing and no count is disclosed.
+    GeneratedFiles {
+        index_id: IndexId,
+        #[serde(
+            default,
+            deserialize_with = "counted",
+            skip_serializing_if = "Option::is_none"
+        )]
+        files: Option<u64>,
+    },
+    /// An admitted file imports the target under a different name; uses under
+    /// that alias are not followed.
+    RenamedImport {
+        index_id: IndexId,
+    },
     /// A work limit ended the read before its order was established.
     TimeBudget {},
     /// A byte or count limit cut the work, or this list.
@@ -108,7 +182,38 @@ fn counted<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D:
     std::num::NonZeroU64::deserialize(deserializer).map(|files| Some(files.get()))
 }
 
+/// The most folders that one `left_out_for_size` gap names.
+pub const MAX_LEFT_OUT_PATHS: usize = 4;
+
+/// Some distinct names, never an empty list.
+fn named_paths<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    let paths = Vec::<String>::deserialize(deserializer)?;
+    unique_bounded(&paths, MAX_LEFT_OUT_PATHS).map_err(D::Error::custom)?;
+    if paths.is_empty() || paths.iter().any(String::is_empty) {
+        return Err(D::Error::custom("a list of paths names something"));
+    }
+    Ok(paths)
+}
+
 impl CoverageGap {
+    /// This gap with one detail less, for a reply that is too long: first
+    /// without the paths, then without the number of folders.
+    pub fn shorter(&self) -> Option<Self> {
+        let Self::LeftOutForSize {
+            index_id,
+            folders: folders @ Some(_),
+            paths,
+        } = self
+        else {
+            return None;
+        };
+        Some(Self::LeftOutForSize {
+            index_id: *index_id,
+            folders: folders.filter(|_| !paths.is_empty()),
+            paths: Vec::new(),
+        })
+    }
+
     /// The one bounded projection of a gap list, used by every reply. Past the
     /// bound, `size_budget` stands for what was cut and `restricted` is never
     /// dropped.
@@ -143,22 +248,36 @@ impl CoverageGap {
     }
 
     /// [`Self::bounded`], with the gaps that name something held to `bytes`,
-    /// serialized. `size_budget` stands for the ones cut, and the others stay.
+    /// serialized. A gap that is too long loses its details first.
+    /// `size_budget` stands for the ones cut, and the others stay.
     /// The first `member_unavailable` stays too, whatever its size: the reply's
     /// `unknown` freshness rests on it.
     pub fn fitted(gaps: BTreeSet<Self>, mut bytes: u64) -> Vec<Self> {
         let (mut cut, mut unread) = (false, false);
         let mut kept: BTreeSet<Self> = Self::bounded(gaps)
             .into_iter()
-            .filter(|gap| {
-                let size = serde_json::to_vec(gap).map_or(u64::MAX, |gap| gap.len() as u64 + 1);
+            .filter_map(|gap| {
+                let size = |gap: &Self| {
+                    serde_json::to_vec(gap).map_or(u64::MAX, |gap| gap.len() as u64 + 1)
+                };
                 let first = gap.is_unread() && !std::mem::replace(&mut unread, true);
-                let keeps = !gap.names() || first || (!cut && size <= bytes);
-                if gap.names() && keeps {
-                    bytes = bytes.saturating_sub(size);
+                if !gap.names() || first {
+                    if gap.names() {
+                        bytes = bytes.saturating_sub(size(&gap));
+                    }
+                    return Some(gap);
                 }
-                cut |= !keeps;
-                keeps
+                let kept = (!cut)
+                    .then(|| {
+                        std::iter::successors(Some(gap), Self::shorter)
+                            .find(|gap| size(gap) <= bytes)
+                    })
+                    .flatten();
+                match &kept {
+                    Some(gap) => bytes -= size(gap),
+                    None => cut = true,
+                }
+                kept
             })
             .collect();
         if cut {
@@ -320,6 +439,14 @@ impl TryFrom<UncheckedReadStatus> for ReadStatus {
             "coverage does not agree with its gaps"
         );
         unique_bounded(&value.coverage_gaps, MAX_COVERAGE_GAPS)?;
+        ensure!(
+            value.coverage_gaps.iter().all(|gap| match gap {
+                CoverageGap::LeftOutForSize { folders, paths, .. } =>
+                    paths.len() as u64 <= folders.unwrap_or(0),
+                _ => true,
+            }),
+            "more folders are named than were left out"
+        );
         // One record per reported member at most, in member order.
         let mut next = 0;
         for folder in &value.folders {

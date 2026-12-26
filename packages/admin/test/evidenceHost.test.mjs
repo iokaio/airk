@@ -291,9 +291,10 @@ test('refresh asks for one job for each folder, follows it and reports a folder 
   assert.deepEqual(reply.value.failed, [{ id: ids.specs, reason: 'failed', code: 'project_unavailable' }]);
   assert.deepEqual(reply.value.finished, [{ index_id: ids.exporter, job_id: reply.value.finished[0].job_id, attempt: 1, publication: revisions.exporter }]);
   // What the service did not report stays unknown, also at the end.
-  assert.ok(states.some(([exporter]) => JSON.stringify(exporter) === '["running",12,48]'));
+  // B4: native files_read uses max(captured_files=20, indexed_files=0), not extracted_files=12.
+  assert.ok(states.some(([exporter]) => JSON.stringify(exporter) === '["running",20,48]'));
   assert.deepEqual(states[0], [['asked', null, null], ['waiting', null, null]]);
-  assert.deepEqual(states.at(-1), [['done', 12, 48], ['failed', null, null]]);
+  assert.deepEqual(states.at(-1), [['done', 20, 48], ['failed', null, null]]);
   assert.deepEqual(waits, [1000, 1000]);
 });
 
@@ -310,14 +311,14 @@ test('progress of another job, another attempt or an earlier worker is not shown
   // An observation that is older than the last one is dropped, and a paused or stalled worker is told.
   let count = 0;
   const { seen } = await refresh((operation, body) => operation === 'jobs.get' && ++count < 4 ? running(body)
-    : operation === 'indexes.progress' ? replied(progress(project, [{ sequence: 900, extracted_files: 20, total_files: null, paused: true }, { sequence: 899, extracted_files: 5 }, { sequence: 901, extracted_files: 21, total_files: null, stalled: true }][count - 1])) : undefined, [ids.exporter]);
+    : operation === 'indexes.progress' ? replied(progress(project, [{ sequence: 900, captured_files: 20, extracted_files: 20, total_files: null, paused: true }, { sequence: 899, captured_files: 5, extracted_files: 5 }, { sequence: 901, captured_files: 21, extracted_files: 21, total_files: null, stalled: true }][count - 1])) : undefined, [ids.exporter]);
   const shown = seen.map(value => value.folders[0]).filter(item => item.processed !== null).map(({ processed, total, paused, stalled }) => [processed, total, paused, stalled]);
   assert.deepEqual(shown.slice(0, 3), [[20, null, true, false], [20, null, true, false], [21, null, false, true]]);
 });
 
 test('a new attempt of a job starts without the numbers of the earlier one', async () => {
   const { states } = await refresh((operation, body, count) => operation === 'jobs.get' && count < 3 ? running(body, { attempts: count }) : operation === 'indexes.progress' && count > 1 ? lost : undefined, [ids.exporter]);
-  assert.deepEqual(states.filter(([item]) => item[0] === 'running').map(([item]) => item[1]), [null, 12, null]);
+  assert.deepEqual(states.filter(([item]) => item[0] === 'running').map(([item]) => item[1]), [null, 20, null]);
 });
 
 test('a cancel before, between and after the accepted jobs asks for no further one and cancels each', async () => {
@@ -505,4 +506,281 @@ test('the fixture compares a context as the service does', () => {
   // A search uses every folder of its selection, and refuses one that it does not use.
   assert.deepEqual([all, one, after('exporter'), { ...all, publications: [...all.publications, ...context(['work']).publications] }].map(sent => verdict(search, sent)), ['answered', 'answered', publication, publication]);
   assert.equal(changed({ ...file, operation: { op: 'read', input: { folder: 'Exporter', path: 'Payments.xlsx' } } }, {}).error.code, 'location_not_found');
+});
+
+test('S5 clock freeze: equal sequence within the same grant advances elapsed and idle time without regressing and keeps same-unit totals', async () => {
+  let polls = 0;
+  let jobId = null;
+  const samples = [
+    { sequence: 3, phase: 'preparing', unit: 'changes_prepared', prepared_changes: 20, total_files: 4100, elapsed_ms: 5_000, unpaused_idle_ms: 4_000, stalled: false },
+    { sequence: 3, phase: 'preparing', unit: 'changes_prepared', prepared_changes: 20, total_files: 4100, elapsed_ms: 45_000, unpaused_idle_ms: 44_000, stalled: false },
+    // Replay older sample at same sequence: must NOT regress elapsed/idle.
+    { sequence: 3, phase: 'preparing', unit: 'changes_prepared', prepared_changes: 20, total_files: 4100, elapsed_ms: 5_000, unpaused_idle_ms: 4_000, stalled: false },
+  ];
+  const { reply, seen } = await refresh((operation, body) => {
+    if (operation === 'jobs.enqueue') {
+      const enqueued = answer(operation, body);
+      jobId = enqueued.job.id;
+      return replied(enqueued);
+    }
+    if (operation === 'jobs.get') {
+      polls += 1;
+      const running = polls <= samples.length;
+      return replied({
+        status: 'job',
+        job: {
+          id: jobId, project: 'a1'.repeat(32), kind: 'index',
+          state: running ? 'running' : 'succeeded',
+          fencing_generation: 1, attempts: 1,
+          outcome: running ? null : { state: 'succeeded', revision: revisions.exporter },
+        },
+      });
+    }
+    if (operation === 'indexes.progress') {
+      const sample = samples[Math.min(polls - 1, samples.length - 1)];
+      return replied({
+        status: 'progress',
+        observation: {
+          worker: { service: '11'.repeat(16), worker: '22'.repeat(16), project: 'a1'.repeat(32), fencing_generation: 1 },
+          current_fencing_generation: 1,
+          observed_unix_ms: 1_700_000_000_000 + sample.elapsed_ms,
+          job: { id: jobId, project: 'a1'.repeat(32), kind: 'index', state: 'running', fencing_generation: 1, attempts: 1, outcome: null },
+          progress: { job: jobId, grant: '33'.repeat(16), paused: false, captured_files: 0, extracted_files: 0, committed_changes: 0, publications: 0, verified_objects: 0, ...sample },
+        },
+      });
+    }
+    return undefined;
+  }, [ids.exporter]);
+  assert.equal(reply.kind, 'ok');
+  const runningSnapshots = seen.map(s => s.folders[0]).filter(f => f.state === 'running' && typeof f.elapsedMs === 'number');
+  assert.ok(runningSnapshots.length >= 3, `expected 3 progress polls, got ${JSON.stringify(runningSnapshots)}`);
+  assert.equal(runningSnapshots[0].elapsedMs, 5_000);
+  assert.equal(runningSnapshots[1].elapsedMs, 45_000, 'S5: equal-sequence poll must advance elapsed_ms');
+  assert.equal(runningSnapshots[1].idleMs, 44_000, 'S5: equal-sequence poll must advance unpaused_idle_ms');
+  assert.equal(runningSnapshots[2].elapsedMs, 45_000, 'S5: replayed older sample must not regress elapsed_ms');
+  assert.equal(runningSnapshots[2].idleMs, 44_000, 'S5: replayed older sample must not regress idle_ms');
+  assert.equal(runningSnapshots[0].total, null, 'S5: changes_prepared must not pair with total_files=4100');
+});
+
+test('B2: refresh preserves work and canStop from enqueue through polling and resume, completes exclusion without revision, and cancels only stoppable jobs in a mixed group', async () => {
+  // Part 1: Single folder returning a queued -> running -> succeeded applying_exclusion job.
+  let jobId = null;
+  let getPolls = 0;
+  const singleRun = await refresh((operation, body) => {
+    if (operation === 'jobs.enqueue') {
+      jobId = 'ee'.repeat(32);
+      return replied({
+        status: 'job',
+        job: {
+          id: jobId, project: 'a1'.repeat(32), kind: 'configure', state: 'pending',
+          fencing_generation: 0, attempts: 0, outcome: null,
+          work: 'applying_exclusion', can_stop: false, retry: 'automatic',
+        },
+      });
+    }
+    if (operation === 'jobs.get') {
+      getPolls += 1;
+      const state = getPolls === 1 ? 'running' : 'succeeded';
+      return replied({
+        status: 'job',
+        job: {
+          id: jobId, project: 'a1'.repeat(32), kind: 'configure', state,
+          fencing_generation: 1, attempts: 1,
+          outcome: state === 'succeeded' ? { state: 'succeeded', revision: null } : null,
+          work: 'applying_exclusion', can_stop: false, retry: 'automatic',
+        },
+      });
+    }
+    if (operation === 'indexes.progress') {
+      return replied({
+        status: 'progress',
+        observation: {
+          worker: { service: '11'.repeat(16), worker: '22'.repeat(16), project: 'a1'.repeat(32), fencing_generation: 1 },
+          current_fencing_generation: 1,
+          observed_unix_ms: 1_700_000_005_000,
+          job: {
+            id: jobId, project: 'a1'.repeat(32), kind: 'configure', state: 'running',
+            fencing_generation: 1, attempts: 1, outcome: null,
+            work: 'applying_exclusion', can_stop: false, retry: 'automatic',
+          },
+          progress: {
+            job: jobId, grant: '33'.repeat(16), sequence: 1, phase: 'preparing',
+            activity: 'applying_exclusion', work: 'applying_exclusion',
+            unit: 'excluded_files_removed', can_stop: false, retry: 'automatic',
+            paused: false, stalled: false, elapsed_ms: 5_000, unpaused_idle_ms: 0,
+            captured_files: 0, extracted_files: 0, prepared_changes: 12,
+            committed_changes: 0, publications: 0, verified_objects: 0, total_files: 50,
+          },
+        },
+      });
+    }
+    return undefined;
+  }, [ids.exporter]);
+  assert.equal(singleRun.reply.kind, 'ok');
+  const queuedSnap = singleRun.seen.map(s => s.folders[0]).find(f => f.state === 'queued');
+  assert.ok(queuedSnap, 'expected queued exclusion progress snapshot');
+  assert.equal(queuedSnap.work, 'applying_exclusion', 'queued exclusion must keep work from enqueue reply');
+  assert.equal(queuedSnap.canStop, false, 'queued exclusion must keep canStop=false from enqueue reply');
+  const runningSnap = singleRun.seen.map(s => s.folders[0]).find(f => f.state === 'running');
+  assert.equal(runningSnap.work, 'applying_exclusion');
+  assert.equal(runningSnap.canStop, false);
+  assert.equal(singleRun.reply.value.finished.length, 1);
+  assert.equal(singleRun.reply.value.finished[0].publication, null);
+  assert.equal(singleRun.reply.value.finished[0].work, 'applying_exclusion');
+
+  // Part 2: Resume watching from the running exclusion snapshot — preserves work & canStop immediately.
+  const resumed = await refresh((operation) => {
+    if (operation === 'jobs.get') {
+      return replied({
+        status: 'job',
+        job: {
+          id: jobId, project: 'a1'.repeat(32), kind: 'configure', state: 'succeeded',
+          fencing_generation: 1, attempts: 1,
+          outcome: { state: 'succeeded', revision: null },
+          work: 'applying_exclusion', can_stop: false, retry: 'none',
+        },
+      });
+    }
+    return undefined;
+  }, [ids.exporter], {
+    from: { cancel: 'none', folders: [runningSnap] },
+  });
+  assert.equal(resumed.of('jobs.enqueue').length, 0, 'resume must not enqueue again');
+  assert.equal(resumed.reply.kind, 'ok');
+  assert.equal(resumed.seen[0].folders[0].work, 'applying_exclusion', 'resumed watch must keep work');
+  assert.equal(resumed.seen[0].folders[0].canStop, false, 'resumed watch must keep canStop=false');
+  assert.equal(resumed.reply.value.finished[0].work, 'applying_exclusion');
+
+  // Part 3: Mixed group (Index + applying_exclusion) — cancel sends jobs.cancel ONLY to Index!
+  let cancelGroup = null;
+  const idxJobId = 'aa'.repeat(32);
+  const exclJobId = 'bb'.repeat(32);
+  let exclPolls = 0;
+  const mixed = await refresh((operation, body) => {
+    if (operation === 'jobs.enqueue') {
+      if (body.enqueue.project === 'a1'.repeat(32)) {
+        return replied({
+          status: 'job',
+          job: {
+            id: idxJobId, project: 'a1'.repeat(32), kind: 'index', state: 'running',
+            fencing_generation: 1, attempts: 1, outcome: null,
+            work: 'indexing', can_stop: true, retry: 'none',
+          },
+        });
+      }
+      return replied({
+        status: 'job',
+        job: {
+          id: exclJobId, project: 'a2'.repeat(32), kind: 'configure', state: 'running',
+          fencing_generation: 1, attempts: 1, outcome: null,
+          work: 'applying_exclusion', can_stop: false, retry: 'automatic',
+        },
+      });
+    }
+    if (operation === 'jobs.cancel') {
+      return replied({
+        status: 'job',
+        job: {
+          id: body.cancel.id, project: 'a1'.repeat(32), kind: 'index', state: 'canceled',
+          fencing_generation: 1, attempts: 1, outcome: { state: 'canceled' },
+          work: 'indexing', can_stop: false, retry: 'none',
+        },
+      });
+    }
+    if (operation === 'jobs.get' && body.job.id === exclJobId) {
+      exclPolls += 1;
+      const state = exclPolls === 1 ? 'running' : 'succeeded';
+      return replied({
+        status: 'job',
+        job: {
+          id: exclJobId, project: 'a2'.repeat(32), kind: 'configure', state,
+          fencing_generation: 1, attempts: 1,
+          outcome: state === 'succeeded' ? { state: 'succeeded', revision: null } : null,
+          work: 'applying_exclusion', can_stop: false, retry: 'automatic',
+        },
+      });
+    }
+    if (operation === 'indexes.progress') return replied({ status: 'progress', observation: null });
+    return undefined;
+  }, [ids.exporter, ids.specs], {
+    watch: (progress, _, cancel) => {
+      cancelGroup = cancel;
+      if (progress.folders.every(f => f.job_id !== null)) cancelGroup.abort();
+    },
+  });
+  assert.equal(mixed.reply.kind, 'ok');
+  assert.deepEqual(
+    mixed.of('jobs.cancel').map(c => c.body.cancel.id),
+    [idxJobId],
+    'B2: jobs.cancel must be sent ONLY to the stoppable Index job, never to applying_exclusion',
+  );
+  assert.equal(mixed.reply.value.failed.length, 1);
+  assert.equal(mixed.reply.value.failed[0].id, ids.exporter);
+  assert.equal(mixed.reply.value.failed[0].reason, 'cancelled');
+  assert.equal(mixed.reply.value.finished.length, 1);
+  assert.equal(mixed.reply.value.finished[0].index_id, ids.specs);
+  assert.equal(mixed.reply.value.finished[0].work, 'applying_exclusion');
+  assert.ok(mixed.seen.every(s => s.cancel !== 'refused'), 'non-stoppable exclusion must not trigger cancel refusal');
+});
+
+test('B4: Workbench observe uses native max(captured, indexed) count rule for mixed extraction (1 fresh, 9 reused) and Repair classified as indexing', async () => {
+  let jobId = null;
+  let polls = 0;
+  const { reply, seen } = await refresh((operation, body) => {
+    if (operation === 'jobs.enqueue') {
+      jobId = 'cc'.repeat(32);
+      return replied({
+        status: 'job',
+        job: {
+          id: jobId, project: 'a1'.repeat(32), kind: 'repair', state: 'running',
+          fencing_generation: 1, attempts: 1, outcome: null,
+          work: 'indexing', can_stop: true, retry: 'none',
+        },
+      });
+    }
+    if (operation === 'jobs.get') {
+      polls += 1;
+      const running = polls === 1;
+      return replied({
+        status: 'job',
+        job: {
+          id: jobId, project: 'a1'.repeat(32), kind: 'repair',
+          state: running ? 'running' : 'succeeded',
+          fencing_generation: 1, attempts: 1,
+          outcome: running ? null : { state: 'succeeded', revision: revisions.exporter },
+          work: 'indexing', can_stop: running, retry: 'none',
+        },
+      });
+    }
+    if (operation === 'indexes.progress') {
+      return replied({
+        status: 'progress',
+        observation: {
+          worker: { service: '11'.repeat(16), worker: '22'.repeat(16), project: 'a1'.repeat(32), fencing_generation: 1 },
+          current_fencing_generation: 1,
+          observed_unix_ms: 1_700_000_004_000,
+          job: {
+            id: jobId, project: 'a1'.repeat(32), kind: 'repair', state: 'running',
+            fencing_generation: 1, attempts: 1, outcome: null,
+            work: 'indexing', can_stop: true, retry: 'none',
+          },
+          progress: {
+            job: jobId, grant: '33'.repeat(16), sequence: 2, phase: 'extracting',
+            work: 'indexing', unit: 'files_read', can_stop: true, retry: 'none',
+            paused: false, stalled: false, elapsed_ms: 4_000, unpaused_idle_ms: 0,
+            captured_files: 10, extracted_files: 1, indexed_files: 10,
+            prepared_changes: 0, committed_changes: 0, publications: 0, verified_objects: 0,
+            total_files: 20,
+          },
+        },
+      });
+    }
+    return undefined;
+  }, [ids.exporter]);
+  assert.equal(reply.kind, 'ok');
+  const observed = seen.map(s => s.folders[0]).find(f => f.phase === 'extracting');
+  assert.ok(observed, 'expected extracting observation');
+  assert.equal(observed.work, 'indexing');
+  assert.equal(observed.processed, 10, 'B4: 1 fresh + 9 reused must report 10 files read, not 1');
+  assert.equal(observed.total, 20);
 });

@@ -2,17 +2,17 @@
 // The read-only preview: code lines, worksheet cells, document text and slides,
 // each with its original position.
 import { icon } from './icons';
-import { citationKey, citationText, columnLetters, fileName, mappedText, parseCell, parseRange, positionText, previewInput, type Source } from './locator';
+import { additionalRootLabel, citationKey, columnLetters, fileName, mappedText, parseCell, parseRange, positionText, previewInput, writtenCitationText, writtenPath, type Source } from './locator';
 import { checkOf, checksOf, relatedSources, sourceIcon, type SourceLink } from './rows';
 import type { Preview } from './state';
 import { button, notice, type Child, type Context } from './view';
-import type { DocumentExcerpt, DocumentReply, ReadOutput, SourceCheckState } from './wire';
+import type { ContentStaleness, DocumentExcerpt, DocumentReply, ReadOutput, SourceCheckState } from './wire';
 import { CHECKS, checkText, folderName, gapText, listOf, shortRevision, UNAVAILABLE } from './words';
 
 function codeLines<N>({ h }: Context<N>, output: Extract<ReadOutput, { kind: 'code' }>, source: Source): N {
   const cited = source.location && 'Lines' in source.location ? source.location.Lines : null;
   const lines = output.text.replace(/\r?\n$/, '').split(/\r?\n/);
-  return h('div', { class: 'ev-code', tabindex: 0, role: 'region', 'aria-label': `Indexed text of ${fileName(output.at.path)}` },
+  return h('div', { class: 'ev-code', tabindex: 0, role: 'region', 'aria-label': `Indexed text of ${output.at.path}` },
     h('table', null, h('tbody', null, ...lines.map((text, index) => {
       const number = output.lines.start + index, marked = cited !== null && number >= cited.start && number <= cited.end;
       return h('tr', { class: marked ? 'ev-cited' : '' }, h('th', { scope: 'row' }, marked ? h('span', { class: 'ev-sr' }, 'Cited line ') : null, number), h('td', null, h('code', null, text || ' ')));
@@ -98,17 +98,19 @@ function cutText(output: ReadOutput): string | null {
   return `This excerpt is not complete${limit}. Open the original for the rest.`;
 }
 /** The state of the original, from the read of this very file. An earlier check of a list row does not count here. */
-function sourceState(preview: Preview): { pill: string; warn: boolean; check: SourceCheckState | null } {
+function sourceState(preview: Preview): { pill: string; warn: boolean; check: SourceCheckState | null; staleness: ContentStaleness | null } {
   const [first] = preview.pages, check = first && isCode(first) ? first.verification : null;
-  if (preview.problem?.action === 'locate' || check === 'missing') return { pill: 'Unavailable', warn: true, check };
-  if (preview.problem?.action === 'refresh' || check === 'mismatch' || check === 'changed_during_check') return { pill: 'Stale', warn: true, check };
-  return { pill: 'Read only', warn: false, check };
+  const staleness = first?.staleness ?? null;
+  if (preview.problem?.action === 'locate' || check === 'missing') return { pill: 'Unavailable', warn: true, check, staleness };
+  if (preview.problem?.action === 'refresh' || check === 'mismatch' || check === 'changed_during_check') return { pill: 'Stale', warn: true, check, staleness };
+  if (staleness === 'file_in_use' || check === 'file_in_use') return { pill: 'May be out of date', warn: true, check, staleness: staleness ?? 'file_in_use' };
+  return { pill: 'Read only', warn: false, check, staleness };
 }
 export function previewView<N>(context: Context<N>, preview: Preview): N {
   const { h, c, s } = context, pane = s.panes[s.tab], { source, pages, problem } = preview;
   const status = preview.status ?? pane.status, folder = status ? folderName(status, source.at.index_id) : '', state = sourceState(preview);
   const row = s.tab === 'overview' || preview.row === null ? undefined : s.panes[s.tab].rows[preview.row];
-  const parts = source.at.path.split('/'), position = source.location && !('Lines' in source.location) ? positionText(source.location, source.cells).split('!') : [];
+  const parts = source.at.path.split('/'), rootLabel = additionalRootLabel(source.at, s.scopes.list), position = source.location && !('Lines' in source.location) ? positionText(source.location, source.cells).split('!') : [];
   const documents = pages.flatMap(page => isCode(page) ? [] : [page]), last = pages[pages.length - 1], cut = last && preview.continuation === null ? cutText(last) : null;
   const mapped = mappedText(source.location), marked = documents.some(page => page.locations.some(excerpt => sameExcerpt(excerpt, source)));
   const links: SourceLink[] = row && s.tab !== 'overview' ? relatedSources(row, s.panes[s.tab].rows) : [], seen = new Set([source, ...links.map(link => link.source)].map(citationKey));
@@ -127,11 +129,13 @@ export function previewView<N>(context: Context<N>, preview: Preview): N {
   return h('section', { class: 'ev-preview', 'aria-labelledby': 'ev-preview-title', 'aria-busy': String(preview.phase === 'loading') },
     h('header', { class: 'ev-preview-head' },
       h('button', { type: 'button', class: 'ev-button ev-link ev-back', onClick: c.backToList, 'data-focus': 'back' }, icon(h, 'back'), h('span', null, s.tab === 'overview' ? 'Back to overview' : 'Back to results')),
-      h('div', { class: 'ev-preview-title' }, icon(h, look, 20), h('h2', { id: 'ev-preview-title', tabindex: -1 }, fileName(source.at.path)), h('span', { class: `ev-pill${state.warn ? ' ev-pill-warn' : ''}` }, state.pill),
+      h('div', { class: 'ev-preview-title' }, icon(h, look, 20), h('h2', { id: 'ev-preview-title', tabindex: -1, 'aria-label': writtenPath(source, s.scopes.list) }, fileName(source.at.path)), h('span', { class: `ev-pill${state.warn ? ' ev-pill-warn' : ''}` }, state.pill),
         s.tab === 'overview' ? button(context, null, c.closePreview, { icon: 'close', label: 'Close the preview', kind: 'bare', focus: 'close-preview' }) : null),
-      h('p', { class: 'ev-crumbs' }, [folder, ...(position.length ? position : parts.slice(0, -1))].filter(Boolean).join(' / '), h('span', { class: 'ev-dot' }, '·'), h('span', { title: source.revision }, `Revision ${shortRevision(source.revision)}`))),
+      h('p', { class: 'ev-crumbs' }, [folder, rootLabel, ...parts.slice(0, -1), ...position].filter(Boolean).join(' / '), h('span', { class: 'ev-dot' }, '·'), h('span', { title: source.revision }, `Revision ${shortRevision(source.revision)}`))),
     h('div', { class: 'ev-preview-body', tabindex: -1 },
-      state.check !== null && state.check !== 'matched' ? notice(context, `${CHECKS[state.check] ?? 'Source not checked'}. This is the indexed text.`, button(context, 'Refresh index', c.requestRefresh, { kind: 'link', focus: 'preview-refresh' })) : null,
+      state.staleness === 'file_in_use'
+        ? notice(context, 'This file is in use by another program. This is the earlier indexed text and may be out of date.', button(context, 'Refresh index', c.requestRefresh, { kind: 'link', focus: 'preview-refresh' }))
+        : state.check !== null && state.check !== 'matched' ? notice(context, `${CHECKS[state.check] ?? 'Source not checked'}. This is the indexed text.`, button(context, 'Refresh index', c.requestRefresh, { kind: 'link', focus: 'preview-refresh' })) : null,
       preview.phase === 'loading' && pages.length === 0 ? h('p', { class: 'ev-muted', role: 'status' }, 'Loading the preview…') : null,
       mapped && pages.length > 0 && !marked ? notice(context, `${mapped} The preview shows the file from its start.`) : null,
       ...pages.flatMap(page => isCode(page) ? [codeLines(context, page, source)] : []),
@@ -143,7 +147,7 @@ export function previewView<N>(context: Context<N>, preview: Preview): N {
       preview.continuation !== null ? button(context, preview.phase === 'loading' ? 'Loading more…' : 'Show more of this file', c.morePreview, { icon: 'plus', kind: 'link', focus: 'preview-more', disabled: preview.phase !== 'ready' }) : null,
       row ? h('p', { class: 'ev-reason' }, row.reason) : null,
       links.length ? h('ul', { class: 'ev-links' }, ...links.map(({ source: other, label, check }, index) => h('li', null, button(context,
-        `${label === 'referenced' ? 'Referenced by' : 'Compare with'} ${citationText(other)}`, () => c.openSource(other, [source]), { icon: sourceIcon(other), kind: 'link', focus: `link:${index}` }),
+        `${label === 'referenced' ? 'Referenced by' : 'Compare with'} ${writtenCitationText(other, s.scopes.list)}`, () => c.openSource(other, [source]), { icon: sourceIcon(other), kind: 'link', focus: `link:${index}` }),
       check === 'matched' ? null : h('span', { class: check === null ? 'ev-muted' : 'ev-warn' }, checkText(check))))) : null),
     problem?.action === 'locate' ? null : h('footer', { class: 'ev-preview-foot' },
       preview.original ? h('p', { class: 'ev-original' }, preview.original) : null,

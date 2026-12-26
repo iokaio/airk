@@ -1894,6 +1894,7 @@ async fn r04_actual_setup_apply_and_receipt_preserve_data_but_not_session_identi
         SetupStorageAction, setup_index_id, setup_source_ids,
     };
     use airk_core::service::{CatalogOutcomeObservation, ProjectRegistration, RequestKey};
+    use airk_core::size_exclusions::{SizeCheck, SourceSize};
     let registration = ProjectRegistration::new(
         "/fiction/docs".into(),
         "/fiction/index".into(),
@@ -1920,6 +1921,7 @@ async fn r04_actual_setup_apply_and_receipt_preserve_data_but_not_session_identi
         setup_watch: false,
         exclusions: vec![],
         moves: None,
+        generated_files: None,
     };
     let request_digest = request.identity().unwrap();
     let draft = IndexSetupDraft::new(
@@ -1945,6 +1947,7 @@ async fn r04_actual_setup_apply_and_receipt_preserve_data_but_not_session_identi
         preparation: None,
         completion: None,
         legacy_adoption: None,
+        generated_files: None,
     };
     receipt.validate().unwrap();
     // Independently state the complete public projection. Native fixture
@@ -2019,6 +2022,20 @@ async fn r04_actual_setup_apply_and_receipt_preserve_data_but_not_session_identi
             request_digest,
             likely_omitted: None,
         }),
+        Some(ControlResponse::CatalogIndexSetupMeasured {
+            request_digest,
+            size_check: SizeCheck::Fits {
+                limits: SourceSize {
+                    source_bytes: 9,
+                    files: 2,
+                },
+                measured: SourceSize {
+                    source_bytes: 5,
+                    files: 1,
+                },
+            },
+            generated_files: None,
+        }),
         Some(ControlResponse::CatalogOutcomeUnknown {
             code: "catalog_index_setup_outcome_unknown".into(),
             caller: request.caller,
@@ -2049,6 +2066,27 @@ async fn r04_actual_setup_apply_and_receipt_preserve_data_but_not_session_identi
         reviewed["result"],
         json!({"status": "catalog_index_setup_draft", "request_digest": request_digest,
         "draft": {"schema": 1, "request": public_request, "storage_action": "create_missing_leaf", "review_digest": "3d".repeat(32)}})
+    );
+    // Measuring names the review and spends nothing of it: the same review is
+    // applied below.
+    let measure = json!({"method": {"catalog_index_setup_measure": {"draft": reviewed["result"]["draft"]}},
+        "review": "06".repeat(16)});
+    let (status, measured) = envelope(
+        &plane,
+        api_call(
+            &cookie,
+            &csrf,
+            "catalog.index_setup_measure",
+            &measure.to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, 200, "{measured}");
+    assert_eq!(
+        measured["result"],
+        json!({"status": "catalog_index_setup_measured", "request_digest": request_digest,
+            "size_check": {"state": "fits", "limits": {"source_bytes": 9, "files": 2},
+                "measured": {"source_bytes": 5, "files": 1}}})
     );
     let (status, reply) = envelope(
         &plane,
@@ -2091,19 +2129,24 @@ async fn r04_actual_setup_apply_and_receipt_preserve_data_but_not_session_identi
     let sent = sent.lock().unwrap();
     assert_eq!(
         sent.len(),
-        4,
+        5,
         "unknown setup reads its exact receipt; it never replays apply"
     );
     assert_eq!(
-        sent[2]["catalog_index_setup_apply"]["draft"]["request"]["caller"],
+        sent[2]["catalog_index_setup_measure"]["draft"],
+        sent[3]["catalog_index_setup_apply"]["draft"],
+        "the measured draft is the one that is applied"
+    );
+    assert_eq!(
+        sent[3]["catalog_index_setup_apply"]["draft"]["request"]["caller"],
         "c1".repeat(16)
     );
     assert_eq!(
-        sent[2]["catalog_index_setup_apply"]["draft"]["request"]["key"],
+        sent[3]["catalog_index_setup_apply"]["draft"]["request"]["key"],
         json!({"namespace": "0a".repeat(16), "epoch": 7, "nonce": "05".repeat(16)})
     );
     assert_eq!(
-        sent[3],
+        sent[4],
         json!({"catalog_index_setup_receipt": {"caller": "c1".repeat(16),
         "key": {"namespace": "0a".repeat(16), "epoch": 7, "nonce": "05".repeat(16)}}})
     );
@@ -2142,6 +2185,7 @@ async fn a_reviewed_move_reaches_the_service_with_the_index_that_it_keeps() {
             definition_revision: CatalogRevision::try_from(4).unwrap(),
             source_revision: CatalogRevision::try_from(6).unwrap(),
         }),
+        generated_files: None,
     };
     let request_digest = request.identity().unwrap();
     let draft = IndexSetupDraft::new(

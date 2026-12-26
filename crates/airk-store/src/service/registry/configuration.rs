@@ -839,6 +839,8 @@ mod tests {
         registry.recover_jobs(&lease)?;
         let mut expected = serde_json::to_value(claimed)?;
         expected["state"] = "failed".into();
+        expected["can_stop"] = false.into();
+        expected["retry"] = "none".into();
         expected["outcome"] = serde_json::to_value(airk_core::service::JobOutcome::Failed {
             code: "configuration_outcome_unknown_reinspect".into(),
         })?;
@@ -905,10 +907,18 @@ mod tests {
         assert!(error.is::<rusqlite::Error>() && !error.is::<ConfigurationResultCorrupt>());
         let error = registry.recover_jobs(&lease).unwrap_err();
         assert!(error.is::<rusqlite::Error>() && !error.is::<ConfigurationResultCorrupt>());
-        assert_eq!(serde_json::to_value(registry.job(job.id)?)?, before);
+        let (state_during, outcome_during): (String, Option<String>) =
+            registry.connection.query_row(
+                "SELECT state, outcome FROM service_jobs WHERE id=?1",
+                [job.id.to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+        assert_eq!(state_during, "running");
+        assert_eq!(outcome_during, None);
         registry.connection.execute_batch(
             "ALTER TABLE unavailable_configuration RENAME TO service_configuration",
         )?;
+        assert_eq!(serde_json::to_value(registry.job(job.id)?)?, before);
         let after_bytes: Vec<u8> = registry.connection.query_row(
             "SELECT result FROM service_configuration WHERE job=?1",
             [job.id.to_string()],

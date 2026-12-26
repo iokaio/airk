@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The controls that the Admin pages and Help share.
-import type { ComponentChildren, JSX } from 'preact';
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { createContext, type ComponentChildren, type JSX } from 'preact';
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Icon, type IconName } from '../icons';
 import { NOT_ANSWERING, type Failure, type Rec, type Reply } from './native';
 import { pageHost } from '../pageHost';
@@ -34,9 +34,13 @@ export function useRead<T>(read: ((signal: AbortSignal) => Promise<Reply<T>>) | 
   return { ...state, again: useCallback(() => setTurn(now => now + 1), []) };
 }
 
+/** Invoked when a write fails with `catalog_revision_changed` so the open Admin page refreshes its catalog revision without auto-saving. */
+export const StaleCatalogContext = createContext<(() => void) | null>(null);
+
 /** The action that runs now, so that a second press does nothing. */
 export function useAction(): { busy: boolean; failure: Failure | null; clear(): void; run<T>(work: () => Promise<Reply<T>>, done: (value: T) => void): Promise<void> } {
   const [busy, setBusy] = useState(false), [failure, setFailure] = useState<Failure | null>(null);
+  const onStaleCatalog = useContext(StaleCatalogContext);
   const running = useRef(false), alive = useRef(true);
   useLayoutEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   return {
@@ -52,7 +56,11 @@ export function useAction(): { busy: boolean; failure: Failure | null; clear(): 
         if (alive.current) setBusy(false);
       }
       if (!alive.current) return;
-      if (reply.ok) done(reply.value); else setFailure(reply.failure);
+      if (reply.ok) done(reply.value);
+      else {
+        setFailure(reply.failure);
+        if (reply.failure.code === 'catalog_revision_changed') onStaleCatalog?.();
+      }
     },
   };
 }
@@ -187,6 +195,10 @@ export function ReviewOf<T>({ changing, page, title, children, action, opener, h
 }
 
 export const plural = (count: number, one: string, many = one + 's'): string => `${count.toLocaleString('en-US')} ${count === 1 ? one : many}`;
+export function listOf(items: readonly string[]): string {
+  if (items.length < 2) return items[0] ?? '';
+  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
 export function size(bytes: number): string {
   const units = ['bytes', 'KB', 'MB', 'GB', 'TB'];
   let value = bytes, unit = 0;

@@ -19,6 +19,7 @@ pub mod current;
 pub mod diagnostics;
 mod durability;
 pub mod extraction_policy;
+pub mod generated_files;
 pub mod history;
 pub mod history_policy;
 pub mod index;

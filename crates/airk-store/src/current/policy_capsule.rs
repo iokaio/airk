@@ -184,3 +184,6 @@ impl PolicyCapsule {
         crate::durability::persist_synced(temporary, &directory.join(FILE))
     }
 }
+
+#[cfg(test)]
+mod tests;

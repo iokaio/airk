@@ -759,7 +759,7 @@ fn section_of(subject: &Subject, statement: &Statement) -> ProfileFocus {
             // An unknown target marks a place no component owns.
             Property::BuildTarget if value == "unknown" => Locations,
             Property::BuildTarget | Property::EntryPoint => Components,
-            Property::TestCommand => Tests,
+            Property::TestCommand | Property::TestFile => Tests,
             Property::GuidanceStatus => Guidance,
             // Also a place to look, whose identifier is unknown.
             Property::RequirementId | Property::RequirementLocation => Requirements,
@@ -1109,6 +1109,7 @@ fn rules_publish_one_support_table_and_version_name_each() {
     assert_eq!(
         rule_versions(),
         [
+            "airk.profile.brief/2",
             "airk.profile.cargo-manifest/1",
             "airk.profile.composer-manifest/1",
             "airk.profile.dotnet-project/1",
@@ -1123,6 +1124,7 @@ fn rules_publish_one_support_table_and_version_name_each() {
             "airk.profile.python-pyproject/1",
             "airk.profile.requirement-ids/1",
             "airk.profile.stack-languages/1",
+            "airk.profile.test-files/1",
             "airk.profile.tests-catalog/1",
             "airk.profile/1",
         ]
@@ -3475,6 +3477,11 @@ fn every_rule_states_the_section_of_its_claims() -> Result<()> {
                 ),
             ),
             (
+                "scripts/test_six.py",
+                "python",
+                Some("def test_six():\n    assert True\n"),
+            ),
+            (
                 "rs/Cargo.lock",
                 "toml",
                 Some("version = 3\n\n[[package]]\nname = \"serde\"\nversion = \"1.0.210\"\n"),
@@ -3529,6 +3536,7 @@ fn every_rule_states_the_section_of_its_claims() -> Result<()> {
         ("python-pyproject", &[Stack, Components, Dependencies]),
         ("requirement-ids", &[Requirements]),
         ("stack-languages", &[Stack]),
+        ("test-files", &[Tests]),
         ("tests-catalog", &[Tests]),
     ]
     .into_iter()
@@ -4185,9 +4193,24 @@ fn a_test_project_is_marked_only_by_a_statement_its_reader_recognized() -> Resul
         )
     };
     let run = "js/run/package.json";
+    let test_file = |subject, path: &str, end: usize| {
+        claim(
+            subject,
+            prop(Property::TestFile, path),
+            Inferred,
+            "test-files",
+            vec![fake.cite(path, 1, end)],
+            vec![],
+        )
+    };
     assert_eq!(
         page.reply.claims,
         [
+            test_file(
+                component(42, "js/named", "named"),
+                "js/named/pay.test.js",
+                1
+            ),
             inferred(
                 component(42, "js/run", "run"),
                 "npm test",
@@ -4214,12 +4237,18 @@ fn a_test_project_is_marked_only_by_a_statement_its_reader_recognized() -> Resul
                     fake.cite("net/Active/PayTests.cs", 1, 3),
                 ],
             ),
+            test_file(
+                component(42, "net/Retired", "Retired"),
+                "net/Retired/PayTests.cs",
+                3,
+            ),
         ]
     );
-    assert_eq!(page.reply.sections[0].total, exact(3));
+    assert_eq!(page.reply.sections[0].total, exact(5));
 
     // No reader recognizes the statements of a CMake file, so its marker is
-    // not told from a commented one: no claim, and the count is a bound.
+    // not told from a commented one: no TestCommand, the count stays a lower
+    // bound, and the uncovered C test file is reported as an inferred test file.
     let native = Fake::new(
         43,
         &[
@@ -4236,8 +4265,18 @@ fn a_test_project_is_marked_only_by_a_statement_its_reader_recognized() -> Resul
         ],
     );
     let page = alone(&native, &everything).page(&ask, 0)?;
-    assert_eq!(page.reply.claims, []);
-    assert_eq!(page.reply.sections[0].total, at_least(0));
+    assert_eq!(
+        page.reply.claims,
+        [claim(
+            subject(SubjectKind::Folder, 43, "", "One"),
+            prop(Property::TestFile, "tests/pay_test.c"),
+            Inferred,
+            "test-files",
+            vec![native.cite("tests/pay_test.c", 1, 1)],
+            vec![],
+        )]
+    );
+    assert_eq!(page.reply.sections[0].total, at_least(1));
     Ok(())
 }
 
@@ -5351,5 +5390,1018 @@ fn a_member_part_never_passes_its_bytes() -> Result<()> {
         lengths.contains(&whole.claims.len()) && lengths.len() > 3,
         "{lengths:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn loose_test_files_next_to_test_project_and_fixture_folder() -> Result<()> {
+    let fake = Fake::new(
+        48,
+        &[
+            (
+                "crates/api/Cargo.toml",
+                "project-manifest",
+                Some("[package]\nname = \"api\"\n"),
+            ),
+            ("crates/api/src/lib.rs", "rust", Some("pub fn run() {}\n")),
+            (
+                "crates/api/tests/api_tests.rs",
+                "rust",
+                Some("#[test]\nfn api_ok() {}\n"),
+            ),
+            (
+                "crates/api/tests/extra_tests.rs",
+                "rust",
+                Some("#[test]\nfn extra_ok() {}\n"),
+            ),
+            (
+                "scripts/test_export.py",
+                "python",
+                Some("def test_export():\n    assert True\n"),
+            ),
+            (
+                "test_price.py",
+                "python",
+                Some("def test_price():\n    assert 1 == 1\n"),
+            ),
+            // Fixture folders stay out of test-files.
+            (
+                "fixtures/test_sample.py",
+                "python",
+                Some("def test_sample():\n    pass\n"),
+            ),
+            (
+                "examples/test_demo.py",
+                "python",
+                Some("def test_demo():\n    pass\n"),
+            ),
+            (
+                "testdata/test_case.rs",
+                "rust",
+                Some("#[test]\nfn sample() {}\n"),
+            ),
+        ],
+    );
+    let page = alone(&fake, &everything).page(&request(Some(Tests), false, 32), 0)?;
+    let root = subject(SubjectKind::Folder, 48, "", "One");
+    assert_eq!(
+        page.reply.claims,
+        [
+            claim(
+                component(48, "crates/api", "api"),
+                prop(Property::TestCommand, "cargo test -p {package}"),
+                Inferred,
+                "tests-catalog",
+                vec![
+                    fake.cite("crates/api/Cargo.toml", 1, 2),
+                    fake.cite("crates/api/tests/api_tests.rs", 1, 2),
+                ],
+                vec![],
+            ),
+            claim(
+                root.clone(),
+                prop(Property::TestFile, "scripts/test_export.py"),
+                Inferred,
+                "test-files",
+                vec![fake.cite("scripts/test_export.py", 1, 2)],
+                vec![],
+            ),
+            claim(
+                root,
+                prop(Property::TestFile, "test_price.py"),
+                Inferred,
+                "test-files",
+                vec![fake.cite("test_price.py", 1, 2)],
+                vec![],
+            ),
+        ]
+    );
+    assert_eq!(page.reply.sections[0].total, at_least(3));
+    assert_eq!(page.status.coverage, CoverageState::Complete);
+    assert!(page.status.coverage_gaps.is_empty());
+
+    // A folder whose only recognized test files live under examples/ emits no
+    // test_file claim, raises no size/budget gap, and leaves Tests as a lower
+    // bound (at least 0) so no surface claims "exactly 0" or "None found".
+    let examples_only = Fake::new(
+        57,
+        &[
+            ("src/lib.rs", "rust", Some("pub fn fee() -> u32 { 1 }\n")),
+            (
+                "examples/test_demo.py",
+                "python",
+                Some("def test_demo():\n    assert True\n"),
+            ),
+        ],
+    );
+    let only_page = alone(&examples_only, &everything).page(&request(Some(Tests), false, 8), 0)?;
+    assert!(only_page.reply.claims.is_empty());
+    assert_eq!(only_page.reply.sections[0].total, at_least(0));
+    assert_eq!(only_page.status.coverage, CoverageState::Complete);
+    assert!(only_page.status.coverage_gaps.is_empty());
+    let only_brief = alone(&examples_only, &everything).page(&request(None, true, 8), 0)?;
+    assert!(
+        only_brief
+            .reply
+            .sections
+            .iter()
+            .any(|s| s.section == Tests && s.shown == 0 && s.total == at_least(0)),
+        "briefing should keep Tests as at_least(0): {:?}",
+        only_brief.reply.sections
+    );
+    assert_eq!(only_brief.status.coverage, CoverageState::Complete);
+    assert!(only_brief.status.coverage_gaps.is_empty());
+
+    // Non-test files under examples/ do not make Tests a lower bound, and a
+    // test project inside examples/ that covers its own test file keeps an
+    // exact total.
+    let no_tests = Fake::new(
+        58,
+        &[
+            ("src/lib.rs", "rust", Some("pub fn fee() -> u32 { 1 }\n")),
+            ("examples/demo.py", "python", Some("print('demo')\n")),
+        ],
+    );
+    let no_tests_page = alone(&no_tests, &everything).page(&request(Some(Tests), false, 8), 0)?;
+    assert!(no_tests_page.reply.claims.is_empty());
+    assert_eq!(no_tests_page.reply.sections[0].total, exact(0));
+
+    let covered_example = Fake::new(
+        59,
+        &[
+            (
+                "examples/demo/Cargo.toml",
+                "project-manifest",
+                Some("[package]\nname = \"demo\"\n"),
+            ),
+            (
+                "examples/demo/tests/demo_tests.rs",
+                "rust",
+                Some("#[test]\nfn ok() {}\n"),
+            ),
+        ],
+    );
+    let covered_page =
+        alone(&covered_example, &everything).page(&request(Some(Tests), false, 8), 0)?;
+    assert_eq!(covered_page.reply.claims.len(), 1);
+    assert_eq!(covered_page.reply.sections[0].total, exact(1));
+    assert_eq!(covered_page.status.coverage, CoverageState::Complete);
+    Ok(())
+}
+
+#[test]
+fn loose_test_files_cap_at_eight_per_owner_with_lower_bound() -> Result<()> {
+    let paths: Vec<String> = (1..=10).map(|n| format!("tests/test_{n:02}.py")).collect();
+    let mut files: Vec<(&str, &str, Option<&str>)> = paths
+        .iter()
+        .map(|path| {
+            (
+                path.as_str(),
+                "python",
+                Some("def test_case():\n    assert True\n"),
+            )
+        })
+        .collect();
+    // A second owner (a Cargo component with uncovered Python loose test files)
+    // still gets its own loose test files even after the root owner hits its
+    // 8-file cap.
+    files.push((
+        "tool/Cargo.toml",
+        "project-manifest",
+        Some("[package]\nname = \"tool\"\n"),
+    ));
+    files.push((
+        "tool/tests/test_one.py",
+        "python",
+        Some("def test_one():\n    assert True\n"),
+    ));
+    files.push((
+        "tool/tests/test_two.py",
+        "python",
+        Some("def test_two():\n    assert True\n"),
+    ));
+    let fake = Fake::new(49, &files);
+    let page = alone(&fake, &everything).page(&request(Some(Tests), false, 32), 0)?;
+    assert_eq!(page.reply.claims.len(), 10);
+    let tool_files: Vec<&str> = page
+        .reply
+        .claims
+        .iter()
+        .filter(|c| c.subject.name == "tool")
+        .filter_map(|c| match &c.statement {
+            Statement::Property {
+                property: Property::TestFile,
+                value,
+            } => Some(value.as_str()),
+            _ => None,
+        })
+        .collect();
+    let root_files: Vec<&str> = page
+        .reply
+        .claims
+        .iter()
+        .filter(|c| c.subject.name == "One")
+        .filter_map(|c| match &c.statement {
+            Statement::Property {
+                property: Property::TestFile,
+                value,
+            } => Some(value.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        tool_files,
+        ["tool/tests/test_one.py", "tool/tests/test_two.py"]
+    );
+    assert_eq!(
+        root_files,
+        [
+            "tests/test_01.py",
+            "tests/test_02.py",
+            "tests/test_03.py",
+            "tests/test_04.py",
+            "tests/test_05.py",
+            "tests/test_06.py",
+            "tests/test_07.py",
+            "tests/test_08.py",
+        ]
+    );
+    assert_eq!(page.reply.sections[0].total, at_least(10));
+    assert_eq!(page.status.coverage, CoverageState::Complete);
+    assert!(
+        page.status.coverage_gaps.is_empty(),
+        "8-per-owner cap should leave overall coverage complete with no SizeBudget gap: {:?}",
+        page.status.coverage_gaps
+    );
+    // Unrelated sections stay complete with exact totals and zero gaps.
+    let guidance = alone(&fake, &everything).page(&request(Some(Guidance), false, 8), 0)?;
+    assert_eq!(guidance.status.coverage, CoverageState::Complete);
+    assert!(guidance.status.coverage_gaps.is_empty());
+    assert_eq!(guidance.reply.sections[0].total, exact(0));
+    Ok(())
+}
+
+#[test]
+fn focused_tests_briefing_puts_test_projects_first_and_caps_test_files() -> Result<()> {
+    // Loose test files under `A/` sort before `Cargo.toml` by cited path.
+    let fake = Fake::new(
+        60,
+        &[
+            (
+                "A/test_a.py",
+                "python",
+                Some("def test_a():\n    assert True\n"),
+            ),
+            (
+                "A/test_b.py",
+                "python",
+                Some("def test_b():\n    assert True\n"),
+            ),
+            (
+                "A/test_c.py",
+                "python",
+                Some("def test_c():\n    assert True\n"),
+            ),
+            (
+                "Cargo.toml",
+                "project-manifest",
+                Some("[package]\nname = \"pay\"\n"),
+            ),
+            ("tests/pay_tests.rs", "rust", Some("#[test]\nfn ok() {}\n")),
+        ],
+    );
+    let one = alone(&fake, &everything).page(&request(Some(Tests), true, 1), 0)?;
+    assert_eq!(one.reply.claims.len(), 1);
+    assert!(
+        matches!(
+            one.reply.claims[0].statement,
+            Statement::Property {
+                property: Property::TestCommand,
+                ..
+            }
+        ),
+        "focused Tests briefing with limit 1 must return the test project first: {:#?}",
+        one.reply.claims
+    );
+    let page = alone(&fake, &everything)
+        .within(16_384)
+        .page(&request(Some(Tests), true, 8), 0)?;
+    let props: Vec<(Property, &str)> = page
+        .reply
+        .claims
+        .iter()
+        .filter_map(|claim| match &claim.statement {
+            Statement::Property { property, value } => Some((*property, value.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        props,
+        [
+            (Property::TestCommand, "cargo test -p {package}"),
+            (Property::TestFile, "A/test_a.py"),
+            (Property::TestFile, "A/test_b.py"),
+        ]
+    );
+    // Detail mode keeps the full section without briefing caps.
+    let detail = alone(&fake, &everything).page(&request(Some(Tests), false, 8), 0)?;
+    assert_eq!(detail.reply.claims.len(), 4);
+    Ok(())
+}
+
+#[test]
+fn focused_stack_and_components_briefings_keep_unrestricted_order_and_limits() -> Result<()> {
+    let fake = Fake::new(
+        63,
+        &[
+            ("src/main.rs", "rust", Some("fn main() {}\n")),
+            ("src/main.py", "python", Some("def main():\n    pass\n")),
+            ("src/index.js", "javascript", Some("export const a = 1;\n")),
+            (
+                "src/extra.go",
+                "go",
+                Some("package main\nfunc helper() {}\n"),
+            ),
+        ],
+    );
+    let stack = alone(&fake, &everything)
+        .within(16_384)
+        .page(&request(Some(Stack), true, 8), 0)?;
+    let langs: Vec<&str> = stack
+        .reply
+        .claims
+        .iter()
+        .filter_map(|c| match &c.statement {
+            Statement::Property {
+                property: Property::Language,
+                value,
+            } => Some(value.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        langs.len(),
+        4,
+        "focused Stack briefing at limit 8 must return all 4 languages: {langs:?}"
+    );
+
+    let comps = alone(&fake, &everything)
+        .within(16_384)
+        .page(&request(Some(Components), true, 8), 0)?;
+    let entries: Vec<&str> = comps
+        .reply
+        .claims
+        .iter()
+        .filter_map(|c| match &c.statement {
+            Statement::Property {
+                property: Property::EntryPoint,
+                value,
+            } => Some(value.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        entries.len(),
+        3,
+        "focused Components briefing at limit 8 must return all 3 entry points: {entries:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn loose_test_files_skip_unrelated_focus_and_run_after_guidance() -> Result<()> {
+    let fake = Fake::new(
+        61,
+        &[
+            (
+                "AGENTS.md",
+                "markdown",
+                Some("# Agents\n\nStatus: accepted\n"),
+            ),
+            (
+                "tests/test_a.py",
+                "python",
+                Some("def test_a():\n    assert True\n"),
+            ),
+        ],
+    );
+    let mut run = alone(&fake, &everything);
+    run.work = ProfileWork {
+        reads: 1,
+        ..ProfileWork::SELECTION
+    };
+    for req in [request(Some(Guidance), true, 8), request(None, true, 8)] {
+        let page = run.page(&req, 0)?;
+        assert!(
+            page.reply.claims.iter().any(|claim| {
+                claim.section == Guidance
+                    && claim.basis == Documented
+                    && matches!(
+                        &claim.statement,
+                        Statement::Property {
+                            property: Property::GuidanceStatus,
+                            value,
+                        } if value == "accepted"
+                    )
+            }),
+            "AGENTS.md must not lose the single read budget to loose test files ({req:?}): {:#?}",
+            page.reply.claims
+        );
+    }
+
+    // With ample read budget, a focused Guidance request must skip loose test
+    // file reads completely (removing the focus skip would read tests/test_a.py
+    // and fail on `failing`). A focused Tests request hits it as expected.
+    let mut skip_fake = Fake::new(
+        64,
+        &[
+            (
+                "AGENTS.md",
+                "markdown",
+                Some("# Agents\n\nStatus: accepted\n"),
+            ),
+            (
+                "tests/test_a.py",
+                "python",
+                Some("def test_a():\n    assert True\n"),
+            ),
+        ],
+    );
+    skip_fake.failing = Some("tests/test_a.py");
+    let guidance_page =
+        alone(&skip_fake, &everything).page(&request(Some(Guidance), false, 8), 0)?;
+    assert_eq!(guidance_page.reply.claims.len(), 1);
+    assert!(
+        alone(&skip_fake, &everything)
+            .page(&request(Some(Tests), false, 8), 0)
+            .is_err(),
+        "Tests focus should attempt to read tests/test_a.py"
+    );
+    Ok(())
+}
+
+#[test]
+fn paths_over_claim_text_limit_are_omitted_and_reply_still_decodes() -> Result<()> {
+    let make_path = |prefix: &str, suffix: &str, total: usize| {
+        let fill = total - prefix.len() - suffix.len();
+        format!("{prefix}{}{suffix}", "a".repeat(fill))
+    };
+    let test_exact = make_path("tests/", "_test.py", 1_024);
+    let test_over = make_path("tests/", "_test.py", 1_025);
+    let entry_over = make_path("src/", "/main.rs", 1_025);
+    assert_eq!(test_exact.len(), 1_024);
+    assert_eq!(test_over.len(), 1_025);
+    assert_eq!(entry_over.len(), 1_025);
+
+    let fake = Fake::new(
+        62,
+        &[
+            (
+                test_exact.as_str(),
+                "python",
+                Some("def test_exact():\n    assert True\n"),
+            ),
+            (
+                test_over.as_str(),
+                "python",
+                Some("def test_over():\n    assert True\n"),
+            ),
+            (
+                "tests/short_test.py",
+                "python",
+                Some("def test_short():\n    assert True\n"),
+            ),
+            (entry_over.as_str(), "rust", Some("fn main() {}\n")),
+            ("src/main.rs", "rust", Some("fn main() {}\n")),
+        ],
+    );
+    let tests_page = alone(&fake, &everything).page(&request(Some(Tests), false, 8), 0)?;
+    let decoded_tests: ProfileReply =
+        serde_json::from_slice(&serde_json::to_vec(&tests_page.reply)?)?;
+    assert_eq!(decoded_tests.claims.len(), 2);
+    assert!(decoded_tests.claims.iter().any(|c| matches!(
+        &c.statement,
+        Statement::Property { property: Property::TestFile, value } if value == &test_exact
+    )));
+    assert!(decoded_tests.claims.iter().any(|c| matches!(
+        &c.statement,
+        Statement::Property { property: Property::TestFile, value } if value == "tests/short_test.py"
+    )));
+    assert_eq!(decoded_tests.sections[0].total, at_least(2));
+
+    let comp_page = alone(&fake, &everything).page(&request(Some(Components), false, 8), 0)?;
+    let decoded_comp: ProfileReply =
+        serde_json::from_slice(&serde_json::to_vec(&comp_page.reply)?)?;
+    assert!(decoded_comp.claims.iter().any(|c| matches!(
+        &c.statement,
+        Statement::Property { property: Property::EntryPoint, value } if value == "src/main.rs"
+    )));
+    assert!(!decoded_comp.claims.iter().any(|c| matches!(
+        &c.statement,
+        Statement::Property { property: Property::EntryPoint, value } if value == &entry_over
+    )));
+    assert_eq!(decoded_comp.sections[0].total, at_least(1));
+
+    // Manifest-declared entry point (SignalKind::Entry) whose resolved path
+    // exceeds MAX_CLAIM_TEXT is omitted with Components marked partial while
+    // the reply still decodes cleanly.
+    let deep_dir = "d/".repeat(490);
+    let deep_dir = deep_dir.trim_end_matches('/');
+    let manifest_path = format!("{deep_dir}/package.json");
+    let written_entry = format!("{}/boot.js", "b".repeat(50));
+    let resolved_entry = format!("{deep_dir}/{written_entry}");
+    assert!(manifest_path.len() < 1_024 && resolved_entry.len() > 1_024);
+    let pkg_json = format!("{{\n  \"name\": \"longentry\",\n  \"main\": \"{written_entry}\"\n}}\n");
+    let manifest_fake = Fake::new(
+        65,
+        &[
+            (
+                manifest_path.as_str(),
+                "project-manifest",
+                Some(pkg_json.as_str()),
+            ),
+            (
+                resolved_entry.as_str(),
+                "javascript",
+                Some("export const boot = 1;\n"),
+            ),
+        ],
+    );
+    let manifest_comp =
+        alone(&manifest_fake, &everything).page(&request(Some(Components), false, 8), 0)?;
+    let decoded_manifest: ProfileReply =
+        serde_json::from_slice(&serde_json::to_vec(&manifest_comp.reply)?)?;
+    assert!(decoded_manifest.claims.iter().any(|c| matches!(
+        &c.statement,
+        Statement::Property {
+            property: Property::BuildTarget,
+            value,
+        } if value == "npm package"
+    )));
+    assert!(!decoded_manifest.claims.iter().any(|c| matches!(
+        &c.statement,
+        Statement::Property {
+            property: Property::EntryPoint,
+            ..
+        }
+    )));
+    assert_eq!(decoded_manifest.sections[0].total, at_least(1));
+    Ok(())
+}
+
+#[test]
+fn briefing_includes_entry_point_languages_and_test_files_in_order() -> Result<()> {
+    // 1. Small folder with 1 Rust file (not an entry name) and 2 text files.
+    let small = Fake::new(
+        50,
+        &[
+            ("fees.rs", "rust", Some("pub fn fee() -> u32 { 42 }\n")),
+            ("notes.txt", "text", Some("just notes\n")),
+            ("todo.txt", "text", Some("more notes\n")),
+        ],
+    );
+    let small_page = alone(&small, &everything).page(&request(None, true, 8), 0)?;
+    assert!(measured(&small_page)? <= BRIEF_BYTES);
+    assert!(
+        small_page.reply.claims.iter().any(|claim| {
+            claim.section == Stack
+                && matches!(
+                    &claim.statement,
+                    Statement::Property {
+                        property: Property::Language,
+                        value,
+                    } if value == "rust"
+                )
+                && claim.basis == Observed
+                && claim.citations.len() == 1
+                && claim.citations[0].at.path == "fees.rs"
+        }),
+        "small folder briefing should include rust language with citation: {:#?}",
+        small_page.reply.claims
+    );
+    assert!(
+        !small_page.reply.claims.iter().any(|claim| matches!(
+            claim.statement,
+            Statement::Property {
+                property: Property::EntryPoint,
+                ..
+            }
+        )),
+        "fees.rs is not an entry name, so no entry point is invented"
+    );
+
+    // 2. Folder with >1 entry points, >3 languages, >2 loose test files,
+    //    plus a real component, test project, requirement, guidance and an
+    //    unknown directory. Verify exact caps and exact displayed order.
+    let rich = Fake::new(
+        51,
+        &[
+            (
+                "AGENTS.md",
+                "markdown",
+                Some("# Agents\n\nStatus: accepted\n"),
+            ),
+            (
+                "docs/spec.md",
+                "markdown",
+                Some("# Spec\n\n## REQ-1 Payouts\n"),
+            ),
+            (
+                "crates/core/Cargo.toml",
+                "project-manifest",
+                Some("[package]\nname = \"core\"\n"),
+            ),
+            ("crates/core/src/main.rs", "rust", Some("fn main() {}\n")),
+            ("crates/core/src/lib.rs", "rust", Some("pub fn core() {}\n")),
+            (
+                "crates/core/tests/core_tests.rs",
+                "rust",
+                Some("#[test]\nfn core_ok() {}\n"),
+            ),
+            ("src/main.py", "python", Some("def main():\n    pass\n")),
+            (
+                "src/index.js",
+                "javascript",
+                Some("export function run() {}\n"),
+            ),
+            (
+                "src/extra.go",
+                "go",
+                Some("package main\nfunc helper() {}\n"),
+            ),
+            ("src/other.rb", "ruby", Some("def helper; end\n")),
+            (
+                "tests/test_a.py",
+                "python",
+                Some("def test_a():\n    assert True\n"),
+            ),
+            (
+                "tests/test_b.py",
+                "python",
+                Some("def test_b():\n    assert True\n"),
+            ),
+            (
+                "tests/test_c.py",
+                "python",
+                Some("def test_c():\n    assert True\n"),
+            ),
+        ],
+    );
+    // Check caps and full 8-bucket displayed order with plenty of budget so
+    // every bucket is observable together.
+    let full = alone(&rich, &everything)
+        .within(16_384)
+        .page(&request(None, true, 8), 0)?;
+    let kinds: Vec<(&str, &str)> = full
+        .reply
+        .claims
+        .iter()
+        .map(|claim| match &claim.statement {
+            Statement::Property { property, value } => (
+                match property {
+                    Property::BuildTarget if claim.basis == Unknown => "unknown",
+                    Property::BuildTarget => "component",
+                    Property::EntryPoint => "entry_point",
+                    Property::Language => "language",
+                    Property::TestCommand => "test_project",
+                    Property::RequirementId => "requirement",
+                    Property::GuidanceStatus => "guidance",
+                    Property::TestFile => "test_file",
+                    other => panic!("unexpected briefing property: {other:?}"),
+                },
+                value.as_str(),
+            ),
+            other => panic!("unexpected briefing statement: {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("component", "cargo package"),
+            ("entry_point", "crates/core/src/lib.rs"),
+            ("language", "rust"),
+            ("language", "go"),
+            ("language", "javascript"),
+            ("test_project", "cargo test -p {package}"),
+            ("requirement", "REQ-1"),
+            ("guidance", "accepted"),
+            ("test_file", "tests/test_a.py"),
+            ("test_file", "tests/test_b.py"),
+            ("unknown", "unknown"),
+            ("unknown", "unknown"),
+            ("unknown", "unknown"),
+        ]
+    );
+
+    // Folder with Python, JavaScript, src/main.py and a loose test file within
+    // the real 4,096-byte briefing budget.
+    let script_folder = Fake::new(
+        52,
+        &[
+            ("src/main.py", "python", Some("def main():\n    pass\n")),
+            ("src/app.js", "javascript", Some("export const ok = 1;\n")),
+            (
+                "tests/test_main.py",
+                "python",
+                Some("def test_main():\n    assert True\n"),
+            ),
+        ],
+    );
+    let page = alone(&script_folder, &everything).page(&request(None, true, 8), 0)?;
+    assert!(measured(&page)? <= BRIEF_BYTES);
+    let props: Vec<(Property, &str)> = page
+        .reply
+        .claims
+        .iter()
+        .filter_map(|claim| match &claim.statement {
+            Statement::Property { property, value } => Some((*property, value.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        props,
+        [
+            (Property::EntryPoint, "src/main.py"),
+            (Property::Language, "javascript"),
+            (Property::Language, "python"),
+            (Property::TestFile, "tests/test_main.py"),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn briefing_new_facts_never_displace_existing_core_claims() -> Result<()> {
+    // 1. Payments already fills 4,096 bytes with 3 components + AGENTS.md.
+    //    All 4 core claims stay; none is displaced by entry points or languages.
+    let fake = payments();
+    let run = payments_run(&fake);
+    let page = run.page(&request(None, true, 8), 0)?;
+    assert!(measured(&page)? <= BRIEF_BYTES);
+    let summary: Vec<(ProfileFocus, &str, Property)> = page
+        .reply
+        .claims
+        .iter()
+        .filter_map(|claim| match &claim.statement {
+            Statement::Property { property, .. } => {
+                Some((claim.section, claim.subject.name.as_str(), *property))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            (Components, "exporter", Property::BuildTarget),
+            (Components, "ledger", Property::BuildTarget),
+            (Components, "web", Property::BuildTarget),
+            (Guidance, "AGENTS.md", Property::GuidanceStatus),
+        ]
+    );
+
+    // 2. A project with a component, a test project, a requirement and a
+    //    guidance file that together fill 4,096 bytes, plus an entry point,
+    //    languages and loose test files.
+    let core_only = Fake::new(
+        53,
+        &[
+            ("AGENTS.md", "markdown", Some("# Agents\n")),
+            ("spec.md", "markdown", Some("# Spec\n\n## REQ-1 Pay\n")),
+            (
+                "Cargo.toml",
+                "project-manifest",
+                Some("[package]\nname = \"pay\"\n"),
+            ),
+            ("tests/t.rs", "rust", Some("#[test]\nfn ok() {}\n")),
+        ],
+    );
+    let with_new_facts = Fake::new(
+        53,
+        &[
+            ("AGENTS.md", "markdown", Some("# Agents\n")),
+            ("spec.md", "markdown", Some("# Spec\n\n## REQ-1 Pay\n")),
+            (
+                "Cargo.toml",
+                "project-manifest",
+                Some("[package]\nname = \"pay\"\n"),
+            ),
+            ("src/main.rs", "rust", Some("fn main() {}\n")),
+            ("tests/t.rs", "rust", Some("#[test]\nfn ok() {}\n")),
+            ("app.py", "python", Some("def run():\n    pass\n")),
+            (
+                "test_app.py",
+                "python",
+                Some("def test_app():\n    assert True\n"),
+            ),
+        ],
+    );
+    let brief = request(None, true, 8);
+    // 2a. Component + test project + requirement + guidance already fills 4,096
+    //     bytes (fitting component, test project and guidance). Adding an entry
+    //     point, languages and loose test files displaces NONE of those core claims.
+    let baseline = alone(&core_only, &everything).page(&brief, 0)?;
+    assert_eq!(baseline.reply.claims.len(), 3);
+    assert!(baseline.reply.claims.iter().any(|c| matches!(
+        c.statement,
+        Statement::Property {
+            property: Property::TestCommand,
+            ..
+        }
+    )));
+    let core_claims = baseline.reply.claims.clone();
+    let at_4k = alone(&with_new_facts, &everything).page(&brief, 0)?;
+    assert!(measured(&at_4k)? <= BRIEF_BYTES);
+    for core in &core_claims {
+        assert!(
+            at_4k.reply.claims.contains(core),
+            "core claim was displaced at 4,096 bytes: {core:#?}\ngot: {:#?}",
+            at_4k.reply.claims
+        );
+    }
+
+    // 2b. Component + requirement + guidance fits in 4,096 bytes with space
+    //     left over: adding entry point, languages and loose test file keeps
+    //     every core claim (component, requirement, guidance) and adds new
+    //     facts inside 4,096 bytes in exact displayed order.
+    let req_core = Fake::new(
+        56,
+        &[
+            ("AGENTS.md", "markdown", Some("# Agents\n")),
+            ("spec.md", "markdown", Some("# Spec\n\n## REQ-1 Pay\n")),
+            (
+                "Cargo.toml",
+                "project-manifest",
+                Some("[package]\nname = \"pay\"\n"),
+            ),
+        ],
+    );
+    let req_with_new = Fake::new(
+        56,
+        &[
+            ("AGENTS.md", "markdown", Some("# Agents\n")),
+            ("spec.md", "markdown", Some("# Spec\n\n## REQ-1 Pay\n")),
+            (
+                "Cargo.toml",
+                "project-manifest",
+                Some("[package]\nname = \"pay\"\n"),
+            ),
+            ("src/main.rs", "rust", Some("fn main() {}\n")),
+            ("app.py", "python", Some("def run():\n    pass\n")),
+            (
+                "test_app.py",
+                "python",
+                Some("def test_app():\n    assert True\n"),
+            ),
+        ],
+    );
+    let req_base = alone(&req_core, &everything).page(&brief, 0)?;
+    assert_eq!(req_base.reply.claims.len(), 3);
+    let room_page = alone(&req_with_new, &everything).page(&brief, 0)?;
+    assert!(measured(&room_page)? <= BRIEF_BYTES);
+    for core in &req_base.reply.claims {
+        assert!(
+            room_page.reply.claims.contains(core),
+            "core claim was displaced in 4,096 bytes: {core:#?}\ngot: {:#?}",
+            room_page.reply.claims
+        );
+    }
+    assert!(
+        room_page.reply.claims.len() > req_base.reply.claims.len(),
+        "leftover space in 4,096 bytes should admit new facts: {:#?}",
+        room_page.reply.claims
+    );
+    let buckets: Vec<u8> = room_page
+        .reply
+        .claims
+        .iter()
+        .map(|claim| match &claim.statement {
+            Statement::Property {
+                property: Property::BuildTarget,
+                ..
+            } if claim.basis != Unknown => 0,
+            Statement::Property {
+                property: Property::EntryPoint,
+                ..
+            } => 1,
+            Statement::Property {
+                property: Property::Language,
+                ..
+            } => 2,
+            Statement::Property {
+                property: Property::TestCommand,
+                ..
+            } => 3,
+            Statement::Property {
+                property: Property::RequirementId,
+                ..
+            } => 4,
+            Statement::Property {
+                property: Property::GuidanceStatus,
+                ..
+            } => 5,
+            Statement::Property {
+                property: Property::TestFile,
+                ..
+            } => 6,
+            _ => 7,
+        })
+        .collect();
+    let mut sorted = buckets.clone();
+    sorted.sort();
+    assert_eq!(buckets, sorted, "displayed order violated: {buckets:?}");
+    Ok(())
+}
+
+#[test]
+fn briefing_multi_member_merge_keeps_caps_and_order() -> Result<()> {
+    let alpha = Fake::new(
+        54,
+        &[
+            ("src/main.py", "python", Some("def main():\n    pass\n")),
+            ("src/extra.rb", "ruby", Some("def x; end\n")),
+            (
+                "tests/test_a1.py",
+                "python",
+                Some("def test_a1():\n    assert True\n"),
+            ),
+            (
+                "tests/test_a2.py",
+                "python",
+                Some("def test_a2():\n    assert True\n"),
+            ),
+            (
+                "tests/test_a3.py",
+                "python",
+                Some("def test_a3():\n    assert True\n"),
+            ),
+        ],
+    );
+    let beta = Fake::new(
+        55,
+        &[
+            (
+                "app/Cargo.toml",
+                "project-manifest",
+                Some("[package]\nname = \"app\"\n"),
+            ),
+            ("app/src/main.rs", "rust", Some("fn main() {}\n")),
+            ("app/src/other.rs", "rust", Some("pub fn other() {}\n")),
+            ("web/util.js", "javascript", Some("export const x = 1;\n")),
+            ("web/more.go", "go", Some("package main\nfunc y() {}\n")),
+            (
+                "tests/test_b1.py",
+                "python",
+                Some("def test_b1():\n    assert True\n"),
+            ),
+        ],
+    );
+    let status = status_of(
+        "group:Both",
+        &[alpha.member("Alpha"), beta.member("Beta")],
+        vec![],
+    );
+    let both = run(vec![&alpha, &beta], status, &everything);
+    let page = both.within(16_384).page(&request(None, true, 8), 0)?;
+    let count = |pred: fn(&Claim) -> bool| page.reply.claims.iter().filter(|c| pred(c)).count();
+    assert_eq!(
+        count(|c| matches!(
+            c.statement,
+            Statement::Property {
+                property: Property::EntryPoint,
+                ..
+            }
+        )),
+        1
+    );
+    assert_eq!(
+        count(|c| matches!(
+            c.statement,
+            Statement::Property {
+                property: Property::Language,
+                ..
+            }
+        )),
+        3
+    );
+    assert_eq!(
+        count(|c| matches!(
+            c.statement,
+            Statement::Property {
+                property: Property::TestFile,
+                ..
+            }
+        )),
+        2
+    );
+    // Component `app` outranks folder `Alpha`, so `app/src/main.rs` is the one
+    // chosen entry point and `rust` is the first chosen language.
+    let entry_val = page.reply.claims.iter().find_map(|c| match &c.statement {
+        Statement::Property {
+            property: Property::EntryPoint,
+            value,
+        } => Some(value.as_str()),
+        _ => None,
+    });
+    assert_eq!(entry_val, Some("app/src/main.rs"));
     Ok(())
 }

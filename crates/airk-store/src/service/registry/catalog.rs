@@ -3,6 +3,7 @@
 //! created whole at schema 15 and is never migrated.
 use super::ServiceRegistry;
 use airk_core::{
+    catalog_fences::MAX_FENCE_BYTES,
     identity::{Incarnation, Sha256Digest, framed_digest},
     index_catalog::{CatalogRevision, IndexId},
     service::ProjectBinding,
@@ -164,7 +165,8 @@ pub(super) mod fixture;
 mod groups;
 pub mod look;
 mod root_witness;
-pub use root_witness::{RootLook, look_at};
+pub use operations::GroupExclusionProbe;
+pub use root_witness::{RootLook, exclusion_roots_digest, look_at};
 
 /// Save the rules of a fixture group through the product writer, outside a
 /// catalog request.
@@ -337,6 +339,19 @@ fn markers(connection: &Connection) -> Result<(i64, i64)> {
         [],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?)
+}
+
+/// The SQL column for the body of a stored receipt. It reads one byte more than
+/// the largest one may have, so that a longer one is noticed.
+fn receipt_body() -> String {
+    format!("substr(payload,1,{})", MAX_FENCE_BYTES + 1)
+}
+
+/// A receipt that was read whole and is within the bound of every receipt.
+/// `length` is the stored one.
+fn is_whole_receipt(length: i64, body: &[u8]) -> bool {
+    body.len() <= MAX_FENCE_BYTES
+        && usize::try_from(length).is_ok_and(|length| length == body.len())
 }
 
 /// Whether the registry has been admitted as an index catalog. Every registry

@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import { ADD_FOLDER, pathOf } from '../../../admin/src/address';
 import { Icon, type IconName } from '../../../admin/src/icons';
 import { readCatalog, type Folder } from '../../../admin/src/manage/catalog';
-import { readHealth, type Health } from '../../../admin/src/manage/health';
+import { healthLine, readHealth, type Health } from '../../../admin/src/manage/health';
 import { Button, Trouble, useRead } from '../../../admin/src/manage/parts';
 import { setPageHost } from '../../../admin/src/pageHost';
 import { AppearanceMenu, followTheme } from './appearance';
@@ -28,7 +28,10 @@ function useStates(folders: readonly Folder[] | null, turn: number): ReadonlyMap
         const part = list.slice(at, at + 4), found = await Promise.all(part.map(folder => readHealth(folder, ended.signal)));
         if (ended.signal.aborted) return;
         setStates(now => { const next = new Map(now); part.forEach((folder, index) => next.set(folder.id, found[index]!)); return next; });
-        busy.push(...part.filter((_, index) => found[index]!.job !== null && !found[index]!.paused));
+        busy.push(...part.filter((_, index) => {
+          const state = found[index]!;
+          return state.job !== null && (!state.paused || state.job.running || state.job.work === 'applying_exclusion');
+        }));
       }
       if (busy.length) timer = window.setTimeout(() => void read(busy), POLL_MS);
     };
@@ -66,7 +69,7 @@ function Lists(): JSX.Element {
       {folders.length === 0 ? <div class="pad"><p class="muted">AIRK searches only the folders that you approve.</p><Button look="primary" icon="plus" onClick={addFolder}>Add folder</Button></div>
         : <ul>{folders.map(folder => {
           const state = states.get(folder.id), label = state?.label ?? 'Checking', name = `folder:${folder.name}`;
-          return <Row key={folder.id} icon="folder" name={folder.name} title={`${folder.path}\n${label}. ${state?.text ?? ''}\nOpen in Workbench`} chosen={chosen === name} choose={() => open(name)}>
+          return <Row key={folder.id} icon="folder" name={folder.name} title={`${folder.path}\n${label}. ${state ? healthLine(state) : ''}\nOpen in Workbench`} chosen={chosen === name} choose={() => open(name)}>
             <><span class={`dot ${state?.tone ?? 'quiet'}`} aria-hidden="true" /><span class="hidden-text">{label}</span></></Row>;
         })}</ul>}
     </Section>

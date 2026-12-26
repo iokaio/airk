@@ -3,6 +3,8 @@
 // read, groups, and the end of a folder. The expected requests are written by
 // hand from the contracts of the operations.
 import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
 import { browserSkip } from '../../ui/test/browserHarness.mjs';
 import { named } from '../../../scripts/ui-review/admin-steps.mjs';
@@ -121,6 +123,36 @@ test('a state that settles after the work has ended is read again without a pres
   await page.see('The index matches the saved files.');
   const reads = page.sent('indexes.status').length;
   assert.ok(reads >= 2 && reads <= 4, `${reads} reads`);
+});
+
+test('a folder waiting for a resident place is checked again without a press', options, async t => {
+  const state = { ...none(), folders: [folder(11, 'Project notes', 'D:\\work\\notes')] };
+  const page = await shellPage(t, { state, ask: (operation, _body, state) => {
+    if (operation !== 'indexes.status' || state.placeAvailable) return undefined;
+    const error = { code: 'scoped_connection_unavailable', retryable: true, resident_limit: 2, retry_after_ms: 2000, message: 'An internal service message.' };
+    return { status: 'tool_result', result: { isError: true, structuredContent: { error } } };
+  } });
+  await page.see('AIRK is busy with other folders and will check this index again shortly.');
+  await page.user.see(`document.querySelector('.cards > li h3 .pill.quiet')?.innerText === 'Unknown'`);
+  assert.doesNotMatch(await page.read(), /internal service message/i);
+
+  const pictures = process.env.AIRK_F9_CARD_PICTURES;
+  if (pictures) {
+    for (const scheme of ['light', 'dark']) {
+      await page.browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
+      await page.user.see(`matchMedia('(prefers-color-scheme: ${scheme})').matches`);
+      const clip = await page.browser.evaluate(`(() => {
+        const { x, y, width, height } = document.querySelector('.cards > li').getBoundingClientRect();
+        return { x: x - 8, y: y - 8, width: width + 16, height: height + 16, scale: 1 };
+      })()`);
+      const { data } = await page.browser.call('Page.captureScreenshot', { format: 'png', clip });
+      await writeFile(join(pictures, `resident-place-${scheme}.png`), Buffer.from(data, 'base64'));
+    }
+  }
+
+  state.placeAvailable = true;
+  await page.see('The index matches the saved files.');
+  assert.ok(page.sent('indexes.status').length >= 2);
 });
 
 test('the state of a folder arrives without moving the actions below it', options, async t => {
@@ -311,6 +343,56 @@ test('the deletion of an index is followed from its acknowledgement, also when t
   await page.see('AIRK has deleted the stored index.');
   assert.ok(looks >= 2 && looks <= 3, `${looks} looks`);
 });
+
+for (const [outcome, width, words] of [
+  ['ready', 1080, 'Ready. The index matches the saved files.'],
+  ['unavailable', 390, 'Unknown.'],
+]) {
+  test(`Storage buttons stay in place when delayed index health is ${outcome}`, options, async t => {
+    const sample = folder(11, 'Sample reports', 'D:\\examples\\reports'), health = held();
+    t.after(() => health.release());
+    const page = await shellPage(t, {
+      state: { folders: [sample], groups: [], defaults: [] },
+      ask: (operation, body) => operation === 'indexes.status' && body.index_id === sample.id ? health.ask() : undefined,
+    });
+    await page.browser.call('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    await page.row(sample.name, 'Storage and removal');
+    await health.arrived;
+    await page.see('Storage and removal');
+    await page.see('Checking…');
+    const capture = async stage => {
+      const output = process.env.AIRK_STORAGE_SHOTS;
+      if (!output || outcome !== 'ready') return;
+      for (const theme of ['light', 'dark']) {
+        await page.browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
+        const clip = await page.browser.evaluate(`document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => {
+          const card = [...document.querySelectorAll('.narrow-page .card')].find(card => card.querySelector('h3').textContent === 'Index');
+          const { x, y, width, height } = card.getBoundingClientRect();
+          done({ x: scrollX + x, y: scrollY + y, width, height, scale: 1 });
+        })))`);
+        const { data } = await page.browser.call('Page.captureScreenshot', { format: 'png', clip });
+        await writeFile(join(output, `storage-${stage}-${theme}.png`), Buffer.from(data, 'base64'), { flag: 'wx' });
+      }
+      await page.browser.call('Emulation.setEmulatedMedia', { features: [] });
+    };
+    const places = () => page.browser.evaluate(`Object.fromEntries([...document.querySelectorAll('.narrow-page .card button')].map(button => {
+      const { x, y, width, height } = button.getBoundingClientRect();
+      return [button.textContent.trim(), { x, y, width, height }];
+    }))`);
+    const before = await places();
+    await capture('checking');
+    health.release(outcome === 'ready' ? undefined : refusal('index_status_unavailable'));
+    await page.see(words);
+    const after = await places();
+    for (const label of ['Rename', 'Rebuild index', 'Move index', 'Review removal', 'Pause indexing']) {
+      assert.ok(after[label], label);
+      assert.deepEqual(after[label], before[label], label);
+    }
+    await capture('ready');
+    await page.press('Move index');
+    await page.see('Stored now in');
+  });
+}
 
 test('an index moves to other storage after a review that names both places', options, async t => {
   const state = payments();
@@ -506,4 +588,179 @@ test('no Admin page runs past the side, however narrow it is', options, async t 
   await page.press('Choose skills'); await page.see('5 of 11 selected'); await fits('Choose skills');
   await page.press('Review 5 skills'); await page.see('Install 5'); await fits('Skill review');
   await page.press('Install 5'); await page.see('5 skills installed'); await page.press('View files'); await page.press('Review'); await page.see('Follow these steps.'); await fits('Skill result');
+});
+
+test('a folder whose first full pass failed shows Partial index without claiming the previous index is kept, and exclusions refusal names blocking jobs', options, async t => {
+  const jobId = hex('4a', 64);
+  const state = {
+    ...none(),
+    folders: [
+      folder(11, 'Partial one', 'D:\\partial', { files: 32, health: 'ready' }),
+      folder(12, 'Complete one', 'D:\\complete', { files: 120, health: 'missing' }),
+    ],
+  };
+  const page = await shellPage(t, {
+    state,
+    ask: (operation, body) => {
+      if (operation === 'indexes.status' && body.index_id === EXPORTER) {
+        return {
+          status: 'tools_call',
+          result: {
+            isError: false,
+            structuredContent: {
+              schema: 'airk.status/2',
+              index_state: 'available',
+              files: 32,
+              publication: { token: `airk-r1:${hex('0e', 32)}:1:${hex('11', 64)}` },
+              freshness: {
+                state: 'unknown',
+                reason: 'never_indexed',
+                failure: 'storage_full',
+                last_reconciled_unix_ms: null,
+                checked_unix_ms: Date.now() - 30_000,
+              },
+            },
+          },
+        };
+      }
+      if (operation === 'catalog.source_draft') {
+        return refusal('source_change_jobs_pending', {
+          retryable: true,
+          native: {
+            status: 'source_change_busy',
+            code: 'source_change_jobs_pending',
+            busy: {
+              index_id: EXPORTER,
+              pending_jobs: 1,
+              running_jobs: 1,
+              jobs: [
+                { id: jobId, kind: 'verify', state: 'running', automatic: false },
+                { id: hex('5b', 64), kind: 'index', state: 'pending', automatic: false },
+              ],
+            },
+          },
+        });
+      }
+      return undefined;
+    },
+  });
+  await page.see('Partial index');
+  const shown = await page.read();
+  assert.match(shown, /Partial one[\s\S]*Partial index[\s\S]*Only part of this folder is indexed so far/);
+  assert.doesNotMatch(shown.split('Complete one')[0], /previous index is kept/);
+  assert.match(shown.split('Complete one')[1], /The previous index is kept\./);
+
+  await page.row('Partial one', 'Review exclusions');
+  await page.see('Nothing is excluded here');
+  await page.type('Folder or file to exclude', 'D:\\partial\\drafts');
+  await page.press('Exclude');
+  await page.see('Cannot change this folder while an integrity check you started is running and indexing is waiting, so nothing was changed. Wait for them to finish, then try again.');
+  const alertText = await page.browser.evaluate(`document.querySelector('[role=alert]')?.innerText ?? ''`);
+  assert.doesNotMatch(alertText, /idx_|airk job|Stop indexing/);
+});
+
+test('C3: paused folder in exclusion claim gap keeps polling without user action until settled, and paused failed exclusion offers Refresh now', options, async t => {
+  const state = {
+    ...none(),
+    folders: [
+      folder(11, 'ClaimGap', 'D:\\claimgap', { files: 40, health: 'ready' }),
+      folder(12, 'PausedFailed', 'D:\\pausedfailed', { files: 40, health: 'ready' }),
+    ],
+  };
+  const GAP_ID = state.folders[0].id;
+  const FAIL_ID = state.folders[1].id;
+  let gapReads = 0;
+  let settled = false;
+  const page = await shellPage(t, {
+    state,
+    ask: (operation, body) => {
+      if (operation === 'indexes.status' && body.index_id === GAP_ID) {
+        gapReads += 1;
+        if (gapReads >= 2) settled = true;
+        if (!settled) {
+          return {
+            status: 'tools_call',
+            result: {
+              isError: false,
+              structuredContent: {
+                schema: 'airk.index.status/3',
+                index_state: 'unavailable',
+                files: null,
+                index_error: { code: 'source_policy_unavailable' },
+                source_policy: { removal_pending: true, control_dependencies: ['source_policy'] },
+                freshness: { describes: 'folder', state: 'unknown', reason: 'evidence_unavailable', checked_unix_ms: Date.now() },
+              },
+            },
+          };
+        }
+        return {
+          status: 'tools_call',
+          result: {
+            isError: false,
+            structuredContent: {
+              schema: 'airk.index.status/3',
+              index_state: 'available',
+              files: 35,
+              publication: { token: `airk-r1:${hex('0e', 32)}:2:${hex('22', 64)}` },
+              freshness: { describes: 'folder', state: 'current', reason: 'paused', last_reconciled_unix_ms: Date.now(), checked_unix_ms: Date.now() },
+            },
+          },
+        };
+      }
+      if (operation === 'indexes.progress' && body.progress?.project === state.folders[0].binding) {
+        return { observation: null, pending_job: null, queued_jobs: [], project_paused: true };
+      }
+      if (operation === 'catalog.policy_status' && body.catalog_policy_status?.index_id === GAP_ID) {
+        return {
+          index_id: GAP_ID,
+          snapshot: { policy: { denies: [{ rule_id: 'r1', path: 'secret' }] }, application: null },
+          job: { id: 'pol-gap', kind: 'configure', state: 'running', work: 'applying_exclusion', can_stop: false, retry: 'automatic' },
+        };
+      }
+      if (operation === 'indexes.status' && body.index_id === FAIL_ID) {
+        return {
+          status: 'tools_call',
+          result: {
+            isError: false,
+            structuredContent: {
+              schema: 'airk.index.status/3',
+              index_state: 'unavailable',
+              files: null,
+              index_error: { code: 'source_policy_unavailable' },
+              source_policy: { removal_pending: true, control_dependencies: ['source_policy'] },
+              freshness: { describes: 'folder', state: 'unknown', reason: 'evidence_unavailable', checked_unix_ms: Date.now() },
+            },
+          },
+        };
+      }
+      if (operation === 'indexes.progress' && body.progress?.project === state.folders[1].binding) {
+        return { observation: null, pending_job: null, queued_jobs: [], project_paused: true };
+      }
+      if (operation === 'catalog.policy_status' && body.catalog_policy_status?.index_id === FAIL_ID) {
+        return {
+          index_id: FAIL_ID,
+          snapshot: { policy: { denies: [{ rule_id: 'r2', path: 'secret' }] }, application: null },
+          job: { id: 'pol-fail', kind: 'configure', state: 'failed', work: 'applying_exclusion', can_stop: false, retry: 'none' },
+        };
+      }
+      return undefined;
+    },
+  });
+
+  // First read: ClaimGap is Updating (no Resume indexing, no Stop indexing) even though paused & progress is empty.
+  await page.see('Applying an exclusion.');
+  const firstCardButtons = await page.browser.evaluate(`[...document.querySelectorAll('li.card')[0].querySelectorAll('button')].map(b => b.innerText.trim())`);
+  assert.ok(!firstCardButtons.includes('Resume indexing'), `must not offer Resume indexing during paused exclusion claim gap: ${JSON.stringify(firstCardButtons)}`);
+  assert.ok(!firstCardButtons.includes('Stop indexing'), `must not offer Stop indexing during exclusion: ${JSON.stringify(firstCardButtons)}`);
+
+  // Without ANY user click, Admin automatically polls again (~2s) and transitions ClaimGap to Paused (settled).
+  await page.see('Indexing is paused. Searches use the last index.');
+  assert.ok(gapReads >= 2, `expected automatic follow-up read without user action, got ${gapReads}`);
+
+  // Expand PausedFailed (second card): must offer Refresh now, NOT Resume indexing!
+  await page.press('Actions for PausedFailed');
+  await page.see('Refresh the folder to try again.');
+  const secondCardButtons = await page.browser.evaluate(`[...document.querySelectorAll('li.card')[1].querySelectorAll('button')].map(b => b.innerText.trim())`);
+  assert.ok(secondCardButtons.includes('Refresh now'), `paused failed exclusion must offer Refresh now: ${JSON.stringify(secondCardButtons)}`);
+  assert.ok(!secondCardButtons.includes('Resume indexing'), `paused failed exclusion must not offer Resume indexing: ${JSON.stringify(secondCardButtons)}`);
 });

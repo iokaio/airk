@@ -126,6 +126,7 @@ fn entry(root: &str, extracted: &Extracted) -> Result<FileEntry> {
         extracted_bytes: full.extracted_bytes(),
         facts: full.facts.len(),
         profile: Some(extracted.profile.clone()),
+        older_extractor: false,
     });
     compact.chunks.clear();
     compact.facts.clear();

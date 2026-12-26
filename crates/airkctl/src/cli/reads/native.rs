@@ -429,6 +429,7 @@ fn refused(error: EvidenceReadError) -> Refused {
                 Some("airk folder tree --in <folder> --repos-only")
             }
             EvidenceRefused::LocationNotFound => Some("airk folder tree --in <folder>"),
+            EvidenceRefused::LeftOutForSize => Some("airk index status --in <folder>"),
             EvidenceRefused::ContinuationMismatch => {
                 Some("Repeat the first request unchanged, with --continue added.")
             }
@@ -461,7 +462,7 @@ const SHOWN_REVIEWS: usize = 5;
 /// Why a rule of a group needs its owner.
 const fn review_text(reason: RuleReviewReason) -> &'static str {
     match reason {
-        RuleReviewReason::LocationMissing => "the directory no longer exists",
+        RuleReviewReason::LocationMissing => "the directory was missing when checked",
         RuleReviewReason::RootReplaced => {
             "the folder was deleted, moved or replaced, or cannot be reached"
         }
@@ -538,12 +539,12 @@ pub(super) fn observe(reply: &EvidenceReadReply) -> StrictObservation {
                 }
             }
         }
-        // A document is delivered only after its live source matched the
-        // indexed bytes; any other state is a typed refusal.
+        // A document is delivered after its live source matched the indexed
+        // bytes, or with `staleness` when the live file is held in use.
         EvidenceResult::Read(output) => {
             observation.source_matches = Some(match output.as_ref() {
                 ReadOutput::Code(code) => code.verification == SourceCheckState::Matched,
-                ReadOutput::Document(_) => true,
+                ReadOutput::Document(doc) => doc.staleness.is_none(),
                 ReadOutput::Outline(outline) => outline.verification == SourceCheckState::Matched,
             });
         }

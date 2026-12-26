@@ -1,12 +1,12 @@
 # Current agent assignment
 
-**AIRK 1.10.2 · Trim · release from `main` · 24 December 2026**
+**AIRK 1.10.3 · fixes · `fix/1.10.3-fixes` · 24 December 2026**
 
-**AIRK 1.10.1 is published** on GitHub, on https://airk.ioka.io/ and on the VS Code Marketplace, from main dd745b0b5. **AIRK 1.10.2** follows from `fix/1.10.2-ui-tweaks`; [GitHub Releases](https://github.com/iokaio/airk/releases) shows whether it is out. The newest section of the [ledger](trim/ledger.md) holds the evidence and the work left for after 1.10. Reuse the existing Trim Run.
+AIRK 1.10.2 is published. The current work is the [1.10.3 plan](1.10.3/plan.md), which holds the fixes, their status and acceptance checks. F1 to F9 are committed.
 
-The owner's authority for the release pull request, merge, tag and publication covers 1.10.2 and nothing later. What remains after it is the cleanup of our own test copies, and then the Trim campaign is closed. `feat/1.10-trim` and `fix/1.10.1-fix` are closed, and `fix/1.10.2-ui-tweaks` closes when its pull request merges: do not commit to them, push them or branch from them. Later work starts on a new branch from the updated `origin/main`, under the [authority rules](../../AGENTS.md#authority), and each PR and merge needs a new yes from the owner. Never start `extension-release.yml` again with `publish=true` for a published version: it would open a pull request for the next version.
+**Authority.** The owner authorized the branch, the plan and the implementation, with an Antigravity writer and a Grok reviewer. Commit reviewed slices locally on `fix/1.10.3-fixes`. On 26 December 2026 the owner authorized push, pull request, merge and publication of 1.10.3, but only after the [owner's checklist](1.10.3/owner-checklist.md) has passed ([Decision 203](workbench-v2/decisions.md#decision-203--what-1103-leaves-for-1104)). The Trim campaign is closed. The Trim branches, `fix/1.10.1-fix`, `fix/1.10.2-ui-tweaks` and `docs/reorg-docs` are closed: do not commit to them, push them or branch from them. Never start `extension-release.yml` again with `publish=true` for a published version: it would open a pull request for the next version.
 
-A later release follows [Before a release PR](../../CONTRIBUTING.md#before-a-release-pr) on its exact final commit, then the [release procedure](../development/release-workflow.md). Earlier decisions stay in force: [Decision 175](workbench-v2/decisions.md) ended 1.9.x, and its coordinator chain is never resumed. The [implementation plan](../trim-plan.md) and the [accelerated plan](trim/faster-delivery-proposal.md) describe how the finished packages were built.
+A release follows [Before a release PR](../../CONTRIBUTING.md#before-a-release-pr) on its exact final commit, then the [release procedure](../development/release-workflow.md). The sections below come from the Trim campaign. Their protections, costs and host rules still apply. For the pair, version and branch, this section and the 1.10.3 plan take precedence.
 
 ## Where to start
 

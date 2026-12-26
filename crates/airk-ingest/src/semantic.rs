@@ -100,6 +100,48 @@ pub fn prepare(
     })
 }
 
+/// Outcome of checking an imported analysis manifest's build inputs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BuildInputsCheck {
+    Valid,
+    Changed,
+    /// No readable input changed, but one or more build inputs were held in use
+    /// by another program. Imported facts stay kept and the folder is marked
+    /// in use until readable again.
+    InUse(Vec<String>),
+}
+
+pub fn check_build_inputs(root: &Path, m: &AnalysisManifest) -> BuildInputsCheck {
+    if m.build_inputs.is_empty() || m.build_inputs.len() > 1000 {
+        return BuildInputsCheck::Changed;
+    }
+    let mut total = 0usize;
+    let mut in_use = Vec::new();
+    for (path, expected) in &m.build_inputs {
+        let bound = match bound_path(root, path) {
+            Ok(bound) => bound,
+            Err(_) => return BuildInputsCheck::Changed,
+        };
+        match read_bounded(&bound, 8_388_608) {
+            Ok(bytes) => {
+                total = total.saturating_add(bytes.len());
+                if total > MAX_IMPORT_BYTES || digest(&bytes) != *expected {
+                    return BuildInputsCheck::Changed;
+                }
+            }
+            Err(error) if crate::source_read::is_source_file_in_use(&error) => {
+                in_use.push(path.clone());
+            }
+            Err(_) => return BuildInputsCheck::Changed,
+        }
+    }
+    if in_use.is_empty() {
+        BuildInputsCheck::Valid
+    } else {
+        BuildInputsCheck::InUse(in_use)
+    }
+}
+
 pub fn validate_build_inputs(root: &Path, m: &AnalysisManifest) -> Result<()> {
     ensure!(
         !m.build_inputs.is_empty() && m.build_inputs.len() <= 1000,

@@ -151,7 +151,8 @@ fn native_relative_path(path: &str, directory: bool) -> bool {
         }
 }
 
-fn beneath(path: &str, parent: &str) -> bool {
+/// Whether `path` is `parent` or below it, compared as an exclusion compares.
+pub fn beneath(path: &str, parent: &str) -> bool {
     parent.is_empty()
         || same(path, parent)
         || path
@@ -422,7 +423,9 @@ mod tests {
                 rule_id: DenyId::from_identity(Incarnation::from_bytes([1; 16])),
                 reason: DenyReason::Trim,
                 created_epoch: CatalogRevision::INITIAL,
+                size: None,
             }],
+            generated_files: None,
         };
         assert!(!allows(&policy, "/fixture", "Private/new.rs", false));
         assert!(!allows(&policy, "/fixture", "Private", true));
@@ -473,7 +476,9 @@ mod tests {
                 rule_id: DenyId::from_identity(Incarnation::from_bytes([1; 16])),
                 reason: DenyReason::Trim,
                 created_epoch: CatalogRevision::INITIAL,
+                size: None,
             }],
+            generated_files: None,
         };
         assert!(!allows(
             &policy,
@@ -575,7 +580,9 @@ mod tests {
                 rule_id: DenyId::from_identity(Incarnation::from_bytes([1; 16])),
                 reason: DenyReason::Trim,
                 created_epoch: CatalogRevision::INITIAL,
+                size: None,
             }],
+            generated_files: None,
         };
         assert!(allows(
             &policy,
@@ -653,6 +660,7 @@ mod tests {
                 path: "model/manifest.json".into(),
             }]),
             denies: vec![],
+            generated_files: None,
         };
         assert!(allows_absolute_input_checked(
             &policy,
@@ -692,6 +700,7 @@ mod tests {
             rule_id: DenyId::from_identity(Incarnation::from_bytes([4; 16])),
             reason: DenyReason::Trim,
             created_epoch: policy.epoch,
+            size: None,
         });
         assert!(!allows_directory_input_checked(
             &policy,

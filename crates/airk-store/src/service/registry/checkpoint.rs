@@ -410,6 +410,7 @@ fn snapshot_with_publications(
 #[derive(Debug)]
 pub struct UnavailablePublication {
     pub name: String,
+    pub binding: ProjectBinding,
     pub storage: PathBuf,
 }
 
@@ -420,10 +421,20 @@ pub struct OldPublication {
     pub binding: ProjectBinding,
 }
 
+/// A registered index whose stored files are corrupted or unreadable and can be rebuilt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadablePublication {
+    pub name: String,
+    pub binding: ProjectBinding,
+    pub storage: PathBuf,
+    pub reason: String,
+}
+
 /// What the retained indexes of a stopped service look like.
 #[derive(Debug, Default)]
 pub struct RetainedPublications {
     pub unavailable: Vec<UnavailablePublication>,
+    pub unreadable: Vec<UnreadablePublication>,
     pub old_format: Vec<OldPublication>,
 }
 
@@ -433,8 +444,15 @@ enum Formats<'a> {
     AsSaved,
     /// An upgrade refuses it.
     Current,
-    /// Kept data lists it. Damage still refuses.
+    /// Kept data lists older formats; damage still refuses.
     ListOld(&'a mut Vec<ProjectBinding>),
+    /// Setup repair/recovery lists older formats and damaged/corrupted indexes
+    /// for rebuild while continuing to refuse future schemas, locks, permissions,
+    /// symlinks, and foreign ownership.
+    Recoverable {
+        old: &'a mut Vec<ProjectBinding>,
+        unreadable: &'a mut Vec<(ProjectBinding, String)>,
+    },
 }
 
 impl Formats<'_> {
@@ -447,16 +465,63 @@ impl Formats<'_> {
 /// used for checkpoint publications. Report absent storage without opening
 /// source or creating collections.
 pub fn verify_retained_publication_formats(control: &Path) -> Result<Vec<UnavailablePublication>> {
-    retained_publications(control, false).map(|found| found.unavailable)
+    retained_publications(control, false, false).map(|found| found.unavailable)
 }
 
 /// [`verify_retained_publication_formats`] for data that an uninstall kept: an
 /// index in an older format is listed, because its folder can be indexed again.
 pub fn inspect_kept_publications(control: &Path) -> Result<RetainedPublications> {
-    retained_publications(control, true)
+    retained_publications(control, true, false)
 }
 
-fn retained_publications(control: &Path, list_old: bool) -> Result<RetainedPublications> {
+/// Inspect retained publications for Setup recovery/repair: missing, older-format,
+/// and corrupted/unreadable indexes are collected for rebuild while healthy
+/// indexes stay untouched and permission/lock/future-schema errors still refuse.
+pub fn inspect_recoverable_publications(control: &Path) -> Result<RetainedPublications> {
+    inspect_recoverable_publications_before(control, retained_publication_deadline())
+}
+
+/// One budget for a retained-state observation, including any caller retries.
+pub fn retained_publication_deadline() -> Instant {
+    super::scope::scope_now() + Duration::from_secs(5)
+}
+
+/// Inspect recoverable publications without extending the caller's read budget.
+pub fn inspect_recoverable_publications_before(
+    control: &Path,
+    until: Instant,
+) -> Result<RetainedPublications> {
+    retained_publications_before(control, true, true, until)
+}
+
+/// Check whether a subsequent read ran out of time under the same deadline.
+pub fn retained_observation_expired(error: &anyhow::Error) -> bool {
+    error.is::<super::scope::SavedScopeExpired>()
+        || matches!(
+            error.downcast_ref::<CheckpointLimit>(),
+            Some(CheckpointLimit("publication observation deadline"))
+        )
+}
+
+fn retained_publications(
+    control: &Path,
+    list_old: bool,
+    allow_unreadable: bool,
+) -> Result<RetainedPublications> {
+    retained_publications_before(
+        control,
+        list_old,
+        allow_unreadable,
+        retained_publication_deadline(),
+    )
+}
+
+fn retained_publications_before(
+    control: &Path,
+    list_old: bool,
+    allow_unreadable: bool,
+    until: Instant,
+) -> Result<RetainedPublications> {
     if !control.join("service-1.4.sqlite3").try_exists()? {
         ensure!(
             !control.join("index-catalog-genesis.json").try_exists()?,
@@ -464,7 +529,6 @@ fn retained_publications(control: &Path, list_old: bool) -> Result<RetainedPubli
         );
         return Ok(RetainedPublications::default());
     }
-    let until = super::scope::scope_now() + Duration::from_secs(5);
     ServiceRegistry::with_saved_before(control, Some(until), None, |registry| {
         let tx = registry.connection.unchecked_transaction()?;
         ensure!(
@@ -476,7 +540,13 @@ fn retained_publications(control: &Path, list_old: bool) -> Result<RetainedPubli
         let bindings = registry.bindings()?;
         let indexes = capture_indexes(&tx, &bindings)?;
         let mut old = Vec::new();
-        let formats = if list_old {
+        let mut unreadable_raw = Vec::new();
+        let formats = if allow_unreadable {
+            Formats::Recoverable {
+                old: &mut old,
+                unreadable: &mut unreadable_raw,
+            }
+        } else if list_old {
             Formats::ListOld(&mut old)
         } else {
             Formats::Current
@@ -493,12 +563,30 @@ fn retained_publications(control: &Path, list_old: bool) -> Result<RetainedPubli
                 let registration = registry.retained_project(row.binding)?.registration;
                 unavailable.push(UnavailablePublication {
                     name: publication_name(registry, &registration, active)?,
+                    binding: row.binding,
                     storage: Path::new(&registration.data_root)
                         .join("collections-1.4")
                         .join(&registration.collection),
                 });
             }
         }
+        let unreadable = unreadable_raw
+            .into_iter()
+            .map(|(binding, reason)| {
+                let registration = registry.retained_project(binding)?.registration;
+                let active = indexes
+                    .iter()
+                    .find(|index| index.binding == binding && !index.retired);
+                Ok(UnreadablePublication {
+                    name: publication_name(registry, &registration, active)?,
+                    binding,
+                    storage: Path::new(&registration.data_root)
+                        .join("collections-1.4")
+                        .join(&registration.collection),
+                    reason,
+                })
+            })
+            .collect::<Result<_>>()?;
         let old_format = old
             .into_iter()
             .map(|binding| {
@@ -515,6 +603,7 @@ fn retained_publications(control: &Path, list_old: bool) -> Result<RetainedPubli
         tx.commit()?;
         Ok(RetainedPublications {
             unavailable,
+            unreadable,
             old_format,
         })
     })
@@ -572,18 +661,50 @@ fn capture_publications(
             // metadata, but there is no live publication to inspect.
             PublicationState::UnavailableStorage
         } else {
-            let captured =
-                match capture_publication(registry, &registration, active_index, verify_current) {
-                    Err(error) if error.is::<crate::index::IncompatibleIndex>() => {
-                        if let Formats::ListOld(old) = &mut formats {
-                            old.push(*binding);
-                            Ok(PublicationState::Empty)
-                        } else {
-                            Err(error)
+            let captured = match capture_publication(
+                registry,
+                &registration,
+                active_index,
+                verify_current,
+                until,
+            ) {
+                Err(error) if is_read_contention(&error) => Err(error),
+                Err(error) if error.is::<crate::index::IncompatibleIndex>() => match &mut formats {
+                    Formats::ListOld(old) => {
+                        old.push(*binding);
+                        Ok(PublicationState::Empty)
+                    }
+                    Formats::Recoverable { old, .. } => {
+                        match publication_has_future_schema(&registration, until) {
+                            Ok(true) => Err(error),
+                            Ok(false) => {
+                                old.push(*binding);
+                                Ok(PublicationState::Empty)
+                            }
+                            Err(error) if is_read_contention(&error) => Err(error),
+                            Err(error) => return Err(error),
                         }
                     }
-                    captured => captured,
-                };
+                    Formats::AsSaved | Formats::Current => Err(error),
+                },
+                Err(error) if crate::index::is_corrupt_index_error(&error) => {
+                    if let Formats::Recoverable { unreadable, .. } = &mut formats {
+                        unreadable.push((*binding, format!("{error:#}")));
+                        Ok(PublicationState::Empty)
+                    } else {
+                        Err(error)
+                    }
+                }
+                captured => captured,
+            };
+            let captured = match captured {
+                Err(error) if is_read_contention(&error) => {
+                    let name = publication_name(registry, &registration, active_index)
+                        .unwrap_or_else(|_| registration.collection.clone());
+                    return Err(error.context(RetainedIndexBusy(name)));
+                }
+                captured => captured,
+            };
             captured.with_context(|| {
                 let name = publication_name(registry, &registration, active_index)
                     .unwrap_or_else(|_| registration.collection.clone());
@@ -603,6 +724,44 @@ fn capture_publications(
         });
     }
     Ok(publications)
+}
+
+#[derive(Debug)]
+struct RetainedIndexBusy(String);
+
+impl std::fmt::Display for RetainedIndexBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "AIRK is using index {:?}", self.0)
+    }
+}
+
+impl std::error::Error for RetainedIndexBusy {}
+
+/// Return the observed index name when native read contention identifies one.
+pub fn busy_retained_index(error: &anyhow::Error) -> Option<&str> {
+    error
+        .downcast_ref::<RetainedIndexBusy>()
+        .map(|busy| busy.0.as_str())
+}
+
+fn publication_has_future_schema(
+    registration: &ProjectRegistration,
+    until: Instant,
+) -> Result<bool> {
+    let data = Path::new(&registration.data_root);
+    let collection = crate::service::collection::Collection::existing(
+        data,
+        &registration.root,
+        &registration.collection,
+    )?;
+    let Some(selected) = collection.select_existing_for_setup(until)? else {
+        return Ok(false);
+    };
+    let database = selected.store.directory().join(crate::index::DATABASE_FILE);
+    if !database.try_exists()? {
+        return Ok(false);
+    }
+    crate::index::is_future_version(&database)
 }
 
 fn publication_name(
@@ -640,6 +799,7 @@ fn capture_publication(
     registration: &ProjectRegistration,
     active_index: Option<&CatalogIndexCheckpoint>,
     verify_current: bool,
+    until: Instant,
 ) -> Result<PublicationState> {
     let binding = registration.binding;
     let data = Path::new(&registration.data_root);
@@ -664,8 +824,12 @@ fn capture_publication(
         // Both manifest and object gates already exist. No create/open of
         // a writable index and no model/source provisioning is permitted.
         let selected = if verify_current {
-            let Some(selected) = collection.select_existing_for_setup()? else {
-                return Ok(PublicationState::Empty);
+            let Some(selected) = collection.select_existing_for_setup(until)? else {
+                return Ok(if registry.project_setup_pending(binding)? {
+                    PublicationState::Empty
+                } else {
+                    PublicationState::UnavailableStorage
+                });
             };
             selected
         } else {
@@ -1087,5 +1251,97 @@ mod tests {
             65537
         );
         Ok(())
+    }
+
+    #[test]
+    fn corrupt_index_classifier_excludes_locks_permissions_and_incompatible_versions() {
+        use crate::index::{CorruptIndex, IncompatibleIndex, is_corrupt_index_error};
+
+        // Never corrupt: raw errors from non-index sources (registry, receipt, pointer,
+        // locks, permissions, SQLITE_SCHEMA, QueryReturnedNoRows, raw serde_json::Error,
+        // IncompatibleIndex, symlinks).
+        let perm = anyhow::Error::new(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "permission denied",
+        ));
+        assert!(!is_corrupt_index_error(&perm));
+        let would_block = anyhow::Error::new(std::io::Error::new(
+            std::io::ErrorKind::WouldBlock,
+            "locked",
+        ));
+        assert!(!is_corrupt_index_error(&would_block));
+        let busy = anyhow::Error::new(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error {
+                code: rusqlite::ErrorCode::DatabaseBusy,
+                extended_code: 5,
+            },
+            Some("database is locked".into()),
+        ));
+        assert!(!is_corrupt_index_error(&busy));
+        let cannot_open = anyhow::Error::new(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error {
+                code: rusqlite::ErrorCode::CannotOpen,
+                extended_code: 14,
+            },
+            Some("unable to open database file".into()),
+        ));
+        assert!(!is_corrupt_index_error(&cannot_open));
+        let incompatible = anyhow::Error::new(IncompatibleIndex);
+        assert!(!is_corrupt_index_error(&incompatible));
+        let symlink = anyhow::anyhow!("symlink alias rejected on database");
+        assert!(!is_corrupt_index_error(&symlink));
+        let schema_changed =
+            crate::index::classify_index_sqlite_error(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error {
+                    code: rusqlite::ErrorCode::SchemaChanged,
+                    extended_code: 17,
+                },
+                Some("database schema has changed".into()),
+            ));
+        assert!(
+            !is_corrupt_index_error(&schema_changed),
+            "SQLITE_SCHEMA can occur from another connection on a healthy index"
+        );
+        let no_rows =
+            crate::index::classify_index_sqlite_error(rusqlite::Error::QueryReturnedNoRows);
+        assert!(!is_corrupt_index_error(&no_rows));
+        let raw_json: anyhow::Error = serde_json::from_slice::<serde_json::Value>(b"{bad")
+            .unwrap_err()
+            .into();
+        assert!(
+            !is_corrupt_index_error(&raw_json),
+            "untyped serde_json::Error from a non-index file must never count as index damage"
+        );
+        let raw_sqlite = anyhow::Error::new(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error {
+                code: rusqlite::ErrorCode::NotADatabase,
+                extended_code: 26,
+            },
+            Some("file is not a database".into()),
+        ));
+        assert!(
+            !is_corrupt_index_error(&raw_sqlite),
+            "untyped rusqlite::Error from a non-index database (e.g. service registry) must never count as index damage"
+        );
+
+        // Typed index-file damage: CorruptIndex and index-file SQLite corruption.
+        let direct = anyhow::Error::new(CorruptIndex("truncated active.json".into()));
+        assert!(is_corrupt_index_error(&direct));
+        let not_db = crate::index::classify_index_sqlite_error(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error {
+                code: rusqlite::ErrorCode::NotADatabase,
+                extended_code: 26,
+            },
+            Some("file is not a database".into()),
+        ));
+        assert!(is_corrupt_index_error(&not_db));
+        let corrupt = crate::index::classify_index_sqlite_error(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error {
+                code: rusqlite::ErrorCode::DatabaseCorrupt,
+                extended_code: 11,
+            },
+            Some("database disk image is malformed".into()),
+        ));
+        assert!(is_corrupt_index_error(&corrupt));
     }
 }

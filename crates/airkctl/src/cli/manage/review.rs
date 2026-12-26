@@ -20,9 +20,10 @@
 //! the present epoch without a receipt was not applied, and an older one may
 //! have been.
 use super::{
-    super::printed::{Shell, line, option, unrepeatable, visible_json},
-    Answer, Catalog, Native, Outcome, Pages, internal, refusal, refused, shown_path, uncertain,
-    value,
+    super::printed::{Shell, command, line, option, unrepeatable, visible_json},
+    Answer, Catalog, Native, Outcome, Pages, generated, internal, refusal, refused, shown_path,
+    sizes::{Reviewed as Sized, bytes_text, files_text, left_out_rows, size_text},
+    uncertain, value,
 };
 use crate::contract::{
     ExitClass,
@@ -32,18 +33,21 @@ use crate::contract::{
 use airk_core::{
     catalog_fences::FenceObservation,
     catalog_management::{
-        CatalogKind, CatalogOperation, CatalogPreview, CatalogRequest, CatalogRevisionChanged,
-        CatalogSource, ConfirmationTarget, RetainedIndex,
+        CatalogItem, CatalogKind, CatalogOperation, CatalogPreview, CatalogRequest,
+        CatalogRevisionChanged, CatalogSource, ConfirmationTarget, RetainedIndex,
     },
     catalog_setup::{IndexSetupDraft, SetupStage, SetupStorageAction},
     catalog_source_draft::{SourceMutationDraftSelection, SourceMutationSelection},
+    generated_files::GeneratedFilesStatus,
     group_rules::GroupRuleDraft,
     identity::{Incarnation, Sha256Digest, framed_digest},
-    index_catalog::{CatalogRevision, IndexId, PathScope, SourceRootId},
+    index_catalog::{CatalogRevision, IndexId, PathScope, ScopeAtom, SourceRootId},
+    index_omissions::{LikelyFormat, LikelyOmissions},
     location_selection::Location,
     location_tree::TreeRoot,
     service::{CatalogOutcomeObservation, ControlMethod, ControlResponse, RequestKey},
-    source_policy::PolicyChange,
+    size_exclusions::{SizeCheck, SizeLimit},
+    source_policy::{LeftOutFolder, PolicyChange, SourcePolicy},
 };
 use serde_json::{Value, json};
 use std::{
@@ -376,6 +380,13 @@ impl Terminal<'_> {
         Ok(String::from_utf8(line).ok())
     }
 
+    /// Say what the command does while the reader waits.
+    fn says(&mut self, text: &str) -> Result<(), CliFailure> {
+        write!(self.output, "{}", printable(text))
+            .and_then(|()| self.output.flush())
+            .map_err(|error| internal(&format!("terminal: {error}")))
+    }
+
     /// Show `proposal` and ask. A destructive change asks for the name.
     pub fn agrees(&mut self, proposal: &str, name: Option<&str>) -> Result<(), CliFailure> {
         let question = match name {
@@ -444,18 +455,32 @@ pub(in crate::cli) fn catalog(
         request: short(&reviewed.preview.request_digest),
         review: short(&reviewed.digest),
     };
+    let mut described = |step: &Step| -> Result<(Option<Measured>, String), CliFailure> {
+        let before = excluded_before(native, &reviewed.request.operation);
+        let size =
+            measured_exclusions(native, &reviewed, &library, before.as_ref(), step, terminal)?;
+        let text = proposal(
+            native,
+            &reviewed.preview,
+            &library,
+            before.as_ref(),
+            size.as_ref(),
+        )?;
+        Ok((size, text))
+    };
     match step {
         Step::Preview => {
-            return Answer::new(
-                json!({
-                    "request_id": id.to_string(),
-                    "preview": value(&reviewed.preview)?,
-                    "preview_digest": reviewed.digest,
-                    "confirm": name,
-                }),
-                proposal(native, &reviewed.preview, &library)?
-                    + &next(&id, name.as_deref(), Shell::host()),
-            );
+            let (size, text) = described(&step)?;
+            let mut document = json!({
+                "request_id": id.to_string(),
+                "preview": value(&reviewed.preview)?,
+                "preview_digest": reviewed.digest,
+                "confirm": name,
+            });
+            if let Some(size) = &size {
+                size.add_to(&mut document)?;
+            }
+            return Answer::new(document, text + &next(&id, name.as_deref(), Shell::host()));
         }
         Step::Apply { id: expected, .. } if *expected != id => return Err(review_changed()),
         Step::Apply { confirm, .. } => match &name {
@@ -467,10 +492,10 @@ pub(in crate::cli) fn catalog(
             }
             _ => {}
         },
-        Step::Ask => terminal.agrees(
-            &proposal(native, &reviewed.preview, &library)?,
-            name.as_deref(),
-        )?,
+        Step::Ask => {
+            let (_, text) = described(&step)?;
+            terminal.agrees(&text, name.as_deref())?;
+        }
     }
     let method = ControlMethod::CatalogApply {
         request: reviewed.request,
@@ -479,6 +504,89 @@ pub(in crate::cli) fn catalog(
     apply(native, &method, &id, APPLY_REPLAY_BUDGET)
 }
 
+/// The exclusions that a reviewed change of them starts from. None for every
+/// other change, for the first exclusion of an index, and if the service does
+/// not say it.
+fn excluded_before(native: &dyn Native, operation: &CatalogOperation) -> Option<SourcePolicy> {
+    let CatalogOperation::ChangeIndexPolicy { id, .. } = operation else {
+        return None;
+    };
+    match native.ask(ControlMethod::CatalogPolicyStatus { index_id: *id }) {
+        Ok(ControlResponse::CatalogPolicyStatus { snapshot, .. }) => {
+            snapshot.map(|snapshot| snapshot.policy)
+        }
+        _ => None,
+    }
+}
+
+/// What a look at the folder found for a review.
+struct Measured {
+    size: SizeCheck,
+    generated: Option<GeneratedFilesStatus>,
+}
+
+impl Measured {
+    /// The review itself stands without an answer, also when the call failed.
+    const UNAVAILABLE: Self = Self {
+        size: SizeCheck::Unavailable {},
+        generated: None,
+    };
+
+    fn add_to(&self, document: &mut Value) -> Result<(), CliFailure> {
+        document["size_check"] = value(&self.size)?;
+        if let Some(generated) = &self.generated {
+            document["generated_files"] = value(generated)?;
+        }
+        Ok(())
+    }
+}
+
+/// Whether an index is within the limits with the change under review. That is
+/// worth the wait if AIRK left folders out of it, if its last scan stopped
+/// because of the size, or if the change can bring files back. Admin measures in
+/// the same cases.
+fn measured_exclusions(
+    native: &dyn Native,
+    reviewed: &Reviewed,
+    library: &Catalog,
+    before: Option<&SourcePolicy>,
+    step: &Step,
+    terminal: &mut Terminal,
+) -> Result<Option<Measured>, CliFailure> {
+    let CatalogOperation::ChangeIndexPolicy { id, change, .. } = &reviewed.request.operation else {
+        return Ok(None);
+    };
+    let automatic =
+        before.is_some_and(|policy| policy.denies.iter().any(|rule| rule.size.is_some()));
+    if !automatic
+        && !matches!(change, PolicyChange::ChooseGeneratedFiles { .. })
+        && !library
+            .by_id(*id)
+            .is_some_and(|index| super::index::is_over_a_size_limit(native, &library.entry(index)))
+    {
+        return Ok(None);
+    }
+    if matches!(step, Step::Ask) {
+        terminal.says(MEASURING)?;
+    }
+    let response = native.ask(ControlMethod::CatalogPolicyMeasure {
+        request: reviewed.request.clone(),
+        preview_digest: reviewed.digest,
+    });
+    Ok(Some(match response {
+        Ok(ControlResponse::CatalogPolicyMeasured {
+            size_check,
+            generated_files,
+            ..
+        }) => Measured {
+            size: size_check,
+            generated: generated_files,
+        },
+        _ => Measured::UNAVAILABLE,
+    }))
+}
+
+const MEASURING: &str = "Measuring the folder. This can take up to 30 seconds.\n";
 const APPLY_REPLAY_BUDGET: Duration = Duration::from_secs(15);
 const RESPONSE_UNKNOWN: &str = "registry_response_unknown_retry_with_key";
 
@@ -764,19 +872,29 @@ pub(in crate::cli) fn setup(
     select: impl FnOnce(RequestKey, CatalogRevision) -> Result<SetupChange, CliFailure>,
 ) -> Outcome {
     let applying = matches!(step, Step::Apply { .. });
-    let (key, revision) = match &step {
+    let (key, revision, existing) = match &step {
         Step::Apply { id, .. } => {
             change.owns(id, Kind::Setup)?;
             if let Some(outcome) = settled(native, id) {
                 return outcome;
             }
-            (id.key.clone(), id.revision)
+            (id.key.clone(), id.revision, Vec::new())
         }
         Step::Preview | Step::Ask => {
             let mut pages = Pages::new(native);
-            pages.all(CatalogKind::Indexes, None)?;
+            let rows = pages.all(CatalogKind::Indexes, None)?;
             let revision = pages.revision.ok_or_else(review_changed)?;
-            (mint(native)?, revision)
+            let mut existing: Vec<(String, String)> = rows
+                .into_iter()
+                .filter_map(|item| match item {
+                    CatalogItem::Index(index) if !index.tombstone => {
+                        Some((index.name, index.backing.root))
+                    }
+                    _ => None,
+                })
+                .collect();
+            existing.sort_by(|a, b| a.0.cmp(&b.0));
+            (mint(native)?, revision, existing)
         }
     };
     let SetupChange { method, from } = select(key.clone(), revision)?;
@@ -809,8 +927,21 @@ pub(in crate::cli) fn setup(
             &[value(draft)?.to_string().as_bytes()],
         )),
     };
+    let mut proposal = || -> Result<(Option<Measured>, String), CliFailure> {
+        let size = measured(native, draft, &step, terminal)?;
+        let text = setup_proposal(
+            draft,
+            from,
+            &existing,
+            likely_omitted.as_ref(),
+            size.as_ref(),
+            Shell::host(),
+        );
+        Ok((size, text))
+    };
     match step {
         Step::Preview => {
+            let (size, text) = proposal()?;
             let mut document = json!({
                 "request_id": id.to_string(),
                 "draft": value(draft)?,
@@ -819,19 +950,52 @@ pub(in crate::cli) fn setup(
             if let Some(omitted) = likely_omitted {
                 document["likely_omitted"] = value(omitted)?;
             }
-            return Answer::new(
-                document,
-                setup_proposal(draft, from) + &next(&id, None, Shell::host()),
-            );
+            if let Some(size) = &size {
+                size.add_to(&mut document)?;
+            }
+            return Answer::new(document, text + &next(&id, None, Shell::host()));
         }
         Step::Apply { id: expected, .. } if *expected != id => return Err(review_changed()),
         Step::Apply { .. } => {}
-        Step::Ask => terminal.agrees(&setup_proposal(draft, from), None)?,
+        Step::Ask => {
+            let (_, text) = proposal()?;
+            terminal.agrees(&text, None)?;
+        }
     }
     let method = ControlMethod::CatalogIndexSetupApply {
         draft: draft.clone(),
     };
     apply(native, &method, &id, APPLY_REPLAY_BUDGET)
+}
+
+/// Whether the folder under review is within the size limits. An index that
+/// moves keeps its folders, so its review has no answer to this.
+fn measured(
+    native: &dyn Native,
+    draft: &IndexSetupDraft,
+    step: &Step,
+    terminal: &mut Terminal,
+) -> Result<Option<Measured>, CliFailure> {
+    if draft.request.moves.is_some() {
+        return Ok(None);
+    }
+    if matches!(step, Step::Ask) {
+        terminal.says(MEASURING)?;
+    }
+    let response = native.ask(ControlMethod::CatalogIndexSetupMeasure {
+        draft: draft.clone(),
+    });
+    Ok(Some(match response {
+        Ok(ControlResponse::CatalogIndexSetupMeasured {
+            size_check,
+            generated_files,
+            ..
+        }) => Measured {
+            size: size_check,
+            generated: generated_files,
+        },
+        _ => Measured::UNAVAILABLE,
+    }))
 }
 
 /// What an apply without the exact name says.
@@ -866,7 +1030,168 @@ fn next(id: &RequestId, confirm: Option<&str>, shell: Shell) -> String {
     }
 }
 
-fn setup_proposal(draft: &IndexSetupDraft, from: Option<&str>) -> String {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PathRootKind {
+    Drive,
+    Unc,
+    Posix,
+    Other,
+}
+
+fn path_root_kind(path: &str) -> PathRootKind {
+    let bytes = path.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        PathRootKind::Drive
+    } else if path.starts_with(r"\\") || path.starts_with("//") {
+        PathRootKind::Unc
+    } else if path.starts_with('/') {
+        PathRootKind::Posix
+    } else {
+        PathRootKind::Other
+    }
+}
+
+fn split_path(value: &str, windows: bool) -> Vec<&str> {
+    value
+        .split(|c| c == '/' || (windows && c == '\\'))
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+/// Relative depth of `path` below `root`: `Some(0)` for the same folder,
+/// `Some(n > 0)` when `path` is inside `root`, `None` when elsewhere.
+/// Compares service-resolved paths without folding case.
+fn depth_below(root: &str, path: &str) -> Option<usize> {
+    let (a, b) = (shown_path(root), shown_path(path));
+    let kind = path_root_kind(&a);
+    if kind != path_root_kind(&b) || kind == PathRootKind::Other {
+        return None;
+    }
+    let windows = matches!(kind, PathRootKind::Drive | PathRootKind::Unc);
+    let (base, whole) = (split_path(&a, windows), split_path(&b, windows));
+    whole.starts_with(&base).then(|| whole.len() - base.len())
+}
+
+fn join_names(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [only] => (*only).to_owned(),
+        [head @ .., last] => format!("{} and {last}", head.join(", ")),
+    }
+}
+
+fn setup_overlap_note(root: &str, existing: &[(String, String)]) -> Option<String> {
+    let (mut same, mut parents, mut inside) = (Vec::new(), Vec::new(), Vec::new());
+    for (name, path) in existing {
+        match depth_below(path, root) {
+            Some(0) => same.push(name.as_str()),
+            Some(_) => parents.push(name.as_str()),
+            None => {
+                if depth_below(root, path).is_some() {
+                    inside.push(name.as_str());
+                }
+            }
+        }
+    }
+    let mut parts = Vec::new();
+    if !same.is_empty() {
+        parts.push(format!(
+            "This folder is already added as {}.",
+            join_names(&same)
+        ));
+    }
+    if !parents.is_empty() {
+        let verb = if parents.len() == 1 { "is" } else { "are" };
+        parts.push(format!(
+            "This folder is inside {}, which {verb} already added.",
+            join_names(&parents)
+        ));
+    }
+    if !inside.is_empty() {
+        let verb = if inside.len() == 1 { "is" } else { "are" };
+        parts.push(format!(
+            "This folder contains {}, which {verb} already added.",
+            join_names(&inside)
+        ));
+    }
+    (!parts.is_empty()).then(|| format!("{} You can still add it.", parts.join(" ")))
+}
+
+fn format_likely_omitted(omitted: &LikelyOmissions) -> String {
+    match omitted {
+        LikelyOmissions::Unavailable {} => "AIRK could not check this before indexing.".into(),
+        LikelyOmissions::Complete {
+            files,
+            formats,
+            truncated,
+            skipped_links,
+        }
+        | LikelyOmissions::Partial {
+            files,
+            formats,
+            truncated,
+            skipped_links,
+        } => {
+            let partial = matches!(omitted, LikelyOmissions::Partial { .. });
+            let link_note = if *skipped_links == 0 {
+                String::new()
+            } else if partial {
+                if *skipped_links == 1 {
+                    " AIRK does not follow links and will skip at least 1.".into()
+                } else {
+                    format!(
+                        " AIRK does not follow links and will skip at least {skipped_links} of them."
+                    )
+                }
+            } else if *skipped_links == 1 {
+                " AIRK does not follow links and will skip 1.".into()
+            } else {
+                format!(" AIRK does not follow links and will skip {skipped_links} of them.")
+            };
+            if *files == 0 {
+                let base = if partial {
+                    "None found by name so far. AIRK did not look through everything, and it checks the contents while it indexes."
+                } else {
+                    "None found by name. AIRK checks the contents while it indexes."
+                };
+                return format!("{base}{link_note}");
+            }
+            let mut named: Vec<String> = formats
+                .iter()
+                .map(|LikelyFormat { extension, files }| {
+                    if extension.is_empty() {
+                        format!("{files} other")
+                    } else {
+                        format!("{files} .{extension}")
+                    }
+                })
+                .collect();
+            if *truncated {
+                named.push("and other formats".into());
+            }
+            let prefix = if partial { "At least" } else { "About" };
+            let file_word = if *files == 1 { "file" } else { "files" };
+            let partial_note = if partial {
+                " AIRK did not look through everything."
+            } else {
+                ""
+            };
+            format!(
+                "{prefix} {files} {file_word} ({}). This is judged from file names, so the number can change.{partial_note}{link_note}",
+                named.join(", ")
+            )
+        }
+    }
+}
+
+fn setup_proposal(
+    draft: &IndexSetupDraft,
+    from: Option<&str>,
+    existing: &[(String, String)],
+    likely_omitted: Option<&LikelyOmissions>,
+    measured: Option<&Measured>,
+    shell: Shell,
+) -> String {
     let request = &draft.request;
     let to = shown_path(&request.registration.data_root);
     if let Some(from) = from {
@@ -892,31 +1217,35 @@ fn setup_proposal(draft: &IndexSetupDraft, from: Option<&str>) -> String {
             }
         ));
     }
+    if let Some(omitted) = likely_omitted {
+        text.push_str(&format!(
+            "  Likely left out: {}\n",
+            format_likely_omitted(omitted)
+        ));
+    }
+    if let Some(note) = setup_overlap_note(&request.registration.root, existing) {
+        text.push_str(&format!("  Note: {note}\n"));
+    }
+    let generated = measured.and_then(|measured| measured.generated.as_ref());
+    if let Some(generated) = generated {
+        text.push_str(&generated::setup_text(generated, shell));
+    } else if let Some(chosen) = &request.generated_files {
+        text.push_str(&generated::unmeasured_text(chosen));
+    }
+    if let Some(measured) = measured {
+        text.push_str(&size_text(&measured.size, &Sized::NewFolder(shell)));
+    }
     text
 }
 
 /// One stored index and its size. A count that stopped early is a lower bound.
 pub(super) fn stored_text(kept: &RetainedIndex) -> String {
-    let bytes = match kept.bytes {
-        bytes @ 0..1024 => format!("{bytes} bytes"),
-        bytes => {
-            let mut size = bytes as f64 / 1024.0;
-            let mut unit = "KiB";
-            for larger in ["MiB", "GiB", "TiB"] {
-                if size < 1024.0 {
-                    break;
-                }
-                (size, unit) = (size / 1024.0, larger);
-            }
-            format!("{size:.1} {unit}")
-        }
-    };
     format!(
-        "{} ({}{bytes} in {} {})",
+        "{} ({}{} in {})",
         shown_path(&kept.data_root),
         if kept.complete { "" } else { "at least " },
-        kept.files,
-        if kept.files == 1 { "file" } else { "files" },
+        bytes_text(kept.bytes),
+        files_text(kept.files),
     )
 }
 
@@ -961,6 +1290,31 @@ impl Places {
         )
     }
 
+    /// A folder of a size check. It names its source folder by the path.
+    fn spell_measured(&self, source: &str, path: &str) -> String {
+        self.0
+            .values()
+            .find(|root| root.canonical_path == source)
+            .map_or_else(|| path.to_owned(), |root| self.spell(root.id, path))
+    }
+
+    /// What an exclusion takes away, one line for each path.
+    fn left_out<'a>(&self, atoms: impl IntoIterator<Item = &'a ScopeAtom>) -> String {
+        atoms
+            .into_iter()
+            .map(|atom| {
+                format!(
+                    "    {}{}\n",
+                    self.spell(atom.source_root_id, &atom.path),
+                    match atom.kind {
+                        PathScope::Exact => "",
+                        PathScope::Subtree => " and everything below it",
+                    }
+                )
+            })
+            .collect()
+    }
+
     fn rules(&self, library: &Catalog, rules: &[GroupRuleDraft]) -> String {
         rules
             .iter()
@@ -995,6 +1349,8 @@ fn proposal(
     native: &dyn Native,
     preview: &CatalogPreview,
     library: &Catalog,
+    before: Option<&SourcePolicy>,
+    measured: Option<&Measured>,
 ) -> Result<String, CliFailure> {
     let places = |folders: Vec<IndexId>| Places::read(native, library, folders);
     let of_rules =
@@ -1045,11 +1401,64 @@ fn proposal(
                 PathScope::Exact => ("one file", "this file only"),
                 PathScope::Subtree => ("a directory", "this directory and everything below it"),
             };
-            format!(
-                "Leave {what} out of folder {} and delete what AIRK indexed there. Your files stay.\n  Source root: {}\n  Path: {} ({reach})\n",
+            let path = places.spell(selector.source_root_id, &selector.path);
+            let mut text = format!(
+                "Leave {what} out of folder {} and delete what AIRK indexed there. Your files stay.\n  Source root: {}\n  Path: {path} ({reach})\n",
                 library.name_of(*id),
                 places.directory(selector.source_root_id),
-                places.spell(selector.source_root_id, &selector.path),
+            );
+            if let Some(before) = before {
+                text.push_str(&already_left_out(
+                    before,
+                    *id,
+                    selector,
+                    &path,
+                    Shell::host(),
+                ));
+            }
+            text
+        }
+        CatalogOperation::ChangeIndexPolicy {
+            id,
+            change: PolicyChange::ReplaceSizeExclusions { removed, added },
+            ..
+        } => {
+            let taken: Vec<_> = before
+                .into_iter()
+                .flat_map(|policy| {
+                    (policy.denies.iter())
+                        .filter(|rule| removed.contains(&rule.rule_id))
+                        .filter_map(|rule| LeftOutFolder::of(policy, rule))
+                })
+                .collect();
+            let mut text = format!(
+                "Choose what to leave out of folder {}, instead of what AIRK chose because of its size. Your files stay.\n  Indexed again:\n{}  Left out instead:\n{}  AIRK then updates the index.\n",
+                library.name_of(*id),
+                left_out_rows(&taken),
+                places(vec![*id])?.left_out(added.iter().map(|rule| &rule.selector)),
+            );
+            if taken
+                .iter()
+                .any(|folder| folder.limit == SizeLimit::ExtractedBytes)
+            {
+                text.push_str(
+                    "  AIRK chose them because of the extracted text. Only the update shows whether the rest is within that limit.\n",
+                );
+            }
+            text
+        }
+        CatalogOperation::ChangeIndexPolicy {
+            id,
+            change: PolicyChange::ChooseGeneratedFiles { choices },
+            ..
+        } => {
+            let places = places(vec![*id])?;
+            generated::choice_text(
+                &library.name_of(*id),
+                before,
+                choices,
+                measured.and_then(|measured| measured.generated.as_ref()),
+                &|root, path| places.spell(root, path),
             )
         }
         CatalogOperation::SetAgentAvailability {
@@ -1068,7 +1477,55 @@ fn proposal(
     if preview.authority_fence_required {
         text.push_str("  Reads that are running may stop.\n");
     }
+    if let (Some(measured), CatalogOperation::ChangeIndexPolicy { id, .. }) =
+        (measured, &preview.operation)
+    {
+        let places = places(vec![*id])?;
+        text.push_str(&size_text(
+            &measured.size,
+            &Sized::Index(&|folder| places.spell_measured(&folder.source, &folder.path)),
+        ));
+    }
     Ok(text)
+}
+
+/// A path below a folder that AIRK left out for its size is not in the index.
+/// Leaving only the path out needs a replacement.
+fn already_left_out(
+    policy: &SourcePolicy,
+    index: IndexId,
+    selector: &ScopeAtom,
+    path: &str,
+    shell: Shell,
+) -> String {
+    let Some(over) = policy
+        .size_exclusion_over(selector)
+        .filter(|rule| rule.path != selector.path)
+        .and_then(|rule| LeftOutFolder::of(policy, rule))
+    else {
+        return String::new();
+    };
+    let path = match selector.kind {
+        PathScope::Exact => path.to_owned(),
+        PathScope::Subtree => format!("{path}/"),
+    };
+    let mut words = vec!["folder".into(), "edit".into(), index.to_string().into()];
+    words.extend(option(
+        "--replace-size-exclusion",
+        format!("{}/", over.path),
+    ));
+    words.extend(option("--exclude", path));
+    words.push("--preview".into());
+    let mut text = format!(
+        "  Note: AIRK already leaves out {}/ because of the size of the folder, so this changes nothing in the index now.\n",
+        over.path
+    );
+    if let Ok(command) = command(&words, shell) {
+        text.push_str(&format!(
+            "  To leave out only your path instead: {command}\n"
+        ));
+    }
+    text
 }
 
 #[cfg(test)]

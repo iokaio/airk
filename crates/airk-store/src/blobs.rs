@@ -933,6 +933,7 @@ impl FileStore {
             chunks: artifact.chunks.len(),
             extracted_bytes: artifact.extracted_bytes(),
             facts: artifact.facts.len(),
+            older_extractor: false,
         });
         compact.chunks.clear();
         compact.facts.clear();
@@ -1050,6 +1051,7 @@ impl FileStore {
             extracted_bytes: artifact.extracted_bytes(),
             facts: artifact.facts.len(),
             profile: Some(profile.clone()),
+            older_extractor: false,
         });
         compact.chunks.clear();
         compact.facts.clear();

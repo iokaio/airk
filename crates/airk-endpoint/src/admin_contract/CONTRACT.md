@@ -107,7 +107,18 @@ malformed. The request names no namespace, catalog revision, tool, arguments
 or selection; the handler derives them. The operation row is admin-only with
 `admin_local_read` authorization, no request key and no mutation authority.
 The reply is the native `airk_status` tool result for that one index, as
-`airk index status` returns it for the owner. The serving rules are in the [admin plane contract](../../../airk-https/src/admin_plane/CONTRACT.md).
+`airk index status` returns it for the owner. The serving rules are in the
+[admin plane contract](../../../airk-https/src/admin_plane/CONTRACT.md).
+
+## Missing exclusions
+
+`catalog.missing_exclusions` is an authenticated local Admin read. Its
+`CatalogMissingExclusions` request names the index ID, catalog namespace
+and expected catalog revision. The Folders and Exclusions views check up to
+two folders at a time after the page appears. The first membership page
+filtered to a group can carry its own report. The Groups view asks for up to
+two group reports at a time. The comparison and bounds are in the
+[service contract](../../../airk-service/src/service_runtime/CONTRACT.md#missing-exclusions).
 
 ## Local trust
 

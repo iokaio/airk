@@ -403,6 +403,7 @@ impl Folder {
             Some(FileChecks {
                 values: &mut self.fake,
                 stored,
+                held_refusals: None,
                 environment: self.environment.clone(),
                 limits: self.limits,
                 start: None,
@@ -494,6 +495,7 @@ fn retain(
         extracted_bytes: artifact.extracted_bytes(),
         facts: 0,
         profile: Some(profile.clone()),
+        older_extractor: false,
     });
     Ok(kept)
 }
@@ -551,6 +553,19 @@ fn one_edit_opens_one_file() -> Result<()> {
     );
     assert_eq!(folder.values()["a.txt"], values(15, 300, 300, 1));
     assert_eq!(folder.check()?, check(&[], &["a.txt", "b.txt"], 0, 2));
+
+    // Truncating a file to zero bytes still counts its successful opening in
+    // `read_counts`, with zero bytes read.
+    folder.write("a.txt", "", values(0, 400, 400, 1))?;
+    assert_eq!(
+        folder.check()?,
+        check(&["a.txt"], &["a.txt", "b.txt"], 0, 1)
+    );
+    let counts = crate::read_counts::last_here().expect("the check counted its reads");
+    assert_eq!(
+        counts.documents,
+        crate::read_counts::Tally { opens: 1, bytes: 0 }
+    );
     Ok(())
 }
 
@@ -1236,5 +1251,48 @@ fn a_control_over_the_budget_repeats_the_walk_as_the_ordinary_one() -> Result<()
             "the refused control was not read: {ignore:?}"
         );
     }
+    Ok(())
+}
+
+/// F2 coordinator note 1: when the protected prewalk falls back to the ordinary
+/// streaming walk (`walk_repeated == true`), files already counted before the
+/// fallback must not be counted a second time.
+#[test]
+fn repeated_walk_does_not_double_count_discovered_files() -> Result<()> {
+    let mut folder = two_files()?;
+    fs::create_dir(folder.root.join("a_dir"))?;
+    for i in 0..40 {
+        folder.write(
+            &format!("a_dir/f{i:02}.txt"),
+            format!("file {i}\n"),
+            values(7, 100, 100, 10 + i),
+        )?;
+    }
+    fs::create_dir(folder.root.join("z_bad"))?;
+    fs::write(folder.root.join("z_bad/.ignore"), [0xff])?;
+    folder.write("z_bad/x.txt", "x\n", values(2, 100, 100, 60))?;
+    folder.write("z_bad/y.txt", "y\n", values(2, 100, 100, 61))?;
+
+    let discovered = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let counter = discovered.clone();
+    let check = crate::with_discovery_progress(
+        move |delta| {
+            counter.fetch_add(delta, std::sync::atomic::Ordering::Relaxed);
+        },
+        || folder.check(),
+    )?;
+    assert!(
+        folder.checked.walk_repeated,
+        "test must trigger repeated walk"
+    );
+    // Expected files walked: a.txt, b.txt, 40 in a_dir/, 2 in z_bad/, plus
+    // z_bad/.ignore (skipped as non-UTF-8) = 45 files on disk (exceeds the
+    // 32-file batch threshold so prewalk already emitted before repeat).
+    assert_eq!(check.indexed.len(), 44);
+    let total = discovered.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(
+        total, 45,
+        "repeated walk must not double-count discovered files (got {total})"
+    );
     Ok(())
 }

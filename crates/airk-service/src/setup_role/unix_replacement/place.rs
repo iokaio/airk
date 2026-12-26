@@ -18,7 +18,7 @@ pub(in crate::setup_role) fn install(setup: &mut Setup) -> Result<(usize, usize)
     let stage = load_stage(owner, setup.host)?;
     let stage_root = stage.operation.parent().context("stage parent missing")?;
     let payload = stage_root.join(PAYLOAD);
-    let (prior, root) = in_place::retained_prior_inventory(setup)?;
+    let (prior, root) = in_place::optional_retained_prior_inventory(setup)?;
     let program = setup.program();
     let mac = setup.host == plan::Host::Macos;
     let outside_app = |relative: &str| !mac || !inside_app(relative);
@@ -30,14 +30,26 @@ pub(in crate::setup_role) fn install(setup: &mut Setup) -> Result<(usize, usize)
         .collect();
     // Check every destination before publishing any of the files.
     for (relative, entry) in &files {
-        recognized(&program, &root, relative, prior.files.get(*relative), entry)?;
+        recognized(
+            &program,
+            &root,
+            relative,
+            prior.as_ref().and_then(|p| p.files.get(*relative)),
+            entry,
+        )?;
     }
     if setup.host == plan::Host::Macos {
-        place_app(&root, &program, stage_root, &prior, &setup.inventory)?;
+        place_app(
+            &root,
+            &program,
+            stage_root,
+            prior.as_ref(),
+            &setup.inventory,
+        )?;
     }
     let temporary = format!("{}.incoming", stage_name(&setup.operation));
     for (relative, entry) in files {
-        let old = prior.files.get(relative);
+        let old = prior.as_ref().and_then(|p| p.files.get(relative));
         let destination = recognized(&program, &root, relative, old, entry)?;
         let source = payload.join(relative);
         if destination == Destination::New && file_mode_matches(&source, &program.join(relative))? {
@@ -57,8 +69,8 @@ pub(in crate::setup_role) fn install(setup: &mut Setup) -> Result<(usize, usize)
     }
 
     let mut tracked: BTreeSet<_> = prior
-        .files
-        .keys()
+        .iter()
+        .flat_map(|p| p.files.keys())
         .chain(setup.inventory.files.keys())
         .cloned()
         .collect();
@@ -78,8 +90,8 @@ pub(in crate::setup_role) fn install(setup: &mut Setup) -> Result<(usize, usize)
     let mut budget = 8192;
     report_unlisted(setup, &program, "", &tracked, &mut budget);
     let obsolete: Vec<_> = prior
-        .files
         .into_iter()
+        .flat_map(|p| p.files.into_iter())
         .filter(|(relative, _)| {
             outside_app(relative) && !setup.inventory.files.contains_key(relative)
         })
@@ -367,7 +379,7 @@ fn place_app(
     root: &OpenedDirectory,
     program: &Path,
     stage_root: &Path,
-    prior: &PayloadInventory,
+    prior: Option<&PayloadInventory>,
     incoming: &PayloadInventory,
 ) -> Result<()> {
     let live = program.join(APP);
@@ -375,15 +387,6 @@ fn place_app(
         .signing
         .as_ref()
         .context("candidate signing identity missing")?;
-    if verify_app(&live, incoming, incoming_signing).is_ok() {
-        return Ok(());
-    }
-    let prior_signing = prior
-        .signing
-        .as_ref()
-        .context("installed signing identity missing")?;
-    verify_app(&live, prior, prior_signing)
-        .context("the installed AIRK.app changed. Restore AIRK.app from its original package, then run the installer again")?;
     let placement = stage_root.join(PLACEMENT);
     let ready_app = || -> Result<OpenedDirectory> {
         if placement
@@ -411,14 +414,72 @@ fn place_app(
         verify_app(&placement.join(APP), incoming, incoming_signing)?;
         Ok(stage)
     };
-    let stage = ready_app().with_context(|| format!(
-        "AIRK could not prepare the app exchange at {}. Move that folder outside the AIRK program folder and keep it, then run the recovery command again",
-        placement.display()
-    ))?;
-    swap_entries(root, c"AIRK.app", &stage, c"AIRK.app")?;
-    root.sync_all()?;
-    stage.sync_all()?;
-    Ok(())
+    place_app_with(
+        root,
+        &live,
+        prior.is_some(),
+        || verify_app(&live, incoming, incoming_signing).is_ok(),
+        || {
+            let prior = prior.context("prior inventory missing")?;
+            let prior_signing = prior
+                .signing
+                .as_ref()
+                .context("installed signing identity missing")?;
+            verify_app(&live, prior, prior_signing)
+        },
+        || {
+            ready_app().with_context(|| {
+                format!(
+                    "AIRK could not prepare the app exchange at {}. Move that folder outside the AIRK program folder and keep it, then run the recovery command again",
+                    placement.display()
+                )
+            })
+        },
+        |root, stage| swap_entries(root, c"AIRK.app", stage, c"AIRK.app"),
+    )
+}
+
+fn place_app_with(
+    root: &OpenedDirectory,
+    live: &Path,
+    has_prior: bool,
+    matches_incoming: impl FnOnce() -> bool,
+    verify_prior: impl FnOnce() -> Result<()>,
+    prepare_stage: impl FnOnce() -> Result<OpenedDirectory>,
+    swap: impl FnOnce(&OpenedDirectory, &OpenedDirectory) -> Result<()>,
+) -> Result<()> {
+    match fs::symlink_metadata(live) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let stage = prepare_stage()?;
+            // Never replace an entry that appears concurrently at AIRK.app.
+            stage
+                .publish_new_to(OsStr::new(APP), root, OsStr::new(APP))
+                .context("could not place AIRK.app into the program folder")?;
+            root.sync_all()?;
+            stage.sync_all()?;
+            Ok(())
+        }
+        Err(error) => Err(error.into()),
+        Ok(_) => {
+            if matches_incoming() {
+                return Ok(());
+            }
+            if !has_prior {
+                bail!(
+                    "AIRK will not replace AIRK.app because no prior package inventory was found to verify it. Move AIRK.app outside the AIRK program folder and run the installer again.\n\
+                     in_place_payload_unverified"
+                );
+            }
+            verify_prior().context(
+                "the installed AIRK.app changed. Restore AIRK.app from its original package, then run the installer again",
+            )?;
+            let stage = prepare_stage()?;
+            swap(root, &stage)?;
+            root.sync_all()?;
+            stage.sync_all()?;
+            Ok(())
+        }
+    }
 }
 
 pub(in crate::setup_role) fn preflight_swap(setup: &Setup) -> Result<()> {
@@ -497,11 +558,16 @@ fn swap_probe_retry_removes_only_empty_private_directories() -> Result<()> {
 fn check_swap_volume(program: &Path, stage: &str) -> Result<()> {
     use std::{ffi::CString, os::unix::fs::MetadataExt};
     let root = OpenedDirectory::open(program)?;
-    let app = root.open_child(OsStr::new(APP))?;
-    ensure!(
-        root.as_file().metadata()?.dev() == app.as_file().metadata()?.dev(),
-        "AIRK.app is on another volume"
-    );
+    match root.open_child(OsStr::new(APP)) {
+        Ok(app) => {
+            ensure!(
+                root.as_file().metadata()?.dev() == app.as_file().metadata()?.dev(),
+                "AIRK.app is on another volume"
+            );
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
     let first = format!("{stage}.probe-a");
     let second = format!("{stage}.probe-b");
     remove_stale_swap_probes(&root, program, [&first, &second])?;
@@ -525,6 +591,146 @@ fn check_swap_volume(program: &Path, stage: &str) -> Result<()> {
 #[cfg(not(target_os = "macos"))]
 fn check_swap_volume(_program: &Path, _stage: &str) -> Result<()> {
     bail!("AIRK.app placement requires macOS")
+}
+
+#[cfg(test)]
+#[test]
+fn place_app_handles_missing_app_resume_changed_app_and_concurrent_appearance() -> Result<()> {
+    // 1. Deleted program folder (no prior inventory, AIRK.app absent): places AIRK.app via
+    //    publish_new_to, and a crash/resume right after placement returns Ok(()) without re-placing.
+    {
+        let dir = airk_host::test_support::tempdir()?;
+        let program = dir.path().join("program");
+        let placement = dir.path().join("placement");
+        airk_ipc::endpoint::prepare_root(&program)?;
+        airk_ipc::endpoint::prepare_root(&placement)?;
+        airk_ipc::endpoint::prepare_root(&placement.join(APP))?;
+        fs::write(placement.join(APP).join("marker.txt"), b"incoming-app")?;
+        let root = OpenedDirectory::open(&program)?;
+        let live = program.join(APP);
+        let mut swapped = false;
+        place_app_with(
+            &root,
+            &live,
+            false,
+            || false,
+            || bail!("no prior"),
+            || OpenedDirectory::open(&placement).map_err(Into::into),
+            |_, _| {
+                swapped = true;
+                Ok(())
+            },
+        )?;
+        assert!(!swapped, "absent AIRK.app must publish_new_to, not swap");
+        assert_eq!(fs::read(live.join("marker.txt"))?, b"incoming-app");
+        assert!(!placement.join(APP).exists());
+
+        // Resume after crash right after publish_new_to: live matches incoming -> Ok(()).
+        let mut prepared_again = false;
+        place_app_with(
+            &root,
+            &live,
+            false,
+            || fs::read(live.join("marker.txt")).ok().as_deref() == Some(b"incoming-app"),
+            || bail!("must not verify prior"),
+            || {
+                prepared_again = true;
+                OpenedDirectory::open(&placement).map_err(Into::into)
+            },
+            |_, _| bail!("must not swap on resume"),
+        )?;
+        assert!(!prepared_again);
+    }
+
+    // 2. Prior inventory exists, only AIRK.app was deleted: places AIRK.app without failing prior check.
+    {
+        let dir = airk_host::test_support::tempdir()?;
+        let program = dir.path().join("program");
+        let placement = dir.path().join("placement");
+        airk_ipc::endpoint::prepare_root(&program)?;
+        airk_ipc::endpoint::prepare_root(&placement)?;
+        airk_ipc::endpoint::prepare_root(&placement.join(APP))?;
+        fs::write(placement.join(APP).join("marker.txt"), b"incoming-app")?;
+        let root = OpenedDirectory::open(&program)?;
+        let live = program.join(APP);
+        place_app_with(
+            &root,
+            &live,
+            true,
+            || false,
+            || bail!("prior check must not run when AIRK.app is absent"),
+            || OpenedDirectory::open(&placement).map_err(Into::into),
+            |_, _| bail!("must not swap when absent"),
+        )?;
+        assert_eq!(fs::read(live.join("marker.txt"))?, b"incoming-app");
+    }
+
+    // 3. Existing AIRK.app matches neither package (with prior and without prior): refuses and leaves bytes intact.
+    for has_prior in [true, false] {
+        let dir = airk_host::test_support::tempdir()?;
+        let program = dir.path().join("program");
+        let placement = dir.path().join("placement");
+        airk_ipc::endpoint::prepare_root(&program)?;
+        airk_ipc::endpoint::prepare_root(&program.join(APP))?;
+        fs::write(program.join(APP).join("custom.txt"), b"user-modified-app")?;
+        airk_ipc::endpoint::prepare_root(&placement)?;
+        airk_ipc::endpoint::prepare_root(&placement.join(APP))?;
+        let root = OpenedDirectory::open(&program)?;
+        let live = program.join(APP);
+        let err = place_app_with(
+            &root,
+            &live,
+            has_prior,
+            || false,
+            || bail!("signature mismatch"),
+            || bail!("must not prepare stage on mismatch"),
+            |_, _| bail!("must not swap on mismatch"),
+        )
+        .expect_err("changed AIRK.app must be refused");
+        let msg = format!("{err:#}");
+        if has_prior {
+            assert!(msg.contains("the installed AIRK.app changed"), "{msg}");
+        } else {
+            assert!(msg.contains("in_place_payload_unverified"), "{msg}");
+        }
+        assert_eq!(fs::read(live.join("custom.txt"))?, b"user-modified-app");
+    }
+
+    // 4. Concurrent appearance of AIRK.app between absence check and publish_new_to: never replaces it.
+    {
+        let dir = airk_host::test_support::tempdir()?;
+        let program = dir.path().join("program");
+        let placement = dir.path().join("placement");
+        airk_ipc::endpoint::prepare_root(&program)?;
+        airk_ipc::endpoint::prepare_root(&placement)?;
+        airk_ipc::endpoint::prepare_root(&placement.join(APP))?;
+        fs::write(placement.join(APP).join("marker.txt"), b"incoming-app")?;
+        let root = OpenedDirectory::open(&program)?;
+        let live = program.join(APP);
+        let live_for_race = live.clone();
+        let err = place_app_with(
+            &root,
+            &live,
+            false,
+            || false,
+            || bail!("no prior"),
+            || {
+                // Simulate another process creating AIRK.app right before publish_new_to.
+                airk_ipc::endpoint::prepare_root(&live_for_race)?;
+                fs::write(live_for_race.join("keep.txt"), b"do-not-overwrite")?;
+                OpenedDirectory::open(&placement).map_err(Into::into)
+            },
+            |_, _| bail!("must not swap"),
+        )
+        .expect_err("concurrently created AIRK.app must never be replaced");
+        assert!(
+            format!("{err:#}").contains("could not place AIRK.app"),
+            "{err:#}"
+        );
+        assert_eq!(fs::read(live.join("keep.txt"))?, b"do-not-overwrite");
+        assert!(!live.join("marker.txt").exists());
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]

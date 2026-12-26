@@ -2303,6 +2303,470 @@ async fn partial_evidence_keeps_successful_members_and_refuses_the_retired_requi
 }
 
 #[tokio::test]
+async fn a_group_search_completes_with_fewer_resident_places_than_folders() -> Result<()> {
+    use airk_core::evidence_read::EvidenceResult;
+    use std::collections::BTreeSet;
+
+    let fixture = Fixture::new(true)?;
+    {
+        let db = Connection::open(fixture.control.join("service-1.4.sqlite3"))?;
+        common::group_fixture::add_subtree(&db, fixture.projects[0], fixture.indexes[2], "api")?;
+        for index in &fixture.indexes[1..] {
+            common::group_fixture::add_subtree(&db, fixture.projects[1], *index, "api")?;
+        }
+    }
+    let _service = fixture.start_with_resources(&[], 0).await?;
+    set_resident_places(&fixture, 2).await?;
+
+    let groups = fixture.projects[..2]
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    let search = |group: usize| {
+        common::native::owner_evidence(
+            &fixture.control,
+            &groups[group],
+            json!({"op":"search","input":{"query":"boundaryneedle","limit":16}}),
+            None,
+            None,
+        )
+    };
+    let check = |group, reply: airk_core::evidence_read::EvidenceReadReply| -> Result<()> {
+        let expected = fixture.indexes.iter().copied().collect::<BTreeSet<_>>();
+        assert_eq!(
+            reply
+                .context
+                .publications
+                .iter()
+                .map(|member| member.index_id)
+                .collect::<BTreeSet<_>>(),
+            expected
+        );
+        assert!(reply.status.coverage_gaps.is_empty(), "{:?}", reply.status);
+        let EvidenceResult::Search(search) = reply.result else {
+            anyhow::bail!("group search returned another operation");
+        };
+        assert_eq!(search.results.len(), 3);
+        assert_eq!(
+            search
+                .results
+                .iter()
+                .map(|hit| hit.at.index_id)
+                .collect::<BTreeSet<_>>(),
+            expected
+        );
+        for hit in search.results {
+            let expected = if group == 1 && hit.at.index_id == fixture.indexes[0] {
+                "impl/policy.md"
+            } else {
+                "api/policy.md"
+            };
+            assert_eq!(hit.path, expected);
+        }
+        Ok(())
+    };
+
+    // Enough successive visits to trip the restart circuit if clean idle exits
+    // were recorded as failures. The final pair shares the same two places.
+    for _ in 0..4 {
+        check(
+            0,
+            search(0)
+                .await?
+                .map_err(|error| anyhow::anyhow!("three-folder search refused: {error:?}"))?,
+        )?;
+    }
+    let (left, right) = tokio::join!(search(0), search(1));
+    for (group, answer) in [left, right].into_iter().enumerate() {
+        check(
+            group,
+            answer?.map_err(|error| {
+                anyhow::anyhow!("concurrent three-folder search refused: {error:?}")
+            })?,
+        )?;
+    }
+    let resources = resident_observation(&fixture).await?;
+    assert!(resources.resident_workers <= 2);
+    fixture.assert_sources_unchanged()
+}
+
+async fn resident_observation(
+    fixture: &Fixture,
+) -> Result<airk_core::service_resources::ResourceSnapshot> {
+    let response = common::registry::request(&fixture.control, ControlMethod::Resources).await?;
+    if let ControlResponse::Resources { observation, .. } = response {
+        return Ok(*observation);
+    }
+    anyhow::bail!(
+        "fixture resource observation refused: {}",
+        serde_json::to_value(response)?
+    )
+}
+
+async fn set_resident_places(fixture: &Fixture, places: usize) -> Result<()> {
+    use airk_core::service_resources::ResourceConfiguration;
+
+    // Contract's service reservation and independent one-slot charge.
+    let detected = resident_observation(fixture).await?.detected_memory_bytes;
+    let service = (32 << 20) + (detected.unwrap_or(8 << 30) / 64).clamp(128 << 20, 768 << 20);
+    let memory = service + ((places as u64 * 512 + 768 + 128) << 20);
+    let response = common::registry::request(
+        &fixture.control,
+        ControlMethod::ConfigureResources {
+            configuration: ResourceConfiguration {
+                memory_bytes: Some(memory),
+                ..Default::default()
+            },
+        },
+    )
+    .await?;
+    let ControlResponse::Resources {
+        observation,
+        configuration_error,
+        ..
+    } = response
+    else {
+        anyhow::bail!(
+            "fixture resource configuration refused: {}",
+            serde_json::to_value(response)?
+        );
+    };
+    assert!(!configuration_error);
+    assert_eq!(observation.resident_limit, places);
+    assert_eq!(observation.resident_workers, 0);
+    Ok(())
+}
+
+async fn read_folder_status(fixture: &Fixture, folder: usize) -> Result<Value> {
+    let response = common::registry::request(
+        &fixture.control,
+        ControlMethod::IndexStatus {
+            project: fixture.registrations[folder].binding,
+            read_attempt: common::registry::read_attempt(Instant::now() + Duration::from_secs(10))?,
+        },
+    )
+    .await?;
+    let ControlResponse::ToolResult { result } = response else {
+        anyhow::bail!("status refused: {}", serde_json::to_value(response)?);
+    };
+    Ok(result)
+}
+
+async fn worker_identity(
+    fixture: &Fixture,
+    folder: usize,
+) -> Result<Option<airk_core::service::WorkerIdentity>> {
+    let response = common::registry::request(
+        &fixture.control,
+        ControlMethod::Worker {
+            project: fixture.registrations[folder].binding,
+        },
+    )
+    .await?;
+    let ControlResponse::Worker { identity, .. } = response else {
+        anyhow::bail!(
+            "worker observation refused: {}",
+            serde_json::to_value(response)?
+        );
+    };
+    Ok(identity)
+}
+
+#[tokio::test]
+async fn resident_pressure_reuses_idle_workers_until_demand_then_selects_lru() -> Result<()> {
+    let fixture = Fixture::new(true)?;
+    let _service = fixture.start_with_resources(&[], 0).await?;
+    set_resident_places(&fixture, 2).await?;
+    let mut first = [0, 1];
+    first.sort_by_key(|&folder| std::cmp::Reverse(fixture.registrations[folder].binding));
+    let [older, newer] = first;
+    for folder in [older, newer] {
+        common::native::body(&read_folder_status(&fixture, folder).await?)?;
+    }
+    let old = worker_identity(&fixture, older)
+        .await?
+        .context("older resident")?;
+    let new = worker_identity(&fixture, newer)
+        .await?
+        .context("newer resident")?;
+    common::native::body(&read_folder_status(&fixture, newer).await?)?;
+    assert_eq!(worker_identity(&fixture, older).await?, Some(old));
+    assert_eq!(worker_identity(&fixture, newer).await?, Some(new));
+
+    common::native::body(&read_folder_status(&fixture, 2).await?)?;
+    assert_eq!(worker_identity(&fixture, older).await?, None);
+    assert_eq!(worker_identity(&fixture, newer).await?, Some(new));
+    assert!(resident_observation(&fixture).await?.resident_workers <= 2);
+    common::native::body(&read_folder_status(&fixture, older).await?)?;
+    let replacement = worker_identity(&fixture, older)
+        .await?
+        .context("replacement owner")?;
+    assert_ne!(replacement, old);
+    assert!(replacement.fencing_generation > old.fencing_generation);
+    Ok(())
+}
+
+#[tokio::test]
+async fn resident_pressure_refuses_when_both_places_have_pending_work() -> Result<()> {
+    use airk_core::service::{JobKind, JobState};
+
+    let fixture = Fixture::new(true)?;
+    let _service = fixture.start_with_resources(&[], 0).await?;
+    set_resident_places(&fixture, 2).await?;
+    for folder in [0, 1] {
+        common::native::body(&read_folder_status(&fixture, folder).await?)?;
+        let job = enqueue_fixture_job(&fixture, folder, JobKind::Index).await?;
+        assert_eq!(job.state, JobState::Pending);
+    }
+    let before = [
+        worker_identity(&fixture, 0).await?,
+        worker_identity(&fixture, 1).await?,
+    ];
+    assert!(before.iter().all(Option::is_some));
+    let folder = fixture.indexes[2].to_string();
+    let mut mcp = McpSession::start_configured(&fixture, &folder)?;
+    let agent = tokio::task::spawn_blocking(move || {
+        mcp.call_mcp(2, "search", json!({"query":"boundaryneedle"}))
+    });
+    let status_args = ["index", "status", "--in", &folder, "--json"];
+    let search_args = ["search", "boundaryneedle", "--in", &folder, "--json"];
+    let (status, cli_status, cli_search, agent) = tokio::join!(
+        read_folder_status(&fixture, 2),
+        public(&fixture, &status_args),
+        public(&fixture, &search_args),
+        agent,
+    );
+    let status = status?;
+    assert_eq!(status["isError"], true, "{status}");
+    assert_eq!(
+        status["structuredContent"]["error"]["resident_limit"], 2,
+        "{status}"
+    );
+    let (_, cli_status, _) = common::ctl::error(&cli_status?)?;
+    let (_, cli_search, _) = common::ctl::error(&cli_search?)?;
+    let agent = agent_parity_body(&agent??["result"])?;
+    for error in [
+        &status["structuredContent"]["error"],
+        &cli_status,
+        &cli_search,
+        &agent["error"],
+    ] {
+        assert_eq!(error["code"], "scoped_connection_unavailable", "{error}");
+        assert_eq!(error["retry_after_ms"], 2000, "{error}");
+        assert!(
+            error["message"]
+                .as_str()
+                .is_some_and(|text| text.contains("another project is in use")),
+            "{error}"
+        );
+    }
+    for (folder, before) in before.into_iter().enumerate() {
+        assert_eq!(worker_identity(&fixture, folder).await?, before);
+    }
+    assert_eq!(worker_identity(&fixture, 2).await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn resident_pressure_reads_another_group_during_indexing() -> Result<()> {
+    use airk_core::service::{JobKind, JobOutcome, JobState};
+
+    let fixture = Fixture::with_indexes(true, 4)?;
+    {
+        let db = Connection::open(fixture.control.join("service-1.4.sqlite3"))?;
+        for folder in [1, 3] {
+            common::group_fixture::add_subtree(
+                &db,
+                fixture.projects[2],
+                fixture.indexes[folder],
+                "api",
+            )?;
+        }
+    }
+    let source = Path::new(&fixture.registrations[0].root).join("new-notes");
+    fs::create_dir(&source)?;
+    let text = "A generated description for a folder undergoing a real indexing job.\n".repeat(48);
+    for id in 0..2048 {
+        fs::write(
+            source.join(format!("note-{id:04}.md")),
+            format!("# Sample {id}\n{text}"),
+        )?;
+    }
+    let _service = fixture.start_with_resources(&[], 0).await?;
+    set_resident_places(&fixture, 2).await?;
+    common::native::body(&read_folder_status(&fixture, 0).await?)?;
+    let original = worker_identity(&fixture, 0)
+        .await?
+        .context("owner before indexing")?;
+    let mut changes = combined_reads::fixture_changes::FixtureChanges::watch(&fixture.control)?;
+    fixture_pause(&fixture, 0, false).await?;
+    let job = enqueue_fixture_job(&fixture, 0, JobKind::Index).await?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let reply =
+            common::registry::request(&fixture.control, ControlMethod::Job { id: job.id }).await?;
+        let ControlResponse::Job { job: found } = reply else {
+            anyhow::bail!("fixture did not observe the index job");
+        };
+        if found.state == JobState::Running {
+            break;
+        }
+        assert_eq!(found.state, JobState::Pending, "{found:?}");
+        changes
+            .changed(deadline)
+            .await
+            .context("index job never started")?;
+    }
+    let reply = common::native::owner_evidence(
+        &fixture.control,
+        &fixture.projects[2].to_string(),
+        json!({"op":"search","input":{"query":"boundaryneedle","limit":16}}),
+        None,
+        None,
+    )
+    .await?
+    .map_err(|error| {
+        anyhow::anyhow!("group read refused while another folder was indexing: {error:?}")
+    })?;
+    assert!(reply.status.coverage_gaps.is_empty(), "{:?}", reply.status);
+    assert_eq!(reply.context.publications.len(), 3);
+    assert_eq!(worker_identity(&fixture, 0).await?, Some(original));
+    let settled = wait_fixture_job(&fixture, job.id).await?;
+    assert!(
+        matches!(settled.outcome, Some(JobOutcome::Succeeded { .. })),
+        "{settled:?}"
+    );
+    fixture.assert_sources_unchanged()
+}
+
+#[tokio::test]
+async fn resident_pressure_ten_folders_complete_status_on_eight_places() -> Result<()> {
+    let fixture = Fixture::with_indexes(true, 10)?;
+    {
+        let db = Connection::open(fixture.control.join("service-1.4.sqlite3"))?;
+        common::group_fixture::add_subtree(&db, fixture.projects[0], fixture.indexes[2], "api")?;
+        common::group_fixture::take_whole_roots(&db, fixture.projects[0], &fixture.indexes)?;
+    }
+    let _service = fixture.start_with_resources(&[], 0).await?;
+    set_resident_places(&fixture, 8).await?;
+
+    // Single-folder reads use the same 3-second status path as the CLI and
+    // Admin. Read all ten once from cold and again while workers are resident.
+    for round in ["cold", "resident"] {
+        let mut times = Vec::new();
+        for folder in 0..fixture.registrations.len() {
+            let start = Instant::now();
+            let result = read_folder_status(&fixture, folder).await?;
+            let status = common::native::body(&result)?;
+            let elapsed = start.elapsed();
+            assert_eq!(status["index_state"], "available", "{status}");
+            assert_eq!(status["files"], 4, "{status}");
+            assert!(
+                elapsed < Duration::from_secs(3),
+                "{round} status took {elapsed:?}"
+            );
+            times.push(elapsed.as_millis());
+        }
+        eprintln!("{round} folder status in ms: {times:?}");
+        assert!(resident_observation(&fixture).await?.resident_workers <= 8);
+    }
+    let started = Instant::now();
+    let output = public(
+        &fixture,
+        &[
+            "index",
+            "status",
+            "--in",
+            &fixture.projects[0].to_string(),
+            "--json",
+        ],
+    )
+    .await?;
+    let data = common::ctl::data(&output)?;
+    assert_eq!(
+        data["folders"].as_array().context("CLI status rows")?.len(),
+        10,
+        "{data}"
+    );
+    eprintln!("CLI group status of ten folders: {:?}", started.elapsed());
+    let diagnosis = public(
+        &fixture,
+        &["doctor", "--in", &fixture.projects[0].to_string(), "--json"],
+    )
+    .await?;
+    let diagnosis = common::ctl::data(&diagnosis)?;
+    assert_eq!(
+        diagnosis["folders"]
+            .as_array()
+            .context("doctor status rows")?
+            .len(),
+        10,
+        "{diagnosis}"
+    );
+
+    let mut workbench = AgentParitySession::start(&fixture)?;
+    let answer = workbench.call(json!({"control":{"method":{"evidence_read":{"request":{
+        "base":{"kind":"named","name":fixture.projects[0].to_string()},
+        "operation":{"op":"overview","input":{}}
+    }}}}}))?;
+    let reply = &answer["response"]["reply"];
+    assert_eq!(answer["status"], "control", "{answer}");
+    assert_eq!(reply["status"]["coverage"], "complete", "{answer}");
+    assert_eq!(
+        reply["context"]["publications"]
+            .as_array()
+            .context("Workbench member publications")?
+            .len(),
+        10,
+        "{answer}"
+    );
+
+    let mut mcp = McpSession::start_configured(&fixture, &fixture.projects[0].to_string())?;
+    for (id, tool, arguments) in [
+        (2, "search", json!({"query":"boundaryneedle","limit":16})),
+        (3, "project_overview", json!({})),
+    ] {
+        let reply = mcp.call_mcp(id, tool, arguments)?;
+        let body = agent_parity_body(&reply["result"])?;
+        assert_eq!(body["status"]["coverage"], "complete", "{tool}: {body}");
+        assert_eq!(
+            body["status"]["members"]
+                .as_array()
+                .with_context(|| format!("{tool} has no members: {body}"))?
+                .iter()
+                .map(|member| member["index_id"].clone())
+                .collect::<Vec<_>>(),
+            fixture
+                .indexes
+                .iter()
+                .map(|index| json!(index))
+                .collect::<Vec<_>>(),
+            "{tool}: {body}"
+        );
+    }
+
+    let admin = async |index_id| {
+        let (status, envelope) = surface_closure::service_exchange(
+            &fixture,
+            &mcp.transport.endpoint,
+            "indexes.status",
+            json!({"index_id": index_id}),
+        )
+        .await?;
+        assert_eq!(status, 200, "{envelope}");
+        let answer = common::native::body(&envelope["result"]["result"])?;
+        assert_eq!(answer["index_state"], "available", "{answer}");
+        Ok::<_, anyhow::Error>(())
+    };
+    let (pairs, remainder) = fixture.indexes.as_chunks::<2>();
+    assert!(remainder.is_empty());
+    for &[left, right] in pairs {
+        tokio::try_join!(admin(left), admin(right))?;
+    }
+    fixture.assert_sources_unchanged()
+}
+
+#[tokio::test]
 async fn one_two_four_and_thirty_two_member_scopes_share_one_count_budget() -> Result<()> {
     let f = Fixture::with_indexes(true, 32)?;
     {
@@ -4640,7 +5104,10 @@ mod surface_closure {
         assert_eq!(rows[0]["at"], place(&fixture, 0, "api/probe.rs"));
         fixture.assert_sources_unchanged()
     }
-    fn page_request(revision: CatalogRevision, project: QueryProjectId) -> ControlMethod {
+    pub(super) fn page_request(
+        revision: CatalogRevision,
+        project: QueryProjectId,
+    ) -> ControlMethod {
         ControlMethod::CatalogPage {
             request: airk_core::catalog_management::CatalogPageRequest {
                 kind: airk_core::catalog_management::CatalogKind::Memberships,
@@ -4818,6 +5285,277 @@ mod surface_closure {
                 {"at":place(&fixture,0,""),"mode":"subtree"},
                 {"at":place(&fixture,1,""),"mode":"subtree"},
             ]})
+        );
+        fixture.assert_sources_unchanged()
+    }
+
+    #[tokio::test]
+    async fn missing_exclusions_reports_a_renamed_folder_on_owner_surfaces() -> Result<()> {
+        let fixture = Fixture::new(true)?;
+        let service = fixture.start().await?;
+        let index = fixture.indexes[2];
+        let id = index.to_string();
+        let root = Path::new(&fixture.registrations[2].root);
+        let draft =
+            permanent_trim::policy_draft(&fixture, 81, permanent_trim::trim_selector()).await?;
+        permanent_trim::apply_policy(&fixture, &draft).await?;
+        let saved = permanent_trim::wait_policy(&fixture).await?;
+        let mcp = McpSession::start_scope(&fixture, http::Scope::none())?;
+        let endpoint = &mcp.transport.endpoint;
+        let ordinary_policy = json!({"catalog_policy_status":{"index_id":index}});
+        let before_policy = service_call(
+            &fixture,
+            endpoint,
+            "catalog.policy_status",
+            ordinary_policy.clone(),
+        )
+        .await?;
+        let ordinary_status = || {
+            service_call(
+                &fixture,
+                endpoint,
+                "indexes.status",
+                json!({"index_id":index}),
+            )
+        };
+        let present = ordinary_status().await?;
+
+        fs::rename(root.join("private"), root.join("renamed"))?;
+        let expected = json!({"total":1,"truncated":false,"paths":[place(&fixture,2,"private")]});
+        let clock = pipe::clock(&fixture.control).await?;
+        let before = ordinary_status().await?;
+        let admin = service_call(
+            &fixture, endpoint, "catalog.missing_exclusions",
+            json!({"catalog_missing_exclusions":{"request":{
+                "index_id":index, "namespace":clock.namespace, "expected_catalog_revision":clock.revision
+            }}}),
+        ).await?;
+        assert_eq!(admin["missing_exclusions"], expected);
+        assert_eq!(admin["policy_digest"], json!(saved.policy.identity()?));
+        let status = ordinary_status().await?;
+        let stale_revision = clock.revision.get() - 1;
+        let stale = service_call(
+            &fixture, endpoint, "catalog.missing_exclusions",
+            json!({"catalog_missing_exclusions":{"request":{
+                "index_id":index, "namespace":clock.namespace, "expected_catalog_revision":stale_revision
+            }}}),
+        ).await?;
+        assert!(stale.get("missing_exclusions").is_none());
+        let args = ["index", "status", "--in", &id, "--json"];
+        let cli = common::ctl::data(&public(&fixture, &args).await?)?;
+        assert_eq!(cli["folders"][0]["missing_exclusions"], expected);
+        assert!(
+            cli["folders"][0]["index_status"]
+                .get("missing_exclusions")
+                .is_none()
+        );
+        assert!(body(&status["result"])?.get("missing_exclusions").is_none());
+        let exclusions =
+            service_call(&fixture, endpoint, "catalog.policy_status", ordinary_policy).await?;
+        assert_eq!(
+            serde_json::to_vec(&exclusions)?,
+            serde_json::to_vec(&before_policy)?
+        );
+        let normal_status = |reply: &Value| -> Result<Value> {
+            let mut body = body(&reply["result"])?;
+            if let Some(scope) = body["scope_observation"].as_object_mut() {
+                scope.remove("fingerprint");
+            }
+            body.as_object_mut()
+                .context("status object")?
+                .remove("observed_unix_ms");
+            body["freshness"]
+                .as_object_mut()
+                .context("freshness object")?
+                .remove("checked_unix_ms");
+            Ok(body)
+        };
+        let at_rename = |mut status: Value| -> Result<Value> {
+            // A real rename can itself schedule reconciliation at any time after
+            // it. Compare the rest of ordinary status.
+            status
+                .as_object_mut()
+                .context("status object")?
+                .remove("health");
+            status["freshness"]
+                .as_object_mut()
+                .context("freshness object")?
+                .remove("reason");
+            Ok(status)
+        };
+        let absent = at_rename(normal_status(&status)?)?;
+        assert_eq!(
+            serde_json::to_vec(&at_rename(normal_status(&before)?)?)?,
+            serde_json::to_vec(&absent)?
+        );
+        assert_parity(
+            "ordinary index status after an excluded path goes away",
+            &at_rename(normal_status(&present)?)?,
+            &absent,
+        )?;
+        assert!(exclusions.get("missing_exclusions").is_none());
+        assert_eq!(exclusions["snapshot"]["policy"], json!(saved.policy));
+        let text = public(&fixture, &["index", "status", "--in", &id]).await?;
+        assert!(text.status.success());
+        assert!(String::from_utf8(text.stdout)?.contains(
+            "1 excluded path is no longer there. If it was renamed or moved, its files may now be indexed."
+        ));
+
+        // The warning did not alter source eligibility. Use the saved policy
+        // to refresh the private index and then restore the old name.
+        drop(mcp);
+        drop(service);
+        let registration = &fixture.registrations[2];
+        let kernel = airk_kernel::Kernel::open_service_collection(
+            &registration.root,
+            Some(registration.data_root.clone().into()),
+            &registration.collection,
+        )?;
+        kernel.index()?;
+        assert!(
+            kernel
+                .list_files("renamed/", 16, 8192)?
+                .paths
+                .iter()
+                .any(|path| path == "renamed/policy.md")
+        );
+        drop(kernel);
+
+        fs::rename(root.join("renamed"), root.join("private"))?;
+        let _service = fixture.start().await?;
+        let restored = common::ctl::data(&public(&fixture, &args).await?)?;
+        assert!(restored["folders"][0].get("missing_exclusions").is_none());
+        fixture.assert_sources_unchanged()
+    }
+
+    #[tokio::test]
+    async fn missing_exclusions_reports_a_renamed_group_exclusion_on_owner_surfaces() -> Result<()>
+    {
+        let fixture = Fixture::new(true)?;
+        let service = fixture.start().await?;
+        let id = fixture.indexes[2].to_string();
+        let root = Path::new(&fixture.registrations[2].root);
+        let exclude = format!("{id}:private");
+        let name = "Reading group";
+        reviewed(
+            &fixture,
+            &[
+                "group",
+                "create",
+                name,
+                "--member",
+                &id,
+                "--exclude-path",
+                &exclude,
+            ],
+        )
+        .await?;
+        let mcp = McpSession::start_scope(&fixture, http::Scope::none())?;
+        let args = ["group", "show", name, "--json"];
+        let before = common::ctl::data(&public(&fixture, &args).await?)?;
+        let project: QueryProjectId = serde_json::from_value(before["group"]["id"].clone())?;
+        let revision = pipe::clock(&fixture.control).await?.revision;
+        let input = serde_json::to_value(page_request(revision, project))?;
+        let before_page = service_call(
+            &fixture,
+            &mcp.transport.endpoint,
+            "catalog.page",
+            input.clone(),
+        )
+        .await?;
+
+        fs::rename(root.join("private"), root.join("renamed"))?;
+        let cli = common::ctl::data(&public(&fixture, &args).await?)?;
+        let admin = service_call(&fixture, &mcp.transport.endpoint, "catalog.page", input).await?;
+        let expected = json!({"total":1,"truncated":false,"paths":[place(&fixture,2,"private")]});
+        assert_eq!(cli["missing_exclusions"], expected);
+        assert_eq!(admin["page"]["missing_exclusions"], expected);
+        let mut after = admin["page"].clone();
+        after
+            .as_object_mut()
+            .context("group page object")?
+            .remove("missing_exclusions");
+        assert_eq!(
+            serde_json::to_vec(&after)?,
+            serde_json::to_vec(&before_page["page"])?
+        );
+        let text = public(&fixture, &["group", "show", name]).await?;
+        assert!(text.status.success());
+        assert!(String::from_utf8(text.stdout)?.contains(
+            "1 excluded path is no longer there. If it was renamed or moved, its files may now appear in searches of this group."
+        ));
+        assert!(
+            cli["members"][0]["rules"]
+                .as_array()
+                .context("group rules")?
+                .iter()
+                .any(|rule| {
+                    rule["mode"] == "exclude" && rule["at"] == place(&fixture, 2, "private")
+                })
+        );
+
+        let mut group_without_note = cli;
+        group_without_note
+            .as_object_mut()
+            .context("group output")?
+            .remove("missing_exclusions");
+        assert_eq!(group_without_note, before);
+        let mut agent = McpSession::start_configured(&fixture, &project.to_string())?;
+        for (id, tool, input) in [
+            (2, "search", json!({"query":"boundaryneedle"})),
+            (3, "project_overview", json!({})),
+            (4, "map_change", json!({"target":"api/policy.md"})),
+            (
+                5,
+                "read_source",
+                json!({"path":"api/policy.md","lines":"1:2"}),
+            ),
+        ] {
+            let reply = agent.call_mcp(id, tool, input)?;
+            assert!(reply.get("error").is_none(), "{reply}");
+            let answer = agent_parity_body(&reply["result"])?;
+            assert!(answer.get("error").is_none(), "{tool}: {answer}");
+            assert!(
+                !answer.to_string().contains("missing_exclusions"),
+                "{tool}: {answer}"
+            );
+        }
+        let status = agent.call_mcp(6, "airk_status", json!({}))?;
+        assert!(
+            !status.to_string().contains("missing_exclusions"),
+            "{status}"
+        );
+        let reply = agent.call_mcp(7, "catalog.missing_exclusions", json!({}))?;
+        assert!(
+            reply.get("error").is_some() || reply["result"]["isError"] == true,
+            "{reply}"
+        );
+        drop(agent);
+        drop(mcp);
+        drop(service);
+
+        let registration = &fixture.registrations[2];
+        let kernel = airk_kernel::Kernel::open_service_collection(
+            &registration.root,
+            Some(registration.data_root.clone().into()),
+            &registration.collection,
+        )?;
+        kernel.index()?;
+        assert!(
+            kernel
+                .list_files("renamed/", 16, 8192)?
+                .paths
+                .iter()
+                .any(|path| path == "renamed/policy.md")
+        );
+        drop(kernel);
+
+        fs::rename(root.join("renamed"), root.join("private"))?;
+        let _service = fixture.start().await?;
+        assert!(
+            common::ctl::data(&public(&fixture, &args).await?)?
+                .get("missing_exclusions")
+                .is_none()
         );
         fixture.assert_sources_unchanged()
     }

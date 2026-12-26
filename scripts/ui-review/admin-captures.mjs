@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { person } from '../../packages/admin/test/person.mjs';
-import { folder, group, payments, rule, shellFixture } from '../../packages/admin/test/shellFixture.mjs';
+import { auto, folder, generated, group, payments, rule, shellFixture, written } from '../../packages/admin/test/shellFixture.mjs';
 import { edited, everything, foreign, installed, older, skillsAnswer } from '../../packages/admin/test/skillsFixture.mjs';
 import { browserHarness } from '../../packages/ui/test/browserHarness.mjs';
 import { adminSteps, named } from './admin-steps.mjs';
@@ -33,6 +33,76 @@ const saved = () => {
 const AGENTS = '/admin/manage/agents', kept = () => ({ 'airk-navigate': older, 'airk-map-change': installed, 'airk-review': edited, 'airk-pr': foreign });
 const withSkills = rows => () => ({ ...payments(), skills: { 'C:\\Users\\Public\\.agents\\skills': rows() } });
 
+const GIB = 1024 ** 3, MIB = 1024 ** 2, limits = { source_bytes: 4 * GIB, files: 100_000 };
+const sizeOf = size_check => ({ status: 'catalog_index_setup_measured', request_digest: '0c'.repeat(32), size_check });
+const part = (path, source_bytes, files) => ({ source: 'D:\\work\\ledger', path, source_bytes, files });
+const parts = [part('testdata', 5_100_000_000, 88_000), part('assets', 220 * MIB, 3120), part('docs', 96 * MIB, 2204), part('src', 41 * MIB, 2580)];
+const run = at => `testdata/run-${String(at + 1).padStart(2, '0')}/logs`, RUNS = 28;
+const several = [...Array.from({ length: RUNS }, (_, at) => part(run(at), (150 - at) * MIB, 990 - at)), part('testdata', 5_100_000_000, 88_000), ...parts.slice(1)];
+/** What AIRK left out by itself, next to an exclusion of the person, and a folder that it cannot help. */
+export const oversized = () => {
+  const state = payments(), own = folder(66, 'Ledger', 'D:\\work\\ledger', { files: 61_042, sharing: { revision: 3, enabled: true, exclusions: [] } });
+  own.denies = [{ rule_id: 'rule_' + '41'.repeat(32), source_root_id: own.root, kind: 'exact', path: 'private-notes.txt', reason: 'trim' },
+    ...Array.from({ length: RUNS }, (_, at) => auto(own, run(at), (150 - at) * MIB, 990 - at)), auto(own, 'media/raw', 210 * MIB, 14)];
+  state.folders = [own, folder(77, 'Photos', 'D:\\work\\photos', { health: 'oversized' }), ...state.folders];
+  return state;
+};
+const change = size_check => operation => operation === 'catalog.policy_measure' ? { status: 'catalog_policy_measured', request_digest: '0c'.repeat(32), size_check } : undefined;
+const fitsNow = change({ state: 'fits', limits, measured: { source_bytes: 3_865_470_566, files: 70_214 } });
+const stillOver = change({ state: 'over', limits, measured: { source_bytes: 4_724_464_026, files: 84_100 }, suggested: [parts[1]].map(own => ({ ...own, source_bytes: 700 * MIB })), fits_after: true, largest: [{ ...parts[1], source_bytes: 700 * MIB }, ...parts.slice(2)] });
+export const leftOut = async s => { await s.press('Choose what to leave out', 'Ledger'); await s.see('AIRK left out these subfolders by itself'); };
+const instead = async s => { await leftOut(s); await s.press(`Choose something else than logs/ in ${RUNS} subfolders of testdata`); await s.type('Folder or file to leave out', 'testdata/archive'); await s.press('Add'); await s.see('testdata/archive/'); };
+/** Each state of the size in the review of a new folder. The measurement of `measuring` and `stopped` never ends. */
+export const SIZES_FOUND = {
+  measuring: { answer: () => new Promise(() => {}), see: 'Measuring this folder…' },
+  stopped: { answer: () => new Promise(() => {}), see: 'You stopped the measurement' },
+  fits: { answer: () => sizeOf({ state: 'fits', limits, measured: { source_bytes: 361 * MIB, files: 8101 } }), see: 'At most 361 MB' },
+  over: { answer: () => sizeOf({ state: 'over', limits, measured: { source_bytes: 5_474_341_632, files: 95_904 }, suggested: [parts[0]], fits_after: true, largest: parts }), see: 'This is within these limits.' },
+  several: { answer: () => sizeOf({ state: 'over', limits, measured: { source_bytes: 5_474_341_632, files: 95_904 }, suggested: several.slice(0, RUNS), fits_after: true, largest: several.slice(RUNS) }), see: `in ${RUNS} subfolders of testdata` },
+  'not-enough': { answer: () => sizeOf({ state: 'over', limits, measured: { source_bytes: 9 * GIB, files: 9204 }, suggested: [], fits_after: false, largest: parts.slice(1) }), see: 'is not enough' },
+  incomplete: { answer: () => sizeOf({ state: 'incomplete', limits, measured: { source_bytes: 6_500_000_000, files: 108_000 }, largest: parts }), see: 'did not finish measuring in time' },
+  uncounted: { answer: () => sizeOf({ state: 'incomplete', limits }), see: 'did not finish measuring in time' },
+  unavailable: { answer: () => sizeOf({ state: 'unavailable' }), see: 'could not measure this folder' },
+};
+
+// Files that a program wrote by itself, in a new folder and in folders that are indexed.
+const LOGS = { parent: 'runs', name: 'logs' }, CALLS = { path: 'exports/calls' }, ENV = { path: '.venv/Lib/site-packages' };
+const programs = (owner, ...more) => [written(owner, LOGS, 84, 41_200, 2_900 * MIB), written(owner, ENV, 1, 6_120, 310 * MIB, { reason: 'python_packages' }), written(owner, CALLS, 1, 940, 12 * MIB), ...more];
+const fitting = { state: 'fits', limits, measured: { source_bytes: 361 * MIB, files: 8101 } };
+/** The measurement finds these files, less what the person keeps by then. */
+export const looked = (operation, body) => {
+  if (operation !== 'catalog.index_setup_measure') return undefined;
+  const choice = body.method.catalog_index_setup_measure.draft.request.generated_files, root = 'src_' + '77'.repeat(16);
+  const kept = (choice?.kept ?? []).map(({ place }) => ({ root, place })), keeps = place => kept.some(own => JSON.stringify(own.place) === JSON.stringify(place));
+  return { ...sizeOf(fitting), generated_files: choice?.on === false ? { rule: 1, state: 'off', kept } : generated('on', programs({ root }).filter(own => !keeps(own.place)), { kept }) };
+};
+export const logs = async s => { await s.reviewFolder({ path: 'D:\\work\\ledger' }); await s.see('AIRK leaves out 48,260 files'); }, KEEP_LOGS = 'Keep in the index: logs/ in 84 subfolders of runs';
+/** `Ledger` leaves them out, and `Reports` comes from an earlier version. */
+const withPrograms = (more = {}) => () => {
+  const state = payments(), own = folder(66, 'Ledger', 'D:\\work\\ledger', { files: 8101 }), old = folder(77, 'Reports', 'D:\\work\\reports', { files: 12_400 });
+  own.generated = generated('on', programs(own));
+  old.generated = generated('suggested', [written(old, { parent: 'nightly', name: 'output' }, 31, 9_300, 640 * MIB)]);
+  Object.assign(own, more);
+  state.folders = [own, old, ...state.folders];
+  return state;
+};
+export const keeping = () => {
+  const state = withPrograms()(), [own] = state.folders;
+  own.choice = { rule: 1, on: true, kept: [{ root: own.root, ...CALLS }] };
+  own.generated = generated('on', programs(own).slice(0, 2), { kept: [{ root: own.root, place: CALLS }] });
+  own.denies = [auto(own, 'runs/a/logs', 90 * MIB, 700), auto(own, 'runs/b/logs', 70 * MIB, 610)];
+  return state;
+};
+const turned = (on, pending = false) => () => {
+  const state = withPrograms()(), [own] = state.folders;
+  own.choice = { rule: 1, on, kept: [{ root: own.root, ...CALLS }] };
+  own.generated = { rule: 1, state: on ? 'on' : 'off', kept: [{ root: own.root, place: CALLS }], ...(pending ? { pending } : {}) };
+  return state;
+};
+const found = (size_check, left) => operation => operation === 'catalog.policy_measure' ? { status: 'catalog_policy_measured', request_digest: '0c'.repeat(32), size_check, generated_files: left } : undefined;
+const own66 = { root: 'src_' + '66'.repeat(16) }; export const inLedger = async s => { await s.row('Ledger', 'Review exclusions'); await s.see('Generated files'); };
+const tooLarge = { state: 'over', limits, measured: { source_bytes: 4_724_464_026, files: 84_100 }, suggested: [{ ...parts[1], source_bytes: 700 * MIB }], fits_after: true, largest: [{ ...parts[1], source_bytes: 700 * MIB }, ...parts.slice(2)] };
+
 /** `study` names the drawing in docs/drastically-simplify. An empty one has no drawing. */
 export const SCENES = [
   { name: 'first-folder', study: 'admin-empty', state: none, path: '/admin/', run: s => s.see('Add your first folder') },
@@ -41,9 +111,35 @@ export const SCENES = [
   { name: 'add-folder', study: 'approve', path: '/admin/manage/folders#add', run: async s => {
     await s.see('Approve a folder'); await s.type('Source folder', 'D:\\work\\ledger'); await s.press('Edit exclusions'); await s.type('Folder or file to exclude', 'private-notes'); await s.press('Exclude'); await s.press('Done'); } },
   { name: 'add-folder-review', study: 'approve', path: '/admin/manage/folders#add', run: s => s.reviewFolder({ path: 'D:\\work\\ledger' }) },
+  ...Object.entries(SIZES_FOUND).map(([name, { answer, see }]) => ({ name: `add-folder-size-${name}`, study: '', path: '/admin/manage/folders#add',
+    exchange: operation => operation === 'catalog.index_setup_measure' ? answer() : undefined,
+    run: async s => { await s.reviewFolder({ path: 'D:\\work\\ledger' }); if (name === 'stopped') await s.press('Stop measuring'); await s.see(see); } })),
   { name: 'sharing', study: 'browser-access', run: async s => { await s.row('Exporter', 'Manage exceptions'); await s.see('private-notes'); } },
   { name: 'sharing-review', study: 'browser-access', run: async s => { await s.row('Specs', 'Change'); await s.press('Specs is available to AI agents'); await s.press('Review changes'); await s.see('Save sharing'); } },
   { name: 'exclusions', study: 'excluded', run: async s => { await s.row('Exporter', 'Review exclusions'); await s.see('Nothing is excluded here'); } },
+  { name: 'folders-left-out', study: '', state: oversized, run: s => s.see('left out because the folder is over the 4.0 GB limit') },
+  { name: 'exclusions-left-out', study: '', state: oversized, run: leftOut },
+  { name: 'exclusions-left-out-open', study: '', state: oversized, run: async s => { await leftOut(s); await s.press(`Show the ${RUNS} folders named logs`); await s.see('Leave out all of testdata'); } },
+  { name: 'exclusions-replace', study: '', state: oversized, run: instead },
+  { name: 'exclusions-replace-review', study: '', state: oversized, exchange: fitsNow, run: async s => { await instead(s); await s.press('Review'); await s.see('At most 3.6 GB'); } },
+  { name: 'exclusions-replace-over', study: '', state: oversized, exchange: stillOver, run: async s => { await instead(s); await s.press('Review'); await s.see('This folder is then still too large'); } },
+  { name: 'exclusions-remove-left-out', study: '', state: oversized, exchange: stillOver, run: async s => { await leftOut(s); await s.press('Remove the exclusion media/raw'); await s.see('After that update AIRK leaves out by itself'); } },
+  { name: 'add-folder-generated', study: '', path: '/admin/manage/folders#add', exchange: looked, run: logs },
+  { name: 'add-folder-generated-kept', study: '', path: '/admin/manage/folders#add', exchange: looked, run: async s => { await logs(s); await s.press(KEEP_LOGS); await s.see('You keep these in the index:'); } },
+  { name: 'add-folder-generated-all', study: '', path: '/admin/manage/folders#add', exchange: looked, run: async s => { await logs(s); await s.press('Index them all'); await s.see('together with all other files'); } },
+  { name: 'add-folder-generated-unknown', study: '', path: '/admin/manage/folders#add', exchange: operation => operation === 'catalog.index_setup_measure' ? sizeOf({ state: 'incomplete', limits }) : undefined, run: async s => { await s.reviewFolder({ path: 'D:\\work\\ledger' }); await s.see('It is not known yet how many there are'); } },
+  { name: 'add-folder-generated-form', study: '', path: '/admin/manage/folders#add', exchange: looked, run: async s => { await logs(s); await s.press(KEEP_LOGS); await s.see('You keep these in the index:'); await s.press('Change'); await s.see('Leave out generated files'); } },
+  { name: 'folders-generated', study: '', state: withPrograms(), run: s => s.see('48,260 generated files left out') },
+  { name: 'exclusions-generated', study: '', state: withPrograms(), run: inLedger },
+  { name: 'exclusions-generated-kept', study: '', state: keeping, run: inLedger },
+  { name: 'exclusions-generated-off', study: '', state: turned(false), run: inLedger },
+  { name: 'exclusions-generated-pending', study: '', state: turned(true, true), run: inLedger },
+  { name: 'exclusions-generated-unread', study: '', state: keeping, exchange: operation => operation === 'catalog.policy_status' ? { error: { code: 'registry_busy', class: 'refused', retryable: false }, httpStatus: 409 } : undefined, run: async s => { await inLedger(s); await s.see('Try again'); } },
+  { name: 'exclusions-generated-suggested', study: '', state: withPrograms(), run: async s => { await s.press('Decide what to do', 'Reports'); await s.see('Do not suggest this again'); } },
+  { name: 'exclusions-generated-keep-review', study: '', state: keeping, exchange: found(tooLarge, generated('on', programs(own66).slice(1, 2), { kept: [{ ...own66, place: CALLS }, { ...own66, place: LOGS }] })), run: async s => { await inLedger(s); await s.press(KEEP_LOGS); await s.see('Size after this change'); } },
+  { name: 'exclusions-generated-again-review', study: '', state: keeping, exchange: found(fitting, generated('on', programs(own66))), run: async s => { await inLedger(s); await s.press('Leave out again: exports/calls/'); await s.see('Size after this change'); } },
+  { name: 'exclusions-generated-all-review', study: '', state: withPrograms(), exchange: found(fitting, { rule: 1, state: 'off' }), run: async s => { await inLedger(s); await s.press('Index them all'); await s.see('Size after this change'); } },
+  { name: 'exclusions-generated-suggested-review', study: '', state: withPrograms(), exchange: found(fitting, generated('on', [written({ root: 'src_' + '77'.repeat(16) }, { parent: 'nightly', name: 'output' }, 31, 9_300, 640 * MIB)])), run: async s => { await s.press('Decide what to do', 'Reports'); await s.press('Leave them out'); await s.see('Size after this change'); } },
   { name: 'storage', study: '', run: async s => { await s.row('Exporter', 'Storage and removal'); await s.see('Private storage'); } },
   { name: 'move-index', study: '', run: async s => { await s.row('Exporter', 'Storage and removal'); await s.press('Move index'); await s.type('New index storage', 'E:\\indexes\\exporter'); await s.press('Review move'); await s.see('Review the move of Exporter'); } },
   { name: 'removal', study: '', run: async s => { await s.row('Exporter', 'Storage and removal'); await s.press('Review removal'); await s.see('Type Exporter to confirm'); } },

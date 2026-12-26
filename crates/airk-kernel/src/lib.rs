@@ -11,6 +11,8 @@ pub use airk_store::current::CurrentGateContention;
 mod agent_assist;
 /// Agent settings for one read (decision A14): `with_assist(resolved, || ...)`.
 pub use agent_assist::with_assist;
+pub use airk_ingest::SourceFileInUse;
+pub use airk_ingest::native_name_boundary::qualify_directory_handle as qualify_source_name_boundary;
 pub use airk_ingest::syntax::rust_failure_link;
 pub mod analysis;
 pub mod change_map;
@@ -29,6 +31,7 @@ pub mod diagnostics;
 mod discovery;
 mod execution;
 pub mod extraction;
+mod generated_files;
 mod historical;
 mod profile_families;
 pub mod project_profile;
@@ -39,6 +42,7 @@ pub mod limits;
 pub mod location_resolution;
 mod location_tree;
 pub mod maintenance;
+pub mod oversized;
 /// Read-only native capability/catalog inspection; does not open collection state.
 mod publication;
 mod read_wait;
@@ -231,6 +235,13 @@ pub struct Status {
     /// Absent until a complete scan has examined a source root.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub omissions: Option<airk_core::index_omissions::IndexOmissions>,
+    /// Folders that AIRK left out because the index was over a size limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left_out_for_size: Option<airk_core::source_policy::LeftOutForSize>,
+    /// Files that a program wrote, such as logs. Absent as long as the index only
+    /// suggests to leave them out and no complete scan has found any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generated_files: Option<airk_core::generated_files::GeneratedFilesStatus>,
     pub retention: maintenance::RetentionObservation,
     pub publication: Option<airk_core::evidence::RevisionEnvelope>,
     pub discovery_readiness: airk_core::readiness::DiscoveryReadiness,
@@ -405,11 +416,17 @@ impl Kernel {
         } else {
             None
         };
-        let store = if let Some(collection) = &service_collection {
+        let store = if let Some(service_col) = &service_collection {
             if recover {
-                collection.selected_store()?
+                service_col.selected_store()?
             } else {
-                collection.select_for_diagnostics()?
+                match service_col.select_for_diagnostics() {
+                    Ok(store) => store,
+                    Err(error) if airk_store::index::is_corrupt_index_error(&error) => {
+                        FileStore::new(directory.join("collections-1.4").join(collection))
+                    }
+                    Err(error) => return Err(error),
+                }
             }
         } else {
             FileStore::new(directory.join("collections-1.2").join(collection))
@@ -867,7 +884,7 @@ impl Kernel {
             "index pending extraction policy before preparing provider analysis"
         );
         let permanent_policy = self.source_policy_for_work()?;
-        let (current, _, _) = airk_ingest::scan_payloads_with_execution_source_policy(
+        let (current, _, observation) = airk_ingest::scan_payloads_with_execution_source_policy(
             &self.root,
             &self.data_root,
             snapshot,
@@ -877,7 +894,7 @@ impl Kernel {
             false,
             airk_ingest::ExtractionExecution::default(),
             None,
-            permanent_policy.as_deref(),
+            self.source_rules(permanent_policy.as_deref())?,
             |request| {
                 let path = request.path;
                 let hash = request.source_hash;
@@ -907,6 +924,10 @@ impl Kernel {
                 Ok(metadata)
             },
         )?;
+        ensure!(
+            !observation.has_in_use(),
+            "a source file is in use by another program; retry after closing it"
+        );
         Ok(current)
     }
 

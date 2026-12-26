@@ -125,17 +125,27 @@ reserved primary or alias root is still `ScopeReadRefused`
 
 ## Source examinations
 
-A full scan describes each source root it examined with two resources, written
-in the same transaction as the publication they belong to:
+A full scan describes each source root it examined with up to five resources,
+written in the same transaction as the publication they belong to:
 
 | Key | Body |
 | --- | --- |
 | `repository-boundaries/<source root ID>` | Canonical JSON of `airk_core::repository_boundaries::SourceBoundaries` |
 | `omitted-files/<source root ID>` | Canonical JSON of `airk_core::omitted_files::OmittedFiles` |
+| `in-use-files/<source root ID>` | Canonical JSON of `airk_core::in_use_files::InUseFiles` (written only when at least one file in that root was held in use) |
+| `skipped-links/<source root ID>` | Canonical JSON of `airk_core::skipped_links::SkippedLinks` (written only when at least one symbolic link or Windows junction in that root was skipped; each listed entry may carry an optional private `indexed_target` root-relative path when proven in memory to point to an indexed file or folder with indexed files inside the same root, omitted in every case of doubt and never sent in any reply, error, or log) |
+| `generated-files/<source root ID>` | Canonical JSON of `airk_core::generated_files::JudgedFiles`: what the scan left out of that root as generated files, or only suggests (written only when there is something to report) |
 
-- **Missing resource:** the root was never examined. It is not an empty result.
+- **Missing resource:** for `repository-boundaries/` and `omitted-files/`, a
+  missing resource means the root was never examined and is not an empty result.
+  For `in-use-files/`, `skipped-links/` and `generated-files/`, absence means
+  zero items (the resource is deleted when none remain); readers also ignore any `in-use-files/`
+  resource when `Reconciliation.in_use_files == 0`.
 - **Reached bound:** the value itself says so, with a gap or `unlocalized` for
   boundaries, and with more files than paths for omitted files.
+  For `generated-files/`, the totals are always complete, and `total_folders`
+  is higher than the number of `folders` if not all of them fit into 1,024
+  folders and 256 KiB of paths.
 - **Body that does not decode, or is not canonical:** an error, never an empty
   result.
 - **Whole value:** checked before it is stored and again when it is read. One path
@@ -162,6 +172,21 @@ no selection, so a caller checks its own authority before it shows a path.
   wrote it. When the publication's roots or source policy differ from those of
   its stored reconciliation record, or that record cannot be read, every root
   reads as never examined, so that a path the new rules exclude is never shown.
+  Two readers of a single root differ. `in_use_files_in` and `skipped_links_in`
+  still return the older list, and `examinations_are_older` says that it is one.
+  An evidence reply then checks each entry against the present exclusions and
+  reports the gap without a number until the next complete scan. Of the links
+  in such a list, only one that is known to point to a file (kind `file`, which
+  only Windows records) counts as covered, if that file is still admitted.
+  Whether a folder still has indexed files is not known then. A list whose
+  record cannot be read stays unused there too.
+- **Generated files only report.** `left_out_by` is the digest of the setting
+  that the scan left the files out with. It is absent for a suggestion, whose
+  files are in the index. `CurrentRead::generated_files` returns an older result
+  as well, and its reader compares that digest and `examinations_are_older`
+  before it shows a number. No scan reads the resource, except to compare its
+  bytes before it writes. An index of an earlier version has none until its next
+  complete scan, and that is no error.
   `PlainRead::stored_examinations` returns the raw bodies for the next scan to
   compare, damaged ones included.
 - **Old journal store.** `resources::prepare` of the journal writer still
@@ -170,7 +195,8 @@ no selection, so a caller checks its own authority before it shows a path.
 Tests: `source_examinations_belong_to_the_pinned_publication`,
 `a_roster_holds_its_path_bound_exactly_and_not_one_byte_more`,
 `only_a_complete_check_changes_source_examinations`,
-`a_stored_examination_is_not_read_for_other_sources` and
+`a_stored_examination_is_not_read_for_other_sources`,
+`the_result_for_generated_files_is_written_kept_and_removed_with_its_scan` and
 `a_complete_scan_writes_only_what_differs_and_deletes_what_is_gone`.
 
 ### Caller-bounded retained original bytes
@@ -181,3 +207,16 @@ object decoder, source hash, length checks, and scope admission as the
 existing original-source read. The default exposes the same maximum as
 before. The bound does not grant live source access or change on-disk
 representations.
+
+### Per-file `older_extractor` mark (`ArtifactRef.older_extractor`)
+
+When a folder's scan starts on content produced by an older extractor version
+and keeps a previously indexed file because another program held it in use,
+that file's stored `ArtifactRef` sets `older_extractor: true` while the folder
+itself marks `produced` for the current extractor. The field is omitted on
+serialization whenever `false`, so ordinary files (and all indexes across
+1.10.0–1.10.3, which share `EXTRACTOR_VERSION = "native-facts/11"`) keep
+byte-identical `files.record` rows. A file carrying `older_extractor: true`
+is never left unopened, is never reused for its own path or for copies under
+other paths, and is freshly extracted (clearing the mark) on the first pass
+that can read it even if its bytes are unchanged.

@@ -48,6 +48,71 @@ fn unix_uninstall_reports_the_native_process_failure() {
 
 #[cfg(unix)]
 #[test]
+fn unix_removal_confirms_the_receipt_without_running_cleanup() {
+    use airk_core::install_record::{SETUP_RECEIPT_SCHEMA, SetupPhase, SetupReceipt, SetupStep};
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap().join("operation");
+    airk_ipc::endpoint::prepare_root(&root).unwrap();
+    let request = root.join("operation-request.json");
+    let receipt = root.join("receipt.json");
+    let trace = root.join("cleanup");
+    let image = root.join("airk-setup");
+    std::fs::write(
+        &image,
+        b"#!/bin/sh\ncase \"$5\" in\n --retire-finished-setup) test -r \"${4%/*}/receipt.json\" || exit 91; printf called > \"${4%/*}/cleanup\"; rm -- \"${4%/*}/receipt.json\" \"$0\"; exit 19;;\nesac\nexit 0\n",
+    ).unwrap();
+    std::fs::set_permissions(&image, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let operation = operation(
+        &verified(),
+        Incarnation::from_bytes([0x21; 16]),
+        Sha256Digest::from_bytes([0x22; 32]),
+        1_800_000_000_000,
+        IndexDeletion::Purge,
+    );
+
+    let started = spawn_setup(&image, &request).unwrap();
+    let error = started.finish(&operation, &request, &receipt).unwrap_err();
+    assert!(
+        error.message.contains("native uninstall receipt missing"),
+        "{error:?}"
+    );
+    assert!(!trace.exists());
+    let complete = SetupReceipt {
+        schema: SETUP_RECEIPT_SCHEMA.into(),
+        operation_id: operation.operation_id,
+        operation_sha256: Sha256Digest::from_bytes(Sha256::digest(canonical(&operation)).into()),
+        kind: operation.kind,
+        expires_unix_ms: operation.expires_unix_ms,
+        steps: vec![SetupStep {
+            phase: SetupPhase::Complete,
+            outcome: "closed".into(),
+            detail: String::new(),
+            at_unix_ms: operation.created_unix_ms,
+        }],
+        retired: vec![],
+        leftovers: vec![],
+        failure: None,
+        closed: true,
+    };
+    airk_ipc::private_record::write_private(
+        &root,
+        "receipt.json",
+        &canonical(&complete),
+        16384,
+        false,
+    )
+    .unwrap();
+    let started = spawn_setup(&image, &request).unwrap();
+    assert!(started.finish(&operation, &request, &receipt).is_ok());
+    assert!(!trace.exists());
+    assert!(receipt.exists());
+    assert!(image.exists());
+}
+
+#[cfg(unix)]
+#[test]
 fn resume_accepts_the_retained_executable_mode_inside_private_custody() {
     use std::os::unix::fs::PermissionsExt;
     let mut fixture = tempfile::Builder::new();

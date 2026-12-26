@@ -150,19 +150,32 @@ export function App({ appearance, first, opening: name }: { appearance: BrowserA
   useEffect(() => { void look('open'); }, []);
   // A page that nobody looks at shows and holds no evidence. On the return it is read again, and the session is checked.
   useEffect(() => {
-    const seenNow = () => {
-      if (document.visibilityState === 'hidden') { held.current?.suspend('hidden'); return; }
-      if (!hidden.current) held.current?.resume();
+    let blurred = false;
+    const onReturn = () => {
       if (currentSession() === null) return;
       old.current = true; setReturned(Date.now());
       void look(hidden.current ? 'doubt' : 'return');
     };
+    const seenNow = () => {
+      if (document.visibilityState === 'hidden') { held.current?.suspend('hidden'); return; }
+      blurred = false;
+      if (!hidden.current) held.current?.resume();
+      onReturn();
+    };
+    const away = () => { blurred = true; };
+    const focused = () => {
+      if (!blurred || document.visibilityState !== 'visible') return;
+      blurred = false;
+      onReturn();
+    };
     const left = () => held.current?.suspend('leaving');
     const back = (event: PageTransitionEvent) => { if (!event.persisted) return; if (held.current) held.current.resume(); else void look('open'); };
     document.addEventListener('visibilitychange', seenNow);
+    window.addEventListener('blur', away);
+    window.addEventListener('focus', focused);
     window.addEventListener('pagehide', left);
     window.addEventListener('pageshow', back);
-    return () => { document.removeEventListener('visibilitychange', seenNow); window.removeEventListener('pagehide', left); window.removeEventListener('pageshow', back); };
+    return () => { document.removeEventListener('visibilitychange', seenNow); window.removeEventListener('blur', away); window.removeEventListener('focus', focused); window.removeEventListener('pagehide', left); window.removeEventListener('pageshow', back); };
   }, []);
   // The one timer of the page: it looks for a service that is away, and it notices the end of a session that nobody uses.
   const pace = gate === 'opening' || gate === 'signed_out' ? null : stopped ? 'retry' : covered ? 'doubt' : 'idle';

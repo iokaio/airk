@@ -2251,6 +2251,13 @@ impl NativeCatalogAdmission {
         state.pending = None;
         Ok(clock)
     }
+    /// Drop the retained request of a change that AIRK made by itself. No client
+    /// knows its key, so nobody can ask for its receipt.
+    pub(crate) fn forget_unprepared(&self, operation_id: Incarnation) -> Result<()> {
+        let mut state = self.0.lock().map_err(|_| ScopeReadRefused)?;
+        state.unprepared.remove(&operation_id);
+        Ok(())
+    }
     pub fn reobserve_unprepared(
         &self,
         request: &CatalogRequest,

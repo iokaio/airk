@@ -1319,12 +1319,28 @@ impl IntegrityOwner<'_> {
         now: u64,
         checkpoint: impl Fn() -> Result<()>,
     ) -> Result<VerifyTurn> {
+        self.verify_turn_with_stop(writer, job, max_files, max_bytes, now, checkpoint, None)
+    }
+    /// Same as [`Self::verify_turn`] with an optional in-memory stop predicate
+    /// polled from SQLite's progress handler during integrity checks.
+    #[allow(clippy::too_many_arguments)]
+    pub fn verify_turn_with_stop(
+        &self,
+        writer: &mut crate::WriterLock,
+        job: Sha256Digest,
+        max_files: usize,
+        max_bytes: u64,
+        now: u64,
+        checkpoint: impl Fn() -> Result<()>,
+        sql_stop: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
+    ) -> Result<VerifyTurn> {
         self.verify_turn_inner(
             writer,
             (job, job),
             (max_files, max_bytes),
             now,
             checkpoint,
+            sql_stop,
             None,
         )
     }
@@ -1338,6 +1354,23 @@ impl IntegrityOwner<'_> {
         max_bytes: u64,
         now: u64,
         checkpoint: impl Fn() -> Result<()>,
+    ) -> Result<VerifyTurn> {
+        self.verify_automatic_turn_with_stop(
+            writer, context, max_files, max_bytes, now, checkpoint, None,
+        )
+    }
+    /// Same as [`Self::verify_automatic_turn`] with an optional in-memory stop
+    /// predicate polled from SQLite's progress handler during integrity checks.
+    #[allow(clippy::too_many_arguments)]
+    pub fn verify_automatic_turn_with_stop(
+        &self,
+        writer: &mut crate::WriterLock,
+        context: &crate::service::registry::AutomaticAuditContext,
+        max_files: usize,
+        max_bytes: u64,
+        now: u64,
+        checkpoint: impl Fn() -> Result<()>,
+        sql_stop: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
     ) -> Result<VerifyTurn> {
         // Opaque context is a live cohort identity, not indefinitely reusable
         // authority. Reobserve the fenced running job before selecting its
@@ -1359,6 +1392,7 @@ impl IntegrityOwner<'_> {
             (max_files, max_bytes),
             now,
             checkpoint,
+            sql_stop,
             None,
         )
     }
@@ -1372,6 +1406,23 @@ impl IntegrityOwner<'_> {
         now: u64,
         checkpoint: impl Fn() -> Result<()>,
     ) -> Result<VerifyTurn> {
+        self.verify_recovery_turn_with_stop(
+            writer, epoch, max_files, max_bytes, now, checkpoint, None,
+        )
+    }
+    /// Same as [`Self::verify_recovery_turn`] with an optional in-memory stop
+    /// predicate polled from SQLite's progress handler during integrity checks.
+    #[allow(clippy::too_many_arguments)]
+    pub fn verify_recovery_turn_with_stop(
+        &self,
+        writer: &mut crate::WriterLock,
+        epoch: &RecoveryEpoch,
+        max_files: usize,
+        max_bytes: u64,
+        now: u64,
+        checkpoint: impl Fn() -> Result<()>,
+        sql_stop: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
+    ) -> Result<VerifyTurn> {
         self.verify_turn_inner(
             writer,
             (
@@ -1384,8 +1435,53 @@ impl IntegrityOwner<'_> {
             (max_files, max_bytes),
             now,
             checkpoint,
+            sql_stop,
             Some(epoch),
         )
+    }
+    /// Build a `'static + Send` SQLite progress-handler stop check that polls
+    /// both the caller's in-memory flag and (every 25 ms) durable cancellation
+    /// in `service_job_cancellation`.
+    fn snapshot_stop_predicate(
+        &self,
+        job: Sha256Digest,
+        sql_stop: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
+    ) -> impl FnMut() -> bool + Send + 'static {
+        let db_path = self.registry.root_path().join("service-1.4.sqlite3");
+        let job_id = job.to_string();
+        let mut last_db_check: Option<std::time::Instant> = None;
+        let mut connection: Option<rusqlite::Connection> = None;
+        move || {
+            if sql_stop.as_ref().is_some_and(|stop| stop()) {
+                return true;
+            }
+            let now = std::time::Instant::now();
+            if last_db_check.is_some_and(|last| {
+                now.saturating_duration_since(last) < std::time::Duration::from_millis(25)
+            }) {
+                return false;
+            }
+            last_db_check = Some(now);
+            if connection.is_none() {
+                let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                    | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+                if let Ok(opened) = rusqlite::Connection::open_with_flags(&db_path, flags) {
+                    let _ = opened.busy_timeout(std::time::Duration::from_millis(0));
+                    connection = Some(opened);
+                }
+            }
+            connection
+                .as_ref()
+                .and_then(|conn| {
+                    conn.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM service_job_cancellation WHERE job=?1)",
+                        [&job_id],
+                        |row| row.get::<_, bool>(0),
+                    )
+                    .ok()
+                })
+                .unwrap_or(false)
+        }
     }
     /// The error of a checkpoint that stopped this audit at a safe point.
     pub(super) fn with_drain_proof(
@@ -1403,6 +1499,7 @@ impl IntegrityOwner<'_> {
             Err(_) => error,
         }
     }
+    #[allow(clippy::too_many_arguments)]
     fn verify_turn_inner(
         &self,
         writer: &mut crate::WriterLock,
@@ -1410,6 +1507,7 @@ impl IntegrityOwner<'_> {
         limits: (usize, u64),
         now: u64,
         checkpoint: impl Fn() -> Result<()>,
+        sql_stop: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
         recovery: Option<&RecoveryEpoch>,
     ) -> Result<VerifyTurn> {
         let (job, progress_key) = identity;
@@ -1519,11 +1617,11 @@ impl IntegrityOwner<'_> {
         let mut blocked_large = false;
         let mut blocked_input = None;
         let mut required_bytes = None;
-        let mut interrupted = false;
+        let interrupted = std::cell::Cell::new(false);
         let mut check = || match checkpoint() {
             Ok(()) => Ok(()),
             Err(error) => {
-                interrupted = true;
+                interrupted.set(true);
                 Err(error)
             }
         };
@@ -1534,8 +1632,21 @@ impl IntegrityOwner<'_> {
             (|| -> Result<()> {
                 if progress.lexical_observed_unix_ms.is_none() {
                     check()?;
-                    uncommitted_vector_tail_bytes =
-                        Some(read.verify_plain_snapshot(&selected.store, writer)?);
+                    let stop = self.snapshot_stop_predicate(job, sql_stop.clone());
+                    let tail =
+                        match read.verify_plain_snapshot_with_stop(&selected.store, writer, stop) {
+                            Ok(tail) => tail,
+                            Err(error)
+                                if error
+                                    .is::<crate::current::plain::VerifySnapshotInterrupted>() =>
+                            {
+                                check()?;
+                                interrupted.set(true);
+                                return Err(error);
+                            }
+                            Err(error) => return Err(error),
+                        };
+                    uncommitted_vector_tail_bytes = Some(tail);
                     progress.lexical_observed_unix_ms = Some(now);
                 }
                 check()?;
@@ -2027,8 +2138,20 @@ impl IntegrityOwner<'_> {
             {
                 // A persisted observation can predate physical verification.
                 check()?;
-                uncommitted_vector_tail_bytes =
-                    Some(read.verify_plain_snapshot(&selected.store, writer)?);
+                let stop = self.snapshot_stop_predicate(job, sql_stop.clone());
+                let tail = match read.verify_plain_snapshot_with_stop(&selected.store, writer, stop)
+                {
+                    Ok(tail) => tail,
+                    Err(error)
+                        if error.is::<crate::current::plain::VerifySnapshotInterrupted>() =>
+                    {
+                        check()?;
+                        interrupted.set(true);
+                        return Err(error);
+                    }
+                    Err(error) => return Err(error),
+                };
+                uncommitted_vector_tail_bytes = Some(tail);
                 check()?;
             }
             Ok(())
@@ -2036,7 +2159,7 @@ impl IntegrityOwner<'_> {
         // Partial successes precede the failing object; retain them, but never
         // turn an uncertain/failed turn into a complete clean audit.
         let work = match work {
-            Err(primary) if !interrupted => {
+            Err(primary) if !interrupted.get() => {
                 self.bound.revoke_native_integrity();
                 progress.unresolved = true;
                 if primary.is::<crate::current::PrivateIntegrityFailure>() {
@@ -2161,7 +2284,7 @@ impl IntegrityOwner<'_> {
                     "Verify progress persistence also failed: {persist:#}"
                 )));
             }
-            (Err(primary), Ok(())) if interrupted => {
+            (Err(primary), Ok(())) if interrupted.get() => {
                 return Err(self.with_drain_proof(job, primary));
             }
             (Err(primary), Ok(())) => return Err(primary),

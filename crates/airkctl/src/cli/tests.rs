@@ -379,12 +379,92 @@ fn pending_uninstall_reports_how_to_continue_if_no_receipt_appears() {
         io: &mut io,
     };
     let value = serde_json::json!({"started": true, "receipt": r"C:\private\receipt.json"});
-    assert_eq!(private::report_uninstall(&mut cx, &value), 0);
+    let result = crate::uninstall::UninstallResult::new(
+        value.clone(),
+        Path::new("airk-setup.exe"),
+        airk_core::identity::Sha256Digest::from_bytes([0; 32]),
+        Path::new("operation-request.json"),
+    );
+    assert_eq!(private::report_uninstall(&mut cx, &result), 0);
     assert_eq!(serde_json::from_slice::<Value>(&stdout).unwrap(), value);
     let text = String::from_utf8(stderr).unwrap();
     assert!(text.contains(r"C:\private\receipt.json"), "{text}");
     assert!(text.contains("If the receipt does not appear"), "{text}");
     assert!(text.contains("run the AIRK uninstaller again"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_purge_flushes_its_json_before_cleanup_and_keeps_the_removal_status() -> anyhow::Result<()> {
+    use std::io;
+    use std::os::unix::fs::PermissionsExt;
+
+    struct Delivery {
+        result: PathBuf,
+        queued: Vec<u8>,
+    }
+
+    impl io::Write for Delivery {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.queued.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            std::fs::write(&self.result, &self.queued)
+        }
+    }
+
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let image = root.join("airk-setup");
+    let receipt = root.join("receipt.json");
+    let delivered = root.join("result.json");
+    std::fs::write(&receipt, b"confirmed receipt")?;
+    let script = b"#!/bin/sh\n[ \"$5\" = --retire-finished-setup ] || exit 87\nbase=${4%/*}\ngrep -Fq '\"started\":true' \"$base/result.json\" || exit 88\nrm \"$base/receipt.json\" || exit 89\nprintf 'cleanup reached the delivered result\\n' >&2\nexit 19\n";
+    std::fs::write(&image, script)?;
+    std::fs::set_permissions(&image, std::fs::Permissions::from_mode(0o700))?;
+    use sha2::{Digest, Sha256};
+    let value = serde_json::json!({"started": true, "delete_indexes": "purge", "receipt": receipt});
+    let result = crate::uninstall::UninstallResult::new(
+        value.clone(),
+        &image,
+        airk_core::identity::Sha256Digest::from_bytes(Sha256::digest(script).into()),
+        &root.join("operation-request.json"),
+    );
+
+    let mut output = Delivery {
+        result: delivered.clone(),
+        queued: Vec::new(),
+    };
+    let mut stderr = Vec::new();
+    let mut io = Io {
+        read_attempt: None,
+        stdin: &mut std::io::empty(),
+        stdout: &mut output,
+        stderr: &mut stderr,
+        full_responses: false,
+        window_scope: false,
+    };
+    let mut cx = Context {
+        output: Output::Json,
+        native_owner: true,
+        io: &mut io,
+    };
+    assert_eq!(private::report_uninstall(&mut cx, &result), 0);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&std::fs::read(delivered)?)?,
+        value
+    );
+    assert!(!receipt.exists());
+    let text = String::from_utf8(stderr)?;
+    assert!(
+        text.contains("cleanup reached the delivered result"),
+        "{text}"
+    );
+    assert!(text.contains("cleanup exited with"), "{text}");
+    assert!(!text.contains("receipt.json"), "{text}");
+    Ok(())
 }
 
 /// A wrong word lists the right ones, in text and in the document.

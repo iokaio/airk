@@ -15,6 +15,8 @@ struct Folder {
     project: airk_core::service::ProjectBinding,
     kernel: Kernel,
     registry: ServiceRegistry,
+    /// The receipt that a rebuild left.
+    rebuilt: Option<airk_store::service::collection::RebuildReceipt>,
 }
 
 fn nonce(value: u8) -> Incarnation {
@@ -48,6 +50,7 @@ impl Folder {
             runtime,
             root,
             registry,
+            rebuilt: None,
         })
     }
 
@@ -79,13 +82,31 @@ impl Folder {
         Ok((job.id, receipt.proof))
     }
 
+    /// The answer of an owner without other work when another folder needs its
+    /// place.
+    fn gives_up_its_place(&self) -> bool {
+        let idle = crate::resident_idle::ResidentIdle::default();
+        let read = crate::resident_idle::ResidentRead::new(Duration::from_secs(5));
+        idle.publish(Some(Instant::now()));
+        assert!(idle.offer(read.demand()));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        idle.consider(|| no_saved_work_before(&self.runtime, self.project, deadline))
+    }
+
     /// The next owner's recovery. Its read of the stored check fails if asked.
     fn recover(&mut self, lease: &ProjectLease, readable: bool) -> Result<Option<Instant>> {
         let kernel = self.kernel.clone();
-        recover_jobs(&self.runtime, &mut self.registry, lease, None, move || {
-            ensure!(readable, "injected read failure");
-            kernel.stored_reconciliation()
-        })
+        let receipt = self.rebuilt.as_ref();
+        recover_jobs(
+            &self.runtime,
+            &mut self.registry,
+            lease,
+            receipt,
+            move || {
+                ensure!(readable, "injected read failure");
+                kernel.finished_scan()
+            },
+        )
     }
 }
 
@@ -119,8 +140,10 @@ fn a_committed_scan_is_settled_without_another_one_after_its_check_could_not_be_
         assert!(folder.recover(&lease, false)?.is_some(), "a read is left");
         assert_eq!(folder.registry.job(job)?.state, JobState::Running);
         assert!(folder.registry.claim_job(&lease)?.is_none());
+        assert!(!folder.gives_up_its_place(), "this owner settles the job");
 
         assert_eq!(folder.recover(&lease, true)?, None);
+        assert!(folder.gives_up_its_place());
         let settled = folder.registry.job(job)?;
         assert_eq!(settled.attempts, 1);
         assert_eq!(
@@ -195,6 +218,53 @@ fn a_stored_check_that_stays_unreadable_ends_the_job_with_the_reason() -> Result
             revision: Some(proof.publication)
         })
     );
+    Ok(())
+}
+
+/// The receipt of a rebuild does not say which exclusions its scan used. So the
+/// job waits for the same reads as a scan. The receipt alone settles it when
+/// they are used up.
+#[test]
+fn an_interrupted_rebuild_waits_for_its_check_and_then_succeeds() -> Result<()> {
+    for readable_at_last in [true, false] {
+        let mut folder = Folder::new()?;
+        let lease = folder.owner()?;
+        let (_, proof) = folder.commit(&lease, 2)?;
+        drop(lease);
+        let lease = folder.owner()?;
+        assert_eq!(folder.recover(&lease, true)?, None);
+        let job = folder.registry.enqueue_internal(
+            folder.project,
+            nonce(1),
+            JobKind::Rebuild,
+            nonce(3),
+        )?;
+        folder
+            .registry
+            .claim_job_id(&lease, job.id)?
+            .context("the job cannot be claimed")?;
+        drop(lease);
+        let lease = folder.owner()?;
+        folder.rebuilt = Some(airk_store::service::collection::RebuildReceipt {
+            job: job.id,
+            token: airk_store::current::CurrentToken {
+                incarnation: proof.publication.incarnation,
+                sequence: proof.publication.generation,
+                digest: proof.publication.revision,
+            },
+        });
+        for _ in 0..2 {
+            assert!(folder.recover(&lease, false)?.is_some());
+            assert_eq!(folder.registry.job(job.id)?.state, JobState::Running);
+        }
+        assert_eq!(folder.recover(&lease, readable_at_last)?, None);
+        assert_eq!(
+            folder.registry.job(job.id)?.outcome,
+            Some(JobOutcome::Succeeded {
+                revision: Some(proof.publication)
+            })
+        );
+    }
     Ok(())
 }
 

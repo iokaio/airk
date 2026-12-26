@@ -81,8 +81,12 @@ publish_result() {
 
 # Every platform step is done. Native setup confirms it and writes the result.
 report_complete() {
-    "$image" __airk_role setup --operation "$recovery_request" --report-complete \
-        >/dev/null 2>"$work/report.err" || command cat "$work/report.err" >&2
+    if "$image" __airk_role setup --operation "$recovery_request" --report-complete \
+        >/dev/null 2>"$work/report.err"; then
+        wrapper_finished=true
+    else
+        command cat "$work/report.err" >&2
+    fi
 }
 
 # Native setup records its own refusals. This records a failed wrapper step.
@@ -93,15 +97,20 @@ report_failure() {
         && "$image" __airk_role setup --operation "$recovery_request" --report-failure >/dev/null 2>&1
 }
 
+retire_finished_setup() {
+    "$image" __airk_role setup --operation "$1" --retire-finished-setup >/dev/null \
+        || printf 'AIRK kept the setup files in %s.\n' "$work" >&2
+}
+
 # review: nothing has started, so the run leaves nothing behind.
-# setup:  this shell does the work and keeps its recovery files.
+# setup: this shell does the work. An interruption keeps its recovery files.
 # handed: another shell did the work under the wrapper lease and reported it.
 finish_run() {
     run_status=$?
     trap - EXIT
     set +e
-    if [ "$run_state" = setup ]; then
-        [ "$run_status" -eq 0 ] || report_failure
+    if [ "$run_state" = setup ] && [ "$run_status" -ne 0 ]; then
+        report_failure
         printf 'AIRK setup recovery: %s\nOriginal request: %s\n' \
             "$work" "${recovery_request:-${operation:-$resume}}" >&2
     fi
@@ -113,9 +122,20 @@ finish_run() {
             printf 'This run has no setup result at %s\n' "$result_path" >&2
         fi
     fi
+    if [ "$run_status" -eq 0 ]; then
+        case $run_state:${wrapper_finished:-false} in
+            setup:true) retire_finished_setup "$recovery_request" ;;
+            setup:false)
+                printf 'AIRK kept the setup files in %s.\n' "$work" >&2 ;;
+            handed:*) retire_finished_setup "${recovery_request:-${resume%/*}/operation-request.json}" ;;
+        esac
+    fi
     case $run_state:${folder:-} in
-        setup:*|handed:"$work"/*) ;;
-        *) command rm -rf -- "$work" ;;
+        review:*)
+            command rm -rf -- "$work" ;;
+        handed:"$work"/*) ;;
+        handed:*)
+            if [ "$run_status" -ne 0 ]; then command rm -rf -- "$work"; fi ;;
     esac
     exit "$run_status"
 }
@@ -232,7 +252,25 @@ airk_finish() (
     if [ "$#" -ge 6 ]; then finish_kind=$6; fi
     if [ "$finish_kind" = repair ] || [ "$finish_kind" = upgrade ]; then
         case ${7:-} in
-            retain_trim) printf '%s\n' 'Your indexes and settings were kept.' ;;
+            retain_trim)
+                finish_keeps=''
+                if [ -n "${image:-}" ] && [ -n "${operation:-}" ]; then
+                    finish_keeps=$("$image" __airk_role setup --operation "$operation" --recovery-field keeps-indexes 2>/dev/null) || finish_keeps=''
+                fi
+                case $finish_keeps in
+                    true)
+                        printf '%s\n' 'Your indexes and saved service settings were kept.' ;;
+                    reindex|reindex_refused)
+                        printf '%s\n' 'Your saved service settings and any healthy indexes were kept.'
+                        if [ "$finish_keeps" = reindex ]; then
+                            printf '%s\n' 'AIRK queued these indexes for rebuilding. Check their status in AIRK Management.'
+                        else
+                            printf '%s\n' 'AIRK could not queue a rebuild for every index. Try Rebuild index in AIRK Management.'
+                        fi
+                        printf '%s\n' 'If the rebuild fails, open the Storage page for the folder in AIRK Management and choose Review removal, then Remove folder. Use Add folder with a new name and check its exclusions and other settings.' ;;
+                    *)
+                        printf '%s\n' 'Your saved service settings were kept. Open AIRK Management to see your indexes.' ;;
+                esac ;;
             predecessor_replacement)
                 printf '%s\n' 'Earlier data stays in its original folders. Review your source folders and agent availability again in AIRK Management to rebuild indexes.' ;;
         esac

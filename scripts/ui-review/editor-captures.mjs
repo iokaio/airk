@@ -11,6 +11,7 @@ import { answers, changed, everyRead, freshness, ids, never, output, refusal, st
 import { group, payments, rule } from '../../packages/admin/test/shellFixture.mjs';
 import { browserHarness } from '../../packages/ui/test/browserHarness.mjs';
 import { administration, control, editorPage, investigation, SET_UP } from '../../packages/vscode/src/test/editorPage.mjs';
+import { inLedger, keeping, leftOut, logs, looked, oversized, SIZES_FOUND } from './admin-captures.mjs';
 import { adminSteps } from './admin-steps.mjs';
 import { field, workbenchSteps } from './workbench-steps.mjs';
 
@@ -45,6 +46,11 @@ export const SCENES = [
   { name: 'groups', study: 'admin-groups', page: 'admin', size: TAB, options: { path: '/admin/manage/groups', state: grouped() }, run: ({ f }) => f.says('Payouts') },
   { name: 'approve', study: 'approve', page: 'admin', size: TAB, options: { path: '/admin/manage/folders#add' }, run: approve },
   { name: 'approve-end', study: 'approve', page: 'admin', size: TAB, options: { path: '/admin/manage/folders#add' }, async run(s) { await approve(s); await end(s.f); } },
+  { name: 'approve-size', study: '', page: 'admin', size: { width: 842, height: 900 }, options: { path: '/admin/manage/folders#add', exchange: operation => operation === 'catalog.index_setup_measure' ? SIZES_FOUND.over.answer() : undefined },
+    async run({ a }) { await a.reviewFolder({ path: 'D:\\work\\ledger' }); await a.see(SIZES_FOUND.over.see); } },
+  { name: 'exclusions-left-out', study: '', page: 'admin', size: TAB, options: { path: '/admin/manage/folders', state: administration(oversized()) }, run: ({ a }) => leftOut(a) },
+  { name: 'approve-generated', study: '', page: 'admin', size: { width: 842, height: 980 }, options: { path: '/admin/manage/folders#add', exchange: looked }, run: ({ a }) => logs(a) },
+  { name: 'exclusions-generated', study: '', page: 'admin', size: { width: 842, height: 980 }, options: { path: '/admin/manage/folders', state: administration(keeping()) }, run: ({ a }) => inLedger(a) },
   { name: 'diagnostics', study: 'diagnostics', page: 'admin', size: TAB, options: { path: '/admin/manage/diagnostics' }, run: ({ f }) => f.says('The index matches the saved files') },
   { name: 'appearance', study: 'appearance', page: 'admin', size: TAB, async run({ f }) { await f.says('The index matches'); await f.user.press(control('Appearance: Follow editor')); await f.says('High contrast takes priority'); } },
   { name: 'admin-narrow', study: '', page: 'admin', size: { width: 420, height: 640 }, run: ({ f }) => f.says('The index matches the saved files') },

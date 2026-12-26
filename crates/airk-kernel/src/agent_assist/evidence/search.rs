@@ -8,8 +8,8 @@
 //! and every bound that ends the work is disclosed. Matches are kept as light
 //! rows, ordered by their keys, and only the returned ones are built.
 use super::{
-    Cut, Stopped, bounded, definition_of, digest, exact_in, folded, json_bytes, source_check,
-    worksheet_cells,
+    Cut, Stopped, bounded, definition_of, digest, exact_in, file_staleness, folded, json_bytes,
+    source_check, worksheet_cells,
 };
 use crate::{
     Kernel,
@@ -919,7 +919,7 @@ impl<'a> Search<'a> {
                 self.cut.time = true;
                 break;
             }
-            let hit = MemberHit {
+            let mut hit = MemberHit {
                 rank: u32::try_from(rank).unwrap_or(u32::MAX),
                 result: self.result(revision, at.clone(), row)?,
             };
@@ -932,7 +932,7 @@ impl<'a> Search<'a> {
                     at: at.clone(),
                     check: longest,
                 })? + 1;
-                Some(at)
+                Some(at.clone())
             };
             // A prefix that does not fit ends here and is not continued.
             if size > left {
@@ -940,11 +940,19 @@ impl<'a> Search<'a> {
                 break;
             }
             left -= size;
-            hits.push(hit);
-            if let Some(at) = check {
+            let state = if let Some(at) = check {
                 let state = source_check(read, &row.path, self.deadline, &mut budget);
                 checked.insert(at, state);
+                state
+            } else {
+                checked[&at]
+            };
+            // F7-B2-6: a live `Matched` check proves the indexed bytes match
+            // now, clearing stored staleness without ever growing the reply.
+            if state == SourceCheckState::Matched {
+                hit.result.staleness = None;
             }
+            hits.push(hit);
         }
         let verification = checked
             .into_iter()
@@ -1001,6 +1009,7 @@ impl<'a> Search<'a> {
                 })
                 .ok()
         });
+        let staleness = file_staleness(self.read, self.member, &row.path, None)?;
         Ok(SearchResult {
             at,
             path: row.path.to_string(),
@@ -1012,6 +1021,7 @@ impl<'a> Search<'a> {
             definition,
             reference: citation.as_ref().and_then(reference_to),
             citation,
+            staleness,
         })
     }
 }

@@ -6,6 +6,7 @@ import { expressionSpan } from './expression';
 import { SUGGESTIONS_ID, suggestionId, suggestionView } from './expressionSuggestions';
 import { builderContent } from './queryBuilderView';
 import type { Shell, Tab } from './host';
+import { displayPath } from '../displayPath';
 import { icon } from './icons';
 import { isRoot } from './locator';
 import { overviewView } from './overviewView';
@@ -209,10 +210,16 @@ function detailsDialog<N>(context: Context<N>, status: ReadStatus | null): N {
     if (sourceChecks(context).every(check => check === null)) fact('Sources', h('p', null, 'This answer reports no source checks. A preview checks its own file.'));
   }
   const names = (id: string) => s.scopes.list?.folders.find(folder => folder.id === id)?.name ?? 'A folder';
+  const canCancel = refresh?.phase === 'running' && refresh.progress.folders.some(folder =>
+    folder.job_id !== null
+    && (folder.state === 'queued' || folder.state === 'running')
+    && folder.canStop !== false
+    && folder.work !== 'applying_exclusion',
+  );
   return dialogBox(context, 'details', refresh ? 'Refresh progress' : 'About this answer', [
     refresh ? h('ul', { class: 'ev-list-plain' }, ...refresh.progress.folders.map(folder => h('li', null, h('strong', null, names(folder.id)), h('span', null, refreshText(folder))))) : null,
     refresh?.message ? h('p', { class: 'ev-warn' }, refresh.message) : null, s.away ? h('p', { class: 'ev-warn' }, 'AIRK does not answer now. This is from its last check.') : null, rows.length ? h('dl', { class: 'ev-facts' }, ...rows) : null],
-  [button(context, 'Diagnostics', () => c.navigate('diagnostics'), { kind: 'link' }), refresh?.phase === 'running' ? button(context, 'Cancel refresh', c.cancelRefresh) : null, button(context, 'Close', c.closeDialog, { kind: 'primary', auto: true })]);
+  [button(context, 'Diagnostics', () => c.navigate('diagnostics'), { kind: 'link' }), canCancel ? button(context, 'Cancel refresh', c.cancelRefresh) : null, button(context, 'Close', c.closeDialog, { kind: 'primary', auto: true })]);
 }
 
 function dialogView<N>(context: Context<N>, dialog: Dialog): Child<N> {
@@ -247,7 +254,7 @@ function dialogView<N>(context: Context<N>, dialog: Dialog): Child<N> {
       'text' in command ? copying(command.text, 'Close', 'Copy command', 'Copied the command to the clipboard', dialog.copied) : [button(context, 'Close', c.closeDialog, { kind: 'primary', auto: true })]);
     }
     case 'refresh': return dialogBox(context, 'refresh', 'Review refresh', [h('p', null, `Your search covers only part of ${dialog.folders.length === 1 ? 'this indexed folder' : 'these indexed folders'}. A refresh updates the whole folder.`),
-      h('ul', { class: 'ev-list-plain' }, ...dialog.folders.map(folder => h('li', null, icon(h, 'folder'), h('div', null, h('strong', null, folder.name), ...folder.roots.map(root => h('div', { class: 'ev-mono ev-muted ev-break' }, root.path)))))),
+      h('ul', { class: 'ev-list-plain' }, ...dialog.folders.map(folder => h('li', null, icon(h, 'folder'), h('div', null, h('strong', null, folder.name), ...folder.roots.map(root => h('div', { class: 'ev-mono ev-muted ev-break' }, displayPath(root.path))))))),
       dialog.complete ? null : h('p', { class: 'ev-warn' }, 'AIRK could not read every rule of this group, so it may hold more folders than this list.'), h('p', { class: 'ev-muted' }, 'Your selected locations stay the same.')],
     [button(context, 'Cancel', c.closeDialog, { kind: 'link' }), button(context, dialog.folders.length === 1 ? 'Refresh the whole folder' : 'Refresh the whole folders', () => c.refresh(dialog.folders.map(folder => folder.id)), { kind: 'primary', icon: 'refresh', auto: true })]);
     default: return null;
@@ -283,10 +290,16 @@ function cover<N>(context: Context<N>, check: Problem | null): N {
 export function frame<N>(context: Context<N>): N {
   const { h, c, s } = context, { dialog, refresh } = s, picking = dialog?.kind === 'where', { group } = baseScope(s.base, s.scopes.list);
   const running = refresh?.phase === 'running' || refresh?.phase === 'cancelling', covered = s.access === 'checking', ready = s.base !== null && s.scopes.list !== null;
+  const hasStoppable = running && refresh!.progress.folders.some(folder =>
+    folder.job_id !== null
+    && (folder.state === 'queued' || folder.state === 'running')
+    && folder.canStop !== false
+    && folder.work !== 'applying_exclusion',
+  );
   const page = picking ? [whereView(context, dialog)] : [
     h('header', { class: 'ev-head' }, h('h1', null, 'Workbench'), whereButton(context), h('span', { class: 'ev-grow' }),
       button(context, 'Copy CLI command', c.openCommand, { kind: 'link', icon: 'copy', focus: 'command', class: 'ev-command', popup: 'dialog', disabled: s.panes[s.tab].sent === null }),
-      running ? button(context, 'Cancel refresh', c.cancelRefresh, { kind: 'link', icon: 'close', focus: 'refresh', class: 'ev-refresh', disabled: refresh?.phase === 'cancelling' })
+      running ? (hasStoppable ? button(context, 'Cancel refresh', c.cancelRefresh, { kind: 'link', icon: 'close', focus: 'refresh', class: 'ev-refresh', disabled: refresh?.phase === 'cancelling' }) : null)
         : button(context, ready && c.partial() ? 'Review refresh' : 'Refresh', c.requestRefresh, { kind: 'link', icon: 'refresh', focus: 'refresh', class: 'ev-refresh', disabled: !ready })),
     h('div', { class: `ev-ask-row${s.tab === 'overview' ? ' ev-ask-overview' : ''}` }, tabs(context), queryForm(context), controls(context),
       s.tab === 'find' && s.completion ? suggestionView(context, s.completion, (index, event) => {

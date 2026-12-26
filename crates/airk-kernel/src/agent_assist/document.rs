@@ -11,6 +11,7 @@ use airk_core::{
         },
         tools::{AgentToolErrorCode::*, LimitReached},
     },
+    evidence_report::ContentStaleness,
     identity::{RevisionToken, Sha256Digest, framed_digest},
     scoped_reads::ScopeReadRefused,
     verification::{DEFAULT_BYTES, SourceCheckState},
@@ -98,7 +99,7 @@ impl Kernel {
         if !document_format(&compact.language) {
             return Err(document_error(UseFileTools).into());
         }
-        self.verify_document(&compact, &source, deadline)?;
+        let opening_staleness = self.verify_document(&compact, &source, deadline)?;
         let binding = document_binding(&bound, current, request)?;
         let position = Position::decode(request.continuation.as_deref(), &binding)?;
         let artifact = read
@@ -112,13 +113,14 @@ impl Kernel {
         let reserve = elapsed.clamp(Duration::from_millis(100), Duration::from_secs(2));
         let scan_deadline = deadline.checked_sub(reserve).unwrap_or(started);
         let max_bytes = max_bytes.min(request.max_bytes());
-        let reply = document_page(
+        let mut reply = document_page(
             &artifact,
             request,
             current,
             position,
             &binding,
             max_bytes,
+            opening_staleness,
             &Clock {
                 expired: &|| past(scan_deadline),
             },
@@ -133,7 +135,34 @@ impl Kernel {
         if serde_json::to_vec(&reply)?.len() > max_bytes {
             return Err(document_error(InvalidInput).into());
         }
-        self.verify_document(&compact, &source, deadline)?;
+        let closing_staleness = self.verify_document(&compact, &source, deadline)?;
+        if let Some(staleness) = closing_staleness
+            && reply.staleness.is_none()
+        {
+            reply.staleness = Some(staleness);
+            if serde_json::to_vec(&reply)?.len() > max_bytes {
+                reply = document_page(
+                    &artifact,
+                    request,
+                    current,
+                    position,
+                    &binding,
+                    max_bytes,
+                    Some(staleness),
+                    &Clock {
+                        expired: &|| past(scan_deadline),
+                    },
+                )?;
+                if matches!(reply.limit_reached, Some(LimitReached::Size))
+                    && reply.continuation == Some(position.encode(&binding))
+                {
+                    return Err(document_error(InvalidInput).into());
+                }
+                if serde_json::to_vec(&reply)?.len() > max_bytes {
+                    return Err(document_error(InvalidInput).into());
+                }
+            }
+        }
         // A permission that was withdrawn during the read still refuses it.
         read.token().map_err(document_read_error)?;
         self.check_document_time(deadline)?;
@@ -169,7 +198,7 @@ impl Kernel {
         artifact: &Artifact,
         source: &airk_store::roots::SourceLocation,
         deadline: Instant,
-    ) -> Result<()> {
+    ) -> Result<Option<ContentStaleness>> {
         self.check_document_time(deadline)?;
         let expected = artifact
             .content_hash
@@ -184,7 +213,8 @@ impl Kernel {
             &|| self.document_canceled(),
         );
         match result.state {
-            SourceCheckState::Matched => Ok(()),
+            SourceCheckState::Matched => Ok(None),
+            SourceCheckState::FileInUse => Ok(Some(ContentStaleness::FileInUse)),
             // The caller's scope admitted this path before the check began.
             SourceCheckState::Missing => Err(document_error(SourceMissing).into()),
             SourceCheckState::Mismatch
@@ -687,6 +717,7 @@ fn choice_page(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn document_page(
     artifact: &Artifact,
     request: &DocumentRequest,
@@ -694,6 +725,7 @@ fn document_page(
     position: Position,
     binding: &str,
     max_bytes: usize,
+    staleness: Option<ContentStaleness>,
     clock: &Clock,
 ) -> Result<DocumentReply> {
     let mut reply = DocumentReply {
@@ -709,6 +741,7 @@ fn document_page(
         candidates: Vec::new(),
         hidden_cells_omitted: false,
         unavailable: Vec::new(),
+        staleness,
     };
     if request.slide.is_some() && artifact.language != "pptx"
         || (request.block.is_some() || request.table.is_some()) && artifact.language != "docx"

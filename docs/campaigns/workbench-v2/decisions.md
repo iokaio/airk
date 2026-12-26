@@ -439,3 +439,180 @@ T16c implements this, and T03c stage 2 removes the rest of the agent host. Until
 - **A new operation for the browser and VS Code,** `airk.search-expression/1`. It reads no index and names no evidence, and it needs the same signed-in session as the other operations of the page. A request is `{"op":"parse","expr":…}` or `{"op":"format","fields":…}`. `fields` holds `query`, `match`, `kind` and `filters` with the names and meaning of `SearchInput`. The answer holds `expr`, its length `bytes` and `fields`, or an `error` with `code`, `message` and, where they apply, `field`, `start`, `end` and `replacement`. `start` and `end` count UTF-8 bytes of the expression. Formatting proves that parsing its result gives the same fields, and refuses otherwise.
 - **Unchanged.** `SearchInput`, evidence requests and replies, both digests, the continuation, ranking, the index and saved recipes. An expression becomes a `SearchInput` before validation and paging, and never enters a digest, a saved format or a log. Equal fields give equal digests.
 - **Limits.** 512 UTF-8 bytes for the expression, and every existing limit of `SearchInput` for the result. Nothing runs after an error.
+
+## Decision 194 · Folders over the size limit
+
+**Owner decision, 24 December 2026,** after a large folder failed to index and AIRK's own check blocked the exclusion. The owner asked that a folder over the limit be handled automatically, "with note in the UI showing excluded sub folders due to size (only do first level sub folders), but give them a way to eliminate some of the files or point to a folder deeper down to exclude". The owner also approved the other four parts of the proposal. The [1.10.3 plan](../1.10.3/plan.md) lists them. The details below are the coordinator's.
+
+- **What AIRK leaves out.** Only first-level subfolders of a source folder, and only when the folder is over its source size, extracted size or file limit. If leaving out one subfolder is enough, AIRK takes the smallest one that is enough. Otherwise it takes the largest and repeats. Size means what counts against the exceeded limit. Equal sizes are settled by path.
+- **When nothing helps.** If leaving out every first-level subfolder is not enough, AIRK changes nothing and reports the failure with the reason.
+- **Visible everywhere.** Admin, the CLI and the status that agents read name each subfolder left out for size. It is never reported as complete coverage.
+- **The user's choice wins.** An exclusion set by the user is never changed by AIRK. The user can replace an automatic exclusion with files or a deeper folder. Its review says whether the folder then fits. Automatic exclusions stay until the user changes them, even if the folder shrinks.
+- **No loop.** One automatic adjustment follows one failed scan. If the next scan also fails for size, AIRK reports it and waits for the user.
+- **Stored form.** A stored exclusion can say that it was made because of size and can hold the measured size and limit. This may add a value to the reason of an exclusion and optional fields beside it. The writer proposes the exact form, its effect on existing files and digests, and its retained-fixture proof. The coordinator records the accepted form here before it lands. Going back to an earlier version is not supported.
+- **AIRK's own checks give way.** A folder change cancels a waiting automatic check and asks a running one to stop. Work that the user started is never canceled this way.
+- **Contract for giving way** (coordinator, 24 December 2026). The refusal `SourceChangeBusy` gains three optional fields: `jobs`, at most 16 entries with `id`, `kind`, `state` and `automatic`, `jobs_truncated`, and `automatic_check_stop_timed_out`. The CLI's JSON output carries the refusal under `data.busy`. The private stored schedule of automatic checks gains two optional fields, `suspend_until_ms` and `yield_job`. A row without them keeps its present bytes. The service database stays at schema 15, and no digest or generated contract changes. A version before 1.10.3 cannot read a schedule while one of these fields is set.
+- **Order while giving way** (coordinator, 25 December 2026). While a folder change is reviewed or applied, an automatic check that already waits does not start either, also when a worker joins the running service. A stale change is refused before a running check is asked to stop. The wait for the check is limited, and a check that was seen to have ended lets the change go ahead. One damaged schedule row stops only the automatic checks of its own folder, and AIRK reports it.
+
+## Decision 195 · What agents are told about lines, tests and the briefing
+
+**24 December 2026.** The owner chose ten issues from the public feedback for 1.10.3. Three of them change what the service tells people and agents. The details are the coordinator's. All changes are additions to the present replies. No stored format changes, and results keep their order.
+
+- **A line past the end of a file** ([#9](https://github.com/iokaio/airk-feedback/issues/9)). Map change answers with the new missing kind `line_out_of_range`, the check `choose_valid_line` and an optional `line_limit` that holds the path and its number of lines. It says so only for the one matching file that the request may read. A file outside the selection, or one that is withheld, reveals nothing. Line 0 and numbers that are no line keep today's answer. The versions of the target rule and of the map evidence become 2, so an old page token is refused.
+- **Test files without a test project** ([#5](https://github.com/iokaio/airk-feedback/issues/5)). Overview gains the property `test_file` under a new rule, `test-files`. It uses the same test recognition as search and Map change, and it is an inferred fact. It covers only files that no test project covers, at most 8 for each component or folder. If there are more, the total is a lower bound. AIRK never presents them as a test project or as tests that ran. Test files below a folder named `fixtures`, `testdata`, `examples` or `samples` are left out, as they are for languages and entry points, because they are usually sample data. When any are left out, the total is a lower bound, so Overview never says that there are exactly none. A Tests section with a lower bound offers no next page, because its positions could move. When several folders or components share the section, a request for one of them shows more of it. Reaching the limit of 8 is not a size cut: only Tests becomes a lower bound, and the rest of the reply stays complete.
+- **The briefing** ([#4](https://github.com/iokaio/airk-feedback/issues/4)). It keeps its limit of 4,096 bytes and now names one file to start with and at most three languages, right after the components. At most two test files appear in it. A requirement, a guidance file or a test project that fitted before may not be pushed out by the new facts. The briefing gets its own version in the page tokens. A briefing with the focus Tests also lists test projects first and at most two test files. With another focus, a briefing keeps the order and limits of 1.10.2.
+
+## Decision 196 · What a running job reports
+
+**24 December 2026.** The owner asked that a working folder shows what AIRK is doing. The details are the coordinator's. All additions are optional and are left out when they have no value. The registry stores nothing new. The checkpoint written for an upgrade, and its digest, carry `work`, `can_stop` and `retry` for a job that has not ended.
+
+- **Service progress** (`airk.service.progress/2`) gains `discovered_files` and `activity`. The only activity is `applying_exclusion`, which the job kind and phase cannot tell apart from other folder changes.
+- **Agent status** (`airk_status`, `airk.index.status/3`): the job of a folder gains `kind`, `phase`, `activity`, `elapsed_ms`, `unpaused_idle_ms` and `stalled`, and it now also names a running job that is not an indexing pass. Only an indexing pass sets the state to `refreshing`.
+- **Search, Overview and Map change replies keep the job as it was:** only an indexing pass, with its ID and counts. Times and other jobs there would cost agents space in every reply and tell them nothing about the answer. No time or progress value enters a digest or a page token.
+- **Counts are true.** A removal counts as committed only after its transaction has committed. Until then it is prepared work. While an exclusion is applied, stored content is counted as checked, not as reclaimed, because retained files may still use it.
+- **Each job says what it is.** Both replies above also gain `work` (`indexing`, `applying_exclusion`, `folder_settings`, `checking`, `cleaning_up` or `recovering`), `unit` for what the count counts, `can_stop` and `retry` (`automatic` or `none`). The registry states them once for each job, and every surface uses them instead of guessing. Only `indexing` counts as an indexing pass. A total is sent only in the unit of its count.
+- **Applying an exclusion can be interrupted between batches** by a service stop, the loss of a worker or the watchdog. The open batch is rolled back and the exclusion stays recorded. AIRK tries it again by itself, up to three attempts in all, whichever way it was interrupted. Until it is applied, the whole folder refuses reads, and the agent status still names the job.
+- **The watchdog limits stay.** Only real progress moves them.
+
+## Decision 197 · An exclusion that is being applied cannot be canceled
+
+**24 December 2026.** A canceled exclusion left the whole folder without search or refresh, and no command resumed it. The coordinator decided this for 1.10.3.
+
+- A request to cancel a waiting or running job that applies an exclusion is refused with the new code `exclusion_job_not_cancelable` and changes nothing. The service refuses it, so the CLI, Admin, VS Code and agents get the same answer. Other jobs keep their present behavior, and so does a job that has ended. The refusal of a folder change that names the blocking jobs also gives `work` and `can_stop` for each of them.
+- The pages offer no stop button for such a job.
+- Service stop, the loss of a worker and the watchdog can still interrupt it.
+- After the last failed attempt, **Refresh** tries the change again, in Admin, VS Code and the CLI. The saved refresh request accepts the retried exclusion job as its receipt. There is no new command. The folder's error says so. If the exclusion is still listed, the user can remove it instead. Without this, a folder whose last exclusion was removed but not applied had no way forward.
+
+## Decision 198 · Setup recovers from deleted files and removes its own copies
+
+**25 December 2026.** The owner asked for both fixes in 1.10.3: recovery after installed files were deleted by hand, and the removal of leftovers from [feedback issue 16](https://github.com/iokaio/airk-feedback/issues/16). The [1.10.3 plan](../1.10.3/plan.md) holds the results as F3 and F5. The details are the coordinator's, after a design by the writer and a separate review.
+
+**When a setup folder is finished**
+
+- **Windows.** The first line of `wrapper-outcome.txt` is `complete`, `operation-request.json` is present, and its SHA-256 matches the one in the marker. Versions up to 1.10.2 wrote the same marker, so their folders qualify.
+- **Copies from silent runs of 1.10.2 and earlier.** Such a folder holds only `headless.log` and perhaps `headless-setup.exe`. It is finished if the log names this folder's program and ends with Inno's lines for a successful, closed run. The log proves nothing for a folder that holds anything else.
+- **Linux and macOS.** The native receipt is closed as complete, without a failure. Exit code 0 of the script is not enough.
+- **Never deleted.** A folder that is failed, unfinished, in use by a setup or named by an operation that has not settled. Also the one folder that a kept installation still needs for its list of files.
+- **Contents.** Every entry must be a file or bundle that Setup writes, and no link. The list of names comes from the code that writes them, including 1.10.2. Anything else keeps the folder, and Setup names it.
+
+**What stays after a finished run**
+
+- No finished copy stays after an installation or update, because repair and removal use the installed files.
+- The large program image is deleted first and the marker and request last, so an interrupted cleanup can be recognized and continued.
+- If something could not be deleted, the current folder keeps only its small files with `leftovers.txt`. The next finished run removes it. There is no separate report elsewhere.
+- **Remove everything** also deletes the setup records of the removed installation, unless another installation was removed with its data kept. Then the record that protects those folders stays, and Setup says why. Empty parent folders that AIRK cannot prove it created stay and are named, as before.
+
+**Recovery**
+
+- **A leftover Windows uninstall entry** is replaced only if it is AIRK's own entry for this user and both its program folder and its uninstaller are gone. Setup checks this again just before it replaces the entry. No setup record is needed for this proof, so F5 may delete the records.
+- **Gone** means that the drive is connected, the parent folders can be read and the system reports that the path does not exist.
+- **Partly deleted installations** are repaired in place. Readable indexes are kept. Missing or unreadable ones are named in the review and Setup requests a rebuild, in the normal and the silent run. In 1.10.3 a rebuild can fail if the selected copy is absent or cannot be read. The release lists [the manual recovery steps](../../releases/known-issues.md#rebuilding-an-unreadable-index-can-fail-after-setup).
+- **The settings database.** If it is missing, Setup starts with new settings and says so. If it is damaged, Setup renames the state folder and starts new only after a person has confirmed the review that says so. The silent run stops instead. If it cannot be read for another reason, such as a lock or missing permission, both stop. Setup deletes no index or setting in any of these cases.
+- **New refusals:** `installation_drive_disconnected`, `installation_folder_unreadable` and `uninstall_registration_unproven`. Each names what is in the way and an action that works in that state, also when the drive no longer exists.
+
+No stored format, setup plan or installer result changes. The cleanup is an internal step of Setup, not a new command.
+
+**Additions by the coordinator, 25 December 2026.**
+
+- **A resumed installation of 1.10.2** left only `airk-setup.exe` and `wrapper-outcome.txt`, without the request. Such a Windows folder is finished if it holds nothing else, the marker says `complete`, and its hash belongs to no unsettled operation.
+- **The last step** of deleting a folder renames it with the suffix `.removing` when only the marker and request are left. A later run may finish a folder with that name.
+- **What Setup keeps on purpose**, such as the lock file, is shown in the window or the silent log. It does not keep the setup folder. Only a failed deletion does.
+
+## Decision 199 · A file that is in use does not stop a folder
+
+**Owner decision, 25 December 2026,** on [feedback issue 19](https://github.com/iokaio/airk-feedback/issues/19): AIRK keeps trying, names the file and indexes the other files. The details are the coordinator's. The [1.10.3 plan](../1.10.3/plan.md) lists the issue under F7.
+
+- **Which files.** Only a regular file that another program holds, so that AIRK cannot open or read it now. A folder that cannot be read, a missing drive, a denied permission, an ignore file and any fault of AIRK's own data keep their present failure.
+- **The other files are indexed** in the same pass, in automatic and manual refreshes.
+- **Old content stays.** If the file was indexed before, its last content stays in the index and is marked as possibly out of date. It is never treated as deleted and never reported as current. A file that was never indexed is reported as missing from the index.
+- **Named.** Admin, the CLI and JSON name the files, up to a limit, and give the total. They say that another program uses the file. Coverage is partial while one is left. Agent replies follow the same rule for coverage and for old content. The service log names no path, as today.
+- **AIRK keeps trying.** While such a file is left, AIRK tries again by itself at growing intervals with an upper limit, and also when the folder changes. Other source failures no longer end automatic updates for good either: after three quick attempts AIRK waits longer between attempts, and a change in the folder allows a new attempt without waiting for the longest interval. The intervals survive a restart of the service, and a folder that always fails cannot keep the service busy.
+- **The user's choices stay.** A paused folder, a canceled job and watching that is turned off start nothing.
+
+The present rule that a file notification cannot renew the failure limit was made to stop endless loops. The growing interval takes over that task. The writer proposes the exact stored form, reply fields and intervals. The coordinator records them here before they land.
+
+**Additions by the coordinator, 25 December 2026.**
+
+- **A document read** of a file in use returns the kept content, marked as possibly out of date, with the reason. Access rules do not change.
+- **Declared configuration and build inputs** that are in use do not stop the folder and never delete imported facts. The last accepted facts stay, marked as possibly out of date.
+- **A file that changes while AIRK reads it** stays a failure with longer waits, and is a known issue.
+- **A folder over a size limit** gets no quick attempts. The next automatic attempt comes after an adjustment ([Decision 200](#decision-200--how-automatic-exclusions-by-size-are-stored-and-shown)), after a change in the folder or at the longest interval.
+
+**Stored form, replies and intervals, 25 December 2026** (coordinator, on the writer's proposal and a separate review).
+
+- **Index.** Each source folder may have a list `in-use-files/<source folder>` with totals and at most 1,024 names, each marked as old content or missing. `Reconciliation` gains `in_use_files`. Both are absent when no file is in use, so other records keep their bytes. A retry that finds the same files publishes nothing new. The record of a kept file gains `older_extractor`, only when an earlier extractor version made that content. AIRK 1.10.2 refuses such a record. This concerns an index of 1.9 that 1.10.3 updates while a file is in use.
+- **Service database.** It stays at schema 15. One row `source_backoff:<folder>` in the recovery budget holds the step and the next time.
+- **Held files** are tried again after 15, 30, 60, 120 and then every 300 seconds, and 15 seconds after a change in the folder.
+- **Other source failures** are tried after 10, 20 and 60 seconds, then after 2, 5 and 15 minutes, then every 30 minutes. After a change in the folder the wait is 30 seconds for the quick attempts and grows to 5 minutes.
+- **Size failures** are tried again 1 hour after the last attempt if the folder changed, otherwise after 24 hours. In a folder without change notifications the wait is always 1 hour, because AIRK cannot tell whether the folder changed. A refresh by the user always starts at once.
+- **Replies.** The index status gains `in_use_files`. The freshness reason and the coverage gap are `files_in_use`, and content that was kept carries `staleness: file_in_use`. A file that is found in use while a question is answered has the new check state `file_in_use`. An answer without such a file has the same size and the same rows as before. An agent from which something is withheld learns only about files that it may see.
+- **Rebuild.** While a file with indexed content is in use, a rebuild is refused with that reason and the index stays. A file that was never indexed does not stop it.
+
+**Links inside the same folder.** The owner decided on 25 December 2026 ("fix the links in 1.10.3") that a skipped link does not make a search partial if the file or folder that it leads to is indexed and belongs to the same selection. AIRK reads only the link's own text and never opens the target. Such a target is stored as an optional field in `skipped-links/<source folder>` and is never sent in a reply. In every case of doubt the link still counts. The index status and Admin list every skipped link.
+
+**Other new reply fields of F7.** Skipped links ([feedback issue 21](https://github.com/iokaio/airk-feedback/issues/21)): the list `skipped-links/<source folder>`, `skipped_links` in the index status and in the review of a new folder, and the coverage gap `skipped_links`. Links are counted, never followed, and their targets are never named. Renamed imports ([feedback issue 23](https://github.com/iokaio/airk-feedback/issues/23)): Map change reports the missing kind and the coverage gap `renamed_import`, and its total is a lower bound. The binding rule becomes version 2 and the map evidence version 3, so an old page token is refused.
+
+## Decision 200 · How automatic exclusions by size are stored and shown
+
+**25 December 2026.** This completes [Decision 194](#decision-194--folders-over-the-size-limit). The owner requires automatic exclusions by size in 1.10.3, even if the release is later for it. The details are the coordinator's, on the writer's proposal.
+
+- **The exclusion.** A rule in the source policy may have the reason `size` and then has one object `size`: `limit` (`source_bytes`, `extracted_bytes` or `files`), `allowed` and `measured` for the whole folder, and `source_bytes`, `files` and, only for that limit, `extracted_bytes` for the subfolder. Only the service writes this reason. Moving an index keeps it. A policy without such a rule keeps its bytes and its digest, which retained fixtures from the earlier code prove. The service database stays at schema 15. AIRK 1.10.2 cannot read a policy with such a rule.
+- **No loop.** The private policy record gains the optional marker `size_adjustment_open`, outside the policy digest. The automatic change sets it. A completed full scan with the current exclusions, or a change of the exclusions by the user, clears it. While it is set, a further size failure changes nothing and is reported.
+- **Changes.** `leave_out_for_size` comes only from the service and is refused from a client. `replace_size_exclusions` lets the user replace automatic exclusions with other files or folders. Both queue the refresh in the same transaction. `unblock` also accepts an automatic exclusion. If the user excludes the same path or a parent, that exclusion replaces the automatic one.
+- **Removal without a replacement.** If the folder is still too large, AIRK leaves the subfolder out again after the next failed scan. The review says so first.
+- **Measuring.** The new read-only call `catalog.index_setup_measure` answers with `size_check`: `state` (`fits`, `over`, `incomplete` or `unavailable`), `limits`, `measured`, `suggested` and `fits_after`. It has a time limit and can be canceled. An incomplete count never says that the folder fits. It may list the largest subfolders with upper bounds, without preselecting any. The extracted size is known only while indexing, and the review says so.
+- **Status.** The index status gains `left_out_for_size`, with a total and at most 16 subfolders with their size and limit. Admin, the CLI and agents read the same field. Search, Overview, Map change and groups report the coverage gap `left_out_for_size` if a left-out subfolder touches the requested selection. It has an optional total and at most 4 paths. A caller with narrowed permission gets the gap without either. A read of a path inside such a subfolder says why it is not in the index.
+- **Missing excluded folders** (F6). Admin, the CLI with its JSON output, and the group page gain `missing_exclusions`, with a total and at most 128 paths. A path counts as missing if nothing matches the exclusion under its own comparison rule. Agent replies do not carry it. Nothing is stored. [Decision 202](#decision-202--a-separate-read-finds-missing-excluded-folders) replaces how folders are checked.
+- **More than 100,000 files.** The limit stays. A folder with a higher saved limit, which no page or command can set, still refuses later refreshes and exclusions. The review compares with 100,000 at most. This is a known issue.
+
+## Decision 201 · AIRK finds large folders at every level and leaves out generated files
+
+**25 December 2026.** After seeing the first screens, the owner asked AIRK to look several levels down for the folder that is really too large, "as deep as necessary but not excessive". The owner also asked AIRK to find folders that "don't contain content worth indexing even if they're not too big", and to let users include them later. The details are the coordinator's, on the writer's design and three separate reviews. This changes [Decision 194](#decision-194--folders-over-the-size-limit) and [Decision 200](#decision-200--how-automatic-exclusions-by-size-are-stored-and-shown): an automatic exclusion by size may now name a folder at any level.
+
+**The choice by size**
+
+- **Least content.** AIRK compares single folders, folders of one name below the subfolders of one parent, and the largest subfolders of one parent. It takes the choice that is enough and leaves out the least. Source code and documents weigh more, so other content goes first. Equal choices are settled by the number of paths, the level and the path.
+- **Never.** A choice never removes all source code from a folder that has some, never takes a kept folder or one above or below it, and holds no folder that is not needed. If nothing suitable is enough, AIRK changes nothing and explains.
+- **Depth.** There is no fixed number of levels. AIRK goes deeper only if that keeps more content.
+- **Room to grow.** AIRK aims for 95 percent of each limit, but not if that costs much more content or a whole parent folder.
+- **Bounds.** At most 64 exact paths, and no patterns. An incomplete count chooses nothing.
+
+**Generated files**
+
+- **Evidence.** A generated file has a date and a time with seconds in its own name, and also a fraction of a second or a full ID. A time to the second alone is no evidence, because people and migration tools write it too, and an ID alone is none either. AIRK leaves such files out when a folder holds at least 50 of them, they are at least 95 percent of what would be indexed there, and their names repeat. Source code, project files, documents, database migrations, `README` files and notes that people write stay in the index. A dated document stays too, but does not count against the 95 percent. Logs named only to the second therefore stay, and the choice by size covers them if a folder is too large.
+- **New folders of a known class.** If at least three folders of one name below one parent qualify, another one is judged with them from its first file. This is decided within one scan.
+- **Tool folders.** In 1.10.3 only the installed packages (`site-packages`) of a Python environment.
+- **On this computer.** The judgment uses names and a few known marker files. It uses no model and no network.
+- **Judged again at each full scan.** AIRK stores no list of exclusions for this, only the user's choices. The answer depends only on the files, so a move or a rebuild does not change it. A folder that always holds about 50 such files can therefore come and go, and the status shows it. An earlier plan for a margin of 40 files and 90 percent was dropped, because every folder found in the trial was at 100 percent.
+- **Keep.** The user can keep one folder, or all folders of that name below one parent, also later ones. The user can also turn the rule off. These choices survive refreshes, updates and a move of the index.
+- **New and existing indexes.** The rule is on for a new index and shown in its review. For an index made by an earlier version, AIRK only suggests it. The owner decided this on 25 December 2026 ("Only suggest it"). One exception, which the owner was told about before answering: if such an index fails for size, AIRK turns the rule on and adds the exclusions by size that are still needed, in one step.
+- **Separate reason.** The review, Admin, the CLI and the agent status show these files apart from folders that are too large. The coverage gap is `generated_files`. An agent that may not see a path learns nothing about it.
+
+**Stored form of the generated-files rule**
+
+- **Default.** Setup writes `generated-files.json` with `{"schema":1,"rule":1}` beside `roots.json` in the storage of a new index. An index without this file has the rule only suggested. A move copies the file or its absence, and a rebuild keeps it. A file that is present but cannot be read is an error, as for `roots.json`, and never counts as missing. A new index with only the default gets no stored policy and no extra job.
+- **Choices.** The source policy gets the optional object `generated_files` with `rule`, `on` and `kept`. A kept entry names its source folder by ID, and either a `path` or a `parent` and a `name`. The object replaces the default. It is written when the user keeps something or turns the rule on or off, and when an index that fails for size turns the rule on. At most 64 entries fit, and a change that does not fit saves nothing. A policy without the object keeps its bytes and digest.
+- **Inputs of [Decision 186](#decision-186--automatic-checks-read-only-files-that-look-changed).** The stored configuration of an index gets one optional digest over the rule number, the switch and the kept entries. It is absent while the rule is only suggested. If it differs, the next check reads every file.
+- **Last result.** Each complete scan stores what it left out or suggests, for each source folder, as `generated-files/<source folder ID>` in the index, with complete totals and at most 1,024 folders or 256 KiB of paths. It only reports. No complete scan reads it, so the answer still depends only on the files and the user's choices.
+
+## Decision 202 · A separate read finds missing excluded folders
+
+**25 December 2026.** The owner asked Astra 6.3 and Fable 5.2 to find the best solution for the warning in F6. They compared a check by the scan, which stores its findings with the index, with a check when the owner looks. They agreed on the second one, and the coordinator accepted it. This changes the entry "Missing excluded folders" of [Decision 200](#decision-200--how-automatic-exclusions-by-size-are-stored-and-shown).
+
+- **Reason.** An automatic scan publishes files as it goes, so its finding would come after the renamed files are in the index, and not at all while scans fail. A stored note would also stay after an excluded build folder has come back.
+- **Folders.** One new read, for the owner only, asks the disk about the exclusions of one folder. It names the folder by ID with the catalog namespace and revision. The reply has `missing_exclusions` with `total`, `truncated` and at most 128 `paths`, and the digest of the policy that was checked. Admin asks after the page is shown, and `airk index status` after its ordinary rows. Both ask for two folders at a time. One folder gets at most 500 ms, and the CLI waits at most one second in total.
+- **Groups.** The first page of a group read may carry the same optional field, from the look at the disk that it already makes.
+- **Ordinary replies.** The index status and the policy status do not change and cannot fail or wait because of the note. Agents, their replies and the logs learn nothing of it.
+- **Proof.** A path counts as missing only if its source folder is proved to be the one of the last complete scan, and the path is not found below readable parents. Everything uncertain gives no note.
+- **Not stored.** Nothing is added to the index, the source policy, a digest input or the service database.
+- **Known price.** The note stays away while a source folder of the index is offline, if the last complete scan recorded no identity for its source folders, or if the disk does not answer in time. If the ordinary status ends with an error, there is no note either.
+- **Changed on 26 December 2026.** The first limit was 100 ms for all folders together. Measured on Windows, one folder needs about 45 ms, so with four folders the CLI lost half of the notes and with ten all of them. The limits above replace it. They only matter for a drive that does not answer, because a call ends as soon as it is done.
+
+## Decision 203 · What 1.10.3 leaves for 1.10.4
+
+**26 December 2026.** The owner wanted to publish 1.10.3 the same day and agreed to these cuts. F1 to F9 stay in the release.
+
+- **Moves to 1.10.4.** The rebuild of an index whose selection is damaged. Setup queues it, but the folder's worker opens the damaged selection first and stops. AIRK 1.10.2 cannot use such an index either. Until then Setup says that the user can remove the folder and add it again under a new name. The same name is refused while the old storage stays. The later correction must recover the additional source folders, limits and policy from a verified record, or say what is missing.
+- **Smaller faults for 1.10.4.** A damaged wait record keeps its folder out of automatic updates. An interrupted rebuild loses the early retry for a file in use. An interrupted cleanup can leave one small marker file. Setup can call the index of a folder missing if its first indexing failed before the index existed.
+- **Shorter checks.** The second part of the final review covers what F8 leaves out by itself and the places where the fixes meet. The installed checks are the upgrade of the owner's computer, a silent installation, one repair and a full removal. The Linux tests run in a container with 2 processors and 7 GB.
+- **Release.** The owner authorized push, pull request, merge and publication once the owner's own checklist has passed.

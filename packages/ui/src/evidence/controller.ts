@@ -7,7 +7,7 @@ import { expressionSpan, type ExpressionFields, type ExpressionRequest } from '.
 import { completionAt, type Completion } from './expressionSuggestions';
 import { blockedBuilder, editedFields, newBuilder, representable, type BuilderFields } from './queryBuilder';
 import type { EvidenceHost, HostFailure, HostReply, Opening, PageSize, Preferences, RefreshOutcome, RefreshProgress, Shell, Tab } from './host';
-import { absolutePath, citationKey, positionText, previewInput, selectorPath, type Source } from './locator';
+import { absolutePath, citationKey, displayAbsolutePath, positionText, previewInput, selectorPath, type Source } from './locator';
 import { briefingMarkdown, citationsMarkdown } from './markdown';
 import { mapRow, searchRow, type EvidenceRow } from './rows';
 import {
@@ -23,8 +23,8 @@ import type {
   ResultCategory, ResultFilters, ResultOrder, Subject,
 } from './wire';
 import {
-  emptyText, filterChips, folderName, hiddenRolesText, isCut, jobFailureText, listingText, listOf, missingText, plural, previewProblem, problemOf,
-  type Chip, type Problem,
+  emptyText, filterChips, folderName, hiddenRolesText, isCut, jobFailureText, lineOutOfRangeEmpty, listingText, listOf, missingText, plural, previewProblem, problemOf,
+  wholeWordTipApplies, type Chip, type Problem,
 } from './words';
 
 const NAMES: Record<Tab, string> = { overview: 'Overview', find: 'Search', map: 'Map change' };
@@ -314,7 +314,10 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
         missing: page === 'next' ? [...pane.missing, ...missing] : missing, rules });
     }
     if (stray) Object.assign(patch, { total: null, continuation: null, hiddenRoles: null, hidEveryMatch: false, missing: [] });
-    const empty = stray ? { title: 'The answer is for another folder', text: 'Choose which location you mean.' } : emptyText(tab === 'find' ? 'match' : 'evidence', result.output.total, { cut, searched: status.members.length > 0 });
+    const wholeWords = wholeWordTipApplies(tab, state.findMode, pane.sent?.operation);
+    const lineLimit = tab === 'map' ? lineOutOfRangeEmpty(patch.missing ?? []) : null;
+    const empty = stray ? { title: 'The answer is for another folder', text: 'Choose which location you mean.' }
+      : lineLimit ?? emptyText(tab === 'find' ? 'match' : 'evidence', result.output.total, { cut, searched: status.members.length > 0, wholeWords });
     const said = page === 'next' ? `${plural(added.length, 'more result')} added.` : patch.hidEveryMatch ? 'No matches with these filters. Matches exist outside them.'
       : rows.length === 0 ? `${empty.title}. ${empty.text}`.trim()
         : `${plural(rows.length, 'result')} listed. ${listingText({ rows: rows.length, total: result.output.total, more: continuation !== null, cut, stale: false })}.`;
@@ -1044,7 +1047,7 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
     const filters = filterChips(input.filters).map(chip => chip.label), stale = pane.problem?.kind === 'changed';
     const listing = listingText({ rows: pane.rows.length, total: pane.total, more: pane.continuation !== null, cut: isCut(status), stale });
     const open = [
-      ...pane.missing.map(missingText), ...rows.flatMap(row => row.role === 'compatibility' ? [row.text] : []),
+      ...pane.missing.map(item => missingText(item, status)), ...rows.flatMap(row => row.role === 'compatibility' ? [row.text] : []),
       ...(stale ? ['The index changed after these results were read.'] : []), ...(rows.some(row => row.role === 'test') ? ['No tests ran.'] : []),
     ];
     const title = 'query' in input ? input.query : input.subject.kind === 'target' ? input.subject.target : input.subject.change;
@@ -1081,7 +1084,7 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
     set({ announcement: done ? 'Copied.' : 'The text could not be copied. Select it and copy it yourself.' });
   }
   function locationText(source: Source): string {
-    const path = absolutePath(source.at, state.scopes.list), pane = state.panes[state.tab];
+    const path = displayAbsolutePath(source.at, state.scopes.list), pane = state.panes[state.tab];
     const file = path ?? `${pane.status ? folderName(pane.status, source.at.index_id) : ''}:${source.spelled ?? selectorPath(source.at, state.scopes.list) ?? source.at.path}`;
     if (source.location && 'Lines' in source.location) return `${file}:${source.location.Lines.start}`;
     const position = positionText(source.location, source.cells);
@@ -1136,15 +1139,17 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
     }
     const message = refreshMessage(reply.value);
     set({ refresh: message === null ? null : { ...state.refresh, phase: 'failed', message }, announcement: message ?? 'Refresh finished.' });
-    // Without a published index the same question would get the same answer.
-    await reloadFrom(reply.value.finished.filter(item => item.publication !== null));
+    // Without a published index the same question would get the same answer, except an applied exclusion
+    // can remove files or lift a policy block without naming a new publication revision on the job outcome.
+    await reloadFrom(reply.value.finished.filter(item => item.publication !== null || item.work === 'applying_exclusion'));
   }
-  /** Names every folder that has no new index, and why. Null when each one published. */
+  /** Names every folder that has no new index, and why. Null when each one published (or applied an exclusion). */
   function refreshMessage({ finished, failed }: RefreshOutcome): string | null {
     const name = (id: string) => state.scopes.list?.folders.find(folder => folder.id === id)?.name ?? 'A folder';
     const names = (reason: 'cancelled' | 'unknown') => listOf(failed.filter(item => item.reason === reason).map(item => name(item.id)));
-    const cancelled = names('cancelled'), unknown = names('unknown'), unpublished = listOf(finished.filter(item => item.publication === null).map(item => name(item.index_id)));
-    const earlier = [...failed.filter(item => item.reason !== 'unknown').map(item => name(item.id)), ...finished.filter(item => item.publication === null).map(item => name(item.index_id))];
+    const unpublishedItems = finished.filter(item => item.publication === null && item.work !== 'applying_exclusion');
+    const cancelled = names('cancelled'), unknown = names('unknown'), unpublished = listOf(unpublishedItems.map(item => name(item.index_id)));
+    const earlier = [...failed.filter(item => item.reason !== 'unknown').map(item => name(item.id)), ...unpublishedItems.map(item => name(item.index_id))];
     const said = [
       ...failed.filter(item => item.reason === 'failed').map(item => { const why = jobFailureText(item.code); return `${name(item.id)}: refresh failed${why ? `, because ${why}` : ''}.`; }),
       cancelled ? `${cancelled}: refresh cancelled.` : '', unknown ? `${unknown}: the answer was lost, so it is not known whether the refresh ran.` : '',
@@ -1158,13 +1163,29 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
    * stay only where the same content is still listed. Another tab is read when it is opened.
    */
   async function reloadFrom(refreshed: RefreshOutcome['finished']) {
-    const used = ALL.filter(tab => state.panes[tab].context?.publications.some(item => refreshed.some(({ index_id }) => index_id === item.index_id)));
+    const ids = new Set(refreshed.map(item => item.index_id));
+    const exclusionIds = new Set(refreshed.filter(item => item.work === 'applying_exclusion').map(item => item.index_id));
+    const used = ALL.filter(tab => {
+      const pane = state.panes[tab];
+      if (pane.context?.publications.some(item => ids.has(item.index_id))) return true;
+      if (pane.context === null && pane.sent && exclusionIds.size > 0) {
+        return baseFolders(pane.sent.base, state.scopes.list).some(folder => exclusionIds.has(folder.id));
+      }
+      return false;
+    });
     const others = used.filter(tab => tab !== state.tab);
     if (others.length) changeQuestion(others, {});
     if (used.includes(state.tab)) await run(state.tab, { keep: true, refreshed });
   }
   function cancelRefresh() {
     if (state.refresh?.phase !== 'running') return;
+    const hasStoppable = state.refresh.progress.folders.some(folder =>
+      folder.job_id !== null
+      && (folder.state === 'queued' || folder.state === 'running')
+      && folder.canStop !== false
+      && folder.work !== 'applying_exclusion',
+    );
+    if (!hasStoppable) return;
     set({ refresh: { ...state.refresh, phase: 'cancelling' } });
     refreshCancel.abort();
   }

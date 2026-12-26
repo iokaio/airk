@@ -708,32 +708,45 @@ impl Kernel {
                 .as_millis()
                 .try_into()?,
         };
+        let turn_checkpoint = || -> Result<()> {
+            crate::service_execution::checkpoint()?;
+            ensure!(
+                !registry.cancellation_requested(job)?,
+                crate::service_execution::Canceled
+            );
+            Ok(())
+        };
+        let sql_stop: std::sync::Arc<dyn Fn() -> bool + Send + Sync> =
+            std::sync::Arc::new(crate::service_execution::stop_requested);
         let mut turn = if let Some(epoch) = recovery {
-            owner.verify_recovery_turn(
+            owner.verify_recovery_turn_with_stop(
                 &mut writer,
                 epoch,
                 32,
                 max_bytes,
                 now,
-                crate::service_execution::checkpoint,
+                turn_checkpoint,
+                Some(sql_stop),
             )?
         } else if let Some(context) = automatic {
-            owner.verify_automatic_turn(
+            owner.verify_automatic_turn_with_stop(
                 &mut writer,
                 &context,
                 32,
                 max_bytes,
                 now,
-                crate::service_execution::checkpoint,
+                turn_checkpoint,
+                Some(sql_stop),
             )?
         } else {
-            owner.verify_turn(
+            owner.verify_turn_with_stop(
                 &mut writer,
                 job,
                 32,
                 max_bytes,
                 now,
-                crate::service_execution::checkpoint,
+                turn_checkpoint,
+                Some(sql_stop),
             )?
         };
         drop(writer);

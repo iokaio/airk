@@ -495,20 +495,31 @@ def launcher_name(operating_system, version):
     return service_executable(operating_system, version)
 
 
+def macos_bundle_inventory():
+    """Current bundle names shared with native setup's recovery sweep."""
+    roster = Path(__file__).resolve().parents[1] / "installers/macos/bundle-files.txt"
+    return tuple(roster.read_text(encoding="utf-8").splitlines())
+
+
 def macos_bundle_files(version):
     """Static signed resources; mutable install/control paths never enter the bundle."""
     entry = "login-serve" if tuple(map(int, version.split("."))) >= (1, 8, 14) else "login-foreground"
     direct = tuple(map(int, version.split("."))) >= (1, 8, 201)
     service = Path(service_executable("macos", version)).name if direct else "airk"
-    files = {"AIRK.app/Contents/Info.plist": plistlib.dumps({
+    inventory = macos_bundle_inventory()
+    info, = (name for name in inventory if name == "Contents/Info.plist")
+    files = {f"AIRK.app/{info}": plistlib.dumps({
         "CFBundleIdentifier": "io.iokaio.airk.service", "CFBundleName": "AIRK Service",
         "CFBundleExecutable": service, "CFBundlePackageType": "APPL",
         "CFBundleVersion": version, "CFBundleShortVersionString": version,
         "LSMinimumSystemVersion": "13.3" if tuple(map(int, version.split("."))) >= (1, 6, 0) else "13.0", "LSBackgroundOnly": True,
     }, sort_keys=True)}
-    for channel in ("stable", "preview"):
-        label = "io.iokaio.airk.service." + channel
-        files[f"AIRK.app/Contents/Library/LaunchAgents/{label}.plist"] = plistlib.dumps({
+    for name in inventory:
+        if not name.startswith("Contents/Library/LaunchAgents/"):
+            continue
+        label = Path(name).stem
+        channel = label.rsplit(".", 1)[1]
+        files[f"AIRK.app/{name}"] = plistlib.dumps({
             "Label": label, "BundleProgram": f"Contents/MacOS/{service}",
             "ProgramArguments": ([service, "__airk_role", "service-login-current"]
                                  if direct

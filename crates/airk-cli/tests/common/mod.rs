@@ -329,12 +329,21 @@ impl Service {
     /// Fresh catalog fixture backed by an owner-private installation.
     /// Existing indexed data must use an explicit retained-state test journey.
     pub fn reviewed(root: &Path, data: &Path, collection: &str) -> Arc<Self> {
+        Self::reviewed_with_env(root, data, collection, &[])
+    }
+
+    pub fn reviewed_with_env(
+        root: &Path,
+        data: &Path,
+        collection: &str,
+        extra_env: &[(&str, &str)],
+    ) -> Arc<Self> {
         let mut owner = tempfile::tempdir().unwrap();
         // Activation can own a service even if a later setup assertion fails.
         // Only exact lifecycle settlement below authorizes directory cleanup.
         owner.disable_cleanup(true);
-        let managed =
-            reviewed::start(root, data, collection, owner.path()).unwrap_or_else(|error| {
+        let managed = reviewed::start(root, data, collection, owner.path(), extra_env)
+            .unwrap_or_else(|error| {
                 panic!(
                     "reviewed fixture failed; retained {}: {error:#}",
                     owner.path().display()

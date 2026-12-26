@@ -1136,3 +1136,468 @@ fn units_are_named_with_their_stored_length() -> Result<()> {
     assert_eq!(holding, expected);
     Ok(())
 }
+
+#[test]
+fn per_file_delete_and_update_statements_never_scan_tables_or_flush_fts_per_file() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    drop(two_files(directory.path())?);
+    let connection = rusqlite::Connection::open(directory.path().join(DATABASE_FILE))?;
+    let explain = |sql: &str, params: &[&dyn rusqlite::ToSql]| -> Result<Vec<String>> {
+        let mut stmt = connection.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+        let plans = stmt
+            .query_map(params, |row| row.get::<_, String>(3))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(plans)
+    };
+    let vdbe_opcodes = |sql: &str, params: &[&dyn rusqlite::ToSql]| -> Result<Vec<String>> {
+        let mut stmt = connection.prepare(&format!("EXPLAIN {sql}"))?;
+        let ops = stmt
+            .query_map(params, |row| row.get::<_, String>(1))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(ops)
+    };
+
+    // Exact rowid delete on FTS5 (using the exact SQL constant prepared by
+    // `writer::remove_file`) must be a single-row delete (`VFilter` -> `Close`
+    // -> `VUpdate`, `usesStmtJournal=0`) with no `LIST SUBQUERY` or
+    // `OpenEphemeral`/`RowSetAdd`/`VNext` multi-write loop. A multi-row
+    // `WHERE rowid IN (SELECT ...)` delete opens a statement savepoint and
+    // flushes FTS5 to disk for every removed file.
+    let fts_plan = explain(writer::SQL_DELETE_FTS_BY_ROWID, &[&1i64])?;
+    assert_eq!(
+        fts_plan,
+        vec!["SCAN fts VIRTUAL TABLE INDEX 0:=".to_string()],
+        "FTS delete `{}` must delete by exact rowid with no subquery (avoids per-file FTS5 savepoint flushes)",
+        writer::SQL_DELETE_FTS_BY_ROWID
+    );
+    let fts_ops = vdbe_opcodes(writer::SQL_DELETE_FTS_BY_ROWID, &[&1i64])?;
+    assert!(
+        fts_ops.iter().any(|op| op == "VFilter")
+            && fts_ops.iter().any(|op| op == "Close")
+            && fts_ops.iter().any(|op| op == "VUpdate"),
+        "FTS delete `{}` must compile to single-row VFilter/Close/VUpdate: {fts_ops:?}",
+        writer::SQL_DELETE_FTS_BY_ROWID
+    );
+    assert!(
+        !fts_ops
+            .iter()
+            .any(|op| matches!(op.as_str(), "OpenEphemeral" | "RowSetAdd" | "VNext")),
+        "FTS delete `{}` must not use a multi-row loop that triggers per-file FTS5 savepoint flushes: {fts_ops:?}",
+        writer::SQL_DELETE_FTS_BY_ROWID
+    );
+    // Counter-check: the legacy multi-row subquery statement emits the multi-write
+    // loop (OpenEphemeral/RowSetAdd/VNext) that triggers per-file savepoint flushes.
+    let legacy_ops = vdbe_opcodes(
+        "DELETE FROM fts WHERE rowid IN (SELECT id FROM chunks WHERE file_id=?1)",
+        &[&1i64],
+    )?;
+    assert!(
+        legacy_ops
+            .iter()
+            .any(|op| matches!(op.as_str(), "OpenEphemeral" | "RowSetAdd" | "VNext")),
+        "expected legacy subquery FTS delete to emit multi-row VDBE loop: {legacy_ops:?}"
+    );
+
+    // Audit every per-file delete/update/upsert statement used by `remove_file`,
+    // `write_observed`, and payload reclamation in `writer.rs` via their shared
+    // constants: every plan must use an index SEARCH, never a full table SCAN.
+    let digest = [0u8; 32];
+    let file_id_bytes = [1u8; 8];
+    let cause = "too_large";
+    let reason = "exceeds limit";
+    for (name, sql, params) in [
+        (
+            "SQL_FIND_FILE_FOR_REMOVAL",
+            writer::SQL_FIND_FILE_FOR_REMOVAL,
+            &[&"src/a.rs" as &dyn rusqlite::ToSql][..],
+        ),
+        (
+            "SQL_SELECT_FILE_CHUNK_IDS",
+            writer::SQL_SELECT_FILE_CHUNK_IDS,
+            &[&1i64],
+        ),
+        (
+            "SQL_DELETE_CHUNKS_BY_FILE",
+            writer::SQL_DELETE_CHUNKS_BY_FILE,
+            &[&1i64],
+        ),
+        (
+            "SQL_DELETE_SELECTORS_BY_FILE",
+            writer::SQL_DELETE_SELECTORS_BY_FILE,
+            &[&1i64],
+        ),
+        (
+            "SQL_DELETE_HANDLES_BY_FILE",
+            writer::SQL_DELETE_HANDLES_BY_FILE,
+            &[&1i64],
+        ),
+        (
+            "SQL_DELETE_FILE_BY_ID",
+            writer::SQL_DELETE_FILE_BY_ID,
+            &[&1i64],
+        ),
+        (
+            "SQL_DELETE_UNREFERENCED_PAYLOAD",
+            writer::SQL_DELETE_UNREFERENCED_PAYLOAD,
+            &[&digest.as_slice()],
+        ),
+        (
+            "SQL_UPDATE_FILE_STATS",
+            writer::SQL_UPDATE_FILE_STATS,
+            &[
+                &"src/a.rs",
+                &1i64,
+                &2i64,
+                &3i64,
+                &file_id_bytes.as_slice(),
+                &digest.as_slice(),
+            ],
+        ),
+        (
+            "SQL_DELETE_REFUSAL",
+            writer::SQL_DELETE_REFUSAL,
+            &[&"src/a.rs"],
+        ),
+        (
+            "SQL_UPSERT_REFUSAL",
+            writer::SQL_UPSERT_REFUSAL,
+            &[
+                &"src/a.rs",
+                &cause,
+                &reason,
+                &1i64,
+                &2i64,
+                &3i64,
+                &file_id_bytes.as_slice(),
+                &digest.as_slice(),
+            ],
+        ),
+    ] {
+        let plan = explain(sql, params)?;
+        assert!(
+            !plan.iter().any(|line| line.starts_with("SCAN ")),
+            "statement {name} (`{sql}`) performed a full table scan: {plan:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn payload_reclamation_reports_every_32_payloads_and_rolls_back_on_error() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let mut writer = IndexWriter::create(directory.path())?;
+    let mut files = Vec::new();
+    for i in 0..40 {
+        let path = format!("drop/file_{i:03}.rs");
+        let body = format!("pub fn unique_payload_{i}() -> u32 {{ {i} }}\n");
+        files.push(upsert(entry(&path, &body, "rust", &["xdrop"])?));
+    }
+    // Add 4 extra files sharing the same payload as file_000 to verify dedup.
+    let shared_body = "pub fn unique_payload_0() -> u32 { 0 }\n";
+    for i in 40..44 {
+        let path = format!("drop/file_{i:03}.rs");
+        files.push(upsert(entry(&path, shared_body, "rust", &["xdrop"])?));
+    }
+    files.push(upsert(entry(
+        "keep/stay.rs",
+        "pub fn stay() {}\n",
+        "rust",
+        &["xstay"],
+    )?));
+    files.sort_by(|a, b| a.path().cmp(b.path()));
+    writer.apply(Batch {
+        files,
+        ..Default::default()
+    })?;
+
+    let deletes: Vec<FileChange> = (0..44)
+        .map(|i| FileChange::Delete(format!("drop/file_{i:03}.rs")))
+        .collect();
+
+    // Aborting inside the payload reclamation callback rolls back everything
+    // (files, chunks, FTS, and payloads).
+    let mut saw_payload_before_abort = false;
+    let aborted = writer.apply_with_progress(
+        Batch {
+            files: deletes.clone(),
+            ..Default::default()
+        },
+        |event| match event {
+            BatchProgress::FilesRemoved(_) => Ok(()),
+            BatchProgress::PayloadsChecked(delta) => {
+                assert_eq!(delta, 32);
+                saw_payload_before_abort = true;
+                anyhow::bail!("canceled mid-payload-check")
+            }
+        },
+    );
+    assert!(
+        saw_payload_before_abort,
+        "expected PayloadsChecked(32) callback before abort"
+    );
+    assert!(aborted.is_err());
+    let reader = IndexReader::open(directory.path())?;
+    assert_eq!(reader.sequence(), 1);
+    assert_eq!(reader.file_count()?, 45);
+    assert!(reader.file("drop/file_000.rs")?.is_some());
+    drop(reader);
+
+    // Committing reports exact 44 removed files (32 + 12) and 40 deduplicated
+    // payloads (32 + 8), without double-counting files.
+    let mut file_batches = Vec::new();
+    let mut payload_batches = Vec::new();
+    writer.apply_with_progress(
+        Batch {
+            files: deletes,
+            ..Default::default()
+        },
+        |event| {
+            match event {
+                BatchProgress::FilesRemoved(d) => file_batches.push(d),
+                BatchProgress::PayloadsChecked(d) => payload_batches.push(d),
+            }
+            Ok(())
+        },
+    )?;
+    assert_eq!(file_batches, vec![32, 12]);
+    assert_eq!(payload_batches, vec![32, 8]);
+    writer.verify()?;
+    let reader = IndexReader::open(directory.path())?;
+    assert_eq!(reader.sequence(), 2);
+    assert_eq!(reader.file_count()?, 1);
+    Ok(())
+}
+
+#[test]
+fn b6_shared_payloads_report_checked_keep_retained_data_and_rollback_on_abort() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let mut writer = IndexWriter::create(directory.path())?;
+    let mut files = Vec::new();
+    // 32 distinct payload bodies, each shared across an excluded file and a retained file.
+    for i in 0..32 {
+        let body = format!(
+            "pub fn shared_boundary_body_{i:02}() -> u32 {{ {} }}\n",
+            i + 100
+        );
+        files.push(upsert(entry(
+            &format!("drop/f_{i:02}.rs"),
+            &body,
+            "rust",
+            &["xshared"],
+        )?));
+        files.push(upsert(entry(
+            &format!("keep/f_{i:02}.rs"),
+            &body,
+            "rust",
+            &["xshared"],
+        )?));
+    }
+    files.sort_by(|a, b| a.path().cmp(b.path()));
+    writer.apply(Batch {
+        files,
+        ..Default::default()
+    })?;
+
+    let payload_count = || -> Result<i64> {
+        let conn = rusqlite::Connection::open(directory.path().join("index.sqlite3"))?;
+        Ok(conn.query_row("SELECT count(*) FROM payloads", [], |r| r.get(0))?)
+    };
+    assert_eq!(payload_count()?, 32);
+
+    let deletes: Vec<FileChange> = (0..32)
+        .map(|i| FileChange::Delete(format!("drop/f_{i:02}.rs")))
+        .collect();
+
+    // Abort at PayloadsChecked(32) -> full rollback (all 64 files & 32 payloads intact, sequence 1).
+    let mut checked_before_abort = 0u64;
+    let aborted = writer.apply_with_progress(
+        Batch {
+            files: deletes.clone(),
+            ..Default::default()
+        },
+        |event| match event {
+            BatchProgress::FilesRemoved(_) => Ok(()),
+            BatchProgress::PayloadsChecked(delta) => {
+                checked_before_abort += delta;
+                anyhow::bail!("abort at payload check 32")
+            }
+        },
+    );
+    assert!(aborted.is_err());
+    assert_eq!(checked_before_abort, 32);
+    assert_eq!(payload_count()?, 32);
+    let reader = IndexReader::open(directory.path())?;
+    assert_eq!(reader.sequence(), 1);
+    assert_eq!(reader.file_count()?, 64);
+    assert!(reader.file("drop/f_00.rs")?.is_some());
+    assert!(reader.file("keep/f_00.rs")?.is_some());
+    drop(reader);
+
+    // Commit -> 32 checked, 0 payloads deleted because every payload is still referenced by keep/*.
+    let mut checked_batches = Vec::new();
+    writer.apply_with_progress(
+        Batch {
+            files: deletes,
+            ..Default::default()
+        },
+        |event| {
+            if let BatchProgress::PayloadsChecked(delta) = event {
+                checked_batches.push(delta);
+            }
+            Ok(())
+        },
+    )?;
+    assert_eq!(checked_batches, vec![32]);
+    assert_eq!(
+        payload_count()?,
+        32,
+        "B6: zero shared payloads may be deleted"
+    );
+    writer.verify()?;
+    let reader = IndexReader::open(directory.path())?;
+    assert_eq!(reader.sequence(), 2);
+    assert_eq!(reader.file_count()?, 32);
+    for i in 0..32 {
+        assert!(reader.file(&format!("drop/f_{i:02}.rs"))?.is_none());
+        let kept = reader
+            .file(&format!("keep/f_{i:02}.rs"))?
+            .expect("retained file must survive");
+        let bytes = reader.payload(&kept.payload)?;
+        let text = std::str::from_utf8(&bytes)?;
+        assert!(
+            text.contains(&format!("shared_boundary_body_{i:02}")),
+            "retained body corrupted for {i}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn removing_files_by_chunk_rowid_leaves_exact_surviving_index_and_rolls_back_on_error() -> Result<()>
+{
+    let directory = tempfile::tempdir()?;
+    let mut writer = IndexWriter::create(directory.path())?;
+    let shared_body = "shared payload text";
+    let mut keep_shared = entry("keep/shared.rs", shared_body, "rust", &["xkeep", "xboth"])?;
+    keep_shared.selectors.push(Selector {
+        kind: SelectorKind::FactName,
+        value: "keep_sym".into(),
+    });
+    let mut drop_shared = entry("drop/shared.rs", shared_body, "rust", &["xdrop", "xboth"])?;
+    drop_shared.selectors.push(Selector {
+        kind: SelectorKind::FactName,
+        value: "drop_sym".into(),
+    });
+    let mut drop_unique = entry(
+        "drop/unique.rs",
+        "unique dropped body",
+        "rust",
+        &["xonlydrop"],
+    )?;
+    drop_unique.selectors.push(Selector {
+        kind: SelectorKind::FactName,
+        value: "only_drop_sym".into(),
+    });
+    writer.apply(Batch {
+        files: vec![
+            upsert(drop_shared),
+            upsert(drop_unique),
+            upsert(keep_shared.clone()),
+        ],
+        ..Default::default()
+    })?;
+
+    // Aborting inside on_removed rolls back the open transaction completely.
+    let aborted = writer.apply_with_progress(
+        Batch {
+            files: vec![
+                FileChange::Delete("drop/shared.rs".into()),
+                FileChange::Delete("drop/unique.rs".into()),
+            ],
+            ..Default::default()
+        },
+        |_| anyhow::bail!("canceled mid-removal"),
+    );
+    assert!(aborted.is_err());
+    let reader = IndexReader::open(directory.path())?;
+    assert_eq!(reader.sequence(), 1);
+    assert!(reader.file("drop/shared.rs")?.is_some());
+    assert!(reader.file("drop/unique.rs")?.is_some());
+    drop(reader);
+
+    // Committing the deletes reports exact removed count and preserves surviving content.
+    let mut reported = 0u64;
+    writer.apply_with_progress(
+        Batch {
+            files: vec![
+                FileChange::Delete("drop/shared.rs".into()),
+                FileChange::Delete("drop/unique.rs".into()),
+            ],
+            ..Default::default()
+        },
+        |event| {
+            if let BatchProgress::FilesRemoved(delta) = event {
+                reported += delta;
+            }
+            Ok(())
+        },
+    )?;
+    assert_eq!(reported, 2);
+    writer.verify()?;
+
+    let reader = IndexReader::open(directory.path())?;
+    assert_eq!(reader.sequence(), 2);
+    assert!(reader.file("drop/shared.rs")?.is_none());
+    assert!(reader.file("drop/unique.rs")?.is_none());
+    assert!(reader.file("keep/shared.rs")?.is_some());
+    assert_eq!(
+        reader.payload(&keep_shared.payload.digest)?,
+        shared_body.as_bytes()
+    );
+    let dropped_hits = reader.lexical(&LexicalQuery {
+        terms: terms(&["xdrop"]),
+        path_prefix: None,
+        paths: None,
+        limit: 10,
+        ranked: false,
+    })?;
+    assert!(dropped_hits.0.is_empty());
+    let surviving_hits = reader.lexical(&LexicalQuery {
+        terms: terms(&["xboth"]),
+        path_prefix: None,
+        paths: None,
+        limit: 10,
+        ranked: false,
+    })?;
+    assert_eq!(surviving_hits.0.len(), 1);
+    assert_eq!(surviving_hits.0[0].path, "keep/shared.rs");
+    assert!(
+        reader
+            .lookup(
+                &PathLookup::Selector(Selector {
+                    kind: SelectorKind::FactName,
+                    value: "drop_sym".into(),
+                }),
+                "",
+                None,
+                10,
+            )?
+            .paths
+            .is_empty()
+    );
+    assert_eq!(
+        reader
+            .lookup(
+                &PathLookup::Selector(Selector {
+                    kind: SelectorKind::FactName,
+                    value: "keep_sym".into(),
+                }),
+                "",
+                None,
+                10,
+            )?
+            .paths,
+        ["keep/shared.rs"]
+    );
+    Ok(())
+}

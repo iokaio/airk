@@ -3171,3 +3171,121 @@ fn a_follow_up_shows_the_exact_service_folder() {
         }
     }
 }
+
+#[test]
+fn a_briefing_renders_entry_point_languages_and_loose_test_files() {
+    let paged = status("folder:Exporter", &[EXPORTER], Vec::new(), Vec::new());
+    let folder_subject = Subject {
+        kind: SubjectKind::Folder,
+        at: EXPORTER.at(""),
+        location: None,
+        name: "Exporter".into(),
+    };
+    let mut reply = Reply::new(exact(1));
+    reply.claims = vec![
+        claim(
+            ProfileFocus::Components,
+            folder_subject.clone(),
+            property(Property::EntryPoint, "src/main.py"),
+            ClaimBasis::Inferred,
+            "entry-names",
+            vec![cite(
+                EXPORTER.at("src/main.py"),
+                lines(1, 6),
+                &EXPORTER.rev(),
+                '1',
+            )],
+            Vec::new(),
+        ),
+        claim(
+            ProfileFocus::Stack,
+            folder_subject.clone(),
+            property(Property::Language, "python"),
+            ClaimBasis::Observed,
+            "stack-languages",
+            vec![cite(
+                EXPORTER.at("src/main.py"),
+                lines(1, 6),
+                &EXPORTER.rev(),
+                '1',
+            )],
+            Vec::new(),
+        ),
+        claim(
+            ProfileFocus::Tests,
+            folder_subject,
+            property(Property::TestFile, "tests/test_main.py"),
+            ClaimBasis::Inferred,
+            "test-files",
+            vec![cite(
+                EXPORTER.at("tests/test_main.py"),
+                lines(1, 4),
+                &EXPORTER.rev(),
+                '2',
+            )],
+            Vec::new(),
+        ),
+    ];
+    reply.sections = vec![
+        section(ProfileFocus::Locations, 0, exact(1)),
+        section(ProfileFocus::Stack, 1, exact(1)),
+        section(ProfileFocus::Components, 1, exact(1)),
+        section(ProfileFocus::Interfaces, 0, unknown()),
+        section(ProfileFocus::Dependencies, 0, exact(0)),
+        section(ProfileFocus::Deployment, 0, unknown()),
+        section(ProfileFocus::Tests, 1, exact(1)),
+        section(ProfileFocus::Guidance, 0, exact(0)),
+        section(ProfileFocus::Requirements, 0, exact(0)),
+    ];
+    let reply = reply.build();
+    let (text, markdown) = both(
+        &command(&["--brief", "--in", "Exporter"]),
+        &paged,
+        Some(IndexFreshness::Current),
+        &reply,
+        None,
+    );
+    assert!(text.contains("entry point: src/main.py"), "{text}");
+    assert!(text.contains("language: python"), "{text}");
+    assert!(text.contains("test file: tests/test_main.py"), "{text}");
+    assert!(text.contains("inferred; rule test-files/1"), "{text}");
+    assert!(!text.contains("test command"), "{text}");
+    assert!(
+        markdown.contains("entry point: `src/main.py`"),
+        "{markdown}"
+    );
+    assert!(markdown.contains("language: `python`"), "{markdown}");
+    assert!(
+        markdown.contains("test file: `tests/test_main.py`"),
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains("inferred; rule `test-files/1`"),
+        "{markdown}"
+    );
+    assert!(!markdown.contains("test command"), "{markdown}");
+
+    // A folder whose only tests were left out in a fixture/example folder has
+    // coverage complete and Tests = at_least(0): CLI never says "exactly 0".
+    let mut fixture_only = Reply::new(exact(1));
+    fixture_only.sections = vec![section(ProfileFocus::Tests, 0, at_least(0))];
+    let fixture_only = fixture_only.build();
+    let (fx_text, fx_md) = both(
+        &command(&["--in", "Exporter", "--focus", "tests"]),
+        &paged,
+        Some(IndexFreshness::Current),
+        &fixture_only,
+        None,
+    );
+    assert!(fx_text.contains("Coverage    complete"), "{fx_text}");
+    assert!(
+        fx_text.contains("Tests         0 of at least 0 (more may exist)"),
+        "{fx_text}"
+    );
+    assert!(!fx_text.contains("exactly 0"), "{fx_text}");
+    assert!(
+        fx_md.contains("- Tests: 0 of at least 0 (more may exist)"),
+        "{fx_md}"
+    );
+    assert!(!fx_md.contains("exactly 0"), "{fx_md}");
+}

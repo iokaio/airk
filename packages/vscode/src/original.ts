@@ -36,8 +36,12 @@ async function rows(ports: OriginalPorts, kind: 'indexes' | 'sources', index: st
     }
     return null;
 }
-/** Windows writes a canonical path in its long form. */
-const plainPath = (file: string): string => file.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/, '');
+/** Windows writes a canonical path in its long form. Keep Volume GUID paths whole. */
+const plainPath = (file: string): string => {
+    if (file.slice(0, 8).toUpperCase() === '\\\\?\\UNC\\') { return '\\\\' + file.slice(8); }
+    if (file.startsWith('\\\\?\\') && /^[A-Za-z]:(?:[\\/]|$)/.test(file.slice(4))) { return file.slice(4); }
+    return file;
+};
 /** The rule of the service for a path below a source root. */
 const relative = (file: string): boolean => file !== '' && !/[\\:\0]/.test(file) && file.split('/').every(part => part !== '' && part !== '.' && part !== '..');
 type Place = { file: string; root: string; folder: string; spelled: string };
@@ -108,17 +112,26 @@ function verdict(reply: RelayReply, ask: OriginalAsk, spelled: string): Checked 
             const value = record(reply.value), result = record(value?.result), output = record(result?.output);
             if (result?.op !== 'read' || !output) { return SILENT; }
             if (!answersFor(output, value?.context, ask, spelled)) { return not('AIRK answered for another source, so it did not open the original. Search again.'); }
-            // A document whose file changed is refused as stale, so its reply is about the present file.
-            if (output.kind === 'document') { return { state: 'unchanged' }; }
+            // A document whose file changed is refused as stale, so its reply is about the present file —
+            // unless it carries `staleness: 'file_in_use'` (kept earlier content while another program holds it).
+            if (output.kind === 'document') {
+                return output.staleness === 'file_in_use'
+                    ? not('Another program is using this file, so AIRK could not check it. The indexed content may be out of date.')
+                    : { state: 'unchanged' };
+            }
             const check = String(output.verification);
             if (Object.hasOwn(CHECKS, check)) { return { state: CHECKS[check] }; }
-            return check === 'missing' ? GONE : check === 'out_of_scope' ? LEFT : check === 'unreadable' ? not('AIRK could not read the original. Check that its drive is available.') : UNCHECKED;
+            return check === 'missing' ? GONE
+                : check === 'out_of_scope' ? LEFT
+                : check === 'file_in_use' ? not('Another program is using this file, so AIRK could not check it. The indexed content may be out of date.')
+                : check === 'unreadable' ? not('AIRK could not read the original. Check that its drive is available.')
+                : UNCHECKED;
         }
         case 'refused':
             if (reply.code === 'stale') { return { state: 'changed' }; }
             if (reply.code === 'source_missing') { return GONE; }
             if (reply.code === 'scope_refused') { return LEFT; }
-            if (reply.code === 'location_not_found') { return not('This source is no longer in the index. Load the current results.'); }
+            if (reply.code === 'location_not_found' || reply.code === 'left_out_for_size') { return not('This source is no longer in the index. Load the current results.'); }
             if (reply.code === 'read_context_changed') { return not('The index changed after these results were read. Load the current results, then open the original.'); }
             return reply.retryable ? not('AIRK is busy, so it could not check the original. Try again in a moment.') : UNCHECKED;
         case 'restarted': return not('Another AIRK service answers now. Search again, then open the original.', 'restarted');

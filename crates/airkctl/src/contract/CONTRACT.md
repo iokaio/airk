@@ -356,6 +356,63 @@ path and a folder name before the path are refused with `invalid_location`
 before the service is asked. The service checks the kind on disk
 (`index_setup_exclusion_kind`).
 
+The review of `folder add` measures the folder
+([size check](../../../airk-service/src/service_runtime/CONTRACT.md#the-size-of-a-folder-under-review)).
+At a terminal the proposal says whether the folder is within the limits on source
+size and files. If it is not, it prints the `--exclude` options that are enough.
+A name that `--exclude` refuses, for example one with `*`, is printed without the
+option and with the advice to leave it out in Admin.
+With `--preview --json` the preview has `size_check`. A measurement that
+the service refuses or that fails is `unavailable`, and the review stands. `--apply` does not measure.
+
+`folder edit <folder> --replace-size-exclusion <directory> --exclude <path>` takes
+back exclusions that AIRK made for size and leaves out something else, in one
+change with its refresh. Both options repeat. A directory above several automatic
+exclusions stands for all of them, and `.` for every one of the index. A path
+without one is `location_not_found`. `--exclude` takes only one path without
+`--replace-size-exclusion`.
+
+The review of an exclusion measures the folder with the change
+(`catalog.policy_measure`) if the index has exclusions that AIRK made. The
+proposal and `size_check` in the preview are those of `folder add`. If AIRK
+already leaves out a directory above the path, the proposal says so and prints the
+command that replaces it.
+
+`airk index status` lists what AIRK left out, with the size of each directory and
+the limit. Directories of one name below one directory share a line. The JSON has
+the service's field `left_out_for_size`, at most 16 directories.
+
+`folder add` and `folder edit` choose what AIRK does with
+[generated files](../../../airk-service/src/service_runtime/CONTRACT.md#generated-files-in-a-review-and-a-status-decision-201):
+`--leave-out-generated on|off`, and `--keep-generated <directory>`, which repeats.
+`--stop-keeping-generated <directory>` of `folder edit` takes a kept directory back.
+One `*` before the last name stands for every subfolder, as in `runs/*/logs/`.
+Another wildcard, the source folder itself and an absolute path are
+`invalid_location` before the service is asked. In one `folder edit` these options
+are one change, which starts from the present choice. A choice that changes nothing
+is refused with `generated_files_unchanged`. `--keep-generated` alone is refused
+with `generated_files_not_left_out` where the index only has the suggestion.
+
+The review of such a change is always measured. Its text names the kept
+directories, the exclusions for size that it takes back with their sizes, and the
+result of the measurement. The reviews of `folder add` and of this change have
+`generated_files` beside `size_check` with `--preview --json`, if the measurement
+has it. `airk index status` prints what is left out, kept or suggested, with the
+command that changes it. Its JSON has the service's field `generated_files`.
+
+`airk index status` and `airk group show` list saved exclusion paths that
+AIRK can confirm are gone. If a path was renamed or moved, its files may
+now be indexed or appear in searches of the group, respectively. With `--json`, `missing_exclusions` is in each affected
+folder's row beside `index_status`, or at the top level of `data` for a
+group. When the ordinary rows succeed, `index status` checks at most two
+folders at a time and gives all notes and labels one shared deadline of
+at most one second. It returns once the checks finish. When ordinary
+status ends with an error, the command gives no note, including for any
+partial rows. The report carries the total, up to
+128 paths with folder and source root IDs, and `truncated` when the total
+is a lower bound. The field appears only when a missing path
+is confirmed. See the [service contract](../../../airk-service/src/service_runtime/CONTRACT.md#missing-exclusions).
+
 `folder edit --storage <path>` gives the index of a folder other storage. It is a
 setup review (`CatalogIndexMoveDraft`, then the apply and the receipt of a new
 folder), so its `request_id` has the setup kind and no name is asked for. The
@@ -392,7 +449,10 @@ plan. It is not a reviewed change and has no `request_id`. A plan that is not
 ready in time, or that the service refuses to execute, is canceled too: the
 service keeps four plans and only drops finished ones. `job wait` ends with `job_failed`, `job_canceled` or
 `job_wait_timeout`. Each has `error.job_id` and keeps the job in `data`. The
-job itself is never stopped by a wait that ends.
+job itself is never stopped by a wait that ends. `job cancel` refuses a waiting
+or running exclusion job (`ApplySourcePolicy`) with
+`exclusion_job_not_cancelable` (Decision 197), explaining that stopping it
+would leave the folder unsearchable and to wait for it to finish.
 
 **While a change is applied.** A reviewed exclusion is saved first and then
 applied by the folder's worker. A read or `index status` of that folder during
@@ -740,7 +800,7 @@ remove agent hooks from outside the installation and does not wait for it.
 If that launch fails, the pending response includes `hooks.skipped`. For Inno,
 the uninstaller owns hook removal after native completion. Native receipt
 closure alone does not prove wrapper removal;
-the wrapper owns its separate completion observation.
+the wrapper owns its separate completion observation. On Linux and macOS, airkctl waits for the native removal and confirms its exact successful receipt. It writes and flushes the result before calling private setup cleanup. The response names the request, runtime and receipt used for the operation. Their paths can be gone by the time airkctl returns after a successful purge. The purge message directs the user to cleanup notices. Cleanup can add a diagnostic to stderr and is allowed 30 seconds before airkctl returns the completed uninstall status. The cleanup process can finish separately if it needs more time.
 
 Help pilot projections are retained in the Rust-emitted
 [semantic cases](../../../../fixtures/split/ui_pilot/README.md). I2 preserves the

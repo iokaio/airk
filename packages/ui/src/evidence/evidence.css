@@ -82,7 +82,7 @@
 .ev-page { display: contents; }
 .ev-page[inert] { visibility: hidden; }
 .ev-cover { position: sticky; z-index: 1; top: 0; flex: none; height: 0; margin-bottom: -10px; }
-.ev-cover > .ev-message { position: absolute; inset-inline: 0; top: 18vh; }
+.ev-cover > .ev-message { position: absolute; inset-inline: 0; top: 0; min-height: min(60vh, calc(100dvh - 32px)); max-height: calc(100dvh - 32px); justify-content: center; overflow: auto; }
 
 /* Head */
 .ev-head { display: flex; align-items: center; gap: 14px; }
@@ -160,12 +160,12 @@
 .ev-main { display: grid; flex: 1 1 0; grid-template-columns: minmax(0, 1fr); min-height: 260px; }
 .ev-split { grid-template-columns: minmax(0, 41fr) minmax(0, 58fr); gap: 18px; }
 .ev-main > section { min-width: 0; min-height: 0; }
-.ev-whole { display: grid; flex: 1 1 auto; place-items: center; min-height: 260px; }
+.ev-whole { display: flex; flex: 1 0 auto; flex-direction: column; justify-content: center; align-items: center; min-width: 0; }
 .ev-results, .ev-overview { display: flex; flex-direction: column; gap: 9px; padding: 3px; overflow: auto; }
 .ev-results > *, .ev-overview > * { flex: none; }
 .ev-results > .ev-link, .ev-overview > .ev-link { align-self: flex-start; }
 .ev-message {
-  display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 56ch; margin: auto; padding: 26px 16px; text-align: center;
+  display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: min(56ch, 100%); min-width: 0; margin: auto; padding: 26px 16px; text-align: center;
 }
 .ev-message > .ev-icon { color: var(--ev-accent); }
 .ev-message > .ev-icon-warning { color: var(--ev-warn); }
@@ -351,7 +351,7 @@ div.ev-inline-problem { flex-direction: column; align-items: flex-start; }
 .ev-save { display: flex; flex-direction: column; gap: 11px; padding-top: 13px; border-top: 1px solid var(--ev-edge); }
 .ev-where-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 .ev-where-foot > .ev-warn { flex: 1 1 0; text-align: end; }
-.ev-foot { display: flex; align-items: center; gap: 12px; font-size: 12px; }
+.ev-foot { display: flex; flex: none; align-items: center; gap: 12px; font-size: 12px; }
 .ev-foot .ev-button { min-height: 24px; }
 
 /* Dialogs */

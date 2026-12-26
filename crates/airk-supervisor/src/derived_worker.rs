@@ -140,6 +140,7 @@ pub(crate) fn serve(
         schema: protocol::WorkObservationSchema::V2,
         waiting_for: None,
         failure: None,
+        oversized: None,
         integrity_observation_failure: None,
         active: None,
         finished: None,

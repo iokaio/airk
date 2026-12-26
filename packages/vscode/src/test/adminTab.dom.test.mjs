@@ -230,3 +230,113 @@ test('both Management menus remain reachable in a short scaled editor tab', opti
     await f.user.see(`!document.querySelector('.appearance .menu') && document.activeElement === (${control(label)})`);
   }
 });
+
+test('C2 and C3: the Folders view admits policy status, distinguishes zero-rule Unblock from listed Trim, and polls a paused claim-gap exclusion until settled', options, async t => {
+  const state = administration();
+  const [unblockFolder, trimFolder, gapFolder] = state.folders;
+  let gapReads = 0;
+  let gapSettled = false;
+  const blockedStatus = {
+    status: 'tools_call',
+    result: {
+      isError: false,
+      structuredContent: {
+        schema: 'airk.index.status/3',
+        index_state: 'unavailable',
+        files: null,
+        index_error: { code: 'source_policy_unavailable' },
+        source_policy: { removal_pending: true, control_dependencies: ['source_policy'] },
+        freshness: { describes: 'folder', state: 'unknown', reason: 'evidence_unavailable', checked_unix_ms: Date.now() },
+      },
+    },
+  };
+  const { f, browser } = await open(t, 'folders', {
+    state,
+    exchange: (operation, body) => {
+      if (operation === 'indexes.status') {
+        if (body.index_id === unblockFolder.id || body.index_id === trimFolder.id) return blockedStatus;
+        if (body.index_id === gapFolder.id) {
+          gapReads += 1;
+          if (gapReads >= 2) gapSettled = true;
+          if (!gapSettled) return blockedStatus;
+          return {
+            status: 'tools_call',
+            result: {
+              isError: false,
+              structuredContent: {
+                schema: 'airk.index.status/3',
+                index_state: 'available',
+                files: 42,
+                freshness: { describes: 'folder', state: 'current', reason: 'paused', last_reconciled_unix_ms: Date.now(), checked_unix_ms: Date.now() },
+              },
+            },
+          };
+        }
+      }
+      if (operation === 'indexes.progress') {
+        const project = body.progress?.project;
+        if (project === unblockFolder.binding || project === trimFolder.binding) {
+          return { observation: null, pending_job: null, queued_jobs: [], project_paused: false };
+        }
+        if (project === gapFolder.binding) {
+          return { observation: null, pending_job: null, queued_jobs: [], project_paused: true };
+        }
+      }
+      if (operation === 'catalog.policy_status') {
+        const indexId = body.catalog_policy_status?.index_id;
+        if (indexId === unblockFolder.id) {
+          return {
+            index_id: unblockFolder.id,
+            snapshot: { policy: { denies: [] }, application: null },
+            job: { id: 'pol-unblock', kind: 'configure', state: 'failed', work: 'applying_exclusion', can_stop: false, retry: 'none' },
+          };
+        }
+        if (indexId === trimFolder.id) {
+          return {
+            index_id: trimFolder.id,
+            snapshot: { policy: { denies: [{ rule_id: 'r1', path: 'secret' }] }, application: null },
+            job: { id: 'pol-trim', kind: 'configure', state: 'failed', work: 'applying_exclusion', can_stop: false, retry: 'none' },
+          };
+        }
+        if (indexId === gapFolder.id) {
+          return {
+            index_id: gapFolder.id,
+            snapshot: { policy: { denies: [{ rule_id: 'r2', path: 'drafts' }] }, application: null },
+            job: { id: 'pol-gap', kind: 'configure', state: 'running', work: 'applying_exclusion', can_stop: false, retry: 'automatic' },
+          };
+        }
+      }
+      return undefined;
+    },
+  });
+
+  // Both failed exclusions are labeled Failed (not Unknown), and the paused claim-gap folder starts at Updating.
+  await f.user.see(`(${row(unblockFolder.name)}).innerText.includes('Failed')`);
+  await f.user.see(`(${row(trimFolder.name)}).innerText.includes('Failed')`);
+  await f.user.see(`(${row(gapFolder.name)}).innerText.includes('Updating')`);
+
+  const unblockTitle = await browser.evaluate(`(${row(unblockFolder.name)}).getAttribute('title')`);
+  const trimTitle = await browser.evaluate(`(${row(trimFolder.name)}).getAttribute('title')`);
+  assert.match(unblockTitle, /Refresh the folder to try again/, `zero-rule Unblock tooltip must say Refresh: ${unblockTitle}`);
+  assert.doesNotMatch(unblockTitle, /remove the exclusion/i, `zero-rule Unblock tooltip must NOT offer removal: ${unblockTitle}`);
+  assert.match(trimTitle, /Refresh the folder to try again/, `listed Trim tooltip must say Refresh: ${trimTitle}`);
+  assert.match(trimTitle, /remove the exclusion/i, `listed Trim tooltip must offer removal: ${trimTitle}`);
+  assert.ok(f.sent('catalog.policy_status').length >= 3, 'Folders view bridge must admit catalog.policy_status');
+
+  // C3: Without any user action, VS Code Folders view polls again (~3s) and transitions the paused claim-gap folder to Paused.
+  await f.user.see(`(${row(gapFolder.name)}).innerText.includes('Paused')`, { patience: 8000 });
+  assert.ok(gapReads >= 2, `expected automatic follow-up poll in VS Code Folders view, got ${gapReads}`);
+});
+
+test('#11 showing the Admin tab again reloads the catalog and surfaces Needs review', options, async t => {
+  const state = administration();
+  const { f } = await open(t, 'admin', { path: '/admin/manage/groups', state });
+  await f.says('Payments');
+  assert.doesNotMatch(await f.text(), /Needs review/);
+  state.groups[0].review = [{ id: state.groups[0].rules[0].id, review: 'location_missing' }];
+  state.revision++;
+  const before = f.sent('catalog.page').length;
+  f.page.post({ type: 'shown' });
+  await f.until(() => f.sent('catalog.page').length > before);
+  await f.says('Needs review');
+});

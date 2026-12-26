@@ -148,7 +148,17 @@ pub(super) fn assert_private_pointer(owner: &Path, control: &Path) -> Result<()>
 /// expired command never authorizes a replay. Background service ownership is
 /// settled separately by the native lifecycle receipt.
 fn cli(executable: &Path, args: &[&str], input: Option<&Value>, owner: &Path) -> Result<Value> {
-    let output = cli_output(executable, args, input, owner, owner)?;
+    cli_with_env(executable, args, input, owner, &[])
+}
+
+fn cli_with_env(
+    executable: &Path,
+    args: &[&str],
+    input: Option<&Value>,
+    owner: &Path,
+    extra_env: &[(&str, &str)],
+) -> Result<Value> {
+    let output = cli_output_with_env(executable, args, input, owner, owner, extra_env)?;
     ensure!(
         output.status.success(),
         "owned fixture CLI failed ({}); retain {}: {}",
@@ -166,6 +176,17 @@ fn cli_output(
     owner: &Path,
     receipts: &Path,
 ) -> Result<Output> {
+    cli_output_with_env(executable, args, input, owner, receipts, &[])
+}
+
+fn cli_output_with_env(
+    executable: &Path,
+    args: &[&str],
+    input: Option<&Value>,
+    owner: &Path,
+    receipts: &Path,
+    extra_env: &[(&str, &str)],
+) -> Result<Output> {
     let input = input.map(serde_json::to_vec).transpose()?;
     ensure!(
         input.as_ref().is_none_or(|bytes| bytes.len() <= 16 * 1024),
@@ -175,6 +196,9 @@ fn cli_output(
     let stdout = receipts.join(format!("command-{id}.stdout"));
     let stderr = receipts.join(format!("command-{id}.stderr"));
     let mut cmd = command(executable, owner)?;
+    for (key, value) in extra_env {
+        cmd.env(key, value);
+    }
     cmd.args(super::interim(args))
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -945,6 +969,7 @@ pub(super) fn start(
     data: &Path,
     label: &str,
     owner: &Path,
+    extra_env: &[(&str, &str)],
 ) -> Result<ReviewedService> {
     // Check separation with canonical roots, but let native setup resolve the supplied spelling.
     let (_, data, owner) = prepare_reviewed_roots(root, data, owner)?;
@@ -952,6 +977,7 @@ pub(super) fn start(
         super::i4_fixture::isolated_client(std::env::var_os("AIRK_ISOLATED_FIXTURE_CLIENT"))?;
     let mut fixture = super::i4_fixture::I4Fixture::prepare(&owner, &client)?;
     fixture.set_reviewed_owner(&owner);
+    fixture.set_extra_env(extra_env);
     airkctl::install::with_fixture_discovery(fixture.discovery(), || {
         ensure!(
             airkctl::install::pointer_path().is_err()
@@ -995,6 +1021,7 @@ pub(super) fn start(
     data: &Path,
     label: &str,
     owner: &Path,
+    extra_env: &[(&str, &str)],
 ) -> Result<ReviewedService> {
     let started = Instant::now();
     let (root, data, owner) = prepare_reviewed_roots(root, data, owner)?;
@@ -1035,7 +1062,7 @@ pub(super) fn start(
         started.elapsed().as_millis()
     ));
     let result = (|| -> Result<_> {
-        cli(
+        cli_with_env(
             &executable,
             &[
                 "runtime",
@@ -1047,6 +1074,7 @@ pub(super) fn start(
             ],
             None,
             &owner,
+            extra_env,
         )?;
         let (control, executable) = installed_paths(&executable, &install, &state, &owner)?;
         super::diagnostic(&format!(

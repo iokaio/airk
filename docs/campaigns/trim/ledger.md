@@ -2907,4 +2907,11 @@ Landed as 2f31ad5c3 to 9cd7418a6. Writers gpt-6.2-sol (three), reviewer Grok 4.7
 - **What changed.** The extension writes false in the user settings when VS Code knows the setting and the user has no value of their own. The first tool description, the skills and Help tell an agent to call a connecting tool once and go on. Agent setup and the terminal no longer show second copies or folders that were not checked; `--json` keeps both.
 - **Known costs.** The line covers every MCP server in VS Code, can sync to other computers, stays after AIRK is removed and outlives a later fix by Microsoft. A chat that was already open keeps the placeholder. The three small cuts that made room in the skills' common page are in the pull request.
 - **Checks.** 441 VS Code, 494 Admin and 85 selected Rust tests, two pinned Help search tests with Node 24.15.0, scoped Clippy and the repository checks passed on Windows. In a private VS Code 1.151.1 the first start wrote false, and an explicit true survived the next start. No agent turn was run with the changed extension; the owner's own trial of the setting is the evidence that it cures the message.
-- **Publication** facts are known only after the merge and belong in the next pull request.
+**Published on 24 December 2026.** PR #98 merged as 67a6b96fae31ef289390dc3b8e6c794c7321ebb5, with the tree of the reviewed head a1e45381a.
+
+- Signed build: run 51622810870. 37 checksums, the versions, the four VSIX attestations and the Windows signature were good.
+- Upgrade of the owner's Windows PC from 1.10.1: healthy, the munarium index kept, the same search with the same result.
+- GitHub: run 51635367055. 38 public files equal the signed set, tag v1.10.2 on the merge commit, and 35 download links on the site answered.
+- Marketplace: trial run 51636090004, publication run 51636364047. The first attempt failed only at the listing check, which waits about a minute; the listing was complete after about 13 minutes. All four VSIXs equal the signed files. The second attempt was green.
+- Not tested: an agent chat in VS Code with the released extension.
+- Proposed for later: let the Marketplace check wait about 20 minutes.

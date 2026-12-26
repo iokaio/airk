@@ -51,7 +51,9 @@ fn the_planner_never_lists_a_withheld_branch_and_still_watches_later_siblings() 
             rule_id: DenyId::from_identity(Incarnation::from_bytes([3; 16])),
             reason: DenyReason::Trim,
             created_epoch: CatalogRevision::INITIAL,
+            size: None,
         }],
+        generated_files: None,
     };
     let mut watcher = SourceWatcher::new();
     ensure!(watcher.install(Binding {

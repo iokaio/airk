@@ -207,7 +207,7 @@ Commands:
   list    List every folder in the library
   show    Show one folder, its source roots and what MCP clients may read
   add     Add a folder to the library and index it
-  edit    Change one thing about a folder: its name, watching, an excluded path, the storage of its index or MCP access
+  edit    Change one thing about a folder: its name, watching, an excluded path, generated files, the storage of its index or MCP access
   remove  Remove a folder from the library. Your files and the stored index stay on disk
   tree    Show the indexed directories and repositories of a scope
 
@@ -239,6 +239,14 @@ Options:
       --exclude <PATH>
           Leave this path of the folder out of the index (repeatable). End it with / for a directory
 
+      --leave-out-generated <LEAVE_OUT_GENERATED>
+          Leave out generated files: files that a program wrote by itself, such as logs. A new folder starts with on
+
+          [possible values: on, off]
+
+      --keep-generated <DIRECTORY>
+          Index the generated files of this directory (repeatable). 'runs/*/logs/' stands for every logs directory in a subfolder of runs
+
       --watch <WATCH>
           Keep the index current after edits
 
@@ -264,7 +272,7 @@ Options:
 ## airk folder edit
 
 ```text
-Change one thing about a folder: its name, watching, an excluded path, the storage of its index or MCP access
+Change one thing about a folder: its name, watching, an excluded path, generated files, the storage of its index or MCP access
 
 Usage: airk folder edit [OPTIONS] <FOLDER>
 
@@ -277,7 +285,21 @@ Options:
           Give the folder a new name
 
       --exclude <PATH>
-          Leave this path out of the index. End it with / for a directory
+          Leave this path out of the index. End it with / for a directory. Repeatable only with --replace-size-exclusion
+
+      --replace-size-exclusion <DIRECTORY>
+          Index this folder again, which AIRK left out because of a size limit, and leave out the --exclude paths instead (repeatable). A folder above several of them stands for all of them
+
+      --leave-out-generated <LEAVE_OUT_GENERATED>
+          Leave out generated files: files that a program wrote by itself, such as logs. A new folder starts with on
+
+          [possible values: on, off]
+
+      --keep-generated <DIRECTORY>
+          Index the generated files of this directory (repeatable). 'runs/*/logs/' stands for every logs directory in a subfolder of runs
+
+      --stop-keeping-generated <DIRECTORY>
+          Leave out the generated files of this directory again (repeatable). Write it as the index status shows it
 
       --storage <PATH>
           Keep the index in this empty or new folder. AIRK builds it again there
@@ -614,7 +636,9 @@ Options:
           Write one airk.cli/1 JSON document to stdout
 
   -h, --help
-          Print help
+          Print help (see a summary with '-h')
+
+AIRK lists confirmed missing exclusions. Exclude a renamed or moved path under its new name. JSON includes missing_exclusions when AIRK confirms at least one missing path.
 ```
 
 ## airk help
@@ -792,7 +816,9 @@ Options:
           Write one airk.cli/1 JSON document to stdout
 
   -h, --help
-          Print help
+          Print help (see a summary with '-h')
+
+After index status succeeds, AIRK takes up to one second to check for missing exclusions. Exclude the new path or remove the old exclusion in Admin. JSON includes missing_exclusions beside index_status for each affected folder.
 ```
 
 ## airk index watch

@@ -981,6 +981,51 @@ fn rebuild_resume_each_setup_boundary_reuses_exact_native_receipts_and_index_job
     Ok(())
 }
 
+/// Setup gives every fresh index the setting of a new one. A rebuilt index gets
+/// back what the old one had, before its first job.
+#[test]
+fn a_rebuilt_index_has_the_setting_for_generated_files_of_the_old_one() -> Result<()> {
+    const ON: &[u8] = br#"{"schema":1,"rule":1}"#;
+    const NAME: &str = "generated-files.json";
+    for older in [None, Some(ON)] {
+        for boundary in [IndexBoundary::SetupComplete, IndexBoundary::IndexAccepted] {
+            let (_owner, root, mut journal) = successor_fixture(false)?;
+            if let Some(setting) = older {
+                let saved = &mut journal.roster.indexes[0].saved_files;
+                saved.insert(NAME.into(), Some(setting.to_vec()));
+                journal.save(&root)?;
+            }
+            let namespace = ServiceRegistry::open_saved(&journal.control())?.incarnation()?;
+            let mut registry = ServiceRegistry::open(&journal.control(), namespace)?;
+            let stopped = prepare_index_observing(&root, &mut journal, 0, &mut registry, |at| {
+                anyhow::ensure!(at != boundary, "simulated interruption");
+                Ok(())
+            });
+            assert!(stopped.is_err());
+            let setting = |journal: &Journal| -> Result<Option<Vec<u8>>> {
+                let request = journal.indexes[0].request.as_ref().context("a request")?;
+                let fresh = &request.registration;
+                let collection = airk_store::service::collection::Collection::existing(
+                    Path::new(&fresh.data_root),
+                    &fresh.root,
+                    &fresh.collection,
+                )?;
+                let path = collection.selected_store()?.directory().join(NAME);
+                Ok(path.try_exists()?.then(|| fs::read(path)).transpose()?)
+            };
+            if boundary == IndexBoundary::SetupComplete {
+                assert_eq!(setting(&journal)?.as_deref(), Some(ON), "from Setup");
+            } else {
+                assert_eq!(setting(&journal)?.as_deref(), older, "with its first job");
+            }
+            let mut resumed = read(&root)?.context("a journal")?;
+            prepare_index(&root, &mut resumed, 0, &mut registry)?;
+            assert_eq!(setting(&resumed)?.as_deref(), older);
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn accepted_rebuild_observation_survives_incomplete_genesis_and_detects_journal_corruption()
 -> Result<()> {
@@ -1113,6 +1158,9 @@ fn rebuild_readiness_observes_resume_and_terminal_jobs_before_original_pause() {
         fencing_generation: 0,
         attempts: 0,
         outcome: None,
+        work: None,
+        can_stop: None,
+        retry: None,
     };
     assert_eq!(
         index_readiness(Some(&job), true, false),
@@ -1465,6 +1513,9 @@ fn clean_break_exact_success_clears_only_transient_receipt_failure() -> Result<(
         fencing_generation: 0,
         attempts: 1,
         outcome: None,
+        work: None,
+        can_stop: None,
+        retry: None,
     };
     progress.failure = Some(RebuildFailure {
         code: "clean_break_index_receipt_unavailable".into(),

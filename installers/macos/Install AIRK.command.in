@@ -188,6 +188,7 @@ home=${HOME:-}
 [[ $home == /?* ]] || fail 'the home folder of this account could not be determined.'
 work=$(/usr/bin/mktemp -d "$home/.airk-setup-recovery.XXXXXXXXXX") || fail 'no temporary folder.'
 run_state=review
+wrapper_finished=false
 [ -z "$resume" ] || run_state=setup
 trap finish_run EXIT
 
@@ -313,7 +314,9 @@ if [ -n "$resume" ]; then
                 fi
             fi
             show_completion "${resume%/*}" "$completion_required"
-            printf '%s\n' 'Original native removal completed; retained diagnostics are preserved.'
+            printf '%s\n' 'Original native removal completed.'
+            recovery_request="${resume%/*}/operation-request.json"
+            wrapper_finished=true
             exit 0 ;;
     esac
     start=$(recovery_field start) || fail 'original startup choice could not be read.'
@@ -534,6 +537,82 @@ fi
 show_completion "$folder" "$completion_required"
 
 # ---------- airk on PATH: one receipt-owned link, no shell startup edits ----------
+airk_is_mountpoint() {
+    local _m=$1 _p _md _pd
+    [[ -d $_m && ! -L $_m && -r $_m && -x $_m ]] || return 1
+    _p=$(/usr/bin/dirname "$_m")
+    [[ -d $_p && ! -L $_p ]] || return 1
+    _md=$(/usr/bin/stat -f %d "$_m" 2>/dev/null) || return 1
+    _pd=$(/usr/bin/stat -f %d "$_p" 2>/dev/null) || return 1
+    [[ -n $_md && -n $_pd && $_md != "$_pd" ]]
+}
+
+airk_link_unproven_reason=''
+airk_dangling_cli_link_target=''
+airk_dangling_cli_link() {
+    airk_link_unproven_reason=''
+    airk_dangling_cli_link_target=''
+    [[ -L $1 && ! -e $1 ]] || return 1
+    local _target _vol _dir _next
+    _target=$(/usr/bin/readlink "$1" 2>/dev/null) || return 1
+    case $_target in
+        /*/AIRK.app/Contents/MacOS/airk|/*/bin/airk) ;;
+        *) return 1 ;;
+    esac
+    case $_target in
+        *$'\n'*|*//*|*/../*|*/..) return 1 ;;
+    esac
+    if [[ -L $_target || -e $_target ]]; then
+        airk_link_unproven_reason="link target $_target still exists"
+        return 1
+    fi
+    if [[ $_target == /Volumes/*/* ]]; then
+        _vol=${_target#/Volumes/}
+        _vol="/Volumes/${_vol%%/*}"
+        if ! airk_is_mountpoint "$_vol"; then
+            airk_link_unproven_reason="volume $_vol is not mounted"
+            return 1
+        fi
+    fi
+    _dir=$(/usr/bin/dirname "$_target")
+    while [[ $_dir != "/" && $_dir != "." ]]; do
+        if [[ -e $_dir || -L $_dir ]]; then
+            [[ -d $_dir && ! -L $_dir && -r $_dir && -x $_dir ]] || return 1
+            airk_dangling_cli_link_target=$_target
+            return 0
+        fi
+        _next=$(/usr/bin/dirname "$_dir")
+        [[ $_next != "$_dir" ]] || break
+        _dir=$_next
+    done
+    [[ -d $_dir && ! -L $_dir && -r $_dir && -x $_dir ]] || return 1
+    airk_dangling_cli_link_target=$_target
+}
+
+airk_symlink() {
+    /bin/ln -s "$1" "$2"
+}
+
+airk_replace_cli_link() {
+    local _link=$1 _expected_old=$2 _target=$3 _receipt=$4 _current _parent _stage
+    _parent=$(/usr/bin/dirname "$_link")
+    _stage=$(/usr/bin/mktemp -d "$_parent/.airk-link.XXXXXXXXXX") || return 1
+    printf 'airk-airkctl-link/1\n%s\n%s\n' "$_link" "$_target" > "$_receipt"
+    if airk_symlink "$_target" "$_stage/airk"; then
+        _current=$(/usr/bin/readlink "$_link" 2>/dev/null || true)
+        if [[ -L $_link && ! -e $_link && $_current == "$_expected_old" && ! -L $_current && ! -e $_current ]]; then
+            if /bin/mv -f "$_stage/airk" "$_link"; then
+                /bin/rmdir "$_stage" 2>/dev/null || :
+                return 0
+            fi
+        fi
+    fi
+    /bin/rm -f "$_stage/airk" 2>/dev/null || :
+    /bin/rmdir "$_stage" 2>/dev/null || :
+    /bin/rm -f "$_receipt"
+    return 1
+}
+
 airkctl="$program/$airkctl_relative"
 if [ "$setup_kind" != install ]; then
     report_complete
@@ -546,12 +625,22 @@ linked_cli=''
 if [[ -d $home/.local/bin && ! -L $home/.local/bin ]]; then
     if [[ -L $link && "$(/usr/bin/readlink "$link")" == "$airkctl" ]]; then
         linked_cli=$link
-        [[ -f $receipt ]] || printf '%s already links to %s; it is not claimed by this installation.\n' "$link" "$airkctl"
+        if [[ ! -f $receipt ]]; then
+            printf 'airk-airkctl-link/1\n%s\n%s\n' "$link" "$airkctl" > "$receipt"
+        fi
+    elif airk_dangling_cli_link "$link"; then
+        if airk_replace_cli_link "$link" "$airk_dangling_cli_link_target" "$airkctl" "$receipt"; then
+            linked_cli=$link
+        fi
     elif [[ -e $link || -L $link ]]; then
-        printf '%s exists and was left unchanged. airk is %s\n' "$link" "$airkctl"
+        if [[ -n $airk_link_unproven_reason ]]; then
+            printf '%s exists and was left unchanged (%s). airk is %s\n' "$link" "$airk_link_unproven_reason" "$airkctl"
+        else
+            printf '%s exists and was left unchanged. airk is %s\n' "$link" "$airkctl"
+        fi
     else
         printf 'airk-airkctl-link/1\n%s\n%s\n' "$link" "$airkctl" > "$receipt"
-        if /bin/ln -s "$airkctl" "$link"; then
+        if airk_symlink "$airkctl" "$link"; then
             linked_cli=$link
         else
             /bin/rm -f "$receipt"

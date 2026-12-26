@@ -125,6 +125,7 @@ fn observation(
         usage: Default::default(),
         examined: Default::default(),
         checked: Default::default(),
+        in_use_paths: Default::default(),
     }
 }
 

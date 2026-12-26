@@ -39,6 +39,39 @@ pub(super) use airk_ipc::install_shortcut::{
     RECEIPT, Receipt, expected, launcher, validate, validate_alias,
 };
 
+/// Prove whether `bytes` is AIRK's exact generated POSIX CLI alias launcher
+/// (`airk_ipc::install_shortcut::posix_launcher`) for an absolute target path
+/// ending in `/bin/airk` or `/AIRK.app/Contents/MacOS/airk`. Returns that
+/// target path only on an exact byte-for-byte match against the template.
+#[cfg_attr(windows, allow(dead_code))]
+pub(super) fn orphaned_unix_launcher_target(bytes: &[u8]) -> Option<PathBuf> {
+    const PREFIX: &str = "#!/bin/sh\n# SPDX-License-Identifier: Apache-2.0\nexec '";
+    const SUFFIX: &str = "' \"$@\"\n";
+    if bytes.len() > LIMIT {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?;
+    let quoted = text.strip_prefix(PREFIX)?.strip_suffix(SUFFIX)?;
+    // Unescape POSIX single-quote escaping (`'\''`) and reject any stray `'`.
+    let mut target = String::with_capacity(quoted.len());
+    let mut rest = quoted;
+    while let Some(pos) = rest.find('\'') {
+        target.push_str(&rest[..pos]);
+        rest = rest[pos..].strip_prefix(r"'\''")?;
+        target.push('\'');
+    }
+    target.push_str(rest);
+    if !target.starts_with('/')
+        || target.contains('\0')
+        || target.contains('\n')
+        || !(target.ends_with("/bin/airk") || target.ends_with("/AIRK.app/Contents/MacOS/airk"))
+    {
+        return None;
+    }
+    let reencoded = format!("{PREFIX}{}{SUFFIX}", target.replace('\'', r"'\''"));
+    (reencoded.as_bytes() == bytes).then(|| PathBuf::from(target))
+}
+
 #[cfg(unix)]
 mod unix {
     use super::*;
@@ -94,6 +127,48 @@ mod unix {
         Ok(Some(bytes))
     }
 
+    pub(crate) fn is_orphaned_launcher(home: &Path, target: &Path, alias: &str) -> Result<bool> {
+        let Some(bin) = directory(home, false)? else {
+            return Ok(false);
+        };
+        let Ok(Some(bytes)) = read(&bin, alias, false) else {
+            return Ok(false);
+        };
+        let Some(old_target) = orphaned_unix_launcher_target(&bytes) else {
+            return Ok(false);
+        };
+        Ok(old_target == target
+            || airk_installer::path_absence::path_definitely_missing_on_connected_parent(
+                &old_target,
+            ))
+    }
+
+    /// If `~/.local/bin/<alias>` is AIRK's exact generated launcher pointing to
+    /// another target whose absence cannot be proved (for example on an
+    /// unmounted removable volume or unreadable parent), return the launcher
+    /// path, target path, and reason so Setup leaves it in place and names it.
+    pub(crate) fn unverified_orphaned_launcher(
+        home: &Path,
+        target: &Path,
+        alias: &str,
+    ) -> Option<(PathBuf, PathBuf, String)> {
+        let bin = directory(home, false).ok()??;
+        let bytes = read(&bin, alias, false).ok()??;
+        let old_target = orphaned_unix_launcher_target(&bytes)?;
+        if old_target == target {
+            return None;
+        }
+        let reason = match airk_installer::path_absence::probe_path(&old_target) {
+            airk_installer::path_absence::PathProbe::DriveDisconnected { drive } => {
+                format!("volume {drive} is not mounted")
+            }
+            airk_installer::path_absence::PathProbe::Unreadable { detail } => detail,
+            airk_installer::path_absence::PathProbe::DefinitelyMissing
+            | airk_installer::path_absence::PathProbe::Present => return None,
+        };
+        Some((home.join(".local/bin").join(alias), old_target, reason))
+    }
+
     pub(crate) fn available(
         program: &OpenedDirectory,
         home: &Path,
@@ -121,7 +196,12 @@ mod unix {
             match std::fs::symlink_metadata(home.join(".local/bin").join(&name)) {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(error.into()),
-                Ok(_) if !owned => return Ok(false),
+                Ok(_) if !owned => {
+                    if name == alias && is_orphaned_launcher(home, target, alias)? {
+                        continue;
+                    }
+                    return Ok(false);
+                }
                 Ok(_) => {}
             }
             match read(&bin, &name, false) {
@@ -150,15 +230,21 @@ mod unix {
         if let Some(bytes) = &old_receipt {
             validate(bytes, &wanted)?;
         }
-        // Any preexisting rk without our receipt is unowned, even identical bytes.
+        // Any preexisting rk without our receipt is unowned, UNLESS it is
+        // byte-for-byte AIRK's exact generated launcher for a deleted or same
+        // AIRK executable (F3 Result 3).
         let current = read(&bin, alias, false)?;
         let replace = current.is_some();
         if let Some(bytes) = &current {
-            ensure!(
-                old_receipt.is_some(),
-                "preexisting CLI alias is unowned and was preserved"
-            );
-            if bytes == &body {
+            if old_receipt.is_none() {
+                let orphan = orphaned_unix_launcher_target(bytes).is_some_and(|old_target| {
+                    old_target == target
+                        || airk_installer::path_absence::path_definitely_missing_on_connected_parent(
+                            &old_target,
+                        )
+                });
+                ensure!(orphan, "preexisting CLI alias is unowned and was preserved");
+            } else if bytes == &body {
                 return Ok("owned CLI alias launcher unchanged".into());
             }
         }
@@ -247,7 +333,9 @@ mod unix {
 }
 
 #[cfg(unix)]
-pub(super) use unix::{available, install, remove};
+pub(super) use unix::{
+    available, install, is_orphaned_launcher, remove, unverified_orphaned_launcher,
+};
 
 pub(super) fn previous_alias(
     program: &airk_process::directory::OpenedDirectory,

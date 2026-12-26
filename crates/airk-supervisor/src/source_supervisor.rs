@@ -90,6 +90,30 @@ fn scan_turn(last: Option<Instant>, now: Instant, outstanding: bool, period: Dur
     }
 }
 
+/// Ask for the periodic scan of an enabled folder if it is due. Returns whether
+/// the folder's period starts anew. If a scan is underway, the request stays due
+/// until that scan has ended.
+fn ask_for_scan(
+    registry: &mut ServiceRegistry,
+    folder: &WatchProject,
+    last: Option<Instant>,
+    now: Instant,
+    period: Duration,
+) -> bool {
+    let observed = &folder.observation;
+    let outstanding = observed.requested_revision > observed.completed_revision;
+    match scan_turn(last, now, outstanding, period) {
+        ScanTurn::Wait => false,
+        ScanTurn::Covered => true,
+        ScanTurn::Request => registry
+            .source_changed(
+                folder.project.registration.binding,
+                folder.configuration_epoch,
+            )
+            .unwrap_or(false),
+    }
+}
+
 /// `PERIODIC_SCAN`, unless a test asks for another period at this root.
 /// Whether no further directory watcher can be created in this process, so that
 /// a new watcher would watch nothing.
@@ -1350,16 +1374,9 @@ impl SourceSupervisor {
                                 }
                                 if project.observation.enabled {
                                     enabled.insert(id);
-                                    let outstanding = project.observation.requested_revision
-                                        > project.observation.completed_revision;
                                     let now = Instant::now();
-                                    if match scan_turn(periodic.get(&id).copied(), now, outstanding, scan_period(&root)) {
-                                        ScanTurn::Wait => false,
-                                        ScanTurn::Covered => true,
-                                        ScanTurn::Request => registry
-                                            .source_changed(id, project.configuration_epoch)
-                                            .is_ok(),
-                                    } {
+                                    let last = periodic.get(&id).copied();
+                                    if ask_for_scan(registry, &project, last, now, scan_period(&root)) {
                                         periodic.insert(id, now);
                                     }
                                 } else {
@@ -1754,6 +1771,48 @@ mod tests {
         assert_eq!(scan_turn(Some(at(120)), at(300), false), ScanTurn::Wait);
         // Work that stays outstanding is asked for again, not forgotten.
         assert_eq!(scan_turn(Some(at(0)), at(300), true), ScanTurn::Request);
+    }
+
+    /// The period of the folder starts anew when the scan is asked for, and that
+    /// is after the scan that was underway when the time came.
+    #[test]
+    fn a_periodic_scan_that_is_due_during_a_scan_is_asked_for_afterwards() -> Result<()> {
+        use airk_core::service::{JobKind, JobOutcome, ProjectRegistration};
+        use airk_store::service::ProjectLease;
+        let nonce = |at| Incarnation::from_bytes([at; 16]);
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let owner = tempfile::tempdir()?;
+        let mut registry = ServiceRegistry::open(owner.path(), nonce(1))?;
+        let folder =
+            ProjectRegistration::new("/folder".into(), "/derived".into(), "folder".into())?;
+        let project = folder.binding;
+        registry.register(&folder)?;
+        registry.configure_watch(project, true)?;
+        let mut lease = ProjectLease::acquire(owner.path(), project)?;
+        registry.admit_worker(&mut lease)?;
+        // What the timer answers, and the revision that is wanted afterwards.
+        let ask = |registry: &mut ServiceRegistry, seconds| -> Result<_> {
+            let folder = registry.watch(project)?;
+            let anew = ask_for_scan(registry, &folder, Some(at(0)), at(seconds), PERIODIC_SCAN);
+            Ok((
+                anew,
+                registry.watch(project)?.observation.requested_revision,
+            ))
+        };
+
+        let scan = registry.enqueue_internal(project, nonce(2), JobKind::Index, nonce(3))?;
+        assert_eq!(ask(&mut registry, 300)?, (false, 1), "the scan still waits");
+        registry
+            .claim_job_id(&lease, scan.id)?
+            .context("the scan did not start")?;
+        for seconds in [300, 310] {
+            assert_eq!(ask(&mut registry, seconds)?, (false, 1), "{seconds}");
+        }
+        registry.complete_job_at(&lease, scan.id, JobOutcome::Succeeded { revision: None }, 1)?;
+        assert_eq!(ask(&mut registry, 299)?, (false, 1), "not due yet");
+        assert_eq!(ask(&mut registry, 320)?, (true, 2));
+        Ok(())
     }
 
     #[test]

@@ -4,9 +4,12 @@
 // nothing here waits for time.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { evidenceModules } from './evidenceModules.mjs';
 import {
   LIST, NAMES, PARTIAL, STATUS, asked, at, cited, context, ended, file, found, id, mapped, match, overview, refused, related, selection, settle, symbol, workbench,
 } from './evidenceWorkbench.mjs';
+
+const { frame: { frame } } = await evidenceModules('frame');
 
 const named = name => ({ kind: 'named', name });
 const first = (query, more = {}) => ({ base: named('group:Payments'), search: { query, match: 'terms', kind: null, filters: {}, order: 'best' }, ...more });
@@ -345,6 +348,7 @@ test('a cancelled refresh follows a job that would not stop to its end', async (
   await page.last('search').answer(found([match('a.rs', 'a')]));
   page.c.requestRefresh();
   const [{ watch, answer }] = page.refreshes;
+  watch.onProgress(PROGRESS);
   page.c.cancelRefresh();
   assert.deepEqual([page.c.state.refresh.phase, watch.cancel.aborted, watch.signal.aborted], ['cancelling', true, false]);
   watch.onProgress({ ...PROGRESS, cancel: 'refused' });
@@ -630,4 +634,114 @@ test('the briefing is the first page of the service, and a next page is only men
   await page.last('overview').answer(overview([], { continuation: 'two' }));
   assert.deepEqual([page.reads.length, page.c.state.dialog.phase], [reads, 'ready']);
   assert.match(page.c.state.dialog.text, /more/i);
+});
+
+test('B2: Workbench hides Cancel refresh for non-stoppable exclusions and treats exclusion completion without revision as success with reload', async () => {
+  const collectText = node => {
+    if (node == null || typeof node === 'boolean') return [];
+    if (typeof node === 'string' || typeof node === 'number') return [String(node)];
+    if (Array.isArray(node)) return node.flatMap(collectText);
+    return collectText(node.children);
+  };
+  const findButtons = node => {
+    if (node == null || typeof node !== 'object') return [];
+    if (Array.isArray(node)) return node.flatMap(findButtons);
+    const own = node.tag === 'button' ? [collectText(node.children).join('').trim()] : [];
+    return [...own, ...findButtons(node.children)];
+  };
+  const h = (tag, props, ...children) => ({ tag, props, children });
+
+  const page = await asked();
+  await page.last('search').answer(found([match('a.rs', 'a')]));
+  page.c.requestRefresh();
+  const [{ watch, answer }] = page.refreshes;
+
+  // F1: While enqueue reply is held (waiting/asked, job_id === null), Cancel refresh must NOT appear and cancelRefresh() does nothing.
+  page.c.openDetails();
+  const buttonsWaiting = findButtons(frame({ h, c: page.c, s: page.c.state }));
+  assert.ok(!buttonsWaiting.includes('Cancel refresh'), `F1: Cancel refresh must be hidden before enqueue acceptance, saw: ${JSON.stringify(buttonsWaiting)}`);
+  watch.onProgress({
+    cancel: 'none',
+    folders: [{
+      id: id('Specs'), job_id: null, state: 'asked', phase: null,
+      processed: null, total: null, paused: false, stalled: false,
+    }],
+  });
+  const buttonsAsked = findButtons(frame({ h, c: page.c, s: page.c.state }));
+  assert.ok(!buttonsAsked.includes('Cancel refresh'), `F1: Cancel refresh must be hidden while enqueue is in flight (asked), saw: ${JSON.stringify(buttonsAsked)}`);
+  page.c.cancelRefresh();
+  assert.equal(page.c.state.refresh.phase, 'running', 'F1: cancelRefresh must be a no-op before an accepted stoppable job exists');
+  assert.equal(watch.cancel.aborted, false, 'F1: refreshCancel must not abort while enqueue reply is held');
+
+  // Waiting exclusion alone -> Cancel refresh must NOT appear in header or details dialog.
+  watch.onProgress({
+    cancel: 'none',
+    folders: [{
+      id: id('Specs'), job_id: 'j-excl', state: 'queued', phase: null,
+      processed: null, total: null, paused: false, stalled: false,
+      work: 'applying_exclusion', canStop: false,
+    }],
+  });
+  page.c.openDetails();
+  const buttonsQueued = findButtons(frame({ h, c: page.c, s: page.c.state }));
+  assert.ok(!buttonsQueued.includes('Cancel refresh'), `Cancel refresh must be hidden for queued exclusion, saw buttons: ${JSON.stringify(buttonsQueued)}`);
+
+  // Running exclusion alone -> Cancel refresh must still NOT appear.
+  watch.onProgress({
+    cancel: 'none',
+    folders: [{
+      id: id('Specs'), job_id: 'j-excl', state: 'running', phase: 'preparing',
+      processed: 5, total: 20, paused: false, stalled: false,
+      work: 'applying_exclusion', unit: 'excluded_files_removed', canStop: false,
+    }],
+  });
+  const buttonsRunning = findButtons(frame({ h, c: page.c, s: page.c.state }));
+  assert.ok(!buttonsRunning.includes('Cancel refresh'), `Cancel refresh must be hidden for running exclusion, saw buttons: ${JSON.stringify(buttonsRunning)}`);
+
+  // Mixed group (stoppable Index + non-stoppable exclusion) -> Cancel refresh IS shown.
+  watch.onProgress({
+    cancel: 'none',
+    folders: [
+      {
+        id: id('Exporter'), job_id: 'j-idx', state: 'running', phase: 'extracting',
+        processed: 2, total: 10, paused: false, stalled: false,
+        work: 'indexing', canStop: true,
+      },
+      {
+        id: id('Specs'), job_id: 'j-excl', state: 'running', phase: 'preparing',
+        processed: 5, total: 20, paused: false, stalled: false,
+        work: 'applying_exclusion', canStop: false,
+      },
+    ],
+  });
+  const buttonsMixed = findButtons(frame({ h, c: page.c, s: page.c.state }));
+  assert.ok(buttonsMixed.includes('Cancel refresh'), `Cancel refresh must appear for mixed group with stoppable job, saw: ${JSON.stringify(buttonsMixed)}`);
+
+  // Exclusion finishing with publication: null is a success (no warning message) and reloads the folder!
+  const readsBefore = page.reads.length;
+  await answer({
+    kind: 'ok',
+    value: {
+      failed: [],
+      finished: [{ index_id: id('Specs'), job_id: 'j-excl', attempt: 1, publication: null, work: 'applying_exclusion' }],
+    },
+  });
+  assert.equal(page.c.state.refresh, null, 'B2: applied exclusion without revision must finish cleanly with no failure message');
+  assert.equal(page.reads.length, readsBefore + 1, 'B2: applied exclusion without revision must reload the folder');
+
+  // Also when the pane had previously failed while policy-blocked (context === null), completing the exclusion reloads it!
+  const blockedPage = await asked();
+  await blockedPage.last('search').answer(refused('source_policy_unavailable'));
+  assert.equal(blockedPage.c.state.panes.find.context, null);
+  const blockedReadsBefore = blockedPage.reads.length;
+  blockedPage.c.requestRefresh();
+  await blockedPage.refreshes[0].answer({
+    kind: 'ok',
+    value: {
+      failed: [],
+      finished: [{ index_id: id('Specs'), job_id: 'j-excl2', attempt: 1, publication: null, work: 'applying_exclusion' }],
+    },
+  });
+  assert.equal(blockedPage.c.state.refresh, null);
+  assert.equal(blockedPage.reads.length, blockedReadsBefore + 1, 'B2: previously blocked pane must reload after exclusion finishes');
 });

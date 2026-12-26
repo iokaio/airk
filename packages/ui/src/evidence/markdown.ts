@@ -3,8 +3,8 @@
 // that is copied. Indexed text is data: it is escaped or put in a code span.
 import type { ScopeList } from './host';
 import type { EvidenceRow } from './rows';
-import { citationText, selectorPath, writtenPath, type Source } from './locator';
-import type { Claim, IndexFreshness, Location, ProfileReply, ReadStatus, SourceCheckState } from './wire';
+import { selectorPath, writtenCitationText, type Source } from './locator';
+import type { Claim, ContentStaleness, IndexFreshness, Location, ProfileReply, ReadStatus, SourceCheckState } from './wire';
 import { BASES, checkText, CHECKS, CLAIM_GAPS, claimText, folderName, gapText, listOf, plural, SECTIONS, shortRevision, subjectText } from './words';
 
 const visible = (text: string): string => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g,
@@ -29,10 +29,10 @@ function link(source: Source, folder: string): string {
 const inFolder = (at: Location, scopes: ScopeList | null): boolean => selectorPath(at, scopes) === at.path;
 /** A relative link for a file of the folder itself. A file of an additional root gets its full name instead: such a link would point elsewhere. */
 function reference(source: Source, folder: string, scopes: ScopeList | null): string {
-  const text = code(citationText({ ...source, at: { ...source.at, path: writtenPath(source, scopes) } }, true));
+  const text = code(writtenCitationText(source, scopes));
   return inFolder(source.at, scopes) ? `[${text}](${link(source, folder)})` : text;
 }
-const checked = (check: SourceCheckState | null): string => checkText(check) ?? CHECKS.matched;
+const checked = (check: SourceCheckState | null, staleness?: ContentStaleness | null): string => checkText(check, staleness) ?? CHECKS.matched;
 
 export type CitationSet = {
   title: string; where: string; status: ReadStatus; scopes: ScopeList | null; rows: readonly EvidenceRow[];
@@ -58,9 +58,9 @@ export function citationsMarkdown({ title, where, status, scopes, rows, filters,
         ? `- ${row.label}: ${reference(row.source, row.folder, scopes)} in ${plain(row.folder)} · revision ${shortRevision(row.source.revision)}`
         : `- ${row.label}`,
       `  ${plain(row.reason)}. ${row.quoted ? code(row.text) : plain(row.text)}`,
-      `  ${checked(row.check)}.`,
+      `  ${checked(row.check, row.staleness ?? null)}.`,
       ...row.others.map((other, index) => { const folder = folderName(status, other.at.index_id);
-        return `  - Supported by ${reference(other, folder, scopes)} in ${plain(folder)} · revision ${shortRevision(other.revision)}. ${checked(row.otherChecks[index] ?? null)}.`; }),
+        return `  - Supported by ${reference(other, folder, scopes)} in ${plain(folder)} · revision ${shortRevision(other.revision)}. ${checked(row.otherChecks[index] ?? null, row.otherStaleness?.[index] ?? null)}.`; }),
     ]),
     '',
     ...(status.index_freshness ? [`**Freshness** ${FRESH[status.index_freshness] ?? FRESH.unknown}`, ''] : []),
@@ -78,7 +78,7 @@ export const BRIEF_BYTES = 4_096;
 const bytes = (text: string): number => new TextEncoder().encode(text).length;
 function claimLine(claim: Claim, scopes: ScopeList | null): string {
   const gaps = (claim.gaps ?? []).map(gap => CLAIM_GAPS[gap] ?? 'some evidence is missing');
-  const cite = (sources: readonly Source[]) => sources.map(source => code(citationText({ ...source, at: { ...source.at, path: writtenPath(source, scopes) } }, true))).join(', ');
+  const cite = (sources: readonly Source[]) => sources.map(source => code(writtenCitationText(source, scopes))).join(', ');
   const cited = claim.citations?.length ? ` ${cite(claim.citations)}` : '', against = claim.counterevidence?.length ? ` Disputed by ${cite(claim.counterevidence)}.` : '';
   return `- ${plain(subjectText(claim.subject))}: ${plain(claimText(claim))}. ${BASES[claim.basis] ?? 'Unknown'}${gaps.length ? `, open: ${gaps.join('; ')}` : ''}.${cited}${against}`;
 }

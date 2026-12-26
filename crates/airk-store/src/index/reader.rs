@@ -146,7 +146,9 @@ impl IndexReader {
 
     fn snapshot(connection: Connection) -> Result<Self> {
         // The first read inside BEGIN fixes the snapshot for this reader.
-        connection.execute_batch("BEGIN DEFERRED")?;
+        connection
+            .execute_batch("BEGIN DEFERRED")
+            .map_err(schema::classify_index_sqlite_error)?;
         Self::within(connection)
     }
 
@@ -154,9 +156,9 @@ impl IndexReader {
     /// reads its own uncommitted rows this way; `sequence` stays the committed
     /// publication it started from.
     pub(super) fn within(connection: Connection) -> Result<Self> {
-        let sequence = u64::try_from(
-            schema::meta_integer(&connection, "sequence")?.context("index sequence missing")?,
-        )?;
+        let sequence = u64::try_from(schema::meta_integer(&connection, "sequence")?.ok_or_else(
+            || anyhow::Error::new(super::CorruptIndex("index sequence missing".into())),
+        )?)?;
         Ok(Self {
             connection,
             sequence,
@@ -246,6 +248,22 @@ impl IndexReader {
                 })
             })
             .transpose()
+    }
+
+    /// Whether the indexed file at `path` has a stored file-check stamp.
+    pub fn has_file_stat(&self, path: &str) -> Result<bool> {
+        validate_path(path)?;
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT stat_size IS NOT NULL AND stat_modified_ns IS NOT NULL \
+                 AND stat_changed_ns IS NOT NULL AND stat_file_id IS NOT NULL \
+                 AND stat_rules IS NOT NULL FROM files WHERE path=?1",
+                [path],
+                |row| row.get::<_, bool>(0),
+            )
+            .optional()?
+            .unwrap_or(false))
     }
 
     /// Every stored file's values, by path. A file without complete values is
@@ -556,7 +574,7 @@ impl IndexReader {
             PathLookup::Files => self
                 .connection
                 .query_row("SELECT path FROM files WHERE path=?1", [path], |row| row.get(0))
-                .optional()?,
+                .optional(),
             PathLookup::Language(language) => self
                 .connection
                 .query_row(
@@ -564,7 +582,7 @@ impl IndexReader {
                     params![path, language],
                     |row| row.get(0),
                 )
-                .optional()?,
+                .optional(),
             PathLookup::Selector(selector) => self
                 .connection
                 .query_row(
@@ -572,15 +590,18 @@ impl IndexReader {
                     params![path, selector.kind as u8, selector.value],
                     |row| row.get(0),
                 )
-                .optional()?,
+                .optional(),
         };
-        Ok(found)
+        found.map_err(schema::classify_index_sqlite_error)
     }
 
     fn collect_paths(&self, sql: &str, parameters: impl rusqlite::Params) -> Result<Vec<String>> {
-        let mut statement = self.connection.prepare_cached(sql)?;
-        let rows = statement.query_map(parameters, |row| row.get::<_, String>(0))?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        let collected = || -> rusqlite::Result<_> {
+            let mut statement = self.connection.prepare_cached(sql)?;
+            let rows = statement.query_map(parameters, |row| row.get::<_, String>(0))?;
+            rows.collect()
+        };
+        collected().map_err(schema::classify_index_sqlite_error)
     }
 
     /// Citation units that contain every term. Returns the hits and whether
@@ -865,7 +886,8 @@ impl IndexReader {
             .query_row("SELECT value FROM meta WHERE key=?1", [key], |row| {
                 row.get(0)
             })
-            .optional()?;
+            .optional()
+            .map_err(schema::classify_index_sqlite_error)?;
         Ok(match value {
             None => None,
             Some(Value::Blob(bytes)) => Some(bytes),

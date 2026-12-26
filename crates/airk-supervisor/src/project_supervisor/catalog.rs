@@ -37,6 +37,7 @@ pub(super) enum Operation {
     Attach,
     AdministrativeRead {
         project: ProjectBinding,
+        demand: ResidentDemand,
     },
     ResolveSourceChange {
         project: ProjectBinding,
@@ -48,6 +49,7 @@ pub(super) enum Operation {
         selection: ConnectionSelection,
         look: Look,
         lifetime: Duration,
+        demand: ResidentDemand,
     },
     Revoke {
         ticket: FenceTicket,
@@ -392,6 +394,13 @@ impl CatalogControlHandle {
         self.source = Some(source);
         self
     }
+    /// Wake the supervisor immediately so a running worker observes updated
+    /// `WorkControl` (for example cancellation) without waiting up to 1 s.
+    pub fn wake_work_control(&self, project: ProjectBinding) {
+        if let Some(sender) = self.sender.upgrade() {
+            let _ = sender.try_send(Envelope::WakeWorkControl { project });
+        }
+    }
     pub fn resolve_source_change(
         &self,
         project: ProjectBinding,
@@ -428,8 +437,12 @@ impl CatalogControlHandle {
             }
         }
     }
-    pub fn administrative_read(&self, project: ProjectBinding) -> Result<NativeAdministrativeRead> {
-        match self.call(Operation::AdministrativeRead { project })? {
+    pub fn administrative_read(
+        &self,
+        project: ProjectBinding,
+        demand: ResidentDemand,
+    ) -> Result<NativeAdministrativeRead> {
+        match self.call(Operation::AdministrativeRead { project, demand })? {
             Response::AdministrativeRead(read) => Ok(*read),
             _ => anyhow::bail!("unexpected native administrative response"),
         }
@@ -440,7 +453,10 @@ impl CatalogControlHandle {
     fn call_with_timeout(&self, operation: Operation, budget: Duration) -> Result<Response> {
         let (reply, receive) = mpsc::sync_channel(1);
         let sender = self.sender.upgrade().context("catalog supervisor closed")?;
-        let connection_setup = matches!(&operation, Operation::Connect { .. });
+        let connection_setup = matches!(
+            &operation,
+            Operation::Connect { .. } | Operation::AdministrativeRead { .. }
+        );
         sender
             .try_send(Envelope::Catalog {
                 gate: self.gate.clone(),
@@ -483,6 +499,7 @@ impl CatalogControlHandle {
             selection: ConnectionSelection::Selection(Box::new(request)),
             look,
             lifetime,
+            demand: ResidentDemand::one_shot(Instant::now()),
         })? {
             Response::Connection(delivery) => Ok(*delivery),
             _ => anyhow::bail!("unexpected native selection connection response"),
@@ -496,6 +513,7 @@ impl CatalogControlHandle {
         request: OpenConnectRequest,
         look: Look,
         lifetime: Duration,
+        demand: ResidentDemand,
     ) -> Result<super::ScopedConnectionDelivery> {
         ensure!(
             !lifetime.is_zero() && lifetime <= Duration::from_secs(300),
@@ -505,6 +523,7 @@ impl CatalogControlHandle {
             selection: ConnectionSelection::Open(Box::new(request)),
             look,
             lifetime,
+            demand,
         })? {
             Response::Connection(delivery) => Ok(*delivery),
             _ => anyhow::bail!("unexpected native open connection response"),
@@ -525,10 +544,38 @@ impl CatalogControlHandle {
         }
         first.map_or(Ok(()), Err)
     }
+    fn call_while_owner_is_leaving(
+        &self,
+        operation: impl Fn() -> Operation,
+        budget: Duration,
+    ) -> Result<Response> {
+        let deadline = Instant::now() + budget;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            ensure!(
+                !remaining.is_zero(),
+                "native worker drain incomplete by its deadline"
+            );
+            match self.call_with_timeout(operation(), remaining.min(Duration::from_secs(15))) {
+                Err(error) if error.is::<WorkerDrainPending>() => {
+                    std::thread::sleep(
+                        deadline
+                            .saturating_duration_since(Instant::now())
+                            .min(Duration::from_millis(25)),
+                    );
+                }
+                result => return result,
+            }
+        }
+    }
+
     fn revoke_selection_scope(&self, worker: WorkerIdentity, scope: ScopedReadRef) -> Result<()> {
         ensure!(
             matches!(
-                self.call(Operation::RevokeSelection { worker, scope })?,
+                self.call_while_owner_is_leaving(
+                    || Operation::RevokeSelection { worker, scope },
+                    Duration::from_secs(15)
+                )?,
                 Response::Revoked
             ),
             "unexpected native selection revocation response"
@@ -563,10 +610,13 @@ impl CatalogControl for CatalogControlHandle {
     fn revoke(&self, ticket: &FenceTicket, target: &FenceTarget) -> Result<()> {
         ensure!(
             matches!(
-                self.call(Operation::Revoke {
-                    ticket: ticket.clone(),
-                    target: target.clone()
-                })?,
+                self.call_while_owner_is_leaving(
+                    || Operation::Revoke {
+                        ticket: ticket.clone(),
+                        target: target.clone()
+                    },
+                    Duration::from_secs(15)
+                )?,
                 Response::Revoked
             ),
             "unexpected catalog revocation response"
@@ -599,23 +649,15 @@ impl CatalogControl for CatalogControlHandle {
         // An in-process owner stops cooperatively and is reaped on a later
         // actor turn, so a pending drain is asked again until the owner's stop
         // grace and drain period have passed; after that it is quarantined.
-        let deadline = Instant::now() + WORKER_DRAIN_BUDGET;
-        loop {
-            match self.call(Operation::DrainWorker {
+        match self.call_while_owner_is_leaving(
+            || Operation::DrainWorker {
                 ticket: ticket.clone(),
                 worker,
-            }) {
-                Ok(Response::Drained) => return Ok(()),
-                Ok(_) => anyhow::bail!("unexpected native worker drain response"),
-                Err(error) if error.is::<WorkerDrainPending>() => {
-                    ensure!(
-                        Instant::now() < deadline,
-                        "native worker drain incomplete: the owner did not stop by its drain deadline and is quarantined"
-                    );
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-                Err(error) => return Err(error),
-            }
+            },
+            WORKER_DRAIN_BUDGET,
+        )? {
+            Response::Drained => Ok(()),
+            _ => anyhow::bail!("unexpected native worker drain response"),
         }
     }
     fn finish_worker_drains(
@@ -861,8 +903,27 @@ impl ChildWorker {
         error
     }
 
+    pub(super) fn idle_retiring(&self) -> bool {
+        self.scope
+            .as_ref()
+            .is_some_and(|scope| scope.idle.retiring())
+    }
+
+    pub(super) fn resume_resident(&self) -> Result<()> {
+        ensure!(
+            self.scope.as_ref().is_none_or(|scope| scope.idle.reuse()),
+            ConnectionSetupPending::Draining
+        );
+        Ok(())
+    }
+
     pub(super) fn catalog_poll_ready(&mut self) -> Result<bool> {
-        if self.exiting {
+        if self.exiting
+            || self
+                .scope
+                .as_ref()
+                .is_some_and(|scope| scope.idle.has_offer_or_exit())
+        {
             return Ok(false);
         }
         if self
@@ -912,6 +973,7 @@ impl ChildWorker {
             self.read_settlement.is_none(),
             "native read worker is retiring"
         );
+        self.resume_resident()?;
         self.require_catalog_ready()?;
         let scoped_setup = matches!(&expected, Expected::Install(_) | Expected::Grant { .. });
         self.catalog_gate = Some(gate.clone());
@@ -988,6 +1050,39 @@ fn confirmed_reap(
     };
     gate.observe_worker_reaped(worker)?;
     Ok(true)
+}
+
+/// Revocation may arrive after the owner agreed to leave but before its
+/// ordinary reap. A live owner instead withdraws the provisional offer and
+/// acknowledges the ordinary scope command.
+fn revocation_by_exit(
+    gate: &NativeCatalogAdmission,
+    workers: &mut BTreeMap<ProjectBinding, ChildWorker>,
+    drains: &mut WorkerResourceDrains,
+    root: &Path,
+    worker: WorkerIdentity,
+    may_allocate: bool,
+) -> Result<bool> {
+    if confirmed_reap(gate, workers, root, worker, may_allocate)? {
+        return Ok(true);
+    }
+    if let Some(current) = workers.get(&worker.project) {
+        ensure!(
+            current.identity == Some(worker),
+            "native revocation worker changed"
+        );
+        if current.resume_resident().is_ok() {
+            return Ok(false);
+        }
+        begin_worker_exit(workers, worker.project, drains)?;
+    }
+    if confirmed_reap(gate, workers, root, worker, may_allocate)? {
+        return Ok(true);
+    }
+    if drains.contains(worker) {
+        return Err(WorkerDrainPending.into());
+    }
+    Ok(false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1113,7 +1208,7 @@ pub(super) fn execute(
             }
             Ok(Response::Drained)
         }
-        Operation::AdministrativeRead { project } => {
+        Operation::AdministrativeRead { project, demand } => {
             ensure!(
                 may_allocate,
                 "native administrative predecessor still draining"
@@ -1138,7 +1233,10 @@ pub(super) fn execute(
                 registration,
                 false,
                 backoff,
-                admission,
+                WorkerAdmission {
+                    demand: Some(&demand),
+                    ..admission
+                },
             )?;
             let worker = workers
                 .get_mut(&project)
@@ -1188,9 +1286,9 @@ pub(super) fn execute(
                     .context("native census worker identity unavailable")?;
                 worker.catalog_gate = Some(gate.clone());
                 census.push(identity);
-            } else {
-                // A missing actor entry is not an empty native census while
-                // another project owner can still hold the writer lease.
+            } else if admission.drains.for_project(backing).is_empty() {
+                // Without a live or tracked stopping owner, prove the native
+                // census empty through the writer lease.
                 let _exclusion = ProjectLease::acquire(root, backing)?;
             }
             if let Some(grant) = admission.resources.running(backing)
@@ -1264,43 +1362,49 @@ pub(super) fn execute(
             selection,
             look,
             lifetime,
+            demand,
         } => {
-            ensure!(
-                !lifetime.is_zero() && lifetime <= Duration::from_secs(300),
-                "invalid native scoped connection budget"
-            );
-            ensure!(may_allocate, ConnectionSetupPending::Draining);
-            let (namespace, catalog_revision) = match &selection {
-                // Exactly the grant's revision: never rolled forward (§3.2).
-                ConnectionSelection::Selection(request) => (
-                    request.window_selection.namespace,
-                    request.selection_ref.catalog_revision,
-                ),
-                ConnectionSelection::Open(request) => {
-                    (request.namespace, request.selection_ref.catalog_revision)
-                }
-            };
-            let issue = gate.begin_issue(namespace, catalog_revision)?;
-            let registry = registry.as_mut().context("catalog registry unavailable")?;
-            // The rows are those of now. When they ask about a directory that the
-            // look does not hold, they have changed since, and the caller looks
-            // again.
-            let authority = registry.with_look(&look, |registry| {
-                use airk_catalog_control::catalog_authority::{
-                    build_open_read_authority, build_selection_read_authority,
-                };
-                Ok::<_, anyhow::Error>(match &selection {
-                    ConnectionSelection::Selection(request) => BuiltAuthority::Selection(
-                        build_selection_read_authority(registry, request)?,
+            let preflight: Result<_> = (|| {
+                ensure!(
+                    !lifetime.is_zero() && lifetime <= Duration::from_secs(300),
+                    "invalid native scoped connection budget"
+                );
+                ensure!(may_allocate, ConnectionSetupPending::Draining);
+                let (namespace, catalog_revision) = match &selection {
+                    // Exactly the grant's revision: never rolled forward (§3.2).
+                    ConnectionSelection::Selection(request) => (
+                        request.window_selection.namespace,
+                        request.selection_ref.catalog_revision,
                     ),
                     ConnectionSelection::Open(request) => {
-                        BuiltAuthority::Open(build_open_read_authority(registry, request)?)
+                        (request.namespace, request.selection_ref.catalog_revision)
                     }
-                })
-            })?;
-            // The built authority's backing: the selected index's backing.
-            let backing = authority.backing();
-            let registration = registry.get(backing)?.registration;
+                };
+                let issue = gate.begin_issue(namespace, catalog_revision)?;
+                let registry = registry.as_mut().context("catalog registry unavailable")?;
+                // The rows are those of now. When they ask about a directory that the
+                // look does not hold, they have changed since, and the caller looks
+                // again.
+                let authority = registry.with_look(&look, |registry| {
+                    use airk_catalog_control::catalog_authority::{
+                        build_open_read_authority, build_selection_read_authority,
+                    };
+                    Ok::<_, anyhow::Error>(match &selection {
+                        ConnectionSelection::Selection(request) => BuiltAuthority::Selection(
+                            build_selection_read_authority(registry, request)?,
+                        ),
+                        ConnectionSelection::Open(request) => {
+                            BuiltAuthority::Open(build_open_read_authority(registry, request)?)
+                        }
+                    })
+                })?;
+                // The built authority's backing: the selected index's backing.
+                let backing = authority.backing();
+                let registration = registry.get(backing)?.registration;
+                Ok((authority, issue, backing, registration))
+            })();
+            let (authority, issue, backing, registration) =
+                preflight.inspect_err(|_| demand.withdraw())?;
             start_worker(
                 workers,
                 WorkerOwnerContext {
@@ -1312,7 +1416,10 @@ pub(super) fn execute(
                 registration,
                 false,
                 backoff,
-                admission,
+                WorkerAdmission {
+                    demand: Some(&demand),
+                    ..admission
+                },
             )?;
             let worker = workers
                 .get_mut(&backing)
@@ -1394,7 +1501,23 @@ pub(super) fn execute(
         }
         Operation::Revoke { ticket, target } => {
             gate.validate_target(&ticket, &target)?;
-            if confirmed_reap(&gate, workers, root, target.worker, may_allocate)? {
+            // The fence retains its own confirmation even after the unclaimed
+            // worker census has forgotten the reaped owner.
+            if gate
+                .confirmations(&ticket)?
+                .iter()
+                .any(|confirmation| confirmation.target == target)
+            {
+                return Ok(Response::Revoked);
+            }
+            if revocation_by_exit(
+                &gate,
+                workers,
+                admission.drains,
+                root,
+                target.worker,
+                may_allocate,
+            )? {
                 return Ok(Response::Revoked);
             }
             let worker = workers
@@ -1421,7 +1544,7 @@ pub(super) fn execute(
             // Absent: already pruned (acknowledged or reaped). Present and
             // live: refused, never revoked through this path.
             if !gate.selection_revocation_pending(worker, scope)?
-                || confirmed_reap(&gate, workers, root, worker, may_allocate)?
+                || revocation_by_exit(&gate, workers, admission.drains, root, worker, may_allocate)?
             {
                 return Ok(Response::Revoked);
             }
@@ -1568,7 +1691,10 @@ mod tests {
             },
         })
     }
-    fn close(gate: &NativeCatalogAdmission, _scope: ScopedReadRef) -> Result<()> {
+    fn close(
+        gate: &NativeCatalogAdmission,
+        _scope: ScopedReadRef,
+    ) -> Result<airk_catalog_control::catalog_admission::FencePlan> {
         let request = airk_core::catalog_management::CatalogRequest {
             caller: Incarnation::from_bytes([8; 16]),
             key: airk_core::service::RequestKey {
@@ -1586,8 +1712,7 @@ mod tests {
                 expected_defaults_revision: airk_core::index_catalog::CatalogRevision::INITIAL,
             },
         };
-        gate.close_request_admission(&request)?;
-        Ok(())
+        gate.close_request_admission(&request)
     }
     #[test]
     fn actual_connection_queue_refusal_is_retryable_only_before_acceptance() -> Result<()> {
@@ -1599,6 +1724,7 @@ mod tests {
             gate,
             source: None,
         };
+        let read = ResidentRead::new(Duration::from_secs(5));
         let connect = || Operation::Connect {
             selection: ConnectionSelection::Open(Box::new(OpenConnectRequest {
                 selection_ref: airk_core::scoped_reads::SelectionScopeRef {
@@ -1616,6 +1742,7 @@ mod tests {
             })),
             look: Look::default(),
             lifetime: Duration::from_secs(300),
+            demand: read.demand(),
         };
         let rejected = handle
             .call(connect())
@@ -1648,6 +1775,93 @@ mod tests {
         );
         Ok(())
     }
+    #[test]
+    fn revocation_of_an_idle_exit_waits_for_the_catalog_reap() -> Result<()> {
+        let owner = airk_host::test_support::tempdir()?;
+        let root = owner.path().join("runtime");
+        local_ipc::prepare_root(&root)?;
+        let (gate, identity, selection_scope, _) = fixture()?;
+        let scope = crate::worker_scope::WorkerScope::new();
+        let mut workers = BTreeMap::new();
+        let (mut worker, release) =
+            super::super::tests::held_thread_owner(&root, identity, scope.clone())?;
+        worker.catalog_gate = Some(gate.clone());
+        workers.insert(identity.project, worker);
+        let read = ResidentRead::new(Duration::from_secs(5));
+        scope.idle.publish(Some(Instant::now()));
+        assert!(scope.idle.offer(read.demand()));
+        assert!(scope.idle.consider(|| true));
+        let plan = close(&gate, selection_scope)?;
+        assert!(
+            plan.targets.is_empty(),
+            "installed selections have only local revocations"
+        );
+        assert!(gate.selection_revocation_pending(identity, selection_scope)?);
+
+        let mut drains = WorkerResourceDrains::default();
+        let refused = revocation_by_exit(&gate, &mut workers, &mut drains, &root, identity, true)
+            .expect_err("revocation acknowledged before real exit");
+        assert!(refused.is::<WorkerDrainPending>());
+        assert!(workers.is_empty());
+        assert!(super::super::stopping_project(identity.project));
+        assert!(!gate.worker_was_reaped(identity)?);
+
+        release.send(())?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !gate.worker_was_reaped(identity)? {
+            super::super::poll_stopping_owners(&mut drains, Instant::now());
+            ensure!(
+                Instant::now() < deadline,
+                "revocation never saw the owner reap"
+            );
+            std::thread::yield_now();
+        }
+        assert!(revocation_by_exit(
+            &gate,
+            &mut workers,
+            &mut drains,
+            &root,
+            identity,
+            true
+        )?);
+        drains.mark_released(identity)?;
+        gate.with_unclaimed_resource_owner(identity, || drains.remove_completed(identity))?;
+        assert!(!gate.worker_was_reaped(identity)?);
+        let mut bound = Some(gate.clone());
+        let (log, _guard) = airk_host::service_logs::Log::start(root.clone(), identity.service);
+        let policy = Mutex::new(Broker::new(
+            identity.service,
+            airk_kernel::service_broker::BrokerLimits::service(),
+        )?);
+        let mut resources =
+            airk_kernel::service_resources::Resources::new(Default::default(), 8, Some(16 << 30))?;
+        let result = execute(
+            &mut bound,
+            gate,
+            Operation::RevokeSelection {
+                worker: identity,
+                scope: selection_scope,
+            },
+            &mut workers,
+            &mut None,
+            &root,
+            identity.service,
+            true,
+            &mut BTreeMap::new(),
+            WorkerAdmission {
+                log: &log,
+                policy: &policy,
+                resources: &mut resources,
+                drains: &mut drains,
+                pressure: &mut Pressure::default(),
+                demand: None,
+            },
+            crate::runtime_metadata::project_worker_hooks(),
+        )?;
+        assert!(matches!(result, Response::Revoked));
+        Ok(())
+    }
+
     #[test]
     fn catalog_disconnect_distinguishes_clean_exit_from_an_unknown_outcome() -> Result<()> {
         let owner = airk_host::test_support::tempdir()?;

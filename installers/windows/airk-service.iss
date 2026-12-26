@@ -113,6 +113,18 @@ type
     Flags: Cardinal;
   end;
 
+  TRelayTokenUser = record
+    SID: THandle;
+    Attributes, Padding: Cardinal;
+    Buffer: array[0..95] of Byte;
+  end;
+
+  TRelayFileInfo = record
+    Attributes, CreationLow, CreationHigh, AccessLow, AccessHigh,
+      WriteLow, WriteHigh, VolumeSerial, SizeHigh, SizeLow, Links,
+      IndexHigh, IndexLow: Cardinal;
+  end;
+
 procedure GetSystemTimeAsFileTime(var Time: TAirkFileTime);
   external 'GetSystemTimeAsFileTime@kernel32.dll stdcall';
 
@@ -124,7 +136,11 @@ function CloseHandle(Handle: THandle): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
 function MoveFileW(Existing, Destination: String): Boolean;
   external 'MoveFileW@kernel32.dll stdcall';
+function SetCleanupEnvironment(Name, Value: String): Boolean;
+  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
 
+function GetDesktopWindow: HWND;
+  external 'GetDesktopWindow@user32.dll stdcall';
 function MonitorFromWindow(Window: HWND; Flags: Cardinal): THandle;
   external 'MonitorFromWindow@user32.dll stdcall';
 function GetMonitorInfoW(Monitor: THandle; var Info: TNoticeMonitorInfo): Boolean;
@@ -176,6 +192,7 @@ var
   StaysStopped: Boolean;
   CommandPathAvailable: Boolean;
   UninstallOperationSHA: String;
+  UninstallCleanupOperation: String;
 
   RetiredUninstaller: String;
   RetiredRegistrationProgram: String;
@@ -191,6 +208,11 @@ var
   Windows command-line quoting doubles runs of backslashes before a quote. }
 function CopyFileW(Existing, Destination: String; FailIfExists: Boolean): Boolean;
   external 'CopyFileW@kernel32.dll stdcall';
+function GetDriveTypeW(RootPathName: String): Cardinal;
+  external 'GetDriveTypeW@kernel32.dll stdcall';
+function CreateFileW(FileName: String; DesiredAccess, ShareMode, SecurityAttributes,
+  CreationDisposition, FlagsAndAttributes: Cardinal; TemplateFile: THandle): THandle;
+  external 'CreateFileW@kernel32.dll stdcall';
 
 procedure ExitProcess(Code: Cardinal);
   external 'ExitProcess@kernel32.dll stdcall';
@@ -347,14 +369,7 @@ end;
   extracted its unused 64-bit helper here. Retire that exact owned file and
   empty directories; preserve anything unexpected or still open. }
 procedure ExitRelay(Code: Cardinal);
-var
-  I: Integer;
 begin
-  { A review leaves nothing behind, not even its log. }
-  for I := 1 to ParamCount do
-    if (CompareText(ParamStr(I), '/AIRKREVIEW=1') = 0) and (PrivateFolder <> '') then
-      if not DelTree(PrivateFolder, True, True, True) then
-        Log('The review files are still in use: ' + PrivateFolder);
   if FileExists(ExpandConstant('{tmp}\_isetup\_setup64.tmp')) then
     if not DeleteFile(ExpandConstant('{tmp}\_isetup\_setup64.tmp')) then
       Log('The relay helper is still in use; its temporary file was preserved.');
@@ -363,11 +378,201 @@ begin
   ExitProcess(Code);
 end;
 
+
+function RelayCurrentProcess: THandle;
+  external 'GetCurrentProcess@kernel32.dll stdcall';
+function RelayOpenToken(Process: THandle; Access: Cardinal; var Token: THandle): Boolean;
+  external 'OpenProcessToken@advapi32.dll stdcall';
+function RelayTokenUser(Token: THandle; InfoClass: Cardinal; var Info: TRelayTokenUser;
+  Bytes: Cardinal; var Written: Cardinal): Boolean;
+  external 'GetTokenInformation@advapi32.dll stdcall';
+function RelayFileOwner(Handle: THandle; ObjectType, SecurityInfo: Cardinal;
+  var Owner: THandle; Group, Dacl, Sacl: THandle; var Descriptor: THandle): Cardinal;
+  external 'GetSecurityInfo@advapi32.dll stdcall';
+function RelayEqualSid(First, Second: THandle): Boolean;
+  external 'EqualSid@advapi32.dll stdcall';
+function RelayFree(Handle: THandle): THandle;
+  external 'LocalFree@kernel32.dll stdcall';
+function RelayFileInfo(Handle: THandle; var Info: TRelayFileInfo): Boolean;
+  external 'GetFileInformationByHandle@kernel32.dll stdcall';
+function RelaySetDisposition(Handle: THandle; InfoClass: Cardinal; var DeleteFile: Byte;
+  Bytes: Cardinal): Boolean;
+  external 'SetFileInformationByHandle@kernel32.dll stdcall';
+
+function OwnedByRelayUser(Handle: THandle): Boolean;
+var
+  Token, Owner, Descriptor: THandle;
+  User, DefaultOwner: TRelayTokenUser;
+  Written: Cardinal;
+begin
+  Result := False;
+  if not RelayOpenToken(RelayCurrentProcess, $0008, Token) then Exit;
+  try
+    { TOKEN_USER and TOKEN_OWNER both start with a SID pointer. }
+    if not RelayTokenUser(Token, 1, User, 100, Written) or
+      not RelayTokenUser(Token, 4, DefaultOwner, 100, Written) then Exit;
+    Descriptor := 0;
+    if RelayFileOwner(Handle, 1, 1, Owner, 0, 0, 0, Descriptor) <> 0 then Exit;
+    try
+      if Owner <> 0 then
+        Result := RelayEqualSid(Owner, User.SID) or RelayEqualSid(Owner, DefaultOwner.SID);
+    finally
+      if Descriptor <> 0 then RelayFree(Descriptor);
+    end;
+  finally
+    CloseHandle(Token);
+  end;
+end;
+
+function OpenOwnedRelayWithSharing(const Path: String; Directory, DeleteAccess: Boolean;
+  Sharing: Cardinal): THandle;
+var
+  Handle: THandle;
+  Access, Attributes: Cardinal;
+  Info: TRelayFileInfo;
+  Valid: Boolean;
+begin
+  Result := 0;
+  { Inspect the exact file without following a reparse point. Holding the
+    parent without delete sharing blocks rename during this operation. }
+  Access := $00020080;
+  if DeleteAccess then Access := Access or $00010000;
+  if Sharing = 1 then Access := Access or $1;
+  Handle := CreateFileW(RemoveBackslashUnlessRoot(Path), Access, Sharing, 0, 3, $02200000, 0);
+  if Handle = $FFFFFFFF then Exit;
+  Valid := False;
+  if RelayFileInfo(Handle, Info) then begin
+    Attributes := Info.Attributes and $410;
+    if Directory then Valid := Attributes = $10
+    else Valid := (Attributes = 0) and (Info.Links = 1);
+  end;
+  if Valid and OwnedByRelayUser(Handle) then Result := Handle
+  else CloseHandle(Handle);
+end;
+
+function OpenOwnedRelay(const Path: String; Directory, DeleteAccess: Boolean): THandle;
+begin
+  Result := OpenOwnedRelayWithSharing(Path, Directory, DeleteAccess, 3);
+end;
+
+function RemoveOwnedRelayFile(Handle: THandle): Boolean;
+var
+  Disposition: Byte;
+begin
+  Disposition := 1;
+  Result := RelaySetDisposition(Handle, 4, Disposition, 1);
+end;
+
+function RelayIdentity(const Path: String; Directory: Boolean; var Info: TRelayFileInfo): Boolean;
+var
+  Handle: THandle;
+begin
+  Result := False;
+  Handle := OpenOwnedRelay(Path, Directory, False);
+  if Handle = 0 then Exit;
+  try
+    Result := RelayFileInfo(Handle, Info);
+  finally
+    CloseHandle(Handle);
+  end;
+end;
+
+function SameRelayObject(Handle: THandle; const Expected: TRelayFileInfo): Boolean;
+var
+  Actual: TRelayFileInfo;
+begin
+  Result := False;
+  if Handle = 0 then Exit;
+  if RelayFileInfo(Handle, Actual) then
+    Result := (Actual.VolumeSerial = Expected.VolumeSerial) and
+      (Actual.IndexHigh = Expected.IndexHigh) and (Actual.IndexLow = Expected.IndexLow);
+end;
+
+procedure RetireHeadlessRelay(const Relay, HeadlessLog: String; Succeeded: Boolean;
+  const ExpectedRoot, ExpectedImage: TRelayFileInfo);
+var
+  Entry: TFindRec;
+  Root, Image, LogFile: THandle;
+  Known, HasLog, ExternalLog: Boolean;
+  PrivateLog: String;
+begin
+  PrivateLog := AddBackslash(PrivateFolder) + 'headless.log';
+  ExternalLog := CompareText(ExpandFileName(HeadlessLog), PrivateLog) <> 0;
+  Root := OpenOwnedRelay(PrivateFolder, True, Succeeded or ExternalLog);
+  if not SameRelayObject(Root, ExpectedRoot) then begin
+    if Root <> 0 then CloseHandle(Root);
+    Log('Setup could not verify the recovery folder ' + PrivateFolder + ' and kept it.');
+    Exit;
+  end;
+  Image := 0;
+  LogFile := 0;
+  try
+    if Succeeded then begin
+      Known := True;
+      HasLog := False;
+      if not FindFirst(AddBackslash(PrivateFolder) + '*', Entry) then Exit;
+      try
+        repeat
+          if Entry.Name = 'headless.log' then HasLog := True
+          else if (Entry.Name <> '.') and (Entry.Name <> '..') and (Entry.Name <> 'headless-setup.exe') then begin
+            Log('Setup did not recognize ' + AddBackslash(PrivateFolder) + Entry.Name + ' and kept the folder.');
+            Known := False;
+          end;
+        until not FindNext(Entry);
+      finally
+        FindClose(Entry);
+      end;
+      if not Known then Exit;
+      if HasLog then begin
+        LogFile := OpenOwnedRelay(PrivateLog, False, True);
+        if LogFile = 0 then begin
+          Log('Setup could not verify ' + PrivateLog + ' and kept the folder.');
+          Exit;
+        end;
+      end;
+    end;
+    Image := OpenOwnedRelay(Relay, False, True);
+    if not SameRelayObject(Image, ExpectedImage) then begin
+      Log('Setup could not verify the saved program ' + Relay + ' and kept it.');
+      Exit;
+    end;
+    if not RemoveOwnedRelayFile(Image) then begin
+      if Succeeded and (CompareText(HeadlessLog, PrivateLog) <> 0) then
+        if not CopyFileW(HeadlessLog, PrivateLog, True) then
+          Log('Setup could not keep the headless completion log in ' + PrivateFolder);
+      Log('Setup could not delete ' + Relay + '. If another program is using it, close that program.');
+      Exit;
+    end;
+    CloseHandle(Image);
+    Image := 0;
+    if not Succeeded then begin
+      { Disposition removes only an empty directory. A private log or any
+        unexpected entry prevents this unlink. }
+      if ExternalLog and not RemoveOwnedRelayFile(Root) then
+        Log('Setup kept the remaining folder ' + PrivateFolder);
+      Exit;
+    end;
+    if LogFile <> 0 then begin
+      if not RemoveOwnedRelayFile(LogFile) then begin
+        Log('Setup could not delete ' + PrivateLog + '.');
+        Exit;
+      end;
+      CloseHandle(LogFile);
+      LogFile := 0;
+    end;
+    if not RemoveOwnedRelayFile(Root) then Log('Setup kept the remaining folder ' + PrivateFolder);
+  finally
+    if Image <> 0 then CloseHandle(Image);
+    if LogFile <> 0 then CloseHandle(LogFile);
+    CloseHandle(Root);
+  end;
+end;
 function InitializeSetup: Boolean;
 var
   I, Code: Integer;
   Headless: Boolean;
   Arguments, Relay, HeadlessLog: String;
+  RelayRoot, RelayImage: TRelayFileInfo;
 begin
   Result := True;
   Headless := False;
@@ -391,15 +596,18 @@ begin
       Log('Cannot retain the headless installer relay.');
       ExitRelay(12);
     end;
-    if GetSHA256OfFile(Relay) <> GetSHA256OfFile(ExpandConstant('{srcexe}')) then
+    if not RelayIdentity(PrivateFolder, True, RelayRoot) or
+       not RelayIdentity(Relay, False, RelayImage) or
+       (GetSHA256OfFile(Relay) <> GetSHA256OfFile(ExpandConstant('{srcexe}'))) then
       ExitRelay(12);
     if not ShellExec('open', Relay, Arguments, '', SW_HIDE,
       ewWaitUntilTerminated, Code) then begin
       Log('Headless relay could not start: ' + SysErrorMessage(Code));
+      RetireHeadlessRelay(Relay, HeadlessLog, False, RelayRoot, RelayImage);
       ExitRelay(12);
     end;
-    { The child ran from these bytes; the original installer still has them. }
-    if not DeleteFile(Relay) then Log('The headless installer copy is still in use; it was preserved.');
+    { The child has exited, so this relay can remove its own staged image. }
+    RetireHeadlessRelay(Relay, HeadlessLog, Code = 0, RelayRoot, RelayImage);
     ExitRelay(Code);
     Result := False;
     except
@@ -680,6 +888,120 @@ begin
     DefinitelyMissing(Image);
 end;
 
+function DriveConnected(const Path: String): Boolean;
+var
+  Drive: String;
+  Kind, Attributes: Cardinal;
+begin
+  Result := False;
+  if (Length(Path) < 3) or (Pos(Lowercase(Copy(Path, 1, 1)), 'abcdefghijklmnopqrstuvwxyz') = 0) or
+     (Path[2] <> ':') or (Path[3] <> '\') then Exit;
+  Drive := Copy(Path, 1, 3);
+  Kind := GetDriveTypeW(Drive);
+  if (Kind = 0) or (Kind = 1) then Exit;
+  Attributes := GetFileAttributesW(Drive);
+  Result := (Attributes <> $FFFFFFFF) and ((Attributes and $10) <> 0);
+end;
+
+function DirectoryReadable(const Dir: String): Boolean;
+var
+  Entry: TFindRec;
+  Handle: THandle;
+begin
+  Result := False;
+  if FindFirst(AddBackslash(Dir) + '*', Entry) then begin
+    FindClose(Entry);
+    Result := True;
+    Exit;
+  end;
+  { Empty drive roots (such as E:\) have no . or .. entries, so FindFirst
+    returns False even when the root can be opened for listing. Open with
+    FILE_LIST_DIRECTORY to distinguish an empty readable root from an
+    ACL-denied or disconnected directory. }
+  Handle := CreateFileW(AddBackslash(Dir), $00000001, $00000007, 0, 3, $02000000, 0);
+  if Handle <> $FFFFFFFF then begin
+    CloseHandle(Handle);
+    Result := True;
+  end;
+end;
+
+function PathDefinitelyMissingOnConnectedDrive(const Path: String): Boolean;
+var
+  Current, Parent: String;
+  Attributes: Cardinal;
+begin
+  Result := False;
+  if not DriveConnected(Path) then Exit;
+  if not DefinitelyMissing(Path) then Exit;
+  Current := RemoveBackslashUnlessRoot(Path);
+  while Length(Current) > 3 do begin
+    Parent := RemoveBackslashUnlessRoot(ExtractFileDir(Current));
+    if (Parent = '') or (CompareText(Parent, Current) = 0) then Exit;
+    Attributes := GetFileAttributesW(Parent);
+    if Attributes <> $FFFFFFFF then begin
+      { Nearest existing ancestor must be a real, listable directory, not a reparse point. }
+      Result := ((Attributes and $10) <> 0) and ((Attributes and $400) = 0) and
+        DirectoryReadable(Parent);
+      Exit;
+    end;
+    if not DefinitelyMissing(Parent) then Exit;
+    Current := Parent;
+  end;
+end;
+
+function StockInnoUninstallerPath(const ProgramPath, Command, QuietCommand: String; var Image: String): Boolean;
+var
+  Name: String;
+begin
+  Result := False;
+  Image := '';
+  if (Length(Command) < 3) or (Command[1] <> '"') or
+    (Command[Length(Command)] <> '"') or (QuietCommand <> Command + ' /SILENT') then Exit;
+  Image := Copy(Command, 2, Length(Command) - 2);
+  Name := Lowercase(ExtractFileName(Image));
+  if (Length(Name) <> 12) or (Copy(Name, 1, 5) <> 'unins') or (Copy(Name, 9, 4) <> '.exe') then Exit;
+  if (Pos(Name[6], '0123456789') = 0) or (Pos(Name[7], '0123456789') = 0) or
+    (Pos(Name[8], '0123456789') = 0) then Exit;
+  Result := CompareText(Image, ProgramPath + '\' + Name) = 0;
+end;
+
+function OrphanedRegistrationMatches(var OrphanProgram: String): Boolean;
+var
+  DisplayName, Publisher, ProgramPath, Command, QuietCommand, Image: String;
+  Subkeys: TArrayOfString;
+begin
+  Result := False;
+  OrphanProgram := '';
+  if not RegQueryStringValue(HKCU, AppKey, 'DisplayName', DisplayName) or
+    (DisplayName <> 'AIRK Service') then Exit;
+  if not RegQueryStringValue(HKCU, AppKey, 'Publisher', Publisher) or
+    (Publisher <> 'Ioka LLC') then Exit;
+  if not RegQueryStringValue(HKCU, AppKey, 'Inno Setup: App Path', ProgramPath) then Exit;
+  ProgramPath := RemoveBackslashUnlessRoot(ProgramPath);
+  if (Length(ProgramPath) < 4) or (ProgramPath[2] <> ':') or (ProgramPath[3] <> '\') then Exit;
+  if not RegQueryStringValue(HKCU, AppKey, 'UninstallString', Command) or
+    not RegQueryStringValue(HKCU, AppKey, 'QuietUninstallString', QuietCommand) or
+    not RegGetSubkeyNames(HKCU, AppKey, Subkeys) or (GetArrayLength(Subkeys) <> 0) then Exit;
+  if not StockInnoUninstallerPath(ProgramPath, Command, QuietCommand, Image) then Exit;
+  if not PathDefinitelyMissingOnConnectedDrive(ProgramPath) then Exit;
+  if not PathDefinitelyMissingOnConnectedDrive(Image) then Exit;
+  OrphanProgram := ProgramPath;
+  Result := True;
+end;
+
+function RegisteredUninstallerPresent: Boolean;
+var
+  ProgramPath, Command, QuietCommand, Image: String;
+begin
+  Result := False;
+  if not RegQueryStringValue(HKCU, AppKey, 'Inno Setup: App Path', ProgramPath) then Exit;
+  ProgramPath := RemoveBackslashUnlessRoot(ProgramPath);
+  if not RegQueryStringValue(HKCU, AppKey, 'UninstallString', Command) or
+     not RegQueryStringValue(HKCU, AppKey, 'QuietUninstallString', QuietCommand) then Exit;
+  if StockInnoUninstallerPath(ProgramPath, Command, QuietCommand, Image) then
+    Result := FileExists(Image);
+end;
+
 function DeleteRetiredRegistration: Boolean;
 begin
   Result := RegDeleteKeyIncludingSubkeys(HKCU, AppKey);
@@ -687,10 +1009,17 @@ end;
 
 function PlacementRegistrationAllowed: Boolean;
 var
-  RegisteredProgram: String;
+  RegisteredProgram, OrphanProgram: String;
 begin
   if PlacementKind = 'install' then begin
-    Result := (not OriginalUninstallRegistrationPresent) or RetiredRegistrationMatches;
+    Result := (not OriginalUninstallRegistrationPresent) or RetiredRegistrationMatches or
+      OrphanedRegistrationMatches(OrphanProgram);
+    Exit;
+  end;
+  { An in-place repair or upgrade may recreate a missing uninstall entry,
+    while still refusing an entry that belongs to another program folder. }
+  if not OriginalUninstallRegistrationPresent then begin
+    Result := True;
     Exit;
   end;
   { A resumed setup asks before the wizard has set the app constant. }
@@ -742,7 +1071,7 @@ end;
   when the chosen locations cannot be used. }
 function LoadPlan(var Text: String): Boolean;
 var
-  Operation, Flags, Storage, ProgramDir, Data, State, Cache, Logs: String;
+  Operation, Flags, Storage, ProgramDir, Data, State, Cache, Logs, PlanOrphanProgram: String;
 begin
   ReviewId := NewOperationId;
   ReviewCreated := UnixMillis;
@@ -835,12 +1164,18 @@ begin
   IndexesAgain := Storage = 'kept_reindex';
   if (SettledPredecessor <> '') and (PlacementKind <> 'install') then
     RaiseException('A settled earlier uninstall requires a fresh install plan.');
+  PlanOrphanProgram := '';
   if OriginalUninstallRegistrationPresent and RetiredRegistrationMatches then
-    Text := Text + #13#10 + 'Setup will remove the verified retired AIRK entry from Windows Installed apps.';
+    Text := Text + #13#10 + 'Setup will remove the verified retired AIRK entry from Windows Installed apps.'
+  else if OriginalUninstallRegistrationPresent and OrphanedRegistrationMatches(PlanOrphanProgram) then
+    Log('Verified leftover Windows Installed apps entry for deleted AIRK folder ' + PlanOrphanProgram);
   if (SettledPredecessor = '') and not PlacementRegistrationAllowed then begin
-    if PlacementKind = 'install' then
-      Text := Text + #13#10 + 'Finish the original Windows uninstall and its registration cleanup before installing again.'
-    else
+    if PlacementKind = 'install' then begin
+      if RegisteredUninstallerPresent then
+        Text := Text + #13#10 + 'Finish the original Windows uninstall and its registration cleanup before installing again.'
+      else
+        Text := Text + #13#10 + 'The AIRK installation or Windows uninstall entry changed during review. Review setup again.';
+    end else
       Text := Text + #13#10 + 'The Windows uninstall registration does not match this setup plan. Finish any original removal or recover the registered installation, then retry.';
     Result := False;
   end;
@@ -962,6 +1297,96 @@ begin
   Current := ReadUserPath(Exists);
   if (Current <> After) or (Exists <> (not (DeleteEmpty and (After = '')))) then
     RaiseException('The AIRK user PATH update could not be verified.');
+end;
+
+function RemoveSinglePathEntry(const Value, TargetEntry: String; var Cleaned: String): Boolean;
+var
+  Parts: TArrayOfString;
+  I, MatchCount, Kept: Integer;
+begin
+  Result := False;
+  Cleaned := Value;
+  Parts := PathParts(Value);
+  MatchCount := 0;
+  Kept := 0;
+  Cleaned := '';
+  for I := 0 to GetArrayLength(Parts) - 1 do begin
+    if CompareText(ComparablePathEntry(Parts[I]), ComparablePathEntry(TargetEntry)) = 0 then
+      MatchCount := MatchCount + 1
+    else begin
+      if Kept > 0 then Cleaned := Cleaned + ';';
+      Cleaned := Cleaned + Parts[I];
+      Kept := Kept + 1;
+    end;
+  end;
+  if MatchCount = 1 then
+    Result := True
+  else
+    Cleaned := Value;
+end;
+
+procedure RemoveOrphanUserPath(const OrphanProgram: String);
+var
+  OldEntry, Before, Cleaned: String;
+  HadValue: Boolean;
+begin
+  OldEntry := OrphanProgram + '\bin';
+  if (not PathDefinitelyMissingOnConnectedDrive(OrphanProgram)) or
+     (not PathDefinitelyMissingOnConnectedDrive(OldEntry)) then
+    RaiseException('The deleted AIRK folder ' + OrphanProgram + ' changed during setup. Review the folder and run Setup again.');
+  Before := ReadUserPath(HadValue);
+  if not HadValue then Exit;
+  if RemoveSinglePathEntry(Before, OldEntry, Cleaned) then begin
+    WriteUserPath(Before, HadValue, Cleaned, False);
+    Log('Removed leftover user PATH entry for deleted AIRK folder ' + OldEntry);
+  end else if HasPathEntry(Before, OldEntry) then
+    Log('Leftover user PATH entry ' + OldEntry + ' appeared more than once and was left unchanged.');
+end;
+
+function MatchesManagementShortcut(const TargetPath, ExpectedTarget, Arguments, Description: String): Boolean;
+begin
+  Result := (CompareText(TargetPath, ExpectedTarget) = 0) and
+    (Arguments = 'open') and
+    (Description = 'Open the AIRK admin pages in your browser');
+end;
+
+procedure RetireOrphanManagementShortcut(const OrphanProgram: String);
+var
+  Previous, OrphanTarget: String;
+  Shell, Shortcut: Variant;
+begin
+  OrphanTarget := OrphanProgram + '\bin\airk.exe';
+  if (not PathDefinitelyMissingOnConnectedDrive(OrphanProgram)) or
+     (not PathDefinitelyMissingOnConnectedDrive(OrphanTarget)) then
+    RaiseException('The deleted AIRK folder ' + OrphanProgram + ' changed during setup. Review the folder and run Setup again.');
+  Previous := ExpandConstant('{userprograms}\AIRK Admin.lnk');
+  if not FileExists(Previous) then Exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Shortcut := Shell.CreateShortcut(Previous);
+    if MatchesManagementShortcut(Shortcut.TargetPath, OrphanTarget,
+      Shortcut.Arguments, Shortcut.Description) then
+      if not DeleteFile(Previous) then
+        Log('The earlier AIRK shortcut could not be removed.');
+  except
+    Log('The earlier AIRK shortcut could not be reviewed.');
+  end;
+end;
+
+procedure RetireOrphanRegistration(var OrphanProgram: String);
+var
+  ConfirmedProgram: String;
+begin
+  if not OrphanedRegistrationMatches(OrphanProgram) then
+    RaiseException('The Windows AIRK uninstall entry does not match the verified retired uninstaller.');
+  RemoveOrphanUserPath(OrphanProgram);
+  RetireOrphanManagementShortcut(OrphanProgram);
+  ConfirmedProgram := '';
+  if (not OrphanedRegistrationMatches(ConfirmedProgram)) or
+     (CompareText(ConfirmedProgram, OrphanProgram) <> 0) then
+    RaiseException('The deleted AIRK folder ' + OrphanProgram + ' changed during setup. Review the folder and run Setup again.');
+  if not DeleteRetiredRegistration then
+    RaiseException('Setup could not remove the verified retired AIRK entry from Windows Installed apps.');
 end;
 
 procedure AddOwnedUserPath;
@@ -1176,6 +1601,13 @@ begin
   if not Result then Log('AIRK could not write its setup result to ' + ResultTarget);
 end;
 
+function ExistingOperationRequest(const Operation: String): String;
+begin
+  Result := Operation;
+  if (Operation <> '') and not FileExists(Result) and FileExists(ExtractFileDir(Operation) + '\operation-request.json') then
+    Result := ExtractFileDir(Operation) + '\operation-request.json';
+end;
+
 { Record a failure that native setup did not see. Its result replaces nothing
   the caller already has. }
 procedure ReportFailure(const Message: String);
@@ -1187,6 +1619,7 @@ begin
   Operation := SetupOperation;
   if Operation = '' then Operation := ReviewOperation;
   if (ResultTarget = '') or (Operation = '') then Exit;
+  Operation := ExistingOperationRequest(Operation);
   try
     if not SaveStringToFile(ExtractFileDir(Operation) + '\failure.txt', Utf8Encode(Message), False) or
       (RunSetup(PreflightImage(Operation), Operation, '--report-failure') <> 0) then
@@ -1517,6 +1950,7 @@ end;
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
   Text: String;
+  Collision: Boolean;
 begin
   Result := True;
   { Silent setup reviews the same plan in PrepareToInstall. }
@@ -1525,9 +1959,20 @@ begin
     { Silent setup selects in Prepare; the preview below is interactive. }
     if SkipPathAliasCheck or (Trim(AliasPage.Values[0]) = '') then Exit;
     try
-      Text := ProbeAlias(AliasFlags);
-      if Text = 'collision' then begin
-        Text := ProbeAlias('--auto-cli-alias --cli-alias-search-path ' + QuoteArgument(AliasOriginalPath));
+      PlanProgressPage.Caption := 'Checking the AIRK command shortcut';
+      PlanProgressPage.Description := 'Setup is checking whether the chosen shortcut name is available.';
+      PlanProgressPage.SetText('This can take a minute. Setup has not stopped.', '');
+      PlanProgressPage.Show;
+      try
+        PlanProgressPage.Animate;
+        Text := ProbeAlias(AliasFlags);
+        Collision := Text = 'collision';
+        if Collision then
+          Text := ProbeAlias('--auto-cli-alias --cli-alias-search-path ' + QuoteArgument(AliasOriginalPath));
+      finally
+        PlanProgressPage.Hide;
+      end;
+      if Collision then begin
         AliasPage.Values[0] := Text;
         MsgBox('That command is already in use. Suggested available shortcut: ' + Text +
           '. Review this name, choose another, or leave it empty for no shortcut.', mbInformation, MB_OK);
@@ -1544,6 +1989,8 @@ begin
     try
       { Exec waits while processing window messages, so the marquee keeps
         moving during setup --plan. Hide runs before any message box. }
+      PlanProgressPage.Caption := 'Checking AIRK data locations';
+      PlanProgressPage.Description := 'Setup is checking the chosen folders and looking for earlier AIRK installations.';
       PlanProgressPage.SetText('This can take a minute. Setup has not stopped.', '');
       PlanProgressPage.Show;
       try
@@ -1628,14 +2075,15 @@ begin
   if ServiceReady then Result := Result + ' and running';
   Result := Result + '.';
   if PreservedIndexes then
-    Result := Result + #13#10 + 'Your indexes and settings were kept.'
-  else if Refused then
-    Result := Result + #13#10 + 'Your folders and settings were kept. ' +
-      'AIRK could not queue a new index for every folder whose index has an older format. ' +
-      'Rebuild those indexes in AIRK Management.'
-  else if OldFormats then
-    Result := Result + #13#10 + 'Your folders and settings were kept. ' +
-      'AIRK indexes the folders whose index has an older format again.'
+    Result := Result + #13#10 + 'Your indexes and saved service settings were kept.'
+  else if OldFormats or Refused then begin
+    Result := Result + #13#10 + 'Your saved service settings and any healthy indexes were kept. ';
+    if Refused then
+      Result := Result + 'AIRK could not queue a rebuild for every index. Try Rebuild index in AIRK Management. '
+    else
+      Result := Result + 'AIRK queued these indexes for rebuilding. Check their status in AIRK Management. ';
+    Result := Result + 'If the rebuild fails, open the Storage page for the folder in AIRK Management and choose Review removal, then Remove folder. Use Add folder with a new name and check its exclusions and other settings.';
+  end
   else if FirstFolder and ServiceReady then
     Result := Result + #13#10#13#10 +
       'Add a folder to index in AIRK Management, then search it in the Workbench. ' +
@@ -1683,7 +2131,7 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Text, AliasArguments, ReviewArguments: String;
+  Text, AliasArguments, ReviewArguments, OrphanProgram: String;
   FreshInstall, Usable: Boolean;
 begin
   Result := '';
@@ -1728,9 +2176,33 @@ begin
       UseFinishedInstallation(Result);
       Exit;
     end;
-    if not (FreshInstall and (SettledPredecessor <> '')) and not PlacementRegistrationAllowed then begin
-      if FreshInstall then
-        RaiseException('Finish the original Windows uninstall and its registration cleanup before installing again.');
+    if FreshInstall and (SettledPredecessor = '') and OriginalUninstallRegistrationPresent then begin
+      { Confirm the settled native proof again under the wrapper lease before
+        admitting or changing registration, so a drive disconnect or folder
+        change since review surfaces the fresh native refusal. }
+      if RunSetup(PreflightImage(SetupOperation), ReviewOperation,
+        '--plan --managed-placement-review --review-program-explicit --review-data-base ' + QuoteArgument(ReviewedDataBase) +
+        ' --review-state-base ' + QuoteArgument(ReviewedStateBase) +
+        ' --review-cache-base ' + QuoteArgument(ReviewedCacheBase) +
+        ' --review-logs-base ' + QuoteArgument(ReviewedLogsBase) + ReviewedUnchosen) <> 0 then
+        RaiseException(SetupFailure(ReviewOperation));
+      if PlanFlag('has-location-problems') or PlanFlag('has-blockers') then begin
+        Text := Trim(ReadText(ExtractFileDir(ReviewOperation) + '\plan.txt'));
+        if Text = '' then Text := 'The AIRK installation changed. Review setup again.';
+        RaiseException(Text);
+      end;
+      if (PlanScalar('storage') <> ReviewedStorage) or
+         (PlanScalar('transition') <> ReviewedTransition) or
+         (PlanScalar('prior-record-sha256') <> ReviewedPrior) or
+         (FullLocationsJson(PlanScalar('location-program'), PlanScalar('location-data'),
+           PlanScalar('location-state'), PlanScalar('location-cache'), PlanScalar('location-logs')) <> ReviewedLocations) then
+        RaiseException('The AIRK installation changed. Review setup again.');
+      if not PlacementRegistrationAllowed then begin
+        if RegisteredUninstallerPresent then
+          RaiseException('Finish the original Windows uninstall and its registration cleanup before installing again.');
+        RaiseException('The AIRK installation or Windows uninstall entry changed. Review setup again.');
+      end;
+    end else if not (FreshInstall and (SettledPredecessor <> '')) and not PlacementRegistrationAllowed then begin
       RaiseException('The Windows uninstall registration does not match this setup plan.');
     end;
     Admitted := True;
@@ -1746,30 +2218,23 @@ begin
       end;
     end;
     if (SettledPredecessor <> '') and OriginalUninstallRegistrationPresent then begin
-      Result := 'Finish the original Windows uninstall and its registration cleanup before installing again.';
+      if RegisteredUninstallerPresent then
+        Result := 'Finish the original Windows uninstall and its registration cleanup before installing again.'
+      else
+        Result := 'The AIRK installation or Windows uninstall entry changed. Review setup again.';
       Exit;
     end;
     if FreshInstall and OriginalUninstallRegistrationPresent then begin
-      { Confirm the settled native proof again under the wrapper lease. }
-      if RunSetup(PreflightImage(SetupOperation), ReviewOperation,
-        '--plan --managed-placement-review --review-program-explicit --review-data-base ' + QuoteArgument(ReviewedDataBase) +
-        ' --review-state-base ' + QuoteArgument(ReviewedStateBase) +
-        ' --review-cache-base ' + QuoteArgument(ReviewedCacheBase) +
-        ' --review-logs-base ' + QuoteArgument(ReviewedLogsBase) + ReviewedUnchosen) <> 0 then
-        RaiseException(SetupFailure(ReviewOperation));
-      if PlanFlag('has-location-problems') or PlanFlag('has-blockers') or
-         (PlanScalar('storage') <> ReviewedStorage) or
-         (PlanScalar('transition') <> ReviewedTransition) or
-         (PlanScalar('prior-record-sha256') <> ReviewedPrior) or
-         (FullLocationsJson(PlanScalar('location-program'), PlanScalar('location-data'),
-           PlanScalar('location-state'), PlanScalar('location-cache'), PlanScalar('location-logs')) <> ReviewedLocations) then
-        RaiseException('The AIRK installation changed. Review setup again.');
       ReadRetiredRegistration(SetupOperation);
-      if not RetiredRegistrationMatches then
-        RaiseException('The Windows AIRK uninstall entry does not match the verified retired uninstaller.');
-      if not DeleteRetiredRegistration then
-        RaiseException('Setup could not remove the verified retired AIRK entry from Windows Installed apps.');
-      Log('Setup removed the verified retired AIRK entry from Windows Installed apps.');
+      OrphanProgram := '';
+      if RetiredRegistrationMatches then begin
+        if not DeleteRetiredRegistration then
+          RaiseException('Setup could not remove the verified retired AIRK entry from Windows Installed apps.');
+        Log('Setup removed the verified retired AIRK entry from Windows Installed apps.');
+      end else begin
+        RetireOrphanRegistration(OrphanProgram);
+        Log('Setup removed the leftover Windows Installed apps entry for deleted AIRK folder ' + OrphanProgram);
+      end;
     end;
     { Retirement and the drain run before any file is replaced (section 9.6). }
     AliasArguments := '';
@@ -2013,7 +2478,8 @@ begin
   Result := False;
   { MONITORINFO is 40 bytes on both Windows architectures. }
   Info.Size := 40;
-  if IsUninstaller then NoticeParent := UninstallProgressForm.Handle
+  { Inno has destroyed the uninstall progress form before usDone. }
+  if IsUninstaller then NoticeParent := GetDesktopWindow
   else NoticeParent := WizardForm.Handle;
   if not GetMonitorInfoW(MonitorFromWindow(NoticeParent, MONITOR_DEFAULTTONEAREST), Info) then Exit;
 
@@ -2074,6 +2540,14 @@ begin
   end;
 end;
 
+procedure ShowLeftoversNotice(const Summary, ReportPath: String);
+begin
+  if Summary = '' then Exit;
+  if not ShowSetupNotice('AIRK setup leftovers', Summary, ReportPath) then
+    MsgBox('The AIRK leftover summary could not be displayed. See leftovers.txt beside the retained setup request if the report is available.',
+      mbInformation, MB_OK);
+end;
+
 procedure ShowSetupLeftovers(const Operation: String);
 var
   Folder, Summary, SummaryPath, ReportPath: String;
@@ -2088,9 +2562,257 @@ begin
     Summary := 'The AIRK leftover summary is unavailable. See leftovers.txt beside the retained setup request if the report is available.';
   end;
   if Pos('AIRK could not write leftovers.txt.', Summary) = 1 then ReportPath := '';
-  if not ShowSetupNotice('AIRK setup leftovers', Summary, ReportPath) then
-    MsgBox('The AIRK leftover summary could not be displayed. See leftovers.txt beside the retained setup request if the report is available.',
-      mbInformation, MB_OK);
+  ShowLeftoversNotice(Summary, ReportPath);
+end;
+
+type
+  TCleanupHandles = array of THandle;
+  TCleanupAclSize = record
+    Count, BytesInUse, BytesFree: Cardinal;
+  end;
+  TCleanupAce = record
+    Kind, Flags: Byte;
+    Size: Word;
+    Mask: Cardinal;
+  end;
+
+function CleanupSecurityInfo(Handle: THandle; ObjectType, SecurityInfo: Cardinal;
+  var Owner: THandle; Group: THandle; var Dacl: THandle; Sacl: THandle; var Descriptor: THandle): Cardinal;
+  external 'GetSecurityInfo@advapi32.dll stdcall';
+function CleanupAclSize(Dacl: THandle; var Size: TCleanupAclSize; Bytes, InfoClass: Cardinal): Boolean;
+  external 'GetAclInformation@advapi32.dll stdcall';
+function CleanupGetAce(Dacl: THandle; Index: Cardinal; var Ace: THandle): Boolean;
+  external 'GetAce@advapi32.dll stdcall';
+procedure CleanupReadAce(var Value: TCleanupAce; Ace: THandle; Bytes: Cardinal);
+  external 'RtlMoveMemory@kernel32.dll stdcall';
+function CleanupWellKnownSid(Sid: THandle; Kind: Cardinal): Boolean;
+  external 'IsWellKnownSid@advapi32.dll stdcall';
+function CleanupParseSid(Sid: String; var Value: THandle): Boolean;
+  external 'ConvertStringSidToSidW@advapi32.dll stdcall';
+
+function CleanupTrustedSid(Sid, User, TrustedInstaller: THandle): Boolean;
+begin
+  Result := RelayEqualSid(Sid, User) or CleanupWellKnownSid(Sid, 22) or
+    CleanupWellKnownSid(Sid, 26);
+  if not Result and (TrustedInstaller <> 0) then
+    Result := RelayEqualSid(Sid, TrustedInstaller);
+end;
+
+function CleanupProtectedAcl(Dacl, Owner, User, TrustedInstaller: THandle;
+  DirectParent, VolumeRoot: Boolean): Boolean;
+var
+  Ace: THandle;
+  Acl: TCleanupAclSize;
+  Entry: TCleanupAce;
+  Mutation, I: Cardinal;
+begin
+  Result := False;
+  if (Owner = 0) or (Dacl = 0) then Exit;
+  if not CleanupTrustedSid(Owner, User, TrustedInstaller) then Exit;
+  if not CleanupAclSize(Dacl, Acl, 12, 2) then Exit;
+  { The immediate parent cannot grant foreign additions or inherit them into
+    the stage. Other ancestors cannot grant replacement of existing names.
+    A volume root itself cannot be removed, so only rights affecting control
+    of the volume root or deletion of its children matter at that level. }
+  if DirectParent then Mutation := $500D0156
+  else if VolumeRoot then Mutation := $500C0040
+  else Mutation := $500D0150;
+  I := 0;
+  while I < Acl.Count do begin
+    if not CleanupGetAce(Dacl, I, Ace) or (Ace = 0) then Exit;
+    CleanupReadAce(Entry, Ace, 8);
+    if Entry.Kind <> 1 then begin
+      if (Entry.Kind <> 0) or (Entry.Size < 16) then Exit;
+      if (DirectParent or ((Entry.Flags and $08) = 0)) and ((Entry.Mask and Mutation) <> 0) then
+        { Owner Rights applies to the owner checked above. }
+        if not CleanupTrustedSid(Ace + 8, User, TrustedInstaller) and
+          not CleanupWellKnownSid(Ace + 8, 71) then Exit;
+    end;
+    I := I + 1;
+  end;
+  Result := True;
+end;
+
+function CleanupProtectedParent(Handle: THandle; DirectParent, VolumeRoot: Boolean): Boolean;
+var
+  Token, Owner, Dacl, Descriptor, TrustedInstaller: THandle;
+  User: TRelayTokenUser;
+  Written: Cardinal;
+begin
+  Result := False;
+  if not RelayOpenToken(RelayCurrentProcess, $0008, Token) then Exit;
+  try
+    if not RelayTokenUser(Token, 1, User, 100, Written) then Exit;
+    if CleanupSecurityInfo(Handle, 1, 5, Owner, 0, Dacl, 0, Descriptor) <> 0 then Exit;
+    TrustedInstaller := 0;
+    try
+      { Windows services can own an ancestor such as the system drive root. }
+      if not DirectParent then
+        if not CleanupParseSid('S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464',
+          TrustedInstaller) then Exit;
+      Result := CleanupProtectedAcl(Dacl, Owner, User.SID, TrustedInstaller, DirectParent, VolumeRoot);
+    finally
+      if TrustedInstaller <> 0 then RelayFree(TrustedInstaller);
+      RelayFree(Descriptor);
+    end;
+  finally
+    CloseHandle(Token);
+  end;
+end;
+
+procedure PinCleanupParents(const Parent: String; var Handles: TCleanupHandles);
+var
+  Paths: array of String;
+  Folder, Next: String;
+  Handle: THandle;
+  Info: TRelayFileInfo;
+  I: Integer;
+begin
+  if (Copy(Parent, 2, 2) <> ':\') or (GetDriveTypeW(Copy(Parent, 1, 3)) <> 3) then
+    RaiseException('Setup could not verify the cleanup program folder.');
+  Folder := RemoveBackslashUnlessRoot(Parent);
+  repeat
+    I := GetArrayLength(Paths);
+    SetArrayLength(Paths, I + 1);
+    Paths[I] := Folder;
+    if Length(Folder) = 3 then Break;
+    Next := ExtractFileDir(Folder);
+    if (Length(Next) < 3) or (Next = Folder) then
+      RaiseException('Setup could not verify the cleanup program folder.');
+    Folder := Next;
+  until False;
+
+  for I := GetArrayLength(Paths) - 1 downto 0 do begin
+    { No reparse points and no delete sharing for any name in the path. }
+    Handle := CreateFileW(Paths[I], $00020080, 3, 0, 3, $02200000, 0);
+    if Handle = $FFFFFFFF then
+      RaiseException('Setup could not open the cleanup program parent ' + Paths[I] + '.');
+    SetArrayLength(Handles, GetArrayLength(Handles) + 1);
+    Handles[GetArrayLength(Handles) - 1] := Handle;
+    if not RelayFileInfo(Handle, Info) or ((Info.Attributes and $410) <> $10) or
+      not CleanupProtectedParent(Handle, I = 0, Length(Paths[I]) = 3) then
+      RaiseException('Setup could not verify the cleanup program parent ' + Paths[I] + '.');
+  end;
+end;
+
+function RetireFinishedSetup(const Operation: String; var ReportOperation, Diagnostic: String): String;
+var
+  Helper, Source, Folder, SavedRequest, Text, Arguments, RelaySource, PreviousRelay: String;
+  Parent, Candidate, Stage: String;
+  ParentHandles: TCleanupHandles;
+  StageHandle, HelperHandle: THandle;
+  Output: TExecOutput;
+  I, Code: Integer;
+begin
+  Result := '';
+  ReportOperation := Operation;
+  Diagnostic := '';
+  Stage := '';
+  Helper := '';
+  StageHandle := 0;
+  HelperHandle := 0;
+  try
+    try
+      { Temp can grant other accounts permission to replace a child directory.
+        Stage beside the recovery folders, outside the directory being retired. }
+      Parent := ExpandConstant('{localappdata}');
+      PinCleanupParents(Parent, ParentHandles);
+      Candidate := AddBackslash(Parent) + 'airk-setup-cleanup-' + NewOperationId;
+      if not CreateDir(Candidate) then
+        RaiseException('Setup could not create its private cleanup program folder.');
+      Stage := Candidate;
+      RestrictToUser(Stage);
+      StageHandle := OpenOwnedRelay(Stage, True, False);
+      if (StageHandle = 0) or not CleanupProtectedParent(StageHandle, True, False) then
+        RaiseException('Setup could not verify the cleanup program folder.');
+      Helper := AddBackslash(Stage) + 'airk-setup.exe';
+      Source := SetupPrivateFolder + '\airk-setup.exe';
+      if not CopyFileW(Source, Helper, True) then
+        RaiseException('Setup could not stage the verified cleanup program.');
+      HelperHandle := OpenOwnedRelayWithSharing(Helper, False, False, 1);
+      if HelperHandle = 0 then
+        RaiseException('Setup could not hold the verified cleanup program.');
+      SavedRequest := Operation;
+      if CompareText(ExtractFileDir(ExtractFileDir(SavedRequest)), SetupPrivateFolder) <> 0 then
+        SavedRequest := PrivateProjectionOperation(Operation);
+      ReportOperation := SavedRequest;
+      Folder := ExpandConstant('{tmp}\airk-cleanup-notice');
+      Arguments := '__airk_role setup --operation ' + QuoteArgument(SavedRequest) + ' --retire-finished-setup';
+      try
+        if not CreateDir(Folder) then RaiseException('Setup could not create its temporary cleanup report folder.');
+        RestrictToUser(Folder);
+        Arguments := Arguments + ' --projection-dir ' + QuoteArgument(Folder);
+      except
+        Log(GetExceptionMessage);
+        Folder := '';
+      end;
+      if CompareText(GetSHA256OfFile(Helper), '{#AirkBinarySHA}') <> 0 then
+        RaiseException('The temporary cleanup program did not match this installer.');
+      { The result is already delivered and all platform steps are done. The
+        cleanup process takes this same lease before it inspects the operation. }
+      ReleaseWrapperLease;
+      RelaySource := '';
+      if not IsUninstaller then RelaySource := ExpandConstant('{srcexe}');
+      if CompareText(ExtractFileName(RelaySource), 'headless-setup.exe') <> 0 then RelaySource := '';
+      PreviousRelay := GetEnv('AIRK_SETUP_RUNNING_RELAY');
+      SetCleanupEnvironment('AIRK_SETUP_RUNNING_RELAY', RelaySource);
+      try
+        if not ExecAndCaptureOutput(Helper, Arguments, Stage, SW_HIDE,
+          ewWaitUntilTerminated, Code, Output) then
+          RaiseException('Setup could not start the cleanup program.');
+      finally
+        SetCleanupEnvironment('AIRK_SETUP_RUNNING_RELAY', PreviousRelay);
+      end;
+      Text := '';
+      for I := 0 to GetArrayLength(Output.StdErr) - 1 do begin
+        Log(Output.StdErr[I]);
+        if Length(Text) < SetupNoticeTextLimit then Text := Text + Output.StdErr[I] + #13#10;
+      end;
+      if Code <> 0 then RaiseException('The cleanup program stopped before finishing.');
+      if (Folder <> '') and FileExists(Folder + '\leftovers-summary.txt') then Result := Folder
+      else Diagnostic := Text;
+    except
+      Text := 'Setup finished and kept the recovery files in ' + SetupPrivateFolder + '. ' + GetExceptionMessage;
+      Log(Text);
+      Diagnostic := Text;
+    end;
+  finally
+    if HelperHandle <> 0 then CloseHandle(HelperHandle);
+    if (Helper <> '') and FileExists(Helper) then DeleteFile(Helper);
+    if StageHandle <> 0 then CloseHandle(StageHandle);
+    if (Stage <> '') and not RemoveDir(Stage) then begin
+      Text := 'Setup could not remove its temporary cleanup files in ' + Stage + '.';
+      Log(Text);
+      if Diagnostic <> '' then Diagnostic := Diagnostic + #13#10;
+      Diagnostic := Diagnostic + Text;
+    end;
+    for I := GetArrayLength(ParentHandles) - 1 downto 0 do
+      CloseHandle(ParentHandles[I]);
+  end;
+end;
+
+procedure ShowCompletedSetupLeftovers(const Operation, NoticeFolder, Diagnostic: String);
+var
+  Summary, ReportPath: String;
+begin
+  if NoticeFolder = '' then begin
+    if Diagnostic = '' then ShowSetupLeftovers(Operation)
+    else begin
+      Summary := ReadSetupNotice(ExtractFileDir(Operation) + '\leftovers-summary.txt');
+      ReportPath := ExtractFileDir(Operation) + '\leftovers.txt';
+      if not FileExists(ReportPath) then ReportPath := '';
+      if Summary <> '' then Summary := #13#10 + #13#10 + Summary;
+      ShowLeftoversNotice(Diagnostic + Summary, ReportPath);
+    end;
+    Exit;
+  end;
+  Summary := ReadSetupNotice(NoticeFolder + '\leftovers-summary.txt');
+  ReportPath := ExtractFileDir(Operation) + '\leftovers.txt';
+  if not FileExists(ReportPath) or (Pos('Full details: ' + ReportPath, Summary) = 0) then
+    ReportPath := NoticeFolder + '\leftovers.txt';
+  if not FileExists(ReportPath) then ReportPath := '';
+  if Diagnostic <> '' then Summary := Diagnostic + #13#10 + #13#10 + Summary;
+  ShowLeftoversNotice(Summary, ReportPath);
 end;
 
 function SetupCompletionFailure(const Operation: String): String;
@@ -2143,6 +2865,8 @@ begin
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Backup, NoticeFolder, ReportOperation, CleanupDiagnostic: String;
 begin
   if CurStep = ssPostInstall then begin
     try
@@ -2156,27 +2880,27 @@ begin
           RaiseException('AIRK Service files are installed, but setup did not complete:' + #13#10 +
             SetupCompletionFailure(SetupOperation));
       end;
-      { A closed native receipt can be resumed before Inno seals the operation. }
-      StaysStopped := FileExists(ExtractFileDir(SetupOperation) + '\stays-stopped.txt');
+      { Native completion consumes operation.json and retains the original bytes
+        under operation-request.json. A resume uses this same retained request. }
+      Backup := ExtractFileDir(SetupOperation) + '\operation-request.json';
+      StaysStopped := FileExists(ExtractFileDir(Backup) + '\stays-stopped.txt');
       StartConfirmed := StartAfterSetup and not StaysStopped;
       { Only now is it known whether AIRK accepted every new index. }
-      if IndexesAgain then ReadIndexOutcome(RecoveryField(SetupOperation, 'keeps-indexes'));
+      if KeepsIndexes or IndexesAgain then ReadIndexOutcome(RecoveryField(Backup, 'keeps-indexes'));
       AddOwnedUserPath;
       CommandPathAvailable := CommandOnUserPath;
       { Inno has finalized and closed both uninstaller files before ssPostInstall. }
-      if RunSetup(PreflightImage(SetupOperation),
-        ExtractFileDir(SetupOperation) + '\operation-request.json', '--seal-inno') <> 0 then
+      if RunSetup(PreflightImage(Backup), Backup, '--seal-inno') <> 0 then
         RaiseException('AIRK Service is installed, but its verified removal handoff could not be retained:' + #13#10 +
-          SetupFailure(SetupOperation));
-      if not SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt',
-        Utf8Encode('complete' + #10 + 'operation_sha256=' + GetSHA256OfFile(ExtractFileDir(SetupOperation) + '\operation-request.json') + #10), False) then
-        RaiseException('AIRK could not retain its wrapper completion diagnostic.');
+          SetupFailure(Backup));
       RetirePreviousManagementShortcut;
+      if not SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt',
+        Utf8Encode('complete' + #10 + 'operation_sha256=' + GetSHA256OfFile(Backup) + #10), False) then
+        RaiseException('AIRK could not retain its wrapper completion diagnostic.');
       FinalizationSucceeded := True;
       { The last required step is done, so the result can say so. }
       if ResultTarget <> '' then
-        ResultUndelivered := (RunSetup(PreflightImage(SetupOperation),
-          ExtractFileDir(SetupOperation) + '\operation-request.json', '--report-complete') <> 0) or
+        ResultUndelivered := (RunSetup(PreflightImage(Backup), Backup, '--report-complete') <> 0) or
           not DeliverResult;
       if ResultUndelivered then begin
         Log('AIRK Service setup finished, but its result could not be written to ' + ResultTarget);
@@ -2184,13 +2908,15 @@ begin
           MsgBox('AIRK Service setup finished, but its result could not be written to ' + ResultTarget,
             mbError, MB_OK);
       end;
+      NoticeFolder := '';
+      ReportOperation := Backup;
+      CleanupDiagnostic := '';
+      if not ResultUndelivered then NoticeFolder := RetireFinishedSetup(Backup, ReportOperation, CleanupDiagnostic);
       if not WizardSilent then begin
         try
-          ShowSetupLeftovers(SetupOperation);
+          ShowCompletedSetupLeftovers(ReportOperation, NoticeFolder, CleanupDiagnostic);
         except
           Log('AIRK could not show its setup leftovers: ' + GetExceptionMessage);
-          MsgBox('The AIRK leftover summary could not be displayed. See leftovers.txt beside the retained setup request if the report is available.',
-            mbInformation, MB_OK);
         end;
       end;
     except
@@ -2256,13 +2982,6 @@ begin
     ReadScalar(Folder + '\installed-location-state.txt'),
     ReadScalar(Folder + '\installed-location-cache.txt'),
     ReadScalar(Folder + '\installed-location-logs.txt'));
-end;
-
-function RecoveryUninstallRequest(const Operation: String): String;
-begin
-  Result := Operation;
-  if not FileExists(Result) and FileExists(ExtractFileDir(Operation) + '\operation-request.json') then
-    Result := ExtractFileDir(Operation) + '\operation-request.json';
 end;
 
 function UninstallFlag(const Name: String): Boolean;
@@ -2420,6 +3139,7 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Operation, Image, CompletionRequired, Projection, Backup, Deletion, Failure, Saved, Pristine, Field: String;
+  CleanupDiagnostic: String;
   Locations, ProbeFolder, ProbeId: String;
   Handoff, Purge, RemovalMayNeedResume, DiscoverRemoval, Cancelled: Boolean;
 begin
@@ -2528,16 +3248,7 @@ begin
       if RunSetup(Image, Backup, '--finish-inno-removal') <> 0 then
         RaiseException('AIRK Service program cleanup did not complete.' + #13#10 + SetupFailure(Backup));
       RetirePreviousManagementShortcut;
-      if UninstallSilent then begin
-        Saved := ReadSetupNotice(ExtractFileDir(Backup) + '\leftovers-summary.txt');
-        if Saved <> '' then Log(Saved);
-      end else begin
-        try
-          ShowSetupLeftovers(Backup);
-        except
-          Log('AIRK could not show the uninstall report: ' + GetExceptionMessage);
-        end;
-      end;
+      UninstallCleanupOperation := Backup;
       SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt',
         Utf8Encode('native-complete-wrapper-removal-pending' + #10 + 'operation_sha256=' + UninstallOperationSHA + #10), False);
     except
@@ -2546,11 +3257,11 @@ begin
         Abort;
       end;
       Failure := GetExceptionMessage;
-      if RemovalMayNeedResume and (Image <> '') and FileExists(RecoveryUninstallRequest(Operation)) then
+      if RemovalMayNeedResume and (Image <> '') and FileExists(ExistingOperationRequest(Operation)) then
         Failure := Failure + #13#10 + #13#10 +
           'Preserve the original uninstaller EXE and DAT. Start the AIRK uninstaller again to continue the saved removal.' + #13#10 +
           'You can also run this command in PowerShell. Wait until it finishes before running Setup again.' + #13#10 +
-          UninstallRecoveryCommand(ExpandConstant('{uninstallexe}'), RecoveryUninstallRequest(Operation), Image);
+          UninstallRecoveryCommand(ExpandConstant('{uninstallexe}'), ExistingOperationRequest(Operation), Image);
       SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt',
         Utf8Encode('failed' + #10 + Failure + #10), False);
       Log(Failure);
@@ -2559,8 +3270,18 @@ begin
       Abort;
     end;
   end;
-  if CurUninstallStep = usDone then
+  if CurUninstallStep = usDone then begin
     if not SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt',
       Utf8Encode('complete' + #10 + 'operation_sha256=' + UninstallOperationSHA + #10), False) then
-      Log('Uninstall finished, but its wrapper completion diagnostic could not be written.');
+      Log('Uninstall finished, but its wrapper completion diagnostic could not be written.')
+    else begin
+      Saved := RetireFinishedSetup(UninstallCleanupOperation, Backup, CleanupDiagnostic);
+      if not UninstallSilent then
+        try
+          ShowCompletedSetupLeftovers(Backup, Saved, CleanupDiagnostic);
+        except
+          Log('AIRK could not show the uninstall report: ' + GetExceptionMessage);
+        end;
+    end;
+  end;
 end;

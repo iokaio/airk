@@ -47,6 +47,7 @@ export type RefreshFolder = {
   id: string; job_id: string | null; state: RefreshState;
   /** From an observation of this job's own attempt, or null. Never taken from another job, never completed. */
   phase: RefreshPhase | null; processed: number | null; total: number | null; paused: boolean; stalled: boolean;
+  work?: string | null; canStop?: boolean | null; unit?: string | null; activity?: string | null; elapsedMs?: number | null; idleMs?: number | null;
 };
 export type RefreshProgress = {
   folders: readonly RefreshFolder[];
@@ -55,7 +56,7 @@ export type RefreshProgress = {
 };
 export type RefreshOutcome = {
   /** `publication` is null when the job succeeded but its record names no published revision. */
-  finished: readonly { index_id: string; job_id: string; attempt: number; publication: string | null }[];
+  finished: readonly { index_id: string; job_id: string; attempt: number; publication: string | null; work?: string | null }[];
   /** `code` is the service's own reason for a failure. The views turn it into words. */
   failed: readonly { id: string; reason: 'failed' | 'cancelled' | 'unknown'; code: string | null }[];
 };

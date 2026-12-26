@@ -40,6 +40,8 @@ fn catalog_observation(
             | "catalog.preview"
             | "catalog.receipt"
             | "catalog.index_setup_draft"
+            | "catalog.index_setup_measure"
+            | "catalog.policy_measure"
             | "catalog.index_setup_receipt"
             | "catalog.source_draft"
             | "indexes.progress"

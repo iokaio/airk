@@ -7,15 +7,19 @@ import { readableFolderPath } from '../folderPicker';
 import type { DraftId, Sendable } from '../kept';
 import { likelyLeftOut } from '../omissions';
 import { body, CALLS, type SetupExclusion } from '../operations';
+import type { SetupChoice } from './Generated';
+import { placeOf } from './generatedFiles';
 import { failureOf, rec, recs, str, type Rec, type Reply } from './native';
 
-export type Setup = { draft: Rec; review: string; doing: string; name: string; root: string; storage: string; watch: boolean; exclusions: readonly SetupExclusion[]; leftOut: string | null };
+export type Setup = { draft: Rec; review: string; doing: string; name: string; root: string; storage: string; watch: boolean; exclusions: readonly SetupExclusion[]; generated: SetupChoice; leftOut: string | null };
 export type Added = { id: string; name: string } | 'unfinished';
 
 export function setupOf(result: Rec, review: string | null, doing: (name: string) => string): Setup | null {
   const draft = rec(result.draft), request = rec(draft?.request), registration = rec(request?.registration), name = str(request?.name), root = str(registration?.root), storage = str(registration?.data_root);
   if (draft === null || review === null || name === null || root === null || storage === null) return null;
+  const chosen = rec(request?.generated_files);
   return { draft, review, doing: doing(name), name, root: readableFolderPath(root), storage: readableFolderPath(storage), watch: request?.setup_watch === true, leftOut: likelyLeftOut(result.likely_omitted),
+    generated: { on: chosen?.on !== false, kept: recs(chosen?.kept).flatMap(row => { const place = placeOf(row.place); return place === null ? [] : [place]; }) },
     exclusions: recs(request?.exclusions).flatMap((row): SetupExclusion[] => str(row.path) === null ? [] : [{ root: null, kind: row.kind === 'exact' ? 'exact' : 'subtree', path: str(row.path)! }]) };
 }
 const addedOf = (result: Rec, name: string): Added => {

@@ -256,7 +256,7 @@ class ShellOriginalRecovery(unittest.TestCase):
                     script='set -eu\ninitial_handoff=false\nresult_path=\n'+refusal+'\nwork="$CASE_ROOT"\nresume="$CASE_ROOT/operation-request.json"\nimage="$CASE_ROOT/native.sh"\ninvoking_path=/usr/bin\ninventory_sha256='+'5'*64+'\n'+text[start:end]+'\nexit 91\n'
                     (root / 'case.sh').write_text(script,encoding='utf-8',newline='')
                     result=subprocess.run([installer_shell(self, wrapper),(root / 'case.sh').as_posix()],cwd=root,env={**os.environ,'CASE_ROOT':root.as_posix()},capture_output=True,timeout=30)
-                    success = b'Original native removal completed; retained diagnostics are preserved.'
+                    success = b'Original native removal completed.'
                     if image_removed:
                         self.assertEqual(result.returncode, 1)
                         self.assertIn(b'original removal state could not be reconciled.', result.stderr)
@@ -318,6 +318,36 @@ class ShellOriginalRecovery(unittest.TestCase):
 
 
 class ShellFinish(unittest.TestCase):
+    def test_failed_handoff_retires_only_the_work_without_the_request(self):
+        finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
+        shell = installer_shell(self, "installers/linux/install.sh.in")
+        script = "\n".join(function(finish, name) for name in ("publish_result", "finish_run")) + """
+work=$1
+folder=$2
+run_state=handed
+result_path=''
+trap finish_run EXIT
+exit 9
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for owns_request in (True, False):
+                with self.subTest(owns_request=owns_request):
+                    work = root / f"scratch-{owns_request}"
+                    work.mkdir()
+                    (work / "airk-setup").write_bytes(b"setup image")
+                    folder = (work if owns_request else root) / f"operation-{owns_request}"
+                    folder.mkdir()
+                    request = folder / "operation-request.json"
+                    request.write_bytes(b"original request")
+                    result = subprocess.run(
+                        [shell, "-c", script, "fixture", work.as_posix(), folder.as_posix()],
+                        capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertEqual(result.returncode, 9, result.stderr)
+                    self.assertEqual(request.read_bytes(), b"original request")
+                    self.assertEqual(work.exists(), owns_request)
+
     def test_readmes_use_single_encoded_headings_and_working_first_steps(self):
         for relative, heading in [
             ("installers/linux/README.txt.in", "AIRK Service @VERSION@ - Linux x86-64"),
@@ -501,6 +531,19 @@ class ShellFinish(unittest.TestCase):
             ).stdout.rstrip("\n")
             absolute_cli = fixture_root + "/Pat's AIRK/airk"
             quoted = "'" + fixture_root + "/Pat'\\''s AIRK/airk'"
+            image_stub = root / "airksvc-stub"
+            image_stub.write_text(
+                "#!/bin/sh\n"
+                '[ "$1" = __airk_role ] && [ "$2" = setup ] && [ "$3" = --operation ] && [ "$5" = --recovery-field ] && [ "$6" = keeps-indexes ] || exit 84\n'
+                'if [ "${KEEPS_RC:-0}" != "0" ]; then exit "$KEEPS_RC"; fi\n'
+                'printf "%s\\n" "${KEEPS_OUTCOME:-true}"\n',
+                encoding="utf-8", newline="\n",
+            )
+            image_stub.chmod(0o700)
+            op_stub = root / "operation.json"
+            op_stub.write_text("{}", encoding="utf-8", newline="\n")
+            stub_image_path = fixture_root + "/airksvc-stub"
+            stub_op_path = fixture_root + "/operation.json"
             for kind, (path, target), start in itertools.product(
                 ("repair", "upgrade"),
                 ((fixture_root + "/Pat's AIRK", "airk"), ("/bin", quoted)),
@@ -509,17 +552,82 @@ class ShellFinish(unittest.TestCase):
                 with self.subTest(kind=kind, target=target, start=start):
                     observed = subprocess.run(
                         [shell, "-s", "--", "1.9.1", absolute_cli, "", path, start, kind, "retain_trim"],
-                        input=finish + '\nairk_finish "$@"\n', capture_output=True, text=True,
+                        input=(
+                            f'image={stub_image_path!r}\noperation={stub_op_path!r}\n'
+                            + finish + '\nairk_finish "$@"\n'
+                        ),
+                        capture_output=True, text=True,
                         check=True, timeout=10,
                     )
                     self.assertEqual(
                         observed.stdout,
                         "AIRK Service 1.9.1 is installed.\n"
-                        "Your indexes and settings were kept.\n"
+                        "Your indexes and saved service settings were kept.\n"
                         + (f"First run {target} service start to start AIRK Service.\n" if start == "false" else "")
                         + f"Next: run {target} open to open AIRK Management.\n",
                     )
                     self.assertEqual(observed.stderr, "")
+
+            # Verify keeps-indexes outcomes on both Linux and macOS wrappers: reindex, reindex_refused, and unreadable fallback.
+            for wrapper in ("installers/linux/install.sh.in", "installers/macos/Install AIRK.command.in"):
+                wshell = installer_shell(self, wrapper)
+                for label, outcome, rc, expected_lines in (
+                    (
+                        "true",
+                        "true",
+                        "0",
+                        "Your indexes and saved service settings were kept.\n",
+                    ),
+                    (
+                        "reindex",
+                        "reindex",
+                        "0",
+                        "Your saved service settings and any healthy indexes were kept.\n"
+                        "AIRK queued these indexes for rebuilding. Check their status in AIRK Management.\n"
+                        "If the rebuild fails, open the Storage page for the folder in AIRK Management and choose Review removal, then Remove folder. Use Add folder with a new name and check its exclusions and other settings.\n",
+                    ),
+                    (
+                        "reindex_refused",
+                        "reindex_refused",
+                        "0",
+                        "Your saved service settings and any healthy indexes were kept.\n"
+                        "AIRK could not queue a rebuild for every index. Try Rebuild index in AIRK Management.\n"
+                        "If the rebuild fails, open the Storage page for the folder in AIRK Management and choose Review removal, then Remove folder. Use Add folder with a new name and check its exclusions and other settings.\n",
+                    ),
+                    (
+                        "unreadable_error",
+                        "",
+                        "1",
+                        "Your saved service settings were kept. Open AIRK Management to see your indexes.\n",
+                    ),
+                    (
+                        "unset_image",
+                        "",
+                        "unset",
+                        "Your saved service settings were kept. Open AIRK Management to see your indexes.\n",
+                    ),
+                ):
+                    with self.subTest(wrapper=wrapper, label=label):
+                        preamble = (
+                            ""
+                            if rc == "unset"
+                            else f'image={stub_image_path!r}\noperation={stub_op_path!r}\n'
+                        )
+                        env = {**os.environ, "KEEPS_OUTCOME": outcome, "KEEPS_RC": "0" if rc == "unset" else rc}
+                        observed = subprocess.run(
+                            [wshell, "-s", "--", "1.9.1", absolute_cli, "", fixture_root + "/Pat's AIRK", "true", "repair", "retain_trim"],
+                            input=preamble + finish + '\nairk_finish "$@"\n',
+                            capture_output=True, text=True, check=True, timeout=10, env=env,
+                        )
+                        self.assertEqual(
+                            observed.stdout,
+                            "AIRK Service 1.9.1 is installed.\n"
+                            + expected_lines
+                            + "Next: run airk open to open AIRK Management.\n",
+                        )
+                        if label != "true":
+                            self.assertNotIn("Your indexes and saved service settings were kept.", observed.stdout)
+                        self.assertEqual(observed.stderr, "")
 
     def test_native_scalar_limit_is_utf8_bytes_with_a_single_framing_lf(self):
         wrapper = "installers/macos/Install AIRK.command.in"

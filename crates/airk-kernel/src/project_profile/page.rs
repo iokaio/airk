@@ -17,10 +17,10 @@ use airk_core::{
     index_freshness::IndexFreshness,
     location_selection::{Location, LocationSet},
     project_profile::{
-        BRIEF_BYTES, BRIEF_COMPONENTS, CitedSource, Claim, ClaimBasis, ClaimGap, ComponentRank,
-        MAX_PROFILE_CANDIDATES, MemberProfile, NextRead, PROFILE_SCHEMA, ProfileCandidate,
-        ProfileFocus, ProfileReply, ProfileRequest, Property, RankedCandidate, SectionTotal,
-        Statement, Subject, SubjectKind,
+        BRIEF_BYTES, BRIEF_COMPONENTS, BRIEF_ENTRY_POINTS, BRIEF_LANGUAGES, BRIEF_TEST_FILES,
+        CitedSource, Claim, ClaimBasis, ClaimGap, ComponentRank, MAX_PROFILE_CANDIDATES,
+        MemberProfile, NextRead, PROFILE_SCHEMA, ProfileCandidate, ProfileFocus, ProfileReply,
+        ProfileRequest, Property, RankedCandidate, SectionTotal, Statement, Subject, SubjectKind,
     },
     result_page::ResultTotal,
     verification::SourceCheckState,
@@ -150,11 +150,12 @@ pub(super) fn page(
 }
 
 /// Every source check state, so the briefing can reserve the longest.
-const CHECK_STATES: [SourceCheckState; 9] = [
+const CHECK_STATES: [SourceCheckState; 10] = [
     SourceCheckState::Matched,
     SourceCheckState::Mismatch,
     SourceCheckState::Missing,
     SourceCheckState::Unreadable,
+    SourceCheckState::FileInUse,
     SourceCheckState::OutOfScope,
     SourceCheckState::ChangedDuringCheck,
     SourceCheckState::BudgetExhausted,
@@ -170,6 +171,7 @@ const fn known(state: SourceCheckState) -> bool {
         | SourceCheckState::Mismatch
         | SourceCheckState::Missing
         | SourceCheckState::Unreadable
+        | SourceCheckState::FileInUse
         | SourceCheckState::OutOfScope
         | SourceCheckState::ChangedDuringCheck
         | SourceCheckState::BudgetExhausted
@@ -506,7 +508,12 @@ impl<'a> View<'a> {
                 }
                 CoverageGap::ScanIncomplete { index_id }
                 | CoverageGap::ExtractionFailed { index_id, .. }
-                | CoverageGap::UnsupportedFormat { index_id, .. } => kept(index_id),
+                | CoverageGap::UnsupportedFormat { index_id, .. }
+                | CoverageGap::LeftOutForSize { index_id, .. }
+                | CoverageGap::FilesInUse { index_id, .. }
+                | CoverageGap::SkippedLinks { index_id, .. }
+                | CoverageGap::GeneratedFiles { index_id, .. }
+                | CoverageGap::RenamedImport { index_id } => kept(index_id),
                 CoverageGap::RepositoryUncertain { at } => kept(&at.index_id),
                 CoverageGap::TimeBudget {}
                 | CoverageGap::SizeBudget {}
@@ -715,17 +722,77 @@ fn is_component(claim: &Claim) -> bool {
         )
 }
 
-/// The sections a briefing fills after the components, in this order.
-const CHECKED: [ProfileFocus; 3] = [
-    ProfileFocus::Tests,
-    ProfileFocus::Requirements,
-    ProfileFocus::Guidance,
-];
+fn is_entry_point(claim: &Claim) -> bool {
+    claim.section == ProfileFocus::Components
+        && claim.basis != ClaimBasis::Unknown
+        && matches!(
+            claim.statement,
+            Statement::Property {
+                property: Property::EntryPoint,
+                ..
+            }
+        )
+}
 
-/// The briefing's fill order: components, then checks, requirements and
-/// guidance, then the gaps not yet shown; a focused briefing only its
-/// section. Each section shows at most `limit` claims and the briefing at
-/// most [`BRIEF_COMPONENTS`] components.
+fn is_language(claim: &Claim) -> bool {
+    claim.section == ProfileFocus::Stack
+        && claim.basis != ClaimBasis::Unknown
+        && matches!(
+            claim.statement,
+            Statement::Property {
+                property: Property::Language,
+                ..
+            }
+        )
+}
+
+fn is_test_file(claim: &Claim) -> bool {
+    claim.section == ProfileFocus::Tests
+        && claim.basis != ClaimBasis::Unknown
+        && matches!(
+            claim.statement,
+            Statement::Property {
+                property: Property::TestFile,
+                ..
+            }
+        )
+}
+
+fn is_test_project(claim: &Claim) -> bool {
+    claim.section == ProfileFocus::Tests && !is_test_file(claim)
+}
+
+/// Displayed order of an unfocused briefing: components, entry point,
+/// languages, test projects, requirements, guidance, test files, then the
+/// remaining unknown gaps.
+fn brief_display_bucket(claim: &Claim) -> u8 {
+    if is_component(claim) {
+        0
+    } else if is_entry_point(claim) {
+        1
+    } else if is_language(claim) {
+        2
+    } else if is_test_project(claim) {
+        3
+    } else if claim.section == ProfileFocus::Requirements {
+        4
+    } else if claim.section == ProfileFocus::Guidance {
+        5
+    } else if is_test_file(claim) {
+        6
+    } else {
+        7
+    }
+}
+
+/// The briefing's admission order: core facts first (components, test
+/// projects, requirements and guidance, as in briefing v1), then the new
+/// facts (entry point, distinct languages and loose test files) only as
+/// remaining space allows, then unknown gaps not yet shown; a focused
+/// briefing only its section. Each section shows at most `limit` claims,
+/// and an unfocused briefing caps components ([`BRIEF_COMPONENTS`]), entry
+/// points ([`BRIEF_ENTRY_POINTS`]), distinct languages ([`BRIEF_LANGUAGES`])
+/// and loose test files ([`BRIEF_TEST_FILES`]).
 ///
 /// A member applies this to its own claims before it sends them. The merged
 /// choice takes no claim that the member's own choice left out: every bound
@@ -740,22 +807,43 @@ pub(super) fn brief_claims<'a, T: Copy>(
         order.extend(eligible.iter().copied().filter(|item| wanted(claim(*item))));
     };
     match request.focus {
+        Some(ProfileFocus::Tests) => {
+            add(&is_test_project);
+            add(&is_test_file);
+        }
         Some(focus) => add(&|claim| claim.section == focus),
         None => {
+            // Core claims first so new facts never displace a component, test
+            // project, requirement or guidance claim that fitted before.
             add(&is_component);
-            for section in CHECKED {
-                add(&|claim| claim.section == section);
-            }
-            // The gaps not already in the order, in one pass.
+            add(&is_test_project);
+            add(&|claim| claim.section == ProfileFocus::Requirements);
+            add(&|claim| claim.section == ProfileFocus::Guidance);
+            // New briefing facts, admitted only as remaining space allows.
+            add(&is_entry_point);
+            add(&is_language);
+            add(&is_test_file);
+            // Remaining unknown gaps last, in one pass.
             add(&|claim| {
                 claim.basis == ClaimBasis::Unknown
                     && !is_component(claim)
-                    && !CHECKED.contains(&claim.section)
+                    && !is_test_project(claim)
+                    && !matches!(
+                        claim.section,
+                        ProfileFocus::Requirements | ProfileFocus::Guidance
+                    )
+                    && !is_entry_point(claim)
+                    && !is_language(claim)
+                    && !is_test_file(claim)
             });
         }
     }
     let mut per_section: BTreeMap<ProfileFocus, usize> = BTreeMap::new();
     let mut components = 0usize;
+    let mut entry_points = 0usize;
+    let mut languages: BTreeSet<&str> = BTreeSet::new();
+    let mut test_files = 0usize;
+    let unfocused = request.focus.is_none();
     order.retain(|item| {
         let claim = claim(*item);
         let shown = per_section.entry(claim.section).or_default();
@@ -767,6 +855,23 @@ pub(super) fn brief_claims<'a, T: Copy>(
                 return false;
             }
             components += 1;
+        } else if unfocused && is_entry_point(claim) {
+            if entry_points == BRIEF_ENTRY_POINTS {
+                return false;
+            }
+            entry_points += 1;
+        } else if unfocused && is_language(claim) {
+            let Statement::Property { value, .. } = &claim.statement else {
+                unreachable!("is_language matched a non-property statement");
+            };
+            if languages.len() == BRIEF_LANGUAGES || !languages.insert(value.as_str()) {
+                return false;
+            }
+        } else if is_test_file(claim) {
+            if test_files == BRIEF_TEST_FILES {
+                return false;
+            }
+            test_files += 1;
         }
         *shown += 1;
         true
@@ -876,11 +981,27 @@ fn brief(view: &View<'_>, position: u32, brief_bytes: usize) -> Result<ProfileOu
                     .copied()
                     .filter(|shown| window.contains(&shown.member))
                     .collect();
-                for claim in brief_claims(view.request, &eligible, |shown| shown.claim) {
-                    chosen.push(claim);
-                    if !fits(&assemble(&chosen, &[], allowance))? {
-                        chosen.pop();
+                let ordered = brief_claims(view.request, &eligible, |shown| shown.claim);
+                if view.request.focus.is_some() {
+                    for claim in ordered {
+                        chosen.push(claim);
+                        if !fits(&assemble(&chosen, &[], allowance))? {
+                            chosen.pop();
+                        }
                     }
+                } else {
+                    let mut keyed: Vec<(u8, usize, Shown<'_>)> = Vec::new();
+                    for (seq, claim) in ordered.into_iter().enumerate() {
+                        let key = (brief_display_bucket(claim.claim), seq);
+                        let pos = keyed.partition_point(|(b, s, _)| (*b, *s) < key);
+                        keyed.insert(pos, (key.0, key.1, claim));
+                        let candidate: Vec<Shown<'_>> =
+                            keyed.iter().map(|(_, _, shown)| *shown).collect();
+                        if !fits(&assemble(&candidate, &[], allowance))? {
+                            keyed.remove(pos);
+                        }
+                    }
+                    chosen = keyed.into_iter().map(|(_, _, shown)| shown).collect();
                 }
             }
         }

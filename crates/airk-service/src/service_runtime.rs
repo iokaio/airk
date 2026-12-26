@@ -39,6 +39,7 @@ mod keep_running;
 mod lifecycle;
 mod location_tree;
 mod login;
+mod missing_exclusions;
 mod native_admin;
 mod open_reads;
 mod policy_writer;
@@ -130,6 +131,7 @@ struct State {
     agents: Mutex<agent_plane::AgentPlane>,
     /// Looks at registered roots, whose drives may not answer.
     root_probes: Arc<root_probes::RootProbes>,
+    exclusion_probes: Arc<root_probes::RootProbes>,
     /// Looks at the registered directories for the catalog, with those probes.
     eyes: airk_store::service::registry::catalog::look::Eyes,
     /// How often agents called AIRK, for the owner.
@@ -378,18 +380,22 @@ fn native_admin_rebind_diagnostic(phase: &'static str, error: &anyhow::Error) {
     }
 }
 
-/// The real outer NativeRead seam. A fixture may supply the producer for race
-/// tests, but admission, framing and byte delivery use the native gate. Only a
-/// failure before protected bytes may return to the ordinary failure writer.
-async fn deliver_native_read<S, F>(
+/// Only failures before protected bytes may return to the ordinary failure
+/// writer. Closing the caller's pipe drops preparation, while a read that
+/// already owns its worker connection settles before delivery checks the gate.
+async fn deliver_native_read<S, T, P, F>(
     stream: &mut S,
     gate: &airk_catalog_control::catalog_admission::NativeCatalogAdmission,
-    produce: F,
+    prepare: P,
+    produce: impl FnOnce(T) -> F,
 ) -> Result<Option<ControlResponse>>
 where
-    S: tokio::io::AsyncWrite + Unpin,
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    P: std::future::Future<Output = Result<T>>,
     F: std::future::Future<Output = Result<serde_json::Value>>,
 {
+    use tokio::io::AsyncReadExt as _;
+
     let unavailable = || {
         Some(ControlResponse::Failure {
             code: "native_administrative_connection_rebind".into(),
@@ -406,7 +412,13 @@ where
             return Ok(unavailable());
         }
     };
-    let result = match produce.await {
+    let mut unexpected = [0; 1];
+    let prepared = tokio::select! {
+        biased;
+        _ = stream.read(&mut unexpected) => return Ok(None),
+        prepared = prepare => prepared,
+    };
+    let result = match async { produce(prepared?).await }.await {
         Ok(result) => result,
         Err(error) if error.is::<UnregisteredAdministrativeBinding>() => {
             return Ok(Some(ControlResponse::Failure {
@@ -428,6 +440,37 @@ where
     )
     .await?;
     Ok(None)
+}
+
+pub(crate) async fn native_administrative_read<S>(
+    stream: &mut S,
+    pool: &crate::native_admin_connections::NativeAdministrativePool,
+    management: &crate::service_management::Management,
+    gate: &airk_catalog_control::catalog_admission::NativeCatalogAdmission,
+    caller: Incarnation,
+    method: ControlMethod,
+) -> Result<Option<ControlResponse>>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    // Use half the response budget for admission, leaving the rest for the
+    // worker attach, read, and reply.
+    let deadline = Instant::now() + crate::ipc::control::response_budget(&method) / 2;
+    let ControlMethod::NativeRead {
+        project,
+        request,
+        usage_client,
+    } = method
+    else {
+        anyhow::bail!("expected native administrative read");
+    };
+    deliver_native_read(
+        stream,
+        gate,
+        pool.prepare(management, gate, caller, project, usage_client, deadline),
+        |prepared| prepared.read(request),
+    )
+    .await
 }
 
 /// Drives one read and cancels it when its caller closes the connection. A
@@ -599,23 +642,15 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
                     code: "native_administrative_legacy".into(),
                 }
             }
-            ControlMethod::NativeRead {
-                project,
-                request,
-                usage_client,
-            } => match state.catalog_gate.as_ref() {
+            method @ ControlMethod::NativeRead { .. } => match state.catalog_gate.as_ref() {
                 Some(gate) => {
-                    match deliver_native_read(
+                    match native_administrative_read(
                         &mut stream,
+                        &state.native_administrative,
+                        &state.management,
                         gate,
-                        state.native_administrative.read(
-                            &state.management,
-                            gate,
-                            state.native_caller,
-                            project,
-                            request,
-                            usage_client,
-                        ),
+                        state.native_caller,
+                        method,
                     )
                     .await?
                     {
@@ -763,7 +798,8 @@ fn canonical_control(
             let data_root = match &method {
                 ControlMethod::CatalogIndexSetupDraft { selection } => Some(&selection.data_root),
                 ControlMethod::CatalogIndexMoveDraft { selection } => Some(&selection.data_root),
-                ControlMethod::CatalogIndexSetupApply { draft } => {
+                ControlMethod::CatalogIndexSetupMeasure { draft }
+                | ControlMethod::CatalogIndexSetupApply { draft } => {
                     Some(&draft.request.registration.data_root)
                 }
                 _ => None,
@@ -1210,6 +1246,55 @@ fn canonical_control(
             ControlMethod::AgentSettingsApplyOwner { .. } => ControlResponse::Failure {
                 code: "settings_owner_required".into(),
             },
+            ControlMethod::CatalogMissingExclusions { request } => {
+                missing_exclusions::read(&state, request).await
+            }
+            ControlMethod::CatalogPage { request }
+                if request.kind == airk_core::catalog_management::CatalogKind::Memberships
+                    && request.project_id.is_some()
+                    && request.after.is_none() =>
+            {
+                let started = Instant::now();
+                let mut look = None;
+                let response = state
+                    .management
+                    .request_guarded_with_look(
+                        ControlMethod::CatalogPage {
+                            request: request.clone(),
+                        },
+                        effect_check,
+                        Some(&mut look),
+                    )
+                    .await;
+                missing_exclusions::attach_group(&state, request, look, started, response).await
+            }
+            ControlMethod::CatalogIndexSetupMeasure { draft } => {
+                let request = draft.request.clone();
+                let method = ControlMethod::CatalogIndexSetupMeasure { draft };
+                let response = agent_usage::management_reply(&state.usage, method, |request| {
+                    state.management.request_guarded(request, effect_check)
+                })
+                .await;
+                setup_preview::measure(response, request).await
+            }
+            ControlMethod::CatalogPolicyMeasure {
+                request,
+                preview_digest,
+            } => {
+                let policy = setup_preview::reviewed_policy(&request);
+                let method = ControlMethod::CatalogPolicyMeasure {
+                    request,
+                    preview_digest,
+                };
+                let response = agent_usage::management_reply(&state.usage, method, |request| {
+                    state.management.request_guarded(request, effect_check)
+                })
+                .await;
+                setup_preview::measure_policy(response, policy, |method| {
+                    state.management.request(method)
+                })
+                .await
+            }
             method => {
                 let response = agent_usage::management_reply(&state.usage, method, |request| {
                     state.management.request_guarded(request, effect_check)
@@ -1579,7 +1664,19 @@ async fn run_resident(
                             catalog.activated && catalog.policy_contract <= airk_store::service::registry::catalog::SUPPORTED_POLICY_CONTRACT,
                             "catalog_authority_not_ready"
                         );
-                            registry.record_service_instance(ownership, instance)?;
+                            let damaged = registry.record_service_instance_with_audit_diagnostics(
+                                ownership, instance,
+                            )?;
+                            for (project, detail) in damaged {
+                                let _ = airk_host::service_logs::record_service_error(
+                                    root,
+                                    "automatic_audit_schedule_damaged",
+                                    "automatic_audit_schedule_damaged",
+                                    &anyhow::anyhow!(
+                                        "project {project} automatic check schedule damaged: {detail}"
+                                    ),
+                                );
+                            }
                             if let Some(installed) = airk_host::service_locations::adopted(root)? {
                                 registry
                                     .record_installed_locations(ownership, installed.paths())?;
@@ -1669,6 +1766,7 @@ async fn run_resident(
     // by the accepted metadata owner and its strict Ready handshake completed.
     service_startup_diagnostic(started, "metadata_ready");
     sources.set_missing_reporter(management.missing_reporter())?;
+    supervisor.set_oversized_reporter(management.oversized_reporter())?;
     let address = local_ipc::endpoint(root, "control")?;
     service_startup_diagnostic(started, "control_bind_begin");
     let mut listener = Listener::bind(&address).context(terminal::Failure::ControlBind)?;
@@ -1791,6 +1889,7 @@ async fn run_resident(
         admin: Arc::new(admin),
         agents: Mutex::new(agents(instance, catalog_gate_for_agents)),
         root_probes,
+        exclusion_probes: Arc::new(root_probes::RootProbes::bounded(4, 2)),
         eyes,
         usage,
     });
@@ -1981,6 +2080,7 @@ mod connection_failure_tests {
         index_catalog::{CatalogRevision, QueryProjectId},
         service::RequestKey,
     };
+    use std::future::ready;
     use tokio::io::AsyncReadExt;
 
     #[tokio::test]
@@ -2065,7 +2165,9 @@ mod connection_failure_tests {
         )?;
         let (mut reader, mut writer) = tokio::io::duplex(16);
         let writing = tokio::spawn(async move {
-            let outcome = deliver_native_read(&mut writer, &gate, async { Ok(result) }).await;
+            let outcome =
+                deliver_native_read(&mut writer, &gate, ready(Ok(())), |_| async { Ok(result) })
+                    .await;
             drop(writer);
             outcome
         });
@@ -2080,14 +2182,14 @@ mod connection_failure_tests {
     async fn outer_native_read_refuses_a_completed_producer_after_native_admission_close()
     -> Result<()> {
         let (gate, namespace) = native_read_gate()?;
-        let (started, ready) = tokio::sync::oneshot::channel();
+        let (started, producer_started) = tokio::sync::oneshot::channel();
         let (complete, released) = tokio::sync::oneshot::channel();
         let (mut reader, mut writer) = tokio::io::duplex(16);
         let owner = gate.clone();
         let writing = tokio::spawn(async move {
             // The producer is controlled fixture work; the outer handler seam,
             // native ticket, framing and byte transport are production code.
-            let outcome = deliver_native_read(&mut writer, &owner, async {
+            let outcome = deliver_native_read(&mut writer, &owner, ready(Ok(())), |_| async {
                 let _ = started.send(());
                 released.await?;
                 Ok(serde_json::json!({"forbidden":"old worker result"}))
@@ -2096,7 +2198,7 @@ mod connection_failure_tests {
             drop(writer);
             outcome
         });
-        ready.await?;
+        producer_started.await?;
         close_native_read_gate(&gate, namespace)?;
         complete
             .send(())
@@ -2119,7 +2221,7 @@ mod connection_failure_tests {
         let (mut reader, mut writer) = tokio::io::duplex(1);
         let owner = gate.clone();
         let writing = tokio::spawn(async move {
-            let outcome = deliver_native_read(&mut writer, &owner, async {
+            let outcome = deliver_native_read(&mut writer, &owner, ready(Ok(())), |_| async {
                 Ok(serde_json::json!({"forbidden":"old worker result".repeat(64)}))
             })
             .await;
@@ -2147,7 +2249,7 @@ mod connection_failure_tests {
         close_native_read_gate(&gate, namespace)?;
         let (mut reader, mut writer) = tokio::io::duplex(16);
         let called = std::sync::atomic::AtomicBool::new(false);
-        let fallback = deliver_native_read(&mut writer, &gate, async {
+        let fallback = deliver_native_read(&mut writer, &gate, ready(Ok(())), |_| async {
             called.store(true, std::sync::atomic::Ordering::SeqCst);
             Ok(serde_json::json!({"forbidden":"unadmitted result"}))
         })
@@ -2160,6 +2262,43 @@ mod connection_failure_tests {
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).await?;
         assert!(bytes.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn outer_native_read_settles_a_started_read_after_disconnect() -> Result<()> {
+        use std::task::Poll;
+
+        let (gate, _) = native_read_gate()?;
+        let (caller, mut stream) = tokio::io::duplex(16);
+        let (release, hold) = tokio::sync::oneshot::channel();
+        let serving = deliver_native_read(&mut stream, &gate, ready(Ok(())), |_| async {
+            hold.await?;
+            Ok(serde_json::json!({"settings": "completed"}))
+        });
+        tokio::pin!(serving);
+        std::future::poll_fn(|cx| {
+            assert!(
+                serving.as_mut().poll(cx).is_pending(),
+                "read started and is held"
+            );
+            Poll::Ready(())
+        })
+        .await;
+        drop(caller);
+        std::future::poll_fn(|cx| {
+            assert!(
+                serving.as_mut().poll(cx).is_pending(),
+                "started read still settles"
+            );
+            Poll::Ready(())
+        })
+        .await;
+        release.send(()).expect("read producer is alive");
+        assert!(
+            serving.await.is_err(),
+            "the closed pipe cannot receive protected bytes"
+        );
         Ok(())
     }
 

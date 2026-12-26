@@ -48,12 +48,11 @@ impl Kernel {
     }
 
     /// Freshness of the exact publication a read used, for its reply. A failure
-    /// code belongs to the folder's status and is not repeated with evidence.
+    /// code and status-only job fields belong to `airk_status` and are not
+    /// repeated with search, overview or map-change evidence (Decision 196).
     pub fn publication_freshness(&self, publication: RevisionToken) -> FolderFreshness {
-        FolderFreshness {
-            failure: None,
-            ..self.observe_freshness(Some(publication), None)
-        }
+        self.observe_freshness(Some(publication), None)
+            .for_evidence_reply()
     }
 
     /// Freshness for a caller that waited for the refresh this receipt came
@@ -92,6 +91,16 @@ impl Kernel {
         selected.store.plain_read()?.reconciliation()
     }
 
+    /// The same check, with the exclusions that its scan used. For the owner
+    /// that settles the job of a worker that is gone.
+    pub fn finished_scan(&self) -> Result<Option<airk_store::current::plain::FinishedScan>> {
+        let selected = self.refresh_service_snapshot()?;
+        if selected.current_scope()?.is_none() || !selected.store.plain_index_present()? {
+            return Ok(None);
+        }
+        selected.store.plain_read()?.finished_scan()
+    }
+
     /// The receipt of one successful refresh, for a caller that waited for it.
     /// `refresh` and `publication` come from the job's own record: its ID, its
     /// attempt number and the revision it succeeded with. `None` if the stored
@@ -127,15 +136,26 @@ impl Kernel {
     fn whole_folder(&self, read: Option<&CurrentRead>) -> bool {
         self.scoped_index_id().is_none()
             || read.is_some_and(|read| !read.selected_scope_restricts_paths())
+            || (read.is_none() && self.expected_policy_full_scope())
     }
 
     pub(crate) fn unavailable_freshness(&self, read: Option<&CurrentRead>) -> FolderFreshness {
-        let describes = if self.whole_folder(read) {
+        let whole = self.whole_folder(read);
+        let describes = if whole {
             FreshnessCoverage::Folder
         } else {
             FreshnessCoverage::Selection
         };
-        FolderFreshness::unavailable(self.scoped_index_id(), describes, unix_ms())
+        let mut freshness =
+            FolderFreshness::unavailable(self.scoped_index_id(), describes, unix_ms());
+        if whole
+            && let Ok(Some((source, true))) = self.source_observation()
+            && let Some(active) = source.active
+            && (!source.paused || !active.is_reconcile())
+        {
+            freshness.job = Some(active);
+        }
+        freshness
     }
 
     /// The same answer over a reader the caller already holds.

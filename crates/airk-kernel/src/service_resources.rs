@@ -506,6 +506,18 @@ impl Resources {
     pub fn may_start_resident(&self) -> bool {
         self.residents.len() < self.resident_slots.get() && self.headroom(RESIDENT_BYTES)
     }
+
+    /// How many new owners fit together under the current slot and byte limits.
+    pub fn available_resident_places(&self) -> usize {
+        if !self.may_start_resident() {
+            return 0;
+        }
+        let free_bytes = self
+            .limit
+            .saturating_sub(self.reserved().max(self.rss.unwrap_or(0)));
+        let free_slots = (self.resident_slots.get() - self.residents.len()) as u64;
+        free_slots.min(free_bytes / RESIDENT_BYTES) as usize
+    }
     pub fn resident_wait_reason(&self) -> Option<WaitReason> {
         if self.blocked {
             Some(WaitReason::ResourcePolicy)

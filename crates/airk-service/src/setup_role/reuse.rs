@@ -92,7 +92,17 @@ pub(super) fn verify_healthy(
         "this package holds a different build of AIRK {}",
         record.version
     );
-    inno::require_repair_custody(&image)?;
+    inno::require_start_custody(&image)?;
+    let data = Path::new(&record.locations.data);
+    files::owned_folder(data).context("the data folder is missing or unreadable")?;
+    let publications =
+        in_place::recoverable_publications(Path::new(&record.locations.state), Some(data), true)?;
+    ensure!(
+        publications.unavailable.is_empty()
+            && publications.unreadable.is_empty()
+            && publications.old_format.is_empty(),
+        "one or more retained indexes are missing, unreadable or in an older format"
+    );
     let program = Path::new(&record.locations.program);
     files::read_inventory(&program.join(INVENTORY_FILE), approved)?;
     for (relative, entry) in &inventory.files {
@@ -116,12 +126,14 @@ pub(super) fn verify_healthy(
 /// wrapper lease or the installation lock. An unchanged installation keeps the
 /// reviewed action. Otherwise the other installer's settled, healthy copy of
 /// this release is used, at the locations it chose. Everything else is refused.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn settle_review(
     host: Host,
     request: &Path,
     operation: &SetupOperation,
     inventory: &PayloadInventory,
     installed: Option<&Installed>,
+    orphaned: Option<&in_place::OrphanedStorage>,
     reviewed: &ReviewedPlacement,
     now_unix_ms: u64,
 ) -> Result<Vec<kept::Left>> {
@@ -138,25 +150,29 @@ pub(super) fn settle_review(
             let owner = transaction::Owner::observe(&pointer)?.context("setup owner missing")?;
             return Err(owner.unfinished_refusal());
         }
-        if verify_healthy(host, operation, inventory, installed).is_ok() {
-            publish_review(
-                folder,
-                operation,
-                inventory,
-                Some(installed),
-                &Review {
-                    offer: Offer::Reuse,
-                    damage: None,
-                    blockers: &[],
-                    needs_acknowledgement: false,
-                    summary: "",
-                },
-            )?;
-            bail!(
-                "{ALREADY_CURRENT}: another installer already set up AIRK Service {} in {}. Nothing was changed.",
-                installed.record.version,
-                display_path(Path::new(&installed.record.locations.program))
-            );
+        match verify_healthy(host, operation, inventory, installed) {
+            Ok(()) => {
+                publish_review(
+                    folder,
+                    operation,
+                    inventory,
+                    Some(installed),
+                    &Review {
+                        offer: Offer::Reuse,
+                        damage: None,
+                        blockers: &[],
+                        needs_acknowledgement: false,
+                        summary: "",
+                    },
+                )?;
+                bail!(
+                    "{ALREADY_CURRENT}: another installer already set up AIRK Service {} in {}. Nothing was changed.",
+                    installed.record.version,
+                    display_path(Path::new(&installed.record.locations.program))
+                );
+            }
+            Err(error) if error.is::<in_place::SetupStateBusy>() => return Err(error),
+            Err(_) => {}
         }
     }
     in_place::validate_review(
@@ -165,6 +181,7 @@ pub(super) fn settle_review(
         operation,
         inventory,
         installed,
+        orphaned,
         reviewed,
         now_unix_ms,
     )
@@ -336,6 +353,8 @@ pub(super) fn report(request: &Path, failed: bool) -> Result<()> {
 /// result file beside the request is removed, through the held folder.
 pub(super) fn withdraw_review(request: &Path) -> Result<()> {
     let folder = request.parent().context("operation folder")?;
+    in_place::remove_private_review_file(folder, in_place::PROGRAM_REVIEW_FILE)?;
+    in_place::remove_private_review_file(folder, in_place::ORPHANED_POINTER_FILE)?;
     let result = folder.join(RESULT_FILE);
     if matches!(std::fs::symlink_metadata(&result),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound)

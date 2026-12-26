@@ -120,6 +120,39 @@ fn retirement_fixture(
     Ok((root, source_owner, registry, request, plan))
 }
 
+/// Each write waits for the registry by itself, whatever the work before it took.
+#[test]
+fn every_write_of_a_fenced_change_waits_after_the_turn_is_over() -> Result<()> {
+    use super::super::super::super::scope::deadline_tests::write_after_the_turn;
+    let (root, _source_owner, mut registry, request, plan) = retirement_fixture(1)?;
+    let other = std::rc::Rc::new(Connection::open(root.path().join("service-1.4.sqlite3"))?);
+    let digest = registry.catalog_preview(&request)?.identity()?;
+    let prepared = write_after_the_turn(&mut registry, &other, |registry| {
+        registry.catalog_prepare_fence(&request, digest, &plan)
+    })?;
+    let FencePreparation::Prepared(intent) = prepared else {
+        anyhow::bail!("expected fresh intent")
+    };
+    let left: Vec<_> = (plan.worker_obligation.as_ref().unwrap().workers.iter())
+        .map(|worker| WorkerFenceConfirmation {
+            worker: *worker,
+            method: WorkerFenceConfirmationMethod::NativeWorkerReap,
+        })
+        .collect();
+    let (caller, key, prepared) = (request.caller, &request.key, intent.prepared_digest);
+    write_after_the_turn(&mut registry, &other, |registry| {
+        registry.catalog_record_worker_fence_confirmations(caller, key, prepared, &left)
+    })?;
+    write_after_the_turn(&mut registry, &other, |registry| {
+        registry.catalog_record_fence_confirmations(caller, key, prepared, &[])
+    })?;
+    write_after_the_turn(&mut registry, &other, |registry| {
+        registry.catalog_apply_fenced(&request, digest, prepared)
+    })?;
+    assert!(registry.catalog_pending_fence()?.is_none());
+    Ok(())
+}
+
 #[test]
 fn retirement_needs_actual_worker_reaps_and_preserves_full_proof_across_reopen() -> Result<()> {
     let (root, _source_owner, mut registry, request, mut plan) = retirement_fixture(2)?;
@@ -826,6 +859,7 @@ fn independent_reserved_setup_does_not_block_exact_absence_after_known_rejection
         setup_watch: false,
         exclusions: vec![],
         moves: None,
+        generated_files: None,
     };
     let reserved = registry.reserve_index_setup(&setup)?;
     assert_eq!(reserved.stage, SetupStage::Reserved);

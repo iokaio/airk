@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Policy format and canonical predicates; native adapters enforce reviewed authority.
 use crate::{
+    generated_files::{GeneratedFilesChoices, KeptFolders},
     identity::{Sha256Digest, framed_digest},
     index_catalog::{
-        CatalogRevision, DenyId, IndexId, MAX_ATOMS, MAX_SOURCE_ROOTS, ScopeAtom, SourceRootId,
-        atoms, unique_bounded,
+        CatalogRevision, DenyId, IndexId, MAX_ATOMS, MAX_SOURCE_ROOTS, PathScope, ScopeAtom,
+        SourceRootId, atoms, relative_path, unique_bounded,
     },
+    size_exclusions::SizeExclusion,
 };
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -45,8 +47,17 @@ fn native_path_components(path: &str) -> impl Iterator<Item = &str> {
         .filter(|part| !part.is_empty())
 }
 
+/// Whether an automatic exclusion for size takes something of a kept place.
+fn conflicts(deny: &DenyRule, kept: &KeptFolders) -> bool {
+    deny.reason == DenyReason::Size && deny.source_root_id == kept.root() && kept.meets(&deny.path)
+}
+
+mod left_out;
 mod mutation;
-pub use mutation::{PolicyChange, PolicyChangePreview};
+pub use left_out::{
+    LeftOutFolder, LeftOutForSize, MAX_LISTED_FOLDERS, OversizedIndex, largest_first,
+};
+pub use mutation::{PolicyChange, PolicyChangePreview, SizeRule, TrimRule};
 
 #[cfg(test)]
 mod tests;
@@ -77,7 +88,11 @@ impl SourceRoot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DenyReason {
+    /// The user excluded the path.
     Trim,
+    /// AIRK left out a folder because the index was over a size limit
+    /// (Decision 194). Only the service writes this reason.
+    Size,
 }
 
 /// Syntax only. The native adapter establishes actual canonical host identity.
@@ -105,8 +120,26 @@ pub struct DenyRule {
     pub rule_id: DenyId,
     pub reason: DenyReason,
     pub created_epoch: CatalogRevision,
+    /// Present exactly for the reason `size`. Left out otherwise, so that
+    /// policies without it keep their bytes and digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<SizeExclusion>,
 }
 impl DenyRule {
+    fn validate_reason(&self) -> Result<()> {
+        ensure!(
+            (self.reason == DenyReason::Size) == self.size.is_some(),
+            "a size exclusion and its sizes belong together"
+        );
+        let Some(size) = &self.size else {
+            return Ok(());
+        };
+        ensure!(
+            self.kind == PathScope::Subtree && relative_path(&self.path, false).is_ok(),
+            "a size exclusion names one folder below a source folder"
+        );
+        size.validate()
+    }
     pub fn atom(&self) -> ScopeAtom {
         ScopeAtom {
             source_root_id: self.source_root_id,
@@ -129,6 +162,10 @@ pub struct SourcePolicy {
     /// None means configured roots; Some([]) means no eligible sources.
     pub positive_includes: Option<Vec<ScopeAtom>>,
     pub denies: Vec<DenyRule>,
+    /// What the user chose for generated files (Decision 201). Left out as long
+    /// as nobody chose, so that policies without it keep their bytes and digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated_files: Option<GeneratedFilesChoices>,
 }
 impl SourcePolicy {
     pub fn validate(&self) -> Result<()> {
@@ -181,6 +218,7 @@ impl SourcePolicy {
         for deny in &self.denies {
             let atom = deny.atom();
             atom.validate()?;
+            deny.validate_reason()?;
             ensure!(
                 ids.contains(&deny.source_root_id)
                     && denies.insert(deny.rule_id)
@@ -191,6 +229,19 @@ impl SourcePolicy {
                 deny.created_epoch <= self.epoch,
                 "policy deny belongs to a future epoch"
             );
+        }
+        if let Some(choices) = &self.generated_files {
+            choices.validate()?;
+            for kept in &choices.kept {
+                ensure!(
+                    ids.contains(&kept.root()),
+                    "a kept folder refers to an unknown root"
+                );
+                ensure!(
+                    !self.denies.iter().any(|deny| conflicts(deny, kept)),
+                    "a size exclusion and a kept folder lie in each other"
+                );
+            }
         }
         ensure!(
             crate::index_catalog::encoded_size(self, MAX_POLICY_BYTES)? <= MAX_POLICY_BYTES,

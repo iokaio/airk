@@ -411,16 +411,64 @@ fn replies_name_their_rules_and_never_claim_more_than_they_hold() -> Result<()> 
     let value = reply();
     assert_eq!(encode::<ChangeMapReply>(&value)?, value);
     let empty = json!({
+    "schema": "airk.agent.related/2",
+    "targets": [],
+    "relationships": [],
+    "total": {"kind": "unknown"},
+    "missing": [{"gap": "outside_selection", "evidence": "definition", "check": "widen_selection"}],
+    "filtered": {"hidden": 0, "roles": []},
+        "rules": [{"id": "map.order", "version": 1}, {"id": "map.target", "version": 2}],
+        "verification": []
+    });
+    assert_eq!(encode::<ChangeMapReply>(&empty)?, empty);
+    let out_of_range = json!({
         "schema": "airk.agent.related/2",
         "targets": [],
         "relationships": [],
         "total": {"kind": "unknown"},
-        "missing": [{"gap": "outside_selection", "evidence": "definition", "check": "widen_selection"}],
+        "missing": [{
+            "gap": "no_supporting_evidence",
+            "evidence": "line_out_of_range",
+            "check": "choose_valid_line",
+            "line_limit": {"path": "fees.rs", "total_lines": 4}
+        }],
         "filtered": {"hidden": 0, "roles": []},
-        "rules": [{"id": "map.order", "version": 1}, {"id": "map.target", "version": 1}],
+        "rules": [{"id": "map.order", "version": 1}, {"id": "map.target", "version": 2}],
         "verification": []
     });
-    assert_eq!(encode::<ChangeMapReply>(&empty)?, empty);
+    assert_eq!(encode::<ChangeMapReply>(&out_of_range)?, out_of_range);
+    refused::<ChangeMapReply>(
+        "line_out_of_range without line_limit",
+        &with(
+            out_of_range.clone(),
+            "missing",
+            json!([{"gap": "no_supporting_evidence", "evidence": "line_out_of_range", "check": "choose_valid_line"}]),
+        ),
+    )?;
+    refused::<ChangeMapReply>(
+        "line_limit on non-line_out_of_range evidence",
+        &with(
+            out_of_range.clone(),
+            "missing",
+            json!([{"gap": "no_supporting_evidence", "evidence": "definition", "check": "qualify_target", "line_limit": {"path": "fees.rs", "total_lines": 4}}]),
+        ),
+    )?;
+    refused::<ChangeMapReply>(
+        "line_limit with blank path",
+        &with(
+            out_of_range.clone(),
+            "missing",
+            json!([{"gap": "no_supporting_evidence", "evidence": "line_out_of_range", "check": "choose_valid_line", "line_limit": {"path": "   ", "total_lines": 4}}]),
+        ),
+    )?;
+    refused::<ChangeMapReply>(
+        "line_limit with oversized path",
+        &with(
+            out_of_range,
+            "missing",
+            json!([{"gap": "no_supporting_evidence", "evidence": "line_out_of_range", "check": "choose_valid_line", "line_limit": {"path": "a".repeat(1025), "total_lines": 4}}]),
+        ),
+    )?;
     refused::<ChangeMapReply>(
         "an abstained map that says nothing",
         &with(empty.clone(), "missing", json!([])),
@@ -491,7 +539,10 @@ fn every_rule_publishes_its_support() -> Result<()> {
         let decoded: RuleRef =
             serde_json::from_value(json!({"id": rule.id, "version": rule.version}))?;
         assert_eq!(decoded, rule.rule());
-        assert_eq!(rule.version_name(), format!("airk.{}/1", rule.id));
+        assert_eq!(
+            rule.version_name(),
+            format!("airk.{}/{}", rule.id, rule.version)
+        );
         for text in [
             rule.input,
             rule.work,

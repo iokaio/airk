@@ -568,8 +568,8 @@ impl ServiceRegistry {
             )?;
         }
         tx.execute(
-            "DELETE FROM service_recovery_budget WHERE scope=?1 OR scope=?2 OR scope=?3 OR scope=?4 OR scope=?5 OR scope=?6",
-            params![format!("source:{project}"), format!("work:{project}"), format!("scan:{project}"), format!("integrity:{project}"), format!("integrity_damage:{project}"), format!("owner_session:{project}")],
+            "DELETE FROM service_recovery_budget WHERE scope=?1 OR scope=?2 OR scope=?3 OR scope=?4 OR scope=?5 OR scope=?6 OR scope=?7",
+            params![format!("source:{project}"), format!("source_backoff:{project}"), format!("work:{project}"), format!("scan:{project}"), format!("integrity:{project}"), format!("integrity_damage:{project}"), format!("owner_session:{project}")],
         )?;
         // The source of a moved index is still in use.
         if !removal.moved {

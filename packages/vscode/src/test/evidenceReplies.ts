@@ -36,8 +36,8 @@ export const code = (verification: string, place = AT, path = place.path, cited 
 /** Another citation or publication than the one that was asked for. */
 export const elsewhere = { cited: cite(at('src/other.rs')), older: cite(AT, `airk-r1:${hex('0e', 32)}:6:${hex('8b', 64)}`), CONTEXT: { ...CONTEXT, publications: [{ index_id: 'idx_' + hex('2b', 32), revision: REVISION }] } };
 /** A document has no source check of its own: a file that changed is refused. */
-export const documentOf = (path: string) => ({ status: 'evidence_read', reply: { status: STATUS, context: CONTEXT, result: { op: 'read', output: { kind: 'document', schema: 'airk.agent.document/2', path, revision: REVISION, outcome: 'found',
-    locations: [{ text: 'Settlement date', start_line: 1, end_line: 1, location: { WorksheetRow: { sheet: 'Payouts', row: 18 } }, cell: 'D18' }], truncated: false, indexed_detail_limited: false } } } });
+export const documentOf = (path: string, more: object = {}) => ({ status: 'evidence_read', reply: { status: STATUS, context: CONTEXT, result: { op: 'read', output: { kind: 'document', schema: 'airk.agent.document/2', path, revision: REVISION, outcome: 'found',
+    locations: [{ text: 'Settlement date', start_line: 1, end_line: 1, location: { WorksheetRow: { sheet: 'Payouts', row: 18 } }, cell: 'D18' }], truncated: false, indexed_detail_limited: false, ...more } } } });
 export const refused = (code: string, more: object = {}) => ({ status: 'evidence_read_failed', error: { code, message: `${code}.`, retryable: false, ...more } });
 export const CHANGED = (what: 'scope' | 'publication') => refused('read_context_changed', { details: { kind: 'changed', what }, context: { ...CONTEXT, scope: hex('d5', 64) } });
 

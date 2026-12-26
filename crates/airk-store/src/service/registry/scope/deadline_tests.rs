@@ -33,6 +33,32 @@ pub(in crate::service::registry) fn after_open() {
     }
 }
 
+/// Run `write` in a turn that is over already, for example because a worker took
+/// long to leave. `other` holds the registry then, until it is waited for.
+pub(in crate::service::registry) fn write_after_the_turn<T>(
+    registry: &mut ServiceRegistry,
+    other: &Rc<Connection>,
+    write: impl FnOnce(&mut ServiceRegistry) -> Result<T>,
+) -> Result<T> {
+    let clock = Clock::start();
+    let released = other.clone();
+    let turn = clock.0 + Duration::from_millis(100);
+    let result = registry.with_busy_deadline(turn, |registry| {
+        assert!(advance(Duration::from_secs(1)));
+        other.execute_batch("BEGIN IMMEDIATE;")?;
+        ON_WAIT.with(|wait| {
+            *wait.borrow_mut() = Some(Box::new(move || {
+                released.execute_batch("ROLLBACK;").unwrap();
+            }));
+        });
+        write(registry)
+    });
+    if !other.is_autocommit() {
+        other.execute_batch("ROLLBACK;")?;
+    }
+    result
+}
+
 struct Clock(Instant);
 
 impl Clock {

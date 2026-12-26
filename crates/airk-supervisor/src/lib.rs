@@ -13,6 +13,7 @@ pub mod activity;
 pub mod derived_worker;
 pub mod project_supervisor;
 pub mod project_worker;
+mod resident_idle;
 pub mod runtime_metadata;
 pub mod source_supervisor;
 pub(crate) mod source_worker;

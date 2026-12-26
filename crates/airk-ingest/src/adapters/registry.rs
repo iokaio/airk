@@ -1307,4 +1307,24 @@ mod selected_effective_capability_report_tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn no_text_ending_in_the_adapter_registry_is_in_known_binary_extensions() {
+        let registry = AdapterRegistry::baseline();
+        let binary_adapters = ["pdf", "docx", "pptx", "xlsx"];
+        assert!(!registry.suffixes.is_empty());
+        for (suffix, adapter) in &registry.suffixes {
+            if binary_adapters.contains(&adapter.as_str()) {
+                assert!(
+                    airk_core::omitted_files::is_known_binary_extension(suffix),
+                    "binary document suffix .{suffix} (adapter {adapter}) must be in KNOWN_BINARY_EXTENSIONS"
+                );
+            } else {
+                assert!(
+                    !airk_core::omitted_files::is_known_binary_extension(suffix),
+                    "text suffix .{suffix} (adapter {adapter}) must not be in KNOWN_BINARY_EXTENSIONS"
+                );
+            }
+        }
+    }
 }

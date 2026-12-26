@@ -38,6 +38,7 @@ fn result(folder: u8, path: &str, category: ResultCategory, text: &str) -> Searc
         definition: None,
         citation: None,
         reference: None,
+        staleness: None,
     }
 }
 
@@ -837,6 +838,39 @@ fn a_named_gap_gives_way_before_the_last_row_does() {
     assert!((1..6).contains(&kept(&fitted)));
     assert!(fitted.continuation.is_some());
     assert_eq!(total(&fitted), count);
+}
+
+/// The folders that were left out for the size stay a gap as long as possible.
+/// Their names go before any row does.
+#[test]
+fn the_names_of_left_out_folders_give_way_before_a_row_does() {
+    let count = ResultTotal::Exact { count: 6 };
+    let gap = |folders, paths: &[&str]| CoverageGap::LeftOutForSize {
+        index_id: index(1),
+        folders,
+        paths: paths.iter().map(|path| (*path).to_owned()).collect(),
+    };
+    let long = "nested/".repeat(60);
+    let six = |gap| {
+        let mut six = reply(count);
+        six.status.coverage = CoverageState::Partial;
+        six.status.coverage_gaps = vec![gap, CoverageGap::Restricted {}];
+        six
+    };
+    let forms = [
+        gap(Some(28), &[&long, "logs"]),
+        gap(Some(28), &[]),
+        gap(None, &[]),
+    ];
+    for form in &forms {
+        let limit = bytes(&six(form.clone()));
+        let fitted = fit(six(forms[0].clone()), limit, Some(&sequence(true))).unwrap();
+        assert_eq!((kept(&fitted), total(&fitted)), (6, count));
+        assert_eq!(
+            fitted.status.coverage_gaps,
+            [form.clone(), CoverageGap::Restricted {}]
+        );
+    }
 }
 
 /// A resumed page shows rows only from a settled order, and a settled token
@@ -2457,19 +2491,166 @@ fn a_map_binds_its_rules_and_its_evidence_in_canonical_order() {
     let context: ReadContext =
         serde_json::from_value(json!({"scope": "0d".repeat(32), "publications": []})).unwrap();
     let versions = [
-        "airk.map.evidence/1",
+        "airk.map.evidence/3",
         "airk.map.order/1",
-        "airk.map.target/1",
+        "airk.map.target/2",
     ];
-    assert_eq!(
-        sequence_state(
-            &EvidenceOperation::Map(input.clone()),
-            &context,
-            Some(&answer)
-        )
-        .unwrap(),
-        context.state(&versions).unwrap()
-    );
+    let current = sequence_state(
+        &EvidenceOperation::Map(input.clone()),
+        &context,
+        Some(&answer),
+    )
+    .unwrap();
+    assert_eq!(current, context.state(&versions).unwrap());
+    // An older 1.10.2 page token bound to airk.map.evidence/2 has a different state digest.
+    let old_versions = [
+        "airk.map.evidence/2",
+        "airk.map.order/1",
+        "airk.map.target/2",
+    ];
+    assert_ne!(current, context.state(&old_versions).unwrap());
     // Without an answer there is nothing to bind.
     assert!(sequence_state(&EvidenceOperation::Map(input), &context, None).is_err());
+}
+
+#[tokio::test]
+async fn map_reports_renamed_import_coverage_gap_without_spurious_size_budget() {
+    let fixture = evidence_fixture(
+        &[
+            ("lib.py", "def tax(amount):\n    return amount * 0.1\n"),
+            ("caller.py", "from lib import tax as t\nresult = t(10)\n"),
+        ],
+        &[],
+    );
+    let mut request = request();
+    request.operation = serde_json::from_value(json!({
+        "op": "map",
+        "input": {"subject": {"kind": "target", "target": "tax"}}
+    }))
+    .unwrap();
+    let request_digest = request.digest(&request.check().unwrap()).unwrap();
+    let context =
+        ReadAttemptContext::new(Instant::now() + Duration::from_secs(30), Default::default());
+    let call = Call {
+        request: &request,
+        request_digest: &request_digest,
+        reader: &Reader { agent: false },
+        cited: None,
+        max_bytes: airk_core::evidence_read::DEFAULT_REPLY_BYTES,
+        shape: Shape::Native,
+        context: &context,
+    };
+    let EvidenceOperation::Map(input) = &request.operation else {
+        panic!("expected a map");
+    };
+    let mut evaluated = Evaluated::default();
+    let reply = map::map(
+        map::MemberReader::Fixture(&fixture.worker),
+        call,
+        &fixture.resolved,
+        input,
+        &mut evaluated,
+    )
+    .await
+    .expect("map with renamed import must succeed");
+    assert_eq!(reply.status.coverage, CoverageState::Partial);
+    assert_eq!(
+        reply.status.coverage_gaps,
+        vec![CoverageGap::RenamedImport {
+            index_id: fixture.resolved.resolution.members[0].index.id,
+        }],
+        "must report RenamedImport without a spurious SizeBudget gap"
+    );
+    let EvidenceResult::Map(map_reply) = reply.result else {
+        panic!("expected map result");
+    };
+    assert!(matches!(map_reply.total, ResultTotal::AtLeast { count: 1 }));
+    let renamed = map_reply
+        .missing
+        .iter()
+        .find(|m| m.evidence == airk_core::change_map::MissingKind::RenamedImport)
+        .expect("missing RenamedImport");
+    let site = renamed
+        .renamed_import
+        .as_ref()
+        .expect("renamed_import site must be populated");
+    assert_eq!(site.at.path, "caller.py");
+    assert_eq!(site.line, 1);
+}
+
+#[tokio::test]
+async fn f7_b3_7_renamed_import_does_not_hide_size_budget_gap() {
+    // 130 distinct files calling `tax` exceeds MAX_RELATIONSHIPS (128), plus one
+    // file with a renamed import. Both RenamedImport AND SizeBudget must appear.
+    let mut owned_files: Vec<(String, String)> = vec![
+        (
+            "lib.py".into(),
+            "def tax(amount):\n    return amount * 0.1\n".into(),
+        ),
+        (
+            "alias_caller.py".into(),
+            "from lib import tax as t\nval = t(1)\n".into(),
+        ),
+    ];
+    for i in 0..130 {
+        owned_files.push((
+            format!("caller_{i:03}.py"),
+            format!("from lib import tax\ndef f_{i}():\n    return tax({i})\n"),
+        ));
+    }
+    let refs: Vec<(&str, &str)> = owned_files
+        .iter()
+        .map(|(p, b)| (p.as_str(), b.as_str()))
+        .collect();
+    let fixture = evidence_fixture(&refs, &[]);
+    let mut request = request();
+    request.operation = serde_json::from_value(json!({
+        "op": "map",
+        "input": {"subject": {"kind": "target", "target": "tax"}}
+    }))
+    .unwrap();
+    let request_digest = request.digest(&request.check().unwrap()).unwrap();
+    let context =
+        ReadAttemptContext::new(Instant::now() + Duration::from_secs(60), Default::default());
+    let call = Call {
+        request: &request,
+        request_digest: &request_digest,
+        reader: &Reader { agent: false },
+        cited: None,
+        max_bytes: airk_core::evidence_read::DEFAULT_REPLY_BYTES,
+        shape: Shape::Native,
+        context: &context,
+    };
+    let EvidenceOperation::Map(input) = &request.operation else {
+        panic!("expected a map");
+    };
+    let mut evaluated = Evaluated::default();
+    let reply = map::map(
+        map::MemberReader::Fixture(&fixture.worker),
+        call,
+        &fixture.resolved,
+        input,
+        &mut evaluated,
+    )
+    .await
+    .expect("map with renamed import and size cut must succeed");
+    assert_eq!(reply.status.coverage, CoverageState::Partial);
+    assert!(
+        reply
+            .status
+            .coverage_gaps
+            .contains(&CoverageGap::RenamedImport {
+                index_id: fixture.resolved.resolution.members[0].index.id,
+            }),
+        "must report RenamedImport: {:?}",
+        reply.status.coverage_gaps
+    );
+    assert!(
+        reply
+            .status
+            .coverage_gaps
+            .contains(&CoverageGap::SizeBudget {}),
+        "F7-B3-7: RenamedImport must not hide SizeBudget when map is also cut by limits: {:?}",
+        reply.status.coverage_gaps
+    );
 }

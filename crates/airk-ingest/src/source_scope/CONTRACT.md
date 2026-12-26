@@ -222,6 +222,10 @@ count for each extension and a bounded sample of relative paths. The bounds are
   given canonical path still resolves to itself, under the spelling rule of
   registered roots, and the folder's native identity is the same before and
   after the walk.
+- **`folder_size::measure`** runs the same walk for the size of a folder under
+  review. Files that a scan admits by name count with their size. When the total is
+  over a limit, the start of each other candidate decides whether it is text, as
+  in a scan. An answer is `Decided` only after a complete walk.
 
 Each row belongs to the root that was walked, even when a folder in the primary
 root has the same name as another root's `@alias`. Each sampled path is in its
@@ -231,6 +235,59 @@ extensions have no named row. No path occurs in two rows. A file that the
 folder's rules exclude is never counted or named. Tests for both sections are in
 `repository_discovery/tests.rs`. The watch planner's is
 `withheld_watch.rs` in the kernel's integration tests.
+
+## Generated files (Decision 201)
+
+`generated_files.rs` decides which files of a source folder a program wrote by
+itself. It reads names, sizes and the presence of two marker files, and never the
+contents of a file.
+
+- **A generated file** has a possible date and a time with seconds in its own
+  name, and also a fraction of a second or a full ID (a UUID, or 32, 40 or 64
+  hexadecimal digits). The extension does not count for this. Source code, SQL,
+  project files, documents, YAML, XML, `README` files and text whose name holds
+  only a time never are. A time zone (`Z`, `+0200`, `+02:00`, or `+02-00` and
+  `+02_00` where a name cannot have a colon) belongs to the time. Digits that
+  follow the seconds directly are a fraction from three digits on, and fewer are
+  the number of a file. Numbers alone, `am`, `pm`, `UTC`, `GMT`, `copy` and `note`
+  name nothing, so a note with only these and a time stays.
+- **A folder** is judged by its files at every level below it. It needs at least
+  50 generated files, at least 95 percent of the files that take part, and at most
+  one form of name for every five files. A form is the name with its times and IDs
+  taken out. The highest such folder counts. The source folder itself is never
+  judged. Only the generated files of the folder are left out.
+- **A class** is at least three folders of one name, each in a subfolder of one
+  parent, that qualify by themselves. Another folder of that place is then judged
+  from its first file, with the forms of name that the class has.
+- **Packages** are everything in `site-packages` of a Python environment, which
+  has `pyvenv.cfg` or `conda-meta`.
+- **What takes no part:** a file that the user excluded or that a rule file
+  ignores, a file in a folder excluded for its size, a kept folder, and a file that
+  indexing could not take by its name or size (a PDF, a known binary format, a file
+  over the limit). A dated document takes no part in the 95 percent, and it stays.
+- **No memory.** The judgment is part of the walk of one scan. The same files with
+  the same choices give the same answer in any order of the walk, and a second
+  scan changes nothing. There is no margin: a folder that always holds about 50
+  such files can come and go.
+- **Incomplete walks.** A walk that ends early judges nothing, and a source folder
+  that cannot be read fails the scan as before.
+
+With the rule only suggested, the same judgment is reported and every file is
+indexed. With the rule off, nothing is judged, and the scan does not keep the list
+of the walk for it. A file in two classes counts once, in the higher folder.
+`folder_size::measure` and the inventory for the coverage take the same
+`SourceRules`, so they leave out what a scan leaves out.
+`repository_discovery::preview` takes the exclusions and the choice of the draft in
+its `SourceRules`. It judges with the rule only after a complete walk, and its
+counts of likely omissions are then without the files that the rule leaves out, and
+without the links in a folder that it leaves out as a whole. Until then the walk
+holds the names that the rule could still leave out, at most `UNDECIDED_BYTES` of
+them. It counts every other name at once. A walk that a limit ends, this one
+included, does not count what it still holds. A
+file over the size limit or of a binary format in such a folder is left out
+without being counted.
+Configuration files that the user declared are treated like any other file.
+Tests: `generated_files/tests.rs` and `tests/generated_files.rs`.
 
 ## Files a check leaves unopened (Decision 186)
 

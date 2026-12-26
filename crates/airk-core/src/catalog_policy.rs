@@ -24,6 +24,9 @@ pub struct PolicyResumeReceipt {
 #[serde(deny_unknown_fields)]
 pub struct PolicyImpact {
     pub target: ScopeAtom,
+    /// The further paths of a change that names several.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_targets: Vec<ScopeAtom>,
     pub canonical_root: String,
     pub affected_artifacts: Option<u64>,
     pub affected_vectors: Option<u64>,
@@ -95,6 +98,12 @@ pub struct PolicySnapshot {
     pub application: Option<SourcePolicyApplyReport>,
     pub application_job: Option<Sha256Digest>,
     pub last_error: Option<String>,
+    /// AIRK left folders out for their size, and no scan of the whole index has
+    /// completed since. Another failure for size is then only reported, so that
+    /// AIRK cannot go on leaving folders out by itself. It is private to the
+    /// service and not part of the policy digest.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub size_adjustment_open: bool,
 }
 
 impl PolicySnapshot {

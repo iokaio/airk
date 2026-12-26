@@ -322,7 +322,9 @@ fn launch(
     let child = if STARTER_JOB_FIXTURE.get() {
         airk_process::detached::spawn_detached_service(airk, &arguments)
     } else if portable {
-        airk_process::detached::spawn_detached(airk, &arguments)
+        let directory = airk_process::detached::service_working_directory()
+            .map_err(|error| failed(format!("service working directory: {error}")))?;
+        airk_process::detached::spawn_detached_at(airk, &arguments, Some(&directory))
     } else {
         let root = crate::install::runtime_fixture_root(control)
             .map_err(|error| failed(format!("{error:#}")))?;
@@ -336,8 +338,11 @@ fn launch(
     let child = airk_process::detached::spawn_detached_service(airk, &arguments);
     #[cfg(unix)]
     let child = {
+        let directory = airk_process::detached::service_working_directory()
+            .map_err(|error| failed(format!("service working directory: {error}")))?;
         let mut command = std::process::Command::new(airk);
         command
+            .current_dir(directory)
             .args(&arguments)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())

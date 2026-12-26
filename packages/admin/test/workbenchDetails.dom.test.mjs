@@ -28,10 +28,10 @@ test('the other end of a relationship opens from the keyboard, and back again', 
     await page.user.key('Enter');
     await page.user.see(`document.querySelector('.ev-sheet')`);
     assert.deepEqual([await title(page), await page.focused()], ['Payments.xlsx', 'Payments.xlsx']);
-    await tabTo(page, 'Referenced by csv.rs:87–89');
+    await tabTo(page, 'Referenced by src/csv.rs:87–89');
     await page.user.key('Enter');
     await page.user.see(`document.querySelector('.ev-code')`);
-    assert.deepEqual([await title(page), await page.focused()], ['csv.rs', 'csv.rs']);
+    assert.deepEqual([await title(page), await page.focused()], ['csv.rs', 'src/csv.rs']);
   }
 });
 
@@ -43,7 +43,7 @@ test('the overview opens both ends of its first relationship and maps the exact 
   await page.press('Inspect both ends');
   await page.user.see(`document.querySelector('.ev-code')`);
   assert.equal(await title(page), 'csv.rs');
-  await page.press('Compare with payout.rs:31');
+  await page.press('Compare with tests/payout.rs:31');
   await page.user.see(`document.querySelector('#ev-preview-title')?.innerText === 'payout.rs' && document.querySelector('.ev-code')`);
   await page.press('Close the preview');
   assert.equal(await page.focused(), 'Inspect both ends');

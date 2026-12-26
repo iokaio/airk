@@ -404,6 +404,16 @@
         }
       ]
     },
+    "ContentStaleness": {
+      "description": "Why returned indexed content for a file may be out of date.",
+      "oneOf": [
+        {
+          "const": "file_in_use",
+          "description": "Another program held the file during the last scan or live read;\nindexed content may be out of date.",
+          "type": "string"
+        }
+      ]
+    },
     "CoverageGap": {
       "description": "Why a read could not examine everything it was asked to. A further page is\nnot a gap. A gap that names a folder, path or count is reported only to a\ncaller who may see that fact. Anyone else gets `Restricted`.",
       "oneOf": [
@@ -510,6 +520,150 @@
             },
             "reason": {
               "const": "unsupported_format",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "index_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Folders inside or around the selection that AIRK left out of the index\nbecause it was over a size limit. `folders` counts them, and `paths`\nnames the largest ones as the index spells paths. Both are absent for a\ncaller who may not read the whole folder.",
+          "properties": {
+            "folders": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "index_id": {
+              "$ref": "#/$defs/IndexId"
+            },
+            "paths": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "reason": {
+              "const": "left_out_for_size",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "index_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Files another program held during the last scan or live read. With\n`files`, the roster proves the count for this selection; without it,\nsome admitted files are held and no count is disclosed.",
+          "properties": {
+            "files": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "index_id": {
+              "$ref": "#/$defs/IndexId"
+            },
+            "reason": {
+              "const": "files_in_use",
+              "type": "string"
+            },
+            "stale_files": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "reason",
+            "index_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Symbolic links or Windows junctions skipped during the last complete\nscan. With `links`, the roster proves the count for this selection;\nwithout it, some admitted links were skipped and no count is disclosed.",
+          "properties": {
+            "directories": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "index_id": {
+              "$ref": "#/$defs/IndexId"
+            },
+            "links": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "reason": {
+              "const": "skipped_links",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "index_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Files that a program wrote, such as logs, that the last complete scan left\nout. With `files`, the count is proved for this selection; without it,\nsuch files are missing and no count is disclosed.",
+          "properties": {
+            "files": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "index_id": {
+              "$ref": "#/$defs/IndexId"
+            },
+            "reason": {
+              "const": "generated_files",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "index_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An admitted file imports the target under a different name; uses under\nthat alias are not followed.",
+          "properties": {
+            "index_id": {
+              "$ref": "#/$defs/IndexId"
+            },
+            "reason": {
+              "const": "renamed_import",
               "type": "string"
             }
           },
@@ -880,6 +1034,17 @@
         "schema": {
           "description": "Always `DOCUMENT_SCHEMA`. Decoding refuses a reply of any other version.",
           "type": "string"
+        },
+        "staleness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContentStaleness"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present when indexed content may be out of date because the file was in use."
         },
         "truncated": {
           "type": "boolean"
@@ -1407,6 +1572,7 @@
         "source_unavailable",
         "source_changed",
         "source_limit_exceeded",
+        "source_file_in_use",
         "protected_source_boundary",
         "storage_full",
         "storage_quota_reached",
@@ -1634,6 +1800,11 @@
           "type": "string"
         },
         {
+          "const": "files_in_use",
+          "description": "One or more files were held by another program during the last scan.",
+          "type": "string"
+        },
+        {
           "const": "evidence_unavailable",
           "description": "The evidence could not be read, or this caller may not see it.",
           "type": "string"
@@ -1683,6 +1854,41 @@
       "pattern": "^idx_[0-9a-f]{32}$",
       "type": "string"
     },
+    "JobKind": {
+      "enum": [
+        "inspect",
+        "plan_inspect",
+        "repair",
+        "index",
+        "reconcile",
+        "configure",
+        "verify",
+        "rebuild",
+        "recover",
+        "maintain"
+      ],
+      "type": "string"
+    },
+    "JobRetry": {
+      "description": "Whether AIRK has scheduled automatic retry for this job or its pending\ncleanup (Decision 196).",
+      "enum": [
+        "automatic",
+        "none"
+      ],
+      "type": "string"
+    },
+    "JobWork": {
+      "description": "Native classification of what a service job is doing (Decision 196).",
+      "enum": [
+        "indexing",
+        "applying_exclusion",
+        "folder_settings",
+        "checking",
+        "cleaning_up",
+        "recovering"
+      ],
+      "type": "string"
+    },
     "LimitReached": {
       "description": "Which bound stopped the work.",
       "enum": [
@@ -1690,6 +1896,27 @@
         "size"
       ],
       "type": "string"
+    },
+    "LineLimit": {
+      "additionalProperties": false,
+      "description": "The admitted file's line count, carried when a requested line is past its end.",
+      "properties": {
+        "path": {
+          "description": "Relative path of the admitted file.",
+          "type": "string"
+        },
+        "total_lines": {
+          "description": "Total lines in the pinned publication of the file (0 for an empty file).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "total_lines"
+      ],
+      "type": "object"
     },
     "LineSpan": {
       "additionalProperties": false,
@@ -2071,6 +2298,26 @@
         },
         "gap": {
           "$ref": "#/$defs/ClaimGap"
+        },
+        "line_limit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LineLimit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "renamed_import": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RenamedImportSite"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -2141,6 +2388,16 @@
         {
           "const": "coverage",
           "description": "A bound cut the evidence the map read, or a folder of the selection\ngave none. Results are a lower bound.",
+          "type": "string"
+        },
+        {
+          "const": "line_out_of_range",
+          "description": "The requested line number is past the end of the admitted file.",
+          "type": "string"
+        },
+        {
+          "const": "renamed_import",
+          "description": "An admitted file imports the target under a different name; uses under\nthat alias are not followed.",
           "type": "string"
         }
       ]
@@ -2343,7 +2600,7 @@
           "description": "One section. Absent means all of them."
         },
         "limit": {
-          "description": "Claims per section on one page, 1 to [`MAX_PROFILE_PAGE`]. A briefing\nshows at most [`BRIEF_COMPONENTS`] components whatever the limit.",
+          "description": "Claims per section on one page, 1 to [`MAX_PROFILE_PAGE`]. A briefing\nshows at most [`BRIEF_COMPONENTS`] components and [`BRIEF_TEST_FILES`]\ntest files whatever the limit; an unfocused briefing also caps entry\npoints at [`BRIEF_ENTRY_POINTS`] and languages at [`BRIEF_LANGUAGES`].",
           "format": "uint",
           "minimum": 0,
           "type": "integer"
@@ -2354,6 +2611,19 @@
         "limit"
       ],
       "type": "object"
+    },
+    "ProgressUnit": {
+      "description": "Unit of a job's reported count (Decision 196). Totals are sent only in the\nsame unit.",
+      "enum": [
+        "files_found",
+        "files_read",
+        "changes_prepared",
+        "changes_committed",
+        "excluded_files_removed",
+        "objects_checked",
+        "objects_reclaimed"
+      ],
+      "type": "string"
     },
     "Property": {
       "oneOf": [
@@ -2371,6 +2641,11 @@
             "guidance_status",
             "requirement_id"
           ],
+          "type": "string"
+        },
+        {
+          "const": "test_file",
+          "description": "A recognized test file outside a declared test project. Its value is\nthe file's path; it is never a test project or a test run.",
           "type": "string"
         },
         {
@@ -2642,6 +2917,17 @@
                 "null"
               ]
             },
+            "staleness": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ContentStaleness"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Present when indexed content may be out of date because the file was in use."
+            },
             "text": {
               "type": "string"
             },
@@ -2716,6 +3002,17 @@
             },
             "revision": {
               "$ref": "#/$defs/RevisionToken"
+            },
+            "staleness": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ContentStaleness"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Present when indexed content may be out of date because the file was in use."
             },
             "total": {
               "$ref": "#/$defs/ResultTotal",
@@ -2827,15 +3124,72 @@
     },
     "RefreshJob": {
       "additionalProperties": false,
-      "description": "The running reconciliation. Queued and paused work is job status only.",
+      "description": "The running job for a folder. Queued and paused work is job status only.\nOptional fields (`kind`, `phase`, `activity`, `elapsed_ms`, `unpaused_idle_ms`,\n`stalled`) appear only in `airk_status` (`airk.index.status/3`), never in\nsearch, overview or map-change evidence replies (Decision 196).",
       "properties": {
+        "activity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkActivity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "can_stop": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "elapsed_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "job_id": {
           "$ref": "#/$defs/Sha256Digest"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JobKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkPhase"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "processed": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "retry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JobRetry"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stalled": {
+          "type": "boolean"
         },
         "total": {
           "format": "uint64",
@@ -2843,6 +3197,34 @@
           "type": [
             "integer",
             "null"
+          ]
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProgressUnit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unpaused_idle_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "work": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JobWork"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -3103,6 +3485,27 @@
       ],
       "type": "string"
     },
+    "RenamedImportSite": {
+      "additionalProperties": false,
+      "description": "The first admitted renamed import (or local export alias) of a target.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Location",
+          "description": "Location of the admitted file (index, source folder, path)."
+        },
+        "line": {
+          "description": "One-based line number of the import or export statement.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "at",
+        "line"
+      ],
+      "type": "object"
+    },
     "RequestedLimits": {
       "additionalProperties": false,
       "description": "Limits as a caller sends them. The service fills in an absent value and\nrefuses one above its ceiling.",
@@ -3157,12 +3560,12 @@
         },
         {
           "const": "test_assertion",
-          "description": "Add or find an assertion that names the target.",
+          "description": "Consider adding a test before you change this code.",
           "type": "string"
         },
         {
           "const": "requirement_review",
-          "description": "Find the document that governs the target.",
+          "description": "Find the document that governs this code, or confirm there is none.",
           "type": "string"
         },
         {
@@ -3183,6 +3586,11 @@
         {
           "const": "folder_status",
           "description": "Look at the reply's status: it names the folder that gave no evidence.",
+          "type": "string"
+        },
+        {
+          "const": "choose_valid_line",
+          "description": "Choose a line within the file's lines, or another file if it has none.",
           "type": "string"
         }
       ]
@@ -3366,7 +3774,7 @@
       "oneOf": [
         {
           "const": "location_missing",
-          "description": "The included directory no longer exists.",
+          "description": "The included directory was missing when checked.",
           "type": "string"
         },
         {
@@ -3532,6 +3940,17 @@
         "revision": {
           "$ref": "#/$defs/RevisionToken"
         },
+        "staleness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContentStaleness"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present when indexed content may be out of date because the file was in use."
+        },
         "text": {
           "description": "The matched line or name. Bounded, and never a whole passage.",
           "type": [
@@ -3604,6 +4023,7 @@
         "mismatch",
         "missing",
         "unreadable",
+        "file_in_use",
         "out_of_scope",
         "changed_during_check",
         "budget_exhausted",
@@ -3945,6 +4365,28 @@
         "location"
       ],
       "type": "object"
+    },
+    "WorkActivity": {
+      "description": "Content-free activity label when `JobKind` and `WorkPhase` alone cannot\ndistinguish an operation (Decision 196).",
+      "enum": [
+        "applying_exclusion"
+      ],
+      "type": "string"
+    },
+    "WorkPhase": {
+      "enum": [
+        "starting",
+        "discovering",
+        "extracting",
+        "preparing",
+        "publishing",
+        "embedding",
+        "verifying",
+        "recovering",
+        "retiring",
+        "finished"
+      ],
+      "type": "string"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",

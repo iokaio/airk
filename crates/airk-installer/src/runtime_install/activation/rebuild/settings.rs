@@ -4,8 +4,10 @@
 //! serializable values are retained observations, never filesystem authority.
 use airk_core::{
     extraction::IndexDetail,
+    generated_files::GeneratedFilesDefault,
     identity::{Incarnation, Sha256Digest},
     service::ProjectRegistration,
+    source_policy::SourcePolicy,
 };
 use airk_store::service::{collection::Collection, registry::ServiceRegistry};
 use anyhow::{Context, Result, ensure};
@@ -145,6 +147,8 @@ impl SavedIndex {
                     .saved_files
                     .keys()
                     .map(String::as_str)
+                    // Only an index that has this setting names it.
+                    .filter(|name| *name != GeneratedFilesDefault::FILE)
                     .collect::<BTreeSet<_>>()
                     == BTreeSet::from([
                         "roots.json",
@@ -168,6 +172,7 @@ impl SavedIndex {
             Some(self.index_detail),
             &self.registration.root,
         )?;
+        saved_generated_files(&self.saved_files)?;
         ensure!(
             choices.roots == self.roots && choices.index_detail == self.index_detail,
             "saved rebuild choices disagree with original settings"
@@ -300,9 +305,7 @@ pub(super) fn preflight_clean_break(control: &Path) -> Result<usize> {
     if let Some(catalog) = &catalog {
         for (index, roots, policy) in registry.catalog_clean_break_sources(catalog.revision)? {
             ensure!(
-                policy.as_ref().is_none_or(
-                    |policy| policy.positive_includes.is_none() && policy.denies.is_empty()
-                ),
+                policy.as_ref().is_none_or(chooses_nothing),
                 "clean-break source selection has include/exclude boundaries requiring explicit reconstruction; original state is preserved"
             );
             ensure!(
@@ -388,9 +391,7 @@ pub(super) fn capture_clean_break(control: &Path) -> Result<SavedRoster> {
                     "clean-break catalog backing differs from registration"
                 );
                 ensure!(
-                    policy.as_ref().is_none_or(
-                        |policy| policy.positive_includes.is_none() && policy.denies.is_empty()
-                    ),
+                    policy.as_ref().is_none_or(chooses_nothing),
                     "clean-break source selection has include/exclude boundaries requiring explicit reconstruction; original state is preserved"
                 );
                 let mut roots = BTreeMap::new();
@@ -472,8 +473,11 @@ pub(super) fn capture_clean_break(control: &Path) -> Result<SavedRoster> {
             if captured.is_none() {
                 discarded_preferences.push("unavailable_saved_preferences".into());
             }
-            let saved_files =
+            let mut saved_files =
                 normalized_clean_break_files(&registration.root, &roots, index_detail)?;
+            if let Some(setting) = saved_generated_files(&original_files)? {
+                saved_files.insert(GeneratedFilesDefault::FILE.into(), Some(setting.bytes()?));
+            }
             let settings_digest = match &captured {
                 Some(captured) => captured.digest(),
                 None => airk_core::identity::framed_digest(
@@ -620,6 +624,25 @@ fn clean_break_discarded_preferences(
     Ok(discarded)
 }
 
+/// A policy whose loss changes no index: the rebuild does not carry it over.
+fn chooses_nothing(policy: &SourcePolicy) -> bool {
+    policy.positive_includes.is_none()
+        && policy.denies.is_empty()
+        && policy.generated_files.is_none()
+}
+
+/// The setting for generated files. An older index has none, and then the
+/// rebuilt one gets none either.
+fn saved_generated_files(
+    files: &BTreeMap<String, Option<Vec<u8>>>,
+) -> Result<Option<GeneratedFilesDefault>> {
+    files
+        .get(GeneratedFilesDefault::FILE)
+        .and_then(Option::as_deref)
+        .map(GeneratedFilesDefault::read)
+        .transpose()
+}
+
 fn require_absent(path: &Path, setting: &str) -> Result<()> {
     match fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -737,6 +760,8 @@ pub(super) fn apply_saved_policy(
         &registration.collection,
     )?;
     kernel.configure_index_detail(saved.index_detail)?;
+    // Setup has just given the fresh index the setting of a new one.
+    kernel.restore_generated_files_default(saved_generated_files(&saved.saved_files)?)?;
     Ok(())
 }
 

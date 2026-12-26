@@ -406,8 +406,11 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         | ControlResponse::CatalogSourceMutationDraft { .. }
         | ControlResponse::CatalogSourceChangeObservation { .. }
         | ControlResponse::CatalogPolicyStatus { .. }
+        | ControlResponse::CatalogMissingExclusions { .. }
         | ControlResponse::CatalogIndexRetirementEvidence { .. }
         | ControlResponse::CatalogIndexSetupDraft { .. }
+        | ControlResponse::CatalogIndexSetupMeasured { .. }
+        | ControlResponse::CatalogPolicyMeasured { .. }
         | ControlResponse::CatalogIndexSetupApplied { .. }
         | ControlResponse::CatalogIndexSetupReceipt { .. }
         | ControlResponse::CatalogPreview { .. }
@@ -603,6 +606,9 @@ mod tests {
                 fencing_generation: 0,
                 attempts: 0,
                 outcome: None,
+                work: None,
+                can_stop: None,
+                retry: None,
             },
         }
     }

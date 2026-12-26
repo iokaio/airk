@@ -7,6 +7,7 @@ use airk_core::{
         CatalogRequest, CatalogRevisionChanged, CatalogSource, MAX_PAGE_BYTES,
         catalog_operation_id,
     },
+    catalog_setup::{IndexSetupRequest, SetupExclusion, SetupSource, kept_places_can_move},
     catalog_source_change::{
         IndexRetirementReason, SourceChangePlan, SourceConfigurationSnapshot, new_source_id,
         source_job_id,
@@ -14,24 +15,31 @@ use airk_core::{
     catalog_source_draft::{
         SourceMutationDraft, SourceMutationDraftSelection, SourceMutationSelection,
     },
+    generated_files::{
+        FolderClass, FolderPlace, GeneratedFilesChoices, GeneratedFilesRefused, KeptFolders,
+        OneFolder,
+    },
     identity::{Incarnation, Sha256Digest},
     index_catalog::{
-        DenyId, IndexDefinition, MAX_SOURCE_ROOTS, PathScope, ScopeAtom, SourceImportState,
+        CatalogRevision, DenyId, IndexDefinition, IndexId, MAX_SOURCE_ROOTS, PathScope, ScopeAtom,
+        SourceImportState, relative_path,
     },
-    service::ProjectBinding,
-    service_configuration::{ConfigurationRequest, ProjectConfiguration},
-    source_policy::{PolicyChange, SourcePolicy, SourceRoot},
+    service::{ProjectBinding, RequestKey},
+    service_configuration::{ConfigurationRequest, ProjectConfiguration, policy_fits},
+    source_policy::{PolicyChange, SourcePolicy, SourceRoot, TrimRule},
 };
 use airk_store::{
     roots::RootConfig,
     service::{
-        collection::{Collection, settings_digest},
+        collection::{Collection, read_settings_digest},
         data_scope,
         registry::ServiceRegistry,
     },
 };
 use anyhow::{Context, Result, ensure};
 use std::{collections::BTreeMap, path::Path};
+
+pub mod size_adjustment;
 
 struct IndexReview {
     index: IndexDefinition,
@@ -62,6 +70,23 @@ fn read_index(
     selection
         .validate()
         .context("validate native source draft selection")?;
+    read_index_at(
+        registry,
+        &selection.key,
+        selection.expected_catalog_revision,
+        selection.index_id,
+        selection.change == SourceMutationSelection::RetireIndex,
+    )
+}
+/// The index and its sources at exactly this catalog revision. A retirement
+/// reads no sources.
+fn read_index_at(
+    registry: &mut ServiceRegistry,
+    key: &RequestKey,
+    expected_catalog_revision: CatalogRevision,
+    index_id: IndexId,
+    retires: bool,
+) -> Result<IndexReview> {
     let state = registry
         .catalog_state()
         .context("read native source draft catalog state")?
@@ -71,43 +96,41 @@ fn read_index(
             && state.authority_contract == 1
             && state.policy_contract
                 <= airk_store::service::registry::catalog::SUPPORTED_POLICY_CONTRACT
-            && state.namespace == selection.key.namespace,
+            && state.namespace == key.namespace,
         "source review catalog unavailable (namespace matches {}, active {}, authority {}, policy {})",
-        state.namespace == selection.key.namespace,
+        state.namespace == key.namespace,
         state.activated,
         state.authority_contract,
         state.policy_contract
     );
-    if state.revision != selection.expected_catalog_revision {
+    if state.revision != expected_catalog_revision {
         return Err(anyhow::Error::new(CatalogRevisionChanged).context(format!(
             "source review catalog changed (saved revision {}, requested {})",
             state.revision.get(),
-            selection.expected_catalog_revision.get()
+            expected_catalog_revision.get()
         )));
     }
     let (namespace, epoch) = registry
         .saved_request_epoch()
         .context("read native source draft request epoch")?;
     ensure!(
-        namespace == selection.key.namespace && epoch == selection.key.epoch,
+        namespace == key.namespace && epoch == key.epoch,
         "source draft request key expired (saved epoch {epoch}, requested {}, namespace matches {})",
-        selection.key.epoch,
-        namespace == selection.key.namespace
+        key.epoch,
+        namespace == key.namespace
     );
     let detail = registry
         .catalog_detail(
-            &CatalogEntity::Index {
-                id: selection.index_id,
-            },
-            Some(selection.expected_catalog_revision),
+            &CatalogEntity::Index { id: index_id },
+            Some(expected_catalog_revision),
         )
         .context("read selected native source draft index")?;
     let Some(CatalogItem::Index(index)) = detail.item else {
         anyhow::bail!("selected index unavailable")
     };
     ensure!(
-        detail.namespace == selection.key.namespace
-            && detail.revision == selection.expected_catalog_revision
+        detail.namespace == key.namespace
+            && detail.revision == expected_catalog_revision
             && !index.tombstone,
         "source index is not ready for reviewed mutation"
     );
@@ -122,7 +145,7 @@ fn read_index(
     // Retirement is also the exit from a failed or unknown source mutation.
     // Its native worker census and fence bind the immutable index backing;
     // it does not need an enabled source roster or readable RootConfig.
-    if selection.change == SourceMutationSelection::RetireIndex {
+    if retires {
         return Ok(IndexReview {
             index,
             sources: Vec::new(),
@@ -137,13 +160,13 @@ fn read_index(
         index_id: Some(index.id),
         project_id: None,
         after: None,
-        expected_catalog_revision: Some(selection.expected_catalog_revision),
+        expected_catalog_revision: Some(expected_catalog_revision),
         limit: 32,
         max_bytes: MAX_PAGE_BYTES,
     })?;
     ensure!(
-        page.namespace == selection.key.namespace
-            && page.revision == selection.expected_catalog_revision
+        page.namespace == key.namespace
+            && page.revision == expected_catalog_revision
             && page.continuation.is_none()
             && page.items.len() <= MAX_SOURCE_ROOTS,
         "source metadata review incomplete"
@@ -223,7 +246,7 @@ fn inspect_configuration(
         &registration.collection,
     )?
     .select()?;
-    let settings = settings_digest(&selected.store, &registration.root)?;
+    let settings = read_settings_digest(&selected.store, &registration.root)?;
     let incarnation = selected
         .store
         .service_incarnation()?
@@ -262,7 +285,9 @@ fn inspect_configuration(
         }
         SourceMutationSelection::RetireIndex
         | SourceMutationSelection::TrimPath { .. }
-        | SourceMutationSelection::UnblockPath { .. } => {
+        | SourceMutationSelection::UnblockPath { .. }
+        | SourceMutationSelection::ReplaceSizeExclusions { .. }
+        | SourceMutationSelection::ChooseGeneratedFiles { .. } => {
             anyhow::bail!("this mutation does not change RootConfig")
         }
     };
@@ -288,7 +313,7 @@ fn inspect_configuration(
     before.validate()?;
     after.validate()?;
     ensure!(
-        settings_digest(&selected.store, &registration.root)? == settings,
+        read_settings_digest(&selected.store, &registration.root)? == settings,
         "source settings changed during native review"
     );
     let configuration = ConfigurationRequest {
@@ -344,6 +369,19 @@ fn policy_rule_id(operation: Incarnation) -> Result<DenyId> {
     let digest =
         airk_core::identity::framed_digest(b"airk/native-trim-rule/1", &[operation.as_bytes()])
             .to_string();
+    Ok(DenyId::from_identity(digest[..32].parse()?))
+}
+
+/// The identity of the rule at `position` of a change that adds several.
+fn numbered_rule_id(operation: Incarnation, position: usize) -> Result<DenyId> {
+    let digest = airk_core::identity::framed_digest(
+        b"airk/native-numbered-rule/1",
+        &[
+            operation.as_bytes(),
+            &u32::try_from(position)?.to_be_bytes(),
+        ],
+    )
+    .to_string();
     Ok(DenyId::from_identity(digest[..32].parse()?))
 }
 
@@ -456,6 +494,65 @@ pub(crate) fn resolved_selector(root: &Path, kind: PathScope, selector: &str) ->
         .map(|parts| parts.join("/"))
 }
 
+/// The index must still be able to move with the places that the user adds. A
+/// list without a new place is never too long.
+fn leave_room_for_a_move(
+    review: &IndexReview,
+    before: Option<&SourcePolicy>,
+    after: &SourcePolicy,
+    choices: &GeneratedFilesChoices,
+) -> Result<()> {
+    let saved = before.and_then(|policy| policy.generated_files.as_ref());
+    let saved = saved.map_or(&[][..], |saved| &saved.kept);
+    if choices.kept.iter().all(|kept| saved.contains(kept)) {
+        return Ok(());
+    }
+    let exclusions = after
+        .denies
+        .iter()
+        .map(|rule| {
+            let source = review
+                .sources
+                .iter()
+                .find(|source| source.id == rule.source_root_id)
+                .context("an exclusion names an unknown source")?;
+            Ok(SetupExclusion {
+                source: source.canonical_path.clone(),
+                kind: rule.kind,
+                path: rule.path.clone(),
+                size: rule.size,
+            })
+        })
+        .collect::<Result<_>>()?;
+    // Only the size of this request counts.
+    let any = Incarnation::from_bytes([255; 16]);
+    let request = IndexSetupRequest {
+        caller: any,
+        key: RequestKey {
+            namespace: any,
+            epoch: 1,
+            nonce: any,
+        },
+        expected_catalog_revision: review.index.source_revision,
+        name: review.index.name.clone(),
+        registration: review.index.backing.clone(),
+        sources: review
+            .sources
+            .iter()
+            .map(|source| SetupSource {
+                canonical_path: source.canonical_path.clone(),
+                aliases: source.aliases.clone(),
+                owner: source.owner,
+            })
+            .collect(),
+        setup_watch: false,
+        exclusions,
+        moves: None,
+        generated_files: None,
+    };
+    kept_places_can_move(&request, choices)
+}
+
 fn inspect_policy_configuration(
     registry: &ServiceRegistry,
     control: &Path,
@@ -473,7 +570,7 @@ fn inspect_policy_configuration(
         &registration.collection,
     )?
     .select()?;
-    let settings = settings_digest(&selected.store, &registration.root)?;
+    let settings = read_settings_digest(&selected.store, &registration.root)?;
     let incarnation = selected
         .store
         .service_incarnation()?
@@ -486,14 +583,12 @@ fn inspect_policy_configuration(
         } == catalog_snapshot(&review.index, &review.sources)?,
         "catalog differs from actual native RootConfig"
     );
-    let after = if let Some(policy) = registry.catalog_source_policy(review.index.id)? {
+    let before = registry.catalog_source_policy(review.index.id)?;
+    let after = if let Some(policy) = &before {
         policy
             .preview_change(policy.identity()?, change.clone())?
             .after
     } else {
-        let PolicyChange::Trim { rule_id, selector } = change else {
-            anyhow::bail!("unblock requires an existing permanent rule");
-        };
         let roots = review
             .sources
             .iter()
@@ -505,8 +600,13 @@ fn inspect_policy_configuration(
                 owner: source.owner,
             })
             .collect();
-        SourcePolicy::initial_trim(&review.index, roots, *rule_id, selector.clone())?
+        SourcePolicy::initial(&review.index, roots, change)?
     };
+    if let PolicyChange::ChooseGeneratedFiles { choices } = change {
+        policy_fits(after.clone())
+            .and_then(|()| leave_room_for_a_move(review, before.as_ref(), &after, choices))
+            .map_err(|error| error.context(GeneratedFilesRefused::TooManyPlaces))?;
+    }
     let request = ConfigurationRequest {
         prepare: false,
         incarnation,
@@ -518,10 +618,160 @@ fn inspect_policy_configuration(
     };
     request.validate()?;
     ensure!(
-        settings_digest(&selected.store, &registration.root)? == settings,
+        read_settings_digest(&selected.store, &registration.root)? == settings,
         "source settings changed during native policy review"
     );
     Ok(request)
+}
+
+/// The operation that applies `change` to the exclusions of the reviewed index.
+fn policy_operation(
+    registry: &ServiceRegistry,
+    control: &Path,
+    (caller, key): (Incarnation, &RequestKey),
+    review: &IndexReview,
+    change: PolicyChange,
+    engine: Sha256Digest,
+) -> Result<CatalogOperation> {
+    let configuration = inspect_policy_configuration(
+        registry,
+        control,
+        key.namespace,
+        review,
+        &change,
+        catalog_operation_id(caller, key)?,
+    )
+    .context("native exclusion configuration review")?;
+    let policy = review.index.policy.as_ref();
+    Ok(CatalogOperation::ChangeIndexPolicy {
+        id: review.index.id,
+        expected_source_revision: review.index.source_revision,
+        expected_policy_epoch: policy.map_or(0, |policy| policy.epoch.get()),
+        expected_policy_digest: policy.map(|policy| policy.digest),
+        change,
+        configuration: Box::new(configuration),
+        engine_identity: engine,
+    })
+}
+
+/// The selector in the spelling of its source on disk.
+fn reviewed_selector(review: &IndexReview, selector: &ScopeAtom) -> Result<ScopeAtom> {
+    let source = review
+        .sources
+        .iter()
+        .find(|source| source.id == selector.source_root_id)
+        .context("selected policy source is unavailable")?;
+    policy_selector(source, selector).context("native trim selector review")
+}
+
+/// The policy change that a client may ask for. `None` for a change of the
+/// source folders themselves.
+fn selected_policy_change(
+    review: &IndexReview,
+    before: Option<&SourcePolicy>,
+    change: &SourceMutationSelection,
+    operation: Incarnation,
+) -> Result<Option<PolicyChange>> {
+    Ok(Some(match change {
+        SourceMutationSelection::TrimPath {
+            source_root_id,
+            kind,
+            path,
+        } => PolicyChange::Trim {
+            rule_id: policy_rule_id(operation)?,
+            selector: reviewed_selector(
+                review,
+                &ScopeAtom {
+                    source_root_id: *source_root_id,
+                    kind: *kind,
+                    path: path.clone(),
+                },
+            )?,
+        },
+        SourceMutationSelection::UnblockPath { rule_id } => {
+            PolicyChange::Unblock { rule_id: *rule_id }
+        }
+        SourceMutationSelection::ReplaceSizeExclusions { removed, added } => {
+            PolicyChange::ReplaceSizeExclusions {
+                removed: removed.clone(),
+                added: added
+                    .iter()
+                    .enumerate()
+                    .map(|(position, selector)| {
+                        Ok(TrimRule {
+                            rule_id: numbered_rule_id(operation, position)?,
+                            selector: reviewed_selector(review, selector)?,
+                        })
+                    })
+                    .collect::<Result<_>>()?,
+            }
+        }
+        SourceMutationSelection::ChooseGeneratedFiles { on, kept } => {
+            PolicyChange::ChooseGeneratedFiles {
+                choices: chosen_generated_files(review, before, *on, kept)?,
+            }
+        }
+        SourceMutationSelection::AddRoot { .. }
+        | SourceMutationSelection::RemoveRoot { .. }
+        | SourceMutationSelection::RetireIndex => return Ok(None),
+    }))
+}
+
+/// The choices as the policy stores them. A place that the user keeps already
+/// stays as it is, also if its folder is gone now.
+fn chosen_generated_files(
+    review: &IndexReview,
+    before: Option<&SourcePolicy>,
+    on: bool,
+    kept: &[KeptFolders],
+) -> Result<GeneratedFilesChoices> {
+    let saved = before.and_then(|policy| policy.generated_files.as_ref());
+    let saved = saved.map_or(&[][..], |saved| &saved.kept);
+    let kept = kept
+        .iter()
+        .map(|kept| {
+            if saved.contains(kept) {
+                return Ok(kept.clone());
+            }
+            let source = review
+                .sources
+                .iter()
+                .find(|source| source.id == kept.root() && source.enabled)
+                .context("a kept folder names a source folder that is not in use")?;
+            let place = resolved_place(Path::new(&source.canonical_path), &kept.place())?;
+            Ok(place.in_root(kept.root()))
+        })
+        .collect::<Result<_>>()
+        .map_err(|error: anyhow::Error| error.context(GeneratedFilesRefused::InvalidPlace))?;
+    Ok(GeneratedFilesChoices::new(on, kept))
+}
+
+/// A place that the user keeps, in the spelling of its source. The name of a
+/// class is literal, because each of its folders can be missing.
+pub(crate) fn resolved_place(root: &Path, place: &FolderPlace) -> Result<FolderPlace> {
+    let literal = |text: &str| {
+        ensure!(
+            !text.contains(['*', '?']) && !text.chars().any(char::is_control),
+            "a kept folder is not a literal path"
+        );
+        Ok(())
+    };
+    let folder = |path: &str| resolved_selector(root, PathScope::Subtree, path);
+    Ok(match place {
+        FolderPlace::Folder(OneFolder { path }) => {
+            literal(path)?;
+            relative_path(path, false)?;
+            FolderPlace::folder(folder(path)?)
+        }
+        FolderPlace::Class(FolderClass { parent, name }) => {
+            literal(parent)?;
+            literal(name)?;
+            relative_path(parent, true)?;
+            relative_path(name, false)?;
+            ensure!(!name.contains('/'), "a class of folders has one name");
+            FolderPlace::class(folder(parent)?, name)
+        }
+    })
 }
 
 pub fn draft(
@@ -544,97 +794,35 @@ fn draft_native(
     engine: Sha256Digest,
 ) -> Result<SourceMutationDraft> {
     let review = read_index(registry, selection).context("native source draft index review")?;
-    let operation = match &selection.change {
-        SourceMutationSelection::TrimPath {
-            source_root_id,
-            kind,
-            path,
-        } => {
-            let operation_id = catalog_operation_id(caller, &selection.key)?;
-            let source = review
-                .sources
-                .iter()
-                .find(|source| source.id == *source_root_id)
-                .context("selected policy source is unavailable")?;
-            let selector = policy_selector(
-                source,
-                &ScopeAtom {
-                    source_root_id: *source_root_id,
-                    kind: *kind,
-                    path: path.clone(),
-                },
-            )
-            .context("native trim selector review")?;
-            let change = PolicyChange::Trim {
-                rule_id: policy_rule_id(operation_id)?,
-                selector,
-            };
-            let configuration = inspect_policy_configuration(
-                registry,
-                control,
-                selection.key.namespace,
-                &review,
-                &change,
-                operation_id,
-            )
-            .context("native trim configuration review")?;
-            CatalogOperation::ChangeIndexPolicy {
-                id: review.index.id,
-                expected_source_revision: review.index.source_revision,
-                expected_policy_epoch: review
-                    .index
-                    .policy
-                    .as_ref()
-                    .map_or(0, |policy| policy.epoch.get()),
-                expected_policy_digest: review.index.policy.as_ref().map(|policy| policy.digest),
-                change,
-                configuration: Box::new(configuration),
-                engine_identity: engine,
-            }
-        }
-        SourceMutationSelection::UnblockPath { rule_id } => {
-            let operation_id = catalog_operation_id(caller, &selection.key)?;
-            let change = PolicyChange::Unblock { rule_id: *rule_id };
-            let configuration = inspect_policy_configuration(
-                registry,
-                control,
-                selection.key.namespace,
-                &review,
-                &change,
-                operation_id,
-            )
-            .context("native unblock configuration review")?;
-            CatalogOperation::ChangeIndexPolicy {
-                id: review.index.id,
-                expected_source_revision: review.index.source_revision,
-                expected_policy_epoch: review
-                    .index
-                    .policy
-                    .as_ref()
-                    .map_or(0, |policy| policy.epoch.get()),
-                expected_policy_digest: review.index.policy.as_ref().map(|policy| policy.digest),
-                change,
-                configuration: Box::new(configuration),
-                engine_identity: engine,
-            }
-        }
-        SourceMutationSelection::RetireIndex => CatalogOperation::RetireIndex {
+    let operation_id = catalog_operation_id(caller, &selection.key)?;
+    let before = registry.catalog_source_policy(review.index.id)?;
+    let policy_change =
+        selected_policy_change(&review, before.as_ref(), &selection.change, operation_id)?;
+    let operation = match (&selection.change, policy_change) {
+        (_, Some(change)) => policy_operation(
+            registry,
+            control,
+            (caller, &selection.key),
+            &review,
+            change,
+            engine,
+        )?,
+        (SourceMutationSelection::RetireIndex, None) => CatalogOperation::RetireIndex {
             id: review.index.id,
             expected_definition_revision: review.index.definition_revision,
             expected_source_revision: review.index.source_revision,
             reason: IndexRetirementReason::Explicit,
         },
-        change => {
+        (change, None) => {
             let (configuration, before, after) =
                 inspect_configuration(control, selection.key.namespace, &review, change)?;
-            let operation = catalog_operation_id(caller, &selection.key)?;
             let plan = SourceChangePlan {
                 registration: review.index.backing.clone(),
                 engine_identity: engine,
                 job: source_job_id(review.index.backing.binding, caller, &selection.key)?,
                 configuration,
                 before,
-                sources: desired_sources(&review, &after, operation)?,
+                sources: desired_sources(&review, &after, operation_id)?,
                 after,
             };
             plan.validate()?;
@@ -651,6 +839,13 @@ fn draft_native(
         expected_catalog_revision: selection.expected_catalog_revision,
         operation,
     };
+    previewed(registry, request)
+}
+/// The complete review of `request` in the present catalog.
+fn previewed(
+    registry: &mut ServiceRegistry,
+    request: CatalogRequest,
+) -> Result<SourceMutationDraft> {
     let preview = registry
         .catalog_preview(&request)
         .context("canonical native source draft preview")?;
@@ -712,6 +907,21 @@ fn review_request_native(
                 },
                 PolicyChange::Unblock { rule_id } => {
                     SourceMutationSelection::UnblockPath { rule_id: *rule_id }
+                }
+                PolicyChange::ReplaceSizeExclusions { removed, added } => {
+                    SourceMutationSelection::ReplaceSizeExclusions {
+                        removed: removed.clone(),
+                        added: added.iter().map(|rule| rule.selector.clone()).collect(),
+                    }
+                }
+                PolicyChange::LeaveOutForSize { .. } => {
+                    anyhow::bail!("only the service leaves folders out for their size")
+                }
+                PolicyChange::ChooseGeneratedFiles { choices } => {
+                    SourceMutationSelection::ChooseGeneratedFiles {
+                        on: choices.on,
+                        kept: choices.kept.clone(),
+                    }
                 }
             };
             (*id, selection)
@@ -892,15 +1102,7 @@ pub fn draft_missing_from_event(
             },
         },
     };
-    let preview = registry.catalog_preview(&request)?;
-    let preview_digest = preview.identity()?;
-    let draft = SourceMutationDraft {
-        request,
-        preview,
-        preview_digest,
-    };
-    draft.validate()?;
-    Ok(draft)
+    previewed(registry, request)
 }
 
 #[cfg(test)]

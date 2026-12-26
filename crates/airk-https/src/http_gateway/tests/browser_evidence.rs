@@ -375,6 +375,69 @@ async fn a_signed_in_browser_reads_until_it_signs_out() -> anyhow::Result<()> {
     journey
 }
 
+#[tokio::test]
+async fn closing_an_admin_request_ends_the_work_behind_it() -> anyhow::Result<()> {
+    struct Work(Option<tokio::sync::oneshot::Sender<()>>);
+    impl Drop for Work {
+        fn drop(&mut self) {
+            let _ = self.0.take().unwrap().send(());
+        }
+    }
+    let held = BoundEndpoint::bind(None)?;
+    let port = held.port()?;
+    let f = fixture(port)?;
+    let root = f._root.path();
+    crate::local_ipc::prepare_root(&root.join("http-1"))?;
+    http_access::initialize(root, &f.endpoint)?;
+    let token = http_access::load(root, &f.endpoint)?;
+    let (begun, mut begins) = tokio::sync::mpsc::unbounded_channel();
+    f.gateway.set_admin(Arc::new(
+        AdminPlane::new(
+            Arc::new(move |_| {
+                let begun = begun.clone();
+                Box::pin(async move {
+                    let (ended, end) = tokio::sync::oneshot::channel();
+                    let _work = Work(Some(ended));
+                    begun.send(end)?;
+                    std::future::pending().await
+                })
+            }),
+            f.endpoint.service_instance,
+        )
+        .with_browser_access(root.to_owned(), f.endpoint.clone()),
+    ));
+    let shutdown = CancellationToken::new();
+    let stop = shutdown.clone();
+    let gateway = f.gateway.clone();
+    let serve = tokio::spawn(async move { gateway.run(held, stop).await });
+    let journey = async {
+        let mut browser = Browser { port, cookie: None };
+        browser
+            .sign_in(&token, json!({"base": null, "search": null}))
+            .await?;
+        let read = browser.request(
+            "POST",
+            "/admin/api/v1/call/service.health",
+            &json!("health"),
+        );
+        let page = async {
+            let answered = browser.text(read).await;
+            anyhow::bail!("the work never answers: {answered:?}")
+        };
+        // The request is dropped as soon as the work behind it has begun.
+        let mut end = tokio::select! {
+            answered = page => return answered,
+            begun = begins.recv() => begun.context("no work began")?,
+        };
+        tokio::time::timeout(Duration::from_secs(20), &mut end).await??;
+        Ok(())
+    }
+    .await;
+    shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(10), serve).await???;
+    journey
+}
+
 /// A listener whose reader and delivery guard a test supplies.
 struct Listener {
     fixture: Fixture,

@@ -94,7 +94,11 @@ pub(super) fn lines(
         RelationTarget::Unresolved { candidates, .. } => one_name_twice(candidates),
         _ => false,
     };
-    lines.extend(row.missing.iter().map(|entry| missing(entry, several)));
+    lines.extend(
+        row.missing
+            .iter()
+            .map(|entry| missing(status, entry, several)),
+    );
     lines
 }
 
@@ -109,10 +113,10 @@ pub(super) fn targets(status: &ReadStatus, output: &ChangeMapReply) -> Vec<Strin
 }
 
 /// What the map as a whole lacks and what its filters left out.
-pub(super) fn notes(output: &ChangeMapReply) -> Vec<String> {
+pub(super) fn notes(status: &ReadStatus, output: &ChangeMapReply) -> Vec<String> {
     let several = one_name_twice(&output.targets);
     let mut notes: Vec<String> = (output.missing.iter())
-        .map(|entry| missing(entry, several))
+        .map(|entry| missing(status, entry, several))
         .collect();
     if output.filtered.hidden > 0 {
         let roles: Vec<_> = output.filtered.roles.iter().copied().map(role).collect();
@@ -197,7 +201,31 @@ fn one_name_twice(shown: &[Subject]) -> bool {
 
 /// One open point. `several` says that the reply itself shows more than one
 /// definition of a name, which an open question alone does not prove.
-fn missing(entry: &MissingEvidence, several: bool) -> String {
+fn missing(status: &ReadStatus, entry: &MissingEvidence, several: bool) -> String {
+    if let (MissingKind::LineOutOfRange, Some(limit)) = (entry.evidence, &entry.line_limit) {
+        let path = literal(&limit.path);
+        return match limit.total_lines {
+            0 => format!(
+                "Open: The indexed copy of {path} has no lines. Choose another file or target, or refresh the index if the file changed."
+            ),
+            1 => format!(
+                "Open: The indexed copy of {path} has only 1 line. Choose line 1, or refresh the index if the file changed."
+            ),
+            total => format!(
+                "Open: The indexed copy of {path} has only {total} lines. Choose a line from 1 to {total}, or refresh the index if the file changed."
+            ),
+        };
+    }
+    if entry.evidence == MissingKind::RenamedImport {
+        return match &entry.renamed_import {
+            Some(site) => format!(
+                "Open: A file imports this name, or may import it, under another name. AIRK does not follow uses under that name. See {}, line {}.",
+                path(status, &site.at, Style::Text),
+                site.line
+            ),
+            None => "Open: A file imports this name, or may import it, under another name. AIRK does not follow uses under that name. To settle it, read the cited source.".into(),
+        };
+    }
     let lacks = match entry.evidence {
         MissingKind::Definition => "no definition of the target was found",
         MissingKind::UniqueDefinition if several => "the name has more than one definition",
@@ -214,6 +242,10 @@ fn missing(entry: &MissingEvidence, several: bool) -> String {
         MissingKind::Condition => "a condition could not be stated in full",
         MissingKind::TraceStep => "the trace stopped before the end of the path",
         MissingKind::Coverage => "not all evidence was read, so more can exist",
+        MissingKind::LineOutOfRange => "the requested line is past the end of the file",
+        MissingKind::RenamedImport => {
+            "a file imports the target under another name; AIRK does not follow uses under that name"
+        }
     };
     let why = match entry.gap {
         ClaimGap::NoSupportingEvidence => "",
@@ -228,12 +260,15 @@ fn missing(entry: &MissingEvidence, several: bool) -> String {
         ResolvingCheck::WidenSelection => "read again with the missing location selected",
         ResolvingCheck::ConsumerCheck => "confirm each consumer of the changed output",
         ResolvingCheck::EndToEndTest => "feed the producer's output to the consumer in a test",
-        ResolvingCheck::TestAssertion => "add or find an assertion that names the target",
-        ResolvingCheck::RequirementReview => "find the document that governs the target",
+        ResolvingCheck::TestAssertion => "consider adding a test before you change this code",
+        ResolvingCheck::RequirementReview => {
+            "find the document that governs this code, or confirm there is none"
+        }
         ResolvingCheck::ReadTest => "read the test to see what it checks",
         ResolvingCheck::ReadSource => "read the cited source",
         ResolvingCheck::NarrowRequest => "ask about fewer names, fewer places or one --focus",
         ResolvingCheck::FolderStatus => "see which folder gave no evidence",
+        ResolvingCheck::ChooseValidLine => "choose a line within the file",
     };
     format!("Open: {lacks}{why}. To settle it, {check}.")
 }

@@ -245,6 +245,137 @@ class SplitServiceMacInstaller(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "changed during standalone staging"):
                 package.service_layout(runtime.resolve(), files, base / "changed")
 
+    def test_macos_wrapper_replaces_dangling_airk_link_and_protects_unmounted_volumes(self):
+        script = (ROOT / "installers/macos/Install AIRK.command.in").read_text(encoding="utf-8")
+        section = script[script.index("# ---------- airk on PATH"):]
+        self.assertIn("airk_is_mountpoint", section)
+        self.assertIn("airk_dangling_cli_link", section)
+        self.assertIn("airk_replace_cli_link", section)
+        self.assertIn("/Volumes/", section)
+        self.assertNotIn("it is not claimed by this installation", section)
+        if BASH is not None:
+            result = subprocess.run([BASH, "-n"], input=script.encode("utf-8"), capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+        if BASH is not None and os.name != "nt":
+            fns = section[section.index("airk_is_mountpoint()"):section.index("airkctl=")]
+            with tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                dangling_app = base / "dangling-app"
+                dangling_app.symlink_to(base / "deleted/AIRK.app/Contents/MacOS/airk")
+                dangling_bin = base / "dangling-bin"
+                dangling_bin.symlink_to(base / "deleted/bin/airk")
+                dangling_other = base / "dangling-other"
+                dangling_other.symlink_to(base / "deleted/bin/other")
+                live_dir = base / "live/AIRK.app/Contents/MacOS"
+                live_dir.mkdir(parents=True)
+                live_bin = live_dir / "airk"
+                live_bin.write_text("ok", encoding="utf-8")
+                live_link = base / "live-link"
+                live_link.symlink_to(live_bin)
+                for path, expected_rc in (
+                    (dangling_app, 0),
+                    (dangling_bin, 0),
+                    (dangling_other, 1),
+                    (live_link, 1),
+                ):
+                    res = subprocess.run([BASH, "-c", f'{fns}\nairk_dangling_cli_link "$1"', "bash", str(path)])
+                    self.assertEqual(res.returncode, expected_rc, path.name)
+
+                vol_link = base / "vol-link"
+                vol_link.symlink_to("/Volumes/ExternalAIRK/AIRK.app/Contents/MacOS/airk")
+                # Missing /Volumes/ExternalAIRK on host -> rc 1.
+                res = subprocess.run([BASH, "-c", f'{fns}\nairk_dangling_cli_link "$1"', "bash", str(vol_link)])
+                self.assertEqual(res.returncode, 1, "vol:missing")
+                # Unmounted empty folder -> rc 1 and names /Volumes/ExternalAIRK.
+                res = subprocess.run(
+                    [BASH, "-c", f'{fns}\nairk_is_mountpoint() {{ return 1; }}\nairk_dangling_cli_link "$1"; rc=$?; printf "%s" "$airk_link_unproven_reason"; exit $rc', "bash", str(vol_link)],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(res.returncode, 1, "vol:unmounted")
+                self.assertIn("/Volumes/ExternalAIRK", res.stdout)
+                # Mounted /Volumes/ExternalAIRK -> rc 0.
+                res = subprocess.run(
+                    [BASH, "-c", f'{fns}\nairk_is_mountpoint() {{ [[ $1 == "/Volumes/ExternalAIRK" ]]; }}\nairk_dangling_cli_link "$1"', "bash", str(vol_link)],
+                )
+                self.assertEqual(res.returncode, 0, "vol:mounted")
+
+                # Two-link chain (Astra A3): outer link -> inner symlink -> unplugged volume MUST NOT count as gone.
+                inner_bin = base / "tools/bin"
+                inner_bin.mkdir(parents=True)
+                inner_link = inner_bin / "airk"
+                inner_link.symlink_to("/Volumes/UnpluggedUSB/tool")
+                outer_link = base / "chain-airk"
+                outer_link.symlink_to(inner_link)
+                res = subprocess.run([BASH, "-c", f'{fns}\nairk_dangling_cli_link "$1"', "bash", str(outer_link)])
+                self.assertEqual(res.returncode, 1, "two-link chain must not be treated as gone")
+                self.assertEqual(os.readlink(outer_link), str(inner_link))
+
+                # Atomic symlink replacement: private staging preserves .airk-link-$$.tmp sentinel,
+                # recheck stops if link changed before publish, and failing ln preserves old symlink.
+                bin_dir = base / "atomic-bin"
+                bin_dir.mkdir()
+                old_link = bin_dir / "airk"
+                old_target = str(base / "deleted/AIRK.app/Contents/MacOS/airk")
+                old_link.symlink_to(old_target)
+                receipt = base / "airkctl-link-owner.txt"
+                res = subprocess.run(
+                    [BASH, "-c", f'{fns}\nairk_symlink() {{ return 1; }}\nairk_replace_cli_link "$1" "$2" "$3" "$4"', "bash", str(old_link), old_target, str(live_bin), str(receipt)],
+                )
+                self.assertNotEqual(res.returncode, 0)
+                self.assertTrue(old_link.is_symlink(), "failed ln must preserve the old symlink")
+                self.assertEqual(os.readlink(old_link), old_target)
+                self.assertFalse(receipt.exists())
+                # Changed link target right before replace must refuse without overwriting or writing receipt.
+                res = subprocess.run(
+                    [BASH, "-c", f'{fns}\nairk_replace_cli_link "$1" "$2" "$3" "$4"', "bash", str(old_link), str(base / "other/bin/airk"), str(live_bin), str(receipt)],
+                )
+                self.assertNotEqual(res.returncode, 0, "changed link target must stop replacement")
+                self.assertEqual(os.readlink(old_link), old_target)
+                self.assertFalse(receipt.exists())
+                # Race after staging (Astra round 3): airk_symlink creates the staged link and swaps
+                # the old link for a regular file before returning; the regular file must keep its
+                # bytes, no receipt may remain, and this run's staging folder must be removed.
+                race_dir = base / "race-bin"
+                race_dir.mkdir()
+                race_link = race_dir / "airk"
+                race_link.symlink_to(old_target)
+                race_receipt = base / "race-airkctl-link-owner.txt"
+                res = subprocess.run(
+                    [
+                        BASH,
+                        "-c",
+                        f'{fns}\n'
+                        f'airk_symlink() {{ /bin/ln -s "$1" "$2"; /bin/rm -f "{race_link}"; printf "user-launcher" > "{race_link}"; }}\n'
+                        f'airk_replace_cli_link "$1" "$2" "$3" "$4"',
+                        "bash",
+                        str(race_link),
+                        old_target,
+                        str(live_bin),
+                        str(race_receipt),
+                    ],
+                )
+                self.assertNotEqual(res.returncode, 0, "swap during staging must abort before rename")
+                self.assertFalse(race_link.is_symlink(), "swapped regular file must not be overwritten by symlink")
+                self.assertEqual(race_link.read_text(encoding="utf-8"), "user-launcher")
+                self.assertFalse(race_receipt.exists(), "aborted replace must leave no receipt")
+                self.assertEqual(list(race_dir.glob(".airk-link.*")), [], "staging dir must be cleaned up")
+                # Existing sibling file at the old predictable name .airk-link-$$.tmp must survive untouched.
+                res = subprocess.run(
+                    [
+                        BASH,
+                        "-c",
+                        f'{fns}\nsentinel="{bin_dir}/.airk-link-$$.tmp"\nprintf "keep-sentinel" > "$sentinel"\nairk_replace_cli_link "$1" "$2" "$3" "$4"\nrc=$?\ntest -f "$sentinel" && [ "$(cat "$sentinel")" = "keep-sentinel" ] || exit 99\nexit $rc',
+                        "bash",
+                        str(old_link),
+                        old_target,
+                        str(live_bin),
+                        str(receipt),
+                    ],
+                )
+                self.assertEqual(res.returncode, 0, "private staging must preserve sibling .airk-link-$$.tmp sentinel")
+                self.assertEqual(os.readlink(old_link), str(live_bin))
+                self.assertTrue(receipt.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

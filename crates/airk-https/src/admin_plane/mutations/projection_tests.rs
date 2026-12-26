@@ -165,6 +165,7 @@ fn r18_actual_setup_review_apply_receipt_and_unknown_preserve_public_evidence() 
         setup_watch: false,
         exclusions: vec![],
         moves: None,
+        generated_files: None,
     };
     let request_digest = request.identity().unwrap();
     let draft = IndexSetupDraft::new(
@@ -186,6 +187,7 @@ fn r18_actual_setup_review_apply_receipt_and_unknown_preserve_public_evidence() 
         preparation: None,
         completion: None,
         legacy_adoption: None,
+        generated_files: None,
     };
     receipt.validate().unwrap();
     for response in [

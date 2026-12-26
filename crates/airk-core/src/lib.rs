@@ -34,11 +34,13 @@ pub mod evidence_reference;
 pub mod evidence_report;
 pub mod execution;
 pub mod extraction;
+pub mod generated_files;
 pub mod graph_storage;
 pub mod group_review;
 pub mod group_rules;
 pub mod help_search;
 pub mod identity;
+pub mod in_use_files;
 pub mod index_catalog;
 pub mod index_freshness;
 pub mod index_omissions;
@@ -48,6 +50,7 @@ pub mod location;
 pub mod location_selection;
 pub mod location_tree;
 pub mod mapped_binding;
+pub mod missing_exclusions;
 pub mod model_objects;
 pub mod native_admin;
 pub mod native_reads;
@@ -87,7 +90,9 @@ pub mod service_progress;
 mod service_records;
 pub mod service_resources;
 pub mod service_watch;
+pub mod size_exclusions;
 pub mod skill_catalog;
+pub mod skipped_links;
 pub mod source_control;
 pub mod source_observations;
 pub mod source_policy;
@@ -149,6 +154,11 @@ pub struct ArtifactRef {
     /// retain their original encoded representation and path binding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<extraction::ExtractionProfile>,
+    /// True when this retained entry came from an older extractor build because
+    /// the file was held in use during an extractor upgrade. Forces re-extraction
+    /// once readable and prevents reusing its payload for other files.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub older_extractor: bool,
 }
 
 impl Artifact {

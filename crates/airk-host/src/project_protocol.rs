@@ -339,6 +339,10 @@ pub struct WorkObservation {
     pub waiting_for: Option<airk_core::service_resources::WaitReason>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<crate::service_logs::JobFailure>,
+    /// The folders to leave out, if the job failed because its index is over a
+    /// size limit. They fit into one job, so they fit into this frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oversized: Option<Box<airk_core::source_policy::OversizedIndex>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integrity_observation_failure: Option<String>,
 }

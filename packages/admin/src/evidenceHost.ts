@@ -233,31 +233,43 @@ export function createBrowserEvidenceHost(ports: BrowserHostPorts): EvidenceHost
       // The earlier watch ended before the answer to this request came, so a job may or may not run.
       const state = known?.job_id ? 'running' : known?.state === 'asked' ? 'unknown' : known?.state ?? 'waiting';
       return { id, job_id: known?.job_id ?? null, state, phase: known?.phase ?? null, processed: known?.processed ?? null, total: known?.total ?? null,
-        paused: known?.paused ?? false, stalled: known?.stalled ?? false, attempt: 0, seen: null, asked: false };
+        paused: known?.paused ?? false, stalled: known?.stalled ?? false,
+        work: known?.work ?? null, canStop: known?.canStop ?? null, unit: known?.unit ?? null, activity: known?.activity ?? null,
+        elapsedMs: known?.elapsedMs ?? null, idleMs: known?.idleMs ?? null,
+        attempt: 0, seen: null, asked: false };
     });
     const finished: RefreshOutcome['finished'][number][] = [], failed: RefreshOutcome['failed'][number][] = [];
     let cancelling: RefreshProgress['cancel'] = from?.cancel ?? 'none';
     const report = () => onProgress({ cancel: cancelling, folders: folders.map(({ attempt: _, seen: __, asked: ___, ...folder }) => folder) });
-    const fail = (folder: Entry, reason: 'failed' | 'cancelled' | 'unknown', code: string | null) => { folder.state = reason; failed.push({ id: folder.id, reason, code }); };
+    const fail = (folder: Entry, reason: 'failed' | 'cancelled' | 'unknown', code: string | null) => { folder.state = reason; folder.canStop = false; failed.push({ id: folder.id, reason, code }); };
     const clear = (folder: Entry) => Object.assign(folder, { phase: null, processed: null, total: null, paused: false, stalled: false, seen: null });
     const settle = (folder: Entry, job: Rec) => {
       const attempt = num(job.attempts) ?? 0, outcome = rec(job.outcome);
       // Another attempt starts its work again, so what the earlier one had done says nothing.
       if (attempt !== folder.attempt && folder.attempt !== 0) clear(folder);
       folder.attempt = attempt;
+      const jobWork = str(job.work);
+      if (jobWork !== null) folder.work = jobWork;
+      if (typeof job.can_stop === 'boolean') folder.canStop = job.can_stop;
+      else if (jobWork === 'applying_exclusion') folder.canStop = false;
       const state = JOB_STATES[str(job.state) ?? ''] ?? 'running';
-      if (state === 'done') { folder.state = state; finished.push({ index_id: folder.id, job_id: folder.job_id!, attempt, publication: str(outcome?.revision) }); }
+      if (state === 'done') {
+        folder.state = state;
+        folder.canStop = false;
+        finished.push({ index_id: folder.id, job_id: folder.job_id!, attempt, publication: str(outcome?.revision), ...(folder.work ? { work: folder.work } : {}) });
+      }
       else if (state === 'failed' || state === 'cancelled') fail(folder, state, str(outcome?.code));
       else folder.state = state;
     };
     const live = (folder: Entry) => folder.state === 'queued' || folder.state === 'running';
+    const stoppable = (folder: Entry) => folder.canStop !== false && folder.work !== 'applying_exclusion';
     const ends = (reply: HostReply<unknown>): HostFailure | null => reply.kind === 'cancelled' ? reply : accessEnd(reply);
     const jobOf = (folder: Entry) => (result: Rec): Rec | null => { const job = rec(result.job); return job && str(job.id) === folder.job_id ? job : null; };
-    /** Asks the service once to cancel each accepted job. A lost answer is asked for again on the next round. */
+    /** Asks the service once to cancel each accepted stoppable job. A lost answer is asked for again on the next round. */
     async function stop(): Promise<HostFailure | null> {
       if (cancelling === 'none') cancelling = 'requested';
       for (const folder of folders.filter(item => item.state === 'waiting')) fail(folder, 'cancelled', null);
-      for (const folder of folders.filter(item => live(item) && !item.asked)) {
+      for (const folder of folders.filter(item => live(item) && stoppable(item) && !item.asked)) {
         const reply = await ask('jobs.cancel', body.jobsCancel(folder.job_id!), signal, jobOf(folder));
         const over = ends(reply);
         if (over) return over;
@@ -317,8 +329,69 @@ export function createBrowserEvidenceHost(ports: BrowserHostPorts): EvidenceHost
       const work = rec(observation?.progress), other = rec(observation?.job), worker = rec(observation?.worker), sequence = num(work?.sequence), grant = str(work?.grant);
       if (!work || !other || sequence === null || grant === null || work.job !== folder.job_id || other.id !== folder.job_id || other.attempts !== job.attempts
         || other.fencing_generation !== job.fencing_generation || worker?.fencing_generation !== observation!.current_fencing_generation) return;
-      if (folder.seen?.grant === grant && sequence <= folder.seen.sequence) return;
-      Object.assign(folder, { seen: { grant, sequence }, phase: str(work.phase) as RefreshPhase | null, processed: num(work.extracted_files), total: num(work.total_files), paused: work.paused === true, stalled: work.stalled === true });
+      const elapsedMs = num(work.elapsed_ms);
+      const idleMs = num(work.unpaused_idle_ms) ?? num(work.last_advance_age_ms);
+      const stalled = work.stalled === true;
+      const paused = work.paused === true;
+      if (folder.seen?.grant === grant) {
+        if (sequence < folder.seen.sequence) return;
+        if (sequence === folder.seen.sequence) {
+          // S5 clock freeze: at equal sequence within the same grant, accept
+          // monotone newer elapsed/idle/stall/pause updates without regressing
+          // or crediting new work.
+          if (elapsedMs !== null && (folder.elapsedMs === undefined || folder.elapsedMs === null || elapsedMs > folder.elapsedMs)) {
+            folder.elapsedMs = elapsedMs;
+          }
+          if (idleMs !== null && (folder.idleMs === undefined || folder.idleMs === null || idleMs > folder.idleMs)) {
+            folder.idleMs = idleMs;
+          }
+          folder.paused = paused;
+          folder.stalled = folder.stalled || stalled;
+          return;
+        }
+      }
+      const phase = str(work.phase) as RefreshPhase | null;
+      const unit = str(work.unit);
+      const extracted = num(work.extracted_files), captured = num(work.captured_files), indexed = num(work.indexed_files);
+      const reading = captured !== null || indexed !== null ? Math.max(captured ?? 0, indexed ?? 0) : extracted;
+      const processed = unit === 'files_found' ? num(work.discovered_files)
+        : unit === 'files_read' ? reading
+        : unit === 'changes_prepared' ? num(work.prepared_changes)
+        : unit === 'changes_committed' ? num(work.committed_changes)
+        : unit === 'excluded_files_removed' ? (phase === 'publishing' ? num(work.committed_changes) : num(work.prepared_changes))
+        : unit === 'objects_checked' || unit === 'objects_reclaimed' ? num(work.verified_objects)
+        : phase === 'discovering' ? num(work.discovered_files)
+        : phase === 'extracting' ? reading
+        : phase === 'preparing' ? num(work.prepared_changes)
+        : phase === 'publishing' ? num(work.committed_changes)
+        : phase === 'verifying' || phase === 'retiring' ? num(work.verified_objects)
+        : reading;
+      const rawTotal = unit === 'files_read' || unit === 'excluded_files_removed'
+        ? num(work.total_files)
+        : unit === 'changes_committed'
+          ? num(work.prepared_changes)
+        : unit !== null
+          ? null
+        : (phase === 'extracting' || phase === null ? num(work.total_files) : null);
+      const total = rawTotal !== null && rawTotal > 0 && (processed === null || processed <= rawTotal) ? rawTotal : null;
+      const nextWork = str(work.work) ?? str(other.work) ?? folder.work ?? null;
+      const nextCanStop = typeof work.can_stop === 'boolean' ? work.can_stop
+        : typeof other.can_stop === 'boolean' ? other.can_stop
+        : nextWork === 'applying_exclusion' ? false : folder.canStop ?? null;
+      Object.assign(folder, {
+        seen: { grant, sequence },
+        phase,
+        work: nextWork,
+        canStop: nextCanStop,
+        unit,
+        activity: str(work.activity),
+        processed,
+        total,
+        elapsedMs,
+        idleMs,
+        paused,
+        stalled,
+      });
     }
   }
 

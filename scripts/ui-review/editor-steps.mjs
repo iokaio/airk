@@ -33,7 +33,7 @@ const placed = (name, citation) => `${name}${citation.location ? `${citation.loc
 const ROLES = { edit_site: 'Edit site', requirement: 'Requirement', test: 'Test', possible_consumer: 'Possible consumer', compatibility: 'Compatibility' };
 /** One relationship of `airk map`: its role, the first place that supports it and the folder of that place. */
 const related = answer => ({ role, subject, citations: [first] }) =>
-  ({ label: ROLES[role] ?? assert.fail(`These steps do not know the role ${role}`), path: '', place: first ? placed(basename(first.at.path), first) : '', folder: folderOf(answer, first?.at ?? subject.at) });
+  ({ label: ROLES[role] ?? assert.fail(`These steps do not know the role ${role}`), path: '', place: first ? placed(first.at.path, first) : '', folder: folderOf(answer, first?.at ?? subject.at) });
 /** The text of the open copy dialog. */
 const COPY = `document.querySelector('.ev dialog[open] pre')?.innerText`;
 const ROWS = `[...document.querySelectorAll('.ev-row')].map(row => { const words = part => row.querySelector(part)?.textContent.trim() ?? ''; return { label: words('.ev-role'), path: words('.ev-path'), place: words('.ev-locator'), folder: words('.ev-row-foot span') }; })`;

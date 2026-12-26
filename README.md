@@ -6,7 +6,7 @@ AIRK (Artifact Indexing and Retrieval Kernel) builds a searchable index of your 
 
 **What it does not do.** AIRK needs no account, cloud service or API key, and it has no embedding model to choose, download or change. It sends no source text, questions or usage data off your machine. A coding agent that you connect is a separate program, and it may send the passages it reads to its own model provider. Search is deterministic: it finds the words you type and does not interpret a question. AIRK reads the folders you approve and never changes them. It starts no agent programs and keeps no change history, so use Git for that. It does not index PDF files and does not run inside a Docker container.
 
-**Status.** AIRK 1.10.2 is the current release, for Windows x64, macOS on Apple silicon and Intel, and Linux x64. Search expressions are a preview and their syntax may change. [Release notes](docs/releases/release-1.10.2.md) · [GitHub release](https://github.com/iokaio/airk/releases/tag/v1.10.2) · [Known issues](docs/releases/known-issues.md)
+**Status.** AIRK 1.10.3 is the current release, for Windows x64, macOS on Apple silicon and Intel, and Linux x64. Search expressions are a preview and their syntax may change. [Release notes](docs/releases/release-1.10.3.md) · [GitHub release](https://github.com/iokaio/airk/releases/tag/v1.10.3) · [Known issues](docs/releases/known-issues.md)
 
 ## From a folder to a cited result
 

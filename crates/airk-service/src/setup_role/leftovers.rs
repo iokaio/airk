@@ -91,7 +91,10 @@ fn write_items(
             text,
             "  - {}{restart} — {}",
             one_line(&display_path(Path::new(&leftover.item)), path_chars),
-            one_line(&leftover.reason, REASON_CHARS)
+            one_line(
+                super::kept::display_index_reason(&leftover.reason),
+                REASON_CHARS
+            )
         );
     }
     if items.len() > limit {
@@ -169,7 +172,7 @@ pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Opt
     );
     write_items(
         &mut text,
-        "Kept indexes in an older format",
+        "Kept indexes that need attention",
         &indexed_again,
         5,
         ITEM_CHARS,
@@ -256,7 +259,7 @@ pub(super) fn publish(folder: &Path, leftovers: &[Leftover], receipt_path: &Path
             report,
             "{}: {}",
             display_path(Path::new(&item.item)),
-            item.reason
+            super::kept::display_index_reason(&item.reason)
         );
         let _ = writeln!(
             report,

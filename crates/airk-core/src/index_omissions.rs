@@ -2,8 +2,10 @@
 //! What indexing leaves out, in the short form that replies carry. The complete
 //! record per source root is [`OmittedFiles`] and [`SourceBoundaries`].
 use crate::{
+    in_use_files::{InUseFileEntry, InUseFiles},
     omitted_files::{OmittedFiles, OmittedFormat},
     repository_boundaries::{BoundaryGapReason, SourceBoundaries},
+    skipped_links::SkippedLinks,
 };
 use serde::{Deserialize, Serialize};
 use std::{cmp::Reverse, collections::BTreeMap};
@@ -12,8 +14,16 @@ pub const MAX_FORMATS: usize = 8;
 /// Example paths for each listed format.
 pub const MAX_EXAMPLES: usize = 3;
 pub const MAX_WITHHELD_FOLDERS: usize = 8;
-/// All paths in one value together.
+/// All paths for formats and withheld folders together.
 pub const MAX_PATH_BYTES: usize = 2048;
+/// Example held files listed in `in_use_files`.
+pub const MAX_IN_USE_EXAMPLES: usize = 8;
+/// Separate byte budget for held-file names in `in_use_files`.
+pub const MAX_IN_USE_PATH_BYTES: usize = 1024;
+/// Example skipped link paths listed in `skipped_links`.
+pub const MAX_SKIPPED_LINK_EXAMPLES: usize = 8;
+/// Separate byte budget for skipped link names in `skipped_links`.
+pub const MAX_SKIPPED_LINK_PATH_BYTES: usize = 1024;
 
 /// One source root of the index, as its last complete scan observed it. `alias`
 /// is empty for the primary root.
@@ -22,6 +32,40 @@ pub struct ExaminedRoot<'a> {
     pub alias: &'a str,
     pub boundaries: &'a SourceBoundaries,
     pub omitted: &'a OmittedFiles,
+    pub in_use: Option<&'a InUseFiles>,
+    pub skipped_links: Option<&'a SkippedLinks>,
+}
+
+/// Files that another program held during the last scan.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InUseSummary {
+    pub total: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub stale: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub missing: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<InUseFileEntry>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
+}
+
+/// Symbolic links and Windows junctions skipped during the last complete scan.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkippedLinksSummary {
+    pub total: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub directories: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub files: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub other: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
 }
 
 /// What one index leaves out. Paths are spelled as the index spells them, with
@@ -49,6 +93,13 @@ pub struct IndexOmissions {
     /// `formats` or `withheld_folders` does not list everything.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
+    /// Files another program held during the last scan. Absent when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_use_files: Option<InUseSummary>,
+    /// Symbolic links and Windows junctions skipped during the last scan.
+    /// Absent when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped_links: Option<SkippedLinksSummary>,
 }
 
 /// A count per format, made before anything is indexed.
@@ -72,6 +123,9 @@ pub enum LikelyOmissions {
         /// `formats` does not list everything.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         truncated: bool,
+        /// Symbolic links and Windows junctions found in the previewed folders.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        skipped_links: u64,
     },
     /// A limit ended the look early. The folders may hold more.
     Partial {
@@ -79,6 +133,8 @@ pub enum LikelyOmissions {
         formats: Vec<LikelyFormat>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         truncated: bool,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        skipped_links: u64,
     },
     /// The folders could not be looked at.
     Unavailable {},
@@ -88,21 +144,28 @@ fn is_zero(value: &u64) -> bool {
     *value == 0
 }
 
-/// Paths admitted while the byte bound allows.
-struct Paths(usize);
+/// Paths admitted while a byte bound allows.
+struct Paths {
+    used: usize,
+    limit: usize,
+}
 
 impl Paths {
+    fn new(limit: usize) -> Self {
+        Self { used: 0, limit }
+    }
+
     fn admit(&mut self, path: &str) -> bool {
-        let next = self.0.saturating_add(path.len());
-        let admitted = next <= MAX_PATH_BYTES;
+        let next = self.used.saturating_add(path.len());
+        let admitted = next <= self.limit;
         if admitted {
-            self.0 = next;
+            self.used = next;
         }
         admitted
     }
 }
 
-fn indexed(alias: &str, path: &str) -> String {
+pub(crate) fn indexed(alias: &str, path: &str) -> String {
     match (alias.is_empty(), path.is_empty()) {
         (true, true) => ".".into(),
         (true, false) => path.into(),
@@ -126,7 +189,7 @@ fn largest<T>(formats: BTreeMap<&str, (u64, T)>) -> (Vec<(&str, u64, T)>, bool) 
 
 impl IndexOmissions {
     pub fn of(roots: &[ExaminedRoot<'_>], unexamined_roots: u64) -> Self {
-        let mut bytes = Paths(0);
+        let mut bytes = Paths::new(MAX_PATH_BYTES);
         let mut report = Self {
             unexamined_roots,
             ..Self::default()
@@ -178,6 +241,78 @@ impl IndexOmissions {
                 }
             })
             .collect();
+        let mut in_use_stale = 0u64;
+        let mut in_use_missing = 0u64;
+        let mut in_use_files = Vec::new();
+        let mut in_use_bytes = Paths::new(MAX_IN_USE_PATH_BYTES);
+        let mut in_use_truncated = false;
+        for root in roots {
+            let Some(held) = root.in_use else {
+                continue;
+            };
+            in_use_stale = in_use_stale.saturating_add(held.stale);
+            in_use_missing = in_use_missing.saturating_add(held.missing);
+            in_use_truncated |= held.is_truncated();
+            for entry in &held.entries {
+                let path = indexed(root.alias, &entry.path);
+                if in_use_files.len() < MAX_IN_USE_EXAMPLES && in_use_bytes.admit(&path) {
+                    in_use_files.push(InUseFileEntry {
+                        path,
+                        stale: entry.stale,
+                    });
+                } else {
+                    in_use_truncated = true;
+                }
+            }
+        }
+        let in_use_total = in_use_stale.saturating_add(in_use_missing);
+        if in_use_total > 0 {
+            in_use_truncated |= (in_use_files.len() as u64) < in_use_total;
+            report.in_use_files = Some(InUseSummary {
+                total: in_use_total,
+                stale: in_use_stale,
+                missing: in_use_missing,
+                files: in_use_files,
+                truncated: in_use_truncated,
+            });
+        }
+        let mut links_dirs = 0u64;
+        let mut links_files = 0u64;
+        let mut links_other = 0u64;
+        let mut link_paths = Vec::new();
+        let mut link_bytes = Paths::new(MAX_SKIPPED_LINK_PATH_BYTES);
+        let mut links_truncated = false;
+        for root in roots {
+            let Some(skipped) = root.skipped_links else {
+                continue;
+            };
+            links_dirs = links_dirs.saturating_add(skipped.directories);
+            links_files = links_files.saturating_add(skipped.files);
+            links_other = links_other.saturating_add(skipped.other);
+            links_truncated |= skipped.is_truncated();
+            for entry in &skipped.entries {
+                let path = indexed(root.alias, &entry.path);
+                if link_paths.len() < MAX_SKIPPED_LINK_EXAMPLES && link_bytes.admit(&path) {
+                    link_paths.push(path);
+                } else {
+                    links_truncated = true;
+                }
+            }
+        }
+        let links_total = links_dirs
+            .saturating_add(links_files)
+            .saturating_add(links_other);
+        if links_total > 0 {
+            links_truncated |= (link_paths.len() as u64) < links_total;
+            report.skipped_links = Some(SkippedLinksSummary {
+                total: links_total,
+                directories: links_dirs,
+                files: links_files,
+                other: links_other,
+                paths: link_paths,
+                truncated: links_truncated,
+            });
+        }
         report
     }
 }
@@ -186,6 +321,10 @@ impl LikelyOmissions {
     /// `complete` is false when a limit ended the look at any of the folders, or
     /// one of them was refused.
     pub fn of(roots: &[OmittedFiles], complete: bool) -> Self {
+        Self::of_with_links(roots, 0, complete)
+    }
+
+    pub fn of_with_links(roots: &[OmittedFiles], skipped_links: u64, complete: bool) -> Self {
         let mut counts = BTreeMap::<&str, (u64, ())>::new();
         for format in roots.iter().flat_map(|root| &root.formats) {
             let (files, ()) = counts.entry(&format.extension).or_default();
@@ -207,12 +346,14 @@ impl LikelyOmissions {
                 files,
                 formats,
                 truncated,
+                skipped_links,
             }
         } else {
             Self::Partial {
                 files,
                 formats,
                 truncated,
+                skipped_links,
             }
         }
     }

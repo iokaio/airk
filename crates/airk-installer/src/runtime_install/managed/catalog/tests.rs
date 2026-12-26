@@ -738,6 +738,7 @@ async fn actual_managed_first_pin_settles_before_connection_and_external_health(
                 additional_roots: vec![],
                 setup_watch: false,
                 exclusions: vec![],
+                generated_files: None,
             };
             let draft = control_client::request_for_version(
                 &origin.control,

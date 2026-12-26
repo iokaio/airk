@@ -8,8 +8,8 @@ import type {
 } from '../../../contracts-gen/evidence';
 
 export type {
-  ChangeMapReply, ChangeMapRequest, ChangeRole, ChangeSubject, CitedSource, Claim, ClaimBasis, ClaimGap, CoverageGap, DocumentExcerpt, DocumentLocation, DocumentReply, EvidenceBase, EvidenceCitation,
-  FailureCode, FolderFreshness, FolderRefresh, FreshnessReason, HitKind, IndexFreshness, Location, LocationInclude, LocationMode,
+  ChangeMapReply, ChangeMapRequest, ChangeRole, ChangeSubject, CitedSource, Claim, ClaimBasis, ClaimGap, ContentStaleness, CoverageGap, DocumentExcerpt, DocumentLocation, DocumentReply, EvidenceBase, EvidenceCitation,
+  FailureCode, FolderFreshness, FolderRefresh, FreshnessReason, HitKind, IndexFreshness, LineLimit, Location, LocationInclude, LocationMode,
   LocationRequest, LocationRow, LocationSelector, LocationTreeReply, MatchMode, MissingEvidence, MissingKind, ProfileFocus, ProfileReply, ProfileRequest, Property,
   ReadContext, ReadStatus, Relation, RelationTarget, Relationship, RelationshipFocus, ResolvingCheck, ResultCategory, ResultFilters, ResultOrder, ResultTotal, RuleRef, SearchInput,
   SearchOutput, SearchResult, SourceCheckState, Statement, Subject, SubjectKind, Support, UnavailableKind,

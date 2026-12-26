@@ -239,7 +239,7 @@ export function AgentConnection({ client, calls, go, epoch, details, showDetails
             {[true, false].map(on => <label class="agent-radio" key={String(on)}>
               <input type="radio" name={id + '-login'} checked={shownLogin === on} aria-labelledby={id + '-login-' + on}
                 aria-describedby={id + '-login-help-' + on}
-                disabled={!tentative.login.supported || saving.busy || !!review} onChange={() => setLogin(on)} />
+                disabled={!tentative.login.supported || saving.busy || !!review} onChange={() => { startupAction.clear(); setLogin(on); }} />
               <span id={id + '-login-' + on}>{on ? 'Start AIRK when I sign in' : 'Start AIRK manually'}</span>
               <span id={id + '-login-help-' + on} class="muted">
                 {on ? 'Available after sign-in on this computer.' : <>Start it from Admin or run <code>airk service start</code>.</>}
@@ -252,7 +252,7 @@ export function AgentConnection({ client, calls, go, epoch, details, showDetails
             busy={startupAction.busy} onClick={() => askStartup({ setting: 'login', to: shownLogin })}>Review sign-in startup</Button>
           <hr class="agent-startup-divider" />
           <div class="section-head"><strong>Keep running for agents</strong>
-            <Switch label="Keep running for agents" on={shownKeep} onChange={setKeep} disabled={saving.busy || !!review} /></div>
+            <Switch label="Keep running for agents" on={shownKeep} onChange={next => { startupAction.clear(); setKeep(next); }} disabled={saving.busy || !!review} /></div>
           <p class="muted">Saved setting: {tentative.keep_running ? 'On' : 'Off'}.</p>
           <p>Keep the service available between requests.</p>
           <p>An agent cannot wake a stopped service.</p>

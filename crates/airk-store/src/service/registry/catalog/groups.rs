@@ -10,7 +10,7 @@ use airk_core::{
     catalog_management::MAX_PAGE_BYTES,
     group_rules::{
         GroupMember, GroupRule, GroupRuleDraft, GroupSummary, MAX_GROUP_RULES, RootObservation,
-        RootWitness, RuleId, RuleReviewReason, review, review_live_place, reviewed_rules,
+        RootWitness, RuleId, RuleMode, RuleReviewReason, review, review_live_place, reviewed_rules,
     },
     index_catalog::{QueryProject, QueryProjectId},
     location_selection::Location,
@@ -103,7 +103,7 @@ pub(super) fn live_places(
     disk: Disk<'_>,
     group: QueryProjectId,
     index: Option<IndexId>,
-) -> Result<BTreeMap<RuleId, RuleReviewReason>> {
+) -> Result<(BTreeMap<RuleId, RuleReviewReason>, bool)> {
     let index = index.map(|id| id.to_string());
     let rules = rules(db, &group.to_string(), index.as_deref())?;
     let mut wanted = Wanted::default();
@@ -142,7 +142,8 @@ pub(super) fn live_places(
             reviews.insert(rule.id, reason);
         }
     }
-    Ok(reviews)
+    let has_exclusions = rules.iter().any(|rule| rule.mode == RuleMode::Exclude);
+    Ok((reviews, has_exclusions))
 }
 
 /// The groups with a rule in one folder.

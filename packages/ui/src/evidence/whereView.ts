@@ -125,9 +125,12 @@ function selected<N>(context: Context<N>, where: WhereDialog): N {
   const { h, c, s } = context, { draft } = where, words = whereWords(draft.base, {}, s.scopes.list);
   return h('section', { class: 'ev-card ev-selected', 'aria-labelledby': 'ev-selected-title' }, h('h2', { id: 'ev-selected-title' }, 'Selected locations'),
     h('p', { class: 'ev-muted' }, draft.entire ? `Entire selection: everything in ${words.name}${draft.choices.length ? ` · ${choiceSummary(draft.choices)}` : ''}` : draft.choices.length ? choiceSummary(draft.choices) : 'Nothing selected yet. Check a location or choose Entire selection.'),
-    h('ul', { class: 'ev-list-plain' }, ...draft.choices.map(choice => h('li', { key: atKey(choice.at), class: choice.mode === 'exclude' ? 'ev-warn' : '' }, icon(h, choice.mode === 'repository' ? 'branch' : 'folder', 20),
-      h('div', null, h('span', { class: 'ev-mono' }, choice.path === '.' ? choice.folder : baseParts(draft.base)?.kind === 'folder' ? choice.path : `${choice.folder}: ${choice.path}`), h('strong', null, MODES[choice.mode])),
-      button(context, null, () => c.removeChoice(atKey(choice.at)), { kind: 'bare', icon: 'close', label: `Remove ${fileName(choice.path)}`, focus: `remove:${atKey(choice.at)}`, fallback: 'where-filter' })))),
+    h('ul', { class: 'ev-list-plain' }, ...draft.choices.map(choice => {
+      const shown = choice.path === '.' ? choice.folder : baseParts(draft.base)?.kind === 'folder' ? choice.path : `${choice.folder}: ${choice.path}`;
+      return h('li', { key: atKey(choice.at), class: choice.mode === 'exclude' ? 'ev-warn' : '' }, icon(h, choice.mode === 'repository' ? 'branch' : 'folder', 20),
+        h('div', null, h('span', { class: 'ev-mono' }, shown), h('strong', null, MODES[choice.mode])),
+        button(context, null, () => c.removeChoice(atKey(choice.at)), { kind: 'bare', icon: 'close', label: `Remove ${shown}`, focus: `remove:${atKey(choice.at)}`, fallback: 'where-filter' }));
+    })),
     unresolved(context, where),
     h('div', { class: 'ev-save' }, h('label', { class: 'ev-check' }, h('input', { type: 'checkbox', checked: where.save, onChange: (event: Event) => c.saveAs((event.currentTarget as HTMLInputElement).checked), 'data-focus': 'save-as' }), h('span', null, 'Save as group')),
       where.save ? h('label', { class: 'ev-field ev-stack' }, h('span', { class: 'ev-label' }, 'Group name'), h('input', { type: 'text', value: where.name, maxlength: 128, autocomplete: 'off', 'data-focus': 'group-name', onInput: (event: Event) => c.setGroupName((event.currentTarget as HTMLInputElement).value) })) : null,

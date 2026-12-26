@@ -194,6 +194,74 @@ fn a_path_in_two_folders_names_no_file() -> Result<()> {
 }
 
 #[test]
+fn line_out_of_range_holds_only_for_one_admitted_file_with_no_cut_or_unread_folder() -> Result<()> {
+    let request: ChangeMapRequest =
+        serde_json::from_value(json!({"subject": {"kind": "target", "target": "a.rs:99"}}))?;
+    let lookup = MapLookup::Path {
+        path: "a.rs".into(),
+        line: Some(99),
+        max: 5,
+    };
+    let limit = || {
+        MapEvidence::Path(PathMatch::LineOutOfRange {
+            path: "a.rs".into(),
+            total_lines: 4,
+        })
+    };
+    let found = |folder| {
+        MapEvidence::Path(PathMatch::Found(Found {
+            items: vec![site(folder, "a.rs")],
+            complete: true,
+        }))
+    };
+
+    let mut mapping = mapping(&request);
+    answer(&mut mapping, FIRST, lookup.clone(), limit())?;
+    // Second folder still open -> Cut.
+    assert_eq!(view(&mapping).path("a.rs", Some(99), 5)?, PathMatch::Cut);
+    // Second folder cut -> Cut.
+    answer(
+        &mut mapping,
+        SECOND,
+        lookup.clone(),
+        MapEvidence::Path(PathMatch::Cut),
+    )?;
+    assert_eq!(view(&mapping).path("a.rs", Some(99), 5)?, PathMatch::Cut);
+    // Second folder also holds the file (Found or LineOutOfRange) -> Copies.
+    answer(&mut mapping, SECOND, lookup.clone(), found(SECOND))?;
+    assert_eq!(view(&mapping).path("a.rs", Some(99), 5)?, PathMatch::Copies);
+    answer(&mut mapping, SECOND, lookup.clone(), limit())?;
+    assert_eq!(view(&mapping).path("a.rs", Some(99), 5)?, PathMatch::Copies);
+    // Second folder absent -> sole LineOutOfRange survives.
+    answer(
+        &mut mapping,
+        SECOND,
+        lookup,
+        MapEvidence::Path(PathMatch::Absent),
+    )?;
+    assert_eq!(
+        view(&mapping).path("a.rs", Some(99), 5)?,
+        PathMatch::LineOutOfRange {
+            path: "a.rs".into(),
+            total_lines: 4,
+        }
+    );
+
+    // An unread sibling folder suppresses line_out_of_range in the rules.
+    let mut partial = self::mapping(&request);
+    partial.unread(index(SECOND));
+    let answer = mapped(&mut partial, |folder, _| {
+        assert_eq!(folder, index(FIRST));
+        limit()
+    })?;
+    assert_eq!(
+        gaps(&answer)?,
+        ["no_supporting_evidence coverage folder_status"]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_path_is_outside_only_when_there_is_one_excluded_copy() -> Result<()> {
     let request = request();
     for (first, second, expected) in [
@@ -323,6 +391,9 @@ fn a_place_that_cannot_be_proved_leaves_nothing_unique() -> Result<()> {
                                         complete: true,
                                     },
                                     cited: Vec::new(),
+                                    renamed_import: false,
+                                    renamed_import_in_test: false,
+                                    renamed_import_site: None,
                                 },
                                 MapLookup::Calls { .. } => MapEvidence::Calls(Found {
                                     items: Vec::new(),
@@ -555,6 +626,9 @@ fn alone(folder: IndexId, lookup: &MapLookup) -> MapEvidence {
                 complete: true,
             },
             cited: Vec::new(),
+            renamed_import: false,
+            renamed_import_in_test: false,
+            renamed_import_site: None,
         },
         MapLookup::Calls { .. } => MapEvidence::Calls(Found {
             items: Vec::new(),

@@ -15,8 +15,8 @@ use super::{
 use crate::{
     FileStore, WriterLock,
     index::{
-        self, Batch, ChunkEntry, EncodedPayload, FileChange, FileEntry, Handle, HandleKind,
-        IndexReader, IndexStage, IndexWriter, PathLookup, ResourceChange,
+        self, Batch, BatchProgress, ChunkEntry, EncodedPayload, FileChange, FileEntry, Handle,
+        HandleKind, IndexReader, IndexStage, IndexWriter, PathLookup, ResourceChange,
     },
     quota::{Quota, Reservation},
 };
@@ -218,6 +218,7 @@ fn compact_reference(
         extracted_bytes: artifact.extracted_bytes(),
         facts: artifact.facts.len(),
         profile: Some(profile.clone()),
+        older_extractor: false,
     }
 }
 
@@ -312,6 +313,23 @@ impl PlainRead {
     pub fn reconciliation(&self) -> Result<Option<Reconciliation>> {
         super::plain::stored_reconciliation(self.reader())
     }
+    /// The same record, with the exclusions that its scan used.
+    pub fn finished_scan(&self) -> Result<Option<super::plain::FinishedScan>> {
+        let Some(check) = self.reconciliation()? else {
+            return Ok(None);
+        };
+        // The record holds one digest over the roots and the exclusions of the
+        // scan. The stored configuration names both, and is the scan's own only
+        // if it gives that digest.
+        let source_policy = self
+            .collection_state()?
+            .filter(|state| state.configuration.source_identity() == check.sources)
+            .and_then(|state| state.configuration.source_policy_digest);
+        Ok(Some(super::plain::FinishedScan {
+            check,
+            source_policy,
+        }))
+    }
     /// The stored file check record, file values and refusals.
     pub fn stored_files(&self) -> Result<StoredFiles> {
         super::file_checks::stored_files(self.reader())
@@ -343,6 +361,39 @@ impl PlainRead {
             .file(path)?
             .map(|row| decode_record(&row.record))
             .transpose()
+    }
+    /// Whether this index still has content of `path` that a reader could get:
+    /// its record and its stored extraction are readable and belong together. A
+    /// path that is not indexed has none, and neither has one whose stored
+    /// content is damaged. An error that says nothing about the content, such as
+    /// a lock or a refused access, is returned.
+    pub fn holds_content(&self, path: &str) -> Result<bool> {
+        let read = || -> Result<bool> {
+            let Some(row) = self.reader().file(path)? else {
+                return Ok(false);
+            };
+            let CapturedInput { artifact, .. } = decode_record(&row.record)?;
+            let retained = artifact.retained.as_ref().context("no extraction")?;
+            let profile = retained.profile.as_ref().context("no profile")?;
+            // The checks of `CurrentRead::stored_payload`, which refuses a read.
+            ensure!(
+                retained.legacy_origin.is_none()
+                    && row.source_hash.to_string() == artifact.content_hash
+                    && row.payload == retained.object.parse::<Sha256Digest>()?,
+                "record of another content"
+            );
+            let raw = self.reader().payload(&row.payload)?;
+            ensure!(
+                raw.len() == retained.object_bytes,
+                "content of other length"
+            );
+            super::plain::decode_retained_payload(&artifact, profile, &raw)?;
+            Ok(true)
+        };
+        match read() {
+            Err(error) if !leaves_content_unknown(&error) => Ok(false),
+            known => known,
+        }
     }
     pub fn inventory(&self, path: &str) -> Result<Option<InventoryFile>> {
         self.reader()
@@ -391,6 +442,21 @@ impl PlainRead {
         };
         CapturedPayload::from_stored(compact, raw)
     }
+}
+
+/// Whether a failed read of stored content says nothing about that content: the
+/// database or the file system refused the access for a reason other than damage.
+/// Every other failure is about bytes that were read.
+pub(super) fn leaves_content_unknown(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<super::PrivateIntegrityFailure>()
+        .is_none()
+        && error.chain().any(|cause| {
+            cause.is::<std::io::Error>()
+                || cause
+                    .downcast_ref::<rusqlite::Error>()
+                    .is_some_and(|error| !index::is_index_damage(error))
+        })
 }
 
 fn decode_record(bytes: &[u8]) -> Result<CapturedInput> {
@@ -643,7 +709,12 @@ impl PlainWriter {
 
     /// Publish one batch in one transaction.
     pub fn publish(&mut self, publication: PlainPublication<'_>) -> Result<PlainCommit> {
-        self.commit(publication, None, &ObservedFiles::default())
+        self.commit(
+            publication,
+            None,
+            &ObservedFiles::default(),
+            &mut |_| Ok(()),
+        )
     }
 
     /// Publish the final batch of a scan, with what it observed of its files.
@@ -655,7 +726,20 @@ impl PlainWriter {
         scan: Option<ReconciledScan>,
         observed: &ObservedFiles,
     ) -> Result<PlainCommit> {
-        self.commit(publication, scan, observed)
+        self.commit(publication, scan, observed, &mut |_| Ok(()))
+    }
+
+    /// Publish one batch while reporting bounded groups of removed files and
+    /// reclaimed payloads inside the open transaction. Returning an error rolls
+    /// back the transaction.
+    pub fn publish_final_with_progress(
+        &mut self,
+        publication: PlainPublication<'_>,
+        scan: Option<ReconciledScan>,
+        observed: &ObservedFiles,
+        on_progress: &mut dyn FnMut(BatchProgress) -> Result<()>,
+    ) -> Result<PlainCommit> {
+        self.commit(publication, scan, observed, on_progress)
     }
 
     /// Record a complete scan that found nothing to publish, with what it
@@ -690,6 +774,7 @@ impl PlainWriter {
         publication: PlainPublication<'_>,
         scan: Option<ReconciledScan>,
         observed: &ObservedFiles,
+        on_progress: &mut dyn FnMut(BatchProgress) -> Result<()>,
     ) -> Result<PlainCommit> {
         let _stage = airk_core::stage_timing::scope("publish.plain");
         let read = PlainRead::open(&self.directory)?;
@@ -705,7 +790,9 @@ impl PlainWriter {
             self.reservation.as_ref(),
         )?;
         let files_changed = prepared.batch.files.len();
-        let commit = self.index.apply(prepared.batch)?;
+        let commit = self
+            .index
+            .apply_with_progress(prepared.batch, on_progress)?;
         ensure!(
             commit.sequence == next || (scan.is_none() && commit.sequence < next),
             "plain index sequence moved under the writer"

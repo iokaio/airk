@@ -526,7 +526,9 @@ fn write_collection(directory: &SetupDirectory, metadata: &Metadata) -> Result<(
     }
     let incarnations = directory.create_dir(OsStr::new("incarnations"))?;
     let slot = incarnations.create_dir(OsStr::new(&metadata.slot))?;
-    write_exact(&slot, "roots.json", &metadata.roots)?;
+    for (name, bytes) in metadata.slot_files() {
+        write_exact(&slot, name, bytes)?;
+    }
     slot.sync()?;
     directory.sync()
 }
@@ -551,7 +553,7 @@ pub(super) fn validate_collection(
                     "foreign initial collection incarnation"
                 );
                 let slot = incarnations.open_dir(&slot)?;
-                validate_files(&slot, &[("roots.json", metadata.roots.as_slice())])?;
+                validate_files(&slot, &metadata.slot_files())?;
             }
         } else if name == ".current-gates" {
             // A real native Collection::select observes unpublished setup and
@@ -587,11 +589,12 @@ pub(super) fn validate_collection(
         let slot = directory
             .open_dir(OsStr::new("incarnations"))?
             .open_dir(OsStr::new(&metadata.slot))?;
-        ensure!(
-            slot.read_file(OsStr::new("roots.json"), metadata.roots.len() as u64)?
-                == metadata.roots,
-            "initial source metadata changed"
-        );
+        for (name, bytes) in metadata.slot_files() {
+            ensure!(
+                slot.read_file(OsStr::new(name), bytes.len() as u64)? == bytes,
+                "initial source metadata changed"
+            );
+        }
     }
     Ok(())
 }

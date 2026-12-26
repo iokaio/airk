@@ -154,6 +154,9 @@ async fn assert_rebuild_parity(stage: RebuildStage, clean_break: bool) -> Result
                 fencing_generation: 1,
                 attempts: 1,
                 outcome: Some(JobOutcome::Succeeded { revision: None }),
+                work: None,
+                can_stop: None,
+                retry: None,
             });
         }
         observation.cleanup = Some(RebuildCleanup {

@@ -13,16 +13,19 @@ use airk_core::{
         CatalogOperation, CatalogPage, CatalogPreview, CatalogReceipt, CatalogRequest,
         RetainedIndex, catalog_operation_id,
     },
+    catalog_policy::PolicySnapshot,
     catalog_setup::{IndexSetupDraft, IndexSetupReceipt, SetupStage},
     catalog_source_change::IndexRetirementReason,
     catalog_source_draft::{
         SourceMutationDraft, SourceMutationDraftSelection, SourceMutationSelection,
     },
+    generated_files::GeneratedFilesChoices,
     group_review::GroupSummary,
     group_rules::{GroupRule, RootWitness},
     identity::Sha256Digest,
     index_catalog::{
-        CatalogCapabilities, DenyId, RemovedIndexData, ScopeAtom, SourceImportState, SourceRootId,
+        CatalogCapabilities, DenyId, PathScope, RemovedIndexData, ScopeAtom, SourceImportState,
+        SourceRootId,
     },
     location_selection::Location,
     service::{
@@ -30,7 +33,10 @@ use airk_core::{
     },
     service_configuration::{ConfigurationRequest, ProjectConfiguration},
     service_watch::{WatchBackend, WatchObservation},
-    source_policy::{DenyReason, DenyRule, POLICY_SCHEMA, PolicyChange, SourcePolicy, SourceRoot},
+    size_exclusions::{SizeExclusion, SizeLimit},
+    source_policy::{
+        DenyReason, DenyRule, POLICY_SCHEMA, PolicyChange, SourcePolicy, SourceRoot, TrimRule,
+    },
 };
 use std::{
     cell::{Cell, RefCell},
@@ -160,6 +166,9 @@ pub(in crate::cli) fn job(byte: u8, index: &str, state: JobState) -> JobRecord {
         fencing_generation: 1,
         attempts: 1,
         outcome: None,
+        work: None,
+        can_stop: None,
+        retry: None,
     }
 }
 
@@ -210,6 +219,8 @@ pub(in crate::cli) struct Library {
     /// How many more applies the service accepts without finishing them.
     pub unfinished_applies: Cell<usize>,
     pub accepted: RefCell<Vec<FenceIntent>>,
+    /// The exclusions of Docs.
+    pub policy: RefCell<Option<SourcePolicy>>,
     /// Requests that would change something, in order.
     pub changes: RefCell<Vec<Value>>,
     /// Every method name, in order.
@@ -291,6 +302,7 @@ impl Library {
             lose_next_apply: Cell::new(false),
             unfinished_applies: Cell::new(0),
             accepted: RefCell::default(),
+            policy: RefCell::default(),
             changes: RefCell::default(),
             methods: RefCell::default(),
             script: RefCell::default(),
@@ -361,6 +373,7 @@ impl Library {
                 revision: revision(self.revision.get()),
                 items,
                 continuation: None,
+                missing_exclusions: None,
             },
             capabilities: CatalogCapabilities {
                 maximum_registry_schema: 15,
@@ -409,6 +422,13 @@ impl Library {
                     path: path.clone(),
                 };
                 let rule_id = DenyId::from_identity(selection.key.nonce);
+                let change = PolicyChange::Trim {
+                    rule_id,
+                    selector: selector.clone(),
+                };
+                if let Some(changed) = self.policy_change(index, &change, operation_id) {
+                    return changed;
+                }
                 let roots = (self.sources.borrow().iter())
                     .filter(|source| source.index_id == index.id)
                     .map(|source| SourceRoot {
@@ -438,14 +458,16 @@ impl Library {
                         rule_id,
                         reason: DenyReason::Trim,
                         created_epoch: CatalogRevision::INITIAL,
+                        size: None,
                     }],
+                    generated_files: None,
                 };
                 CatalogOperation::ChangeIndexPolicy {
                     id: index.id,
                     expected_source_revision: index.source_revision,
                     expected_policy_epoch: 0,
                     expected_policy_digest: None,
-                    change: PolicyChange::Trim { rule_id, selector },
+                    change,
                     configuration: Box::new(ConfigurationRequest {
                         prepare: false,
                         incarnation: self.namespace(),
@@ -458,8 +480,102 @@ impl Library {
                     engine_identity: Sha256Digest::from_bytes([9; 32]),
                 }
             }
+            SourceMutationSelection::ReplaceSizeExclusions { removed, added } => {
+                let added = (1..).zip(added).map(|(byte, selector)| TrimRule {
+                    rule_id: DenyId::from_identity(Incarnation::from_bytes([byte; 16])),
+                    selector: selector.clone(),
+                });
+                let change = PolicyChange::ReplaceSizeExclusions {
+                    removed: removed.clone(),
+                    added: added.collect(),
+                };
+                self.policy_change(index, &change, operation_id)
+                    .expect("a replacement needs exclusions")
+            }
+            SourceMutationSelection::ChooseGeneratedFiles { on, kept } => {
+                let change = PolicyChange::ChooseGeneratedFiles {
+                    choices: GeneratedFilesChoices::new(*on, kept.clone()),
+                };
+                self.policy_change(index, &change, operation_id)
+                    .expect("this library starts a policy only with an exclusion")
+            }
             other => panic!("no command asks for {other:?}"),
         }
+    }
+
+    /// A change of the exclusions that this library holds, if it holds any.
+    fn policy_change(
+        &self,
+        index: &IndexDefinition,
+        change: &PolicyChange,
+        operation_id: Incarnation,
+    ) -> Option<CatalogOperation> {
+        let policy = self.policy.borrow();
+        let policy = policy.as_ref()?;
+        let digest = policy.identity().unwrap();
+        let after = policy.preview_change(digest, change.clone()).unwrap().after;
+        Some(CatalogOperation::ChangeIndexPolicy {
+            id: index.id,
+            expected_source_revision: index.source_revision,
+            expected_policy_epoch: policy.epoch.get(),
+            expected_policy_digest: Some(digest),
+            change: change.clone(),
+            configuration: Box::new(ConfigurationRequest {
+                prepare: false,
+                incarnation: self.namespace(),
+                settings: index.backing.binding,
+                configuration: ProjectConfiguration::ApplySourcePolicy {
+                    policy: Box::new(after),
+                    operation_id,
+                },
+            }),
+            engine_identity: Sha256Digest::from_bytes([9; 32]),
+        })
+    }
+
+    /// Give Docs these folders that AIRK left out for size: source root, path
+    /// and gibibytes. Each held 1,000 files.
+    pub fn left_out_for_size(self, folders: &[(&str, &str, u64)]) -> Self {
+        let root = |id: &str, alias: Option<&str>| SourceRoot {
+            id: id.parse().unwrap(),
+            canonical_path: format!("/source/{id}"),
+            aliases: alias.map(str::to_owned).into_iter().collect(),
+            owner: alias.is_none(),
+        };
+        let denies = (0x60..)
+            .zip(folders)
+            .map(|(byte, (root, path, gibibytes))| DenyRule {
+                source_root_id: root.parse().unwrap(),
+                kind: PathScope::Subtree,
+                path: (*path).into(),
+                rule_id: DenyId::from_identity(Incarnation::from_bytes([byte; 16])),
+                reason: DenyReason::Size,
+                created_epoch: CatalogRevision::INITIAL,
+                size: Some(SizeExclusion {
+                    limit: SizeLimit::SourceBytes,
+                    allowed: 4 << 30,
+                    measured: 9 << 30,
+                    source_bytes: gibibytes << 30,
+                    files: 1000,
+                    extracted_bytes: None,
+                }),
+            })
+            .collect();
+        let policy = SourcePolicy {
+            schema: POLICY_SCHEMA.into(),
+            index_id: DOCS.parse().unwrap(),
+            owner_binding: binding(DOCS),
+            namespace: "collections-1.4".into(),
+            collection: "default".into(),
+            epoch: revision(2),
+            roots: vec![root(DOCS_ROOT, None), root(SHARED_ROOT, Some("shared"))],
+            positive_includes: None,
+            denies,
+            generated_files: None,
+        };
+        policy.validate().unwrap();
+        self.policy.replace(Some(policy));
+        self
     }
 
     fn intent(request: &CatalogRequest) -> FenceIntent {
@@ -598,6 +714,7 @@ impl Library {
             preparation: None,
             completion: None,
             legacy_adoption: None,
+            generated_files: None,
             request,
         };
         let mut setups = self.setups.borrow_mut();
@@ -714,6 +831,23 @@ impl Library {
                 ControlResponse::CatalogIndexSetupReceipt { receipt }
             }
             ControlMethod::CatalogIndexSetupApply { draft } => self.added(&draft),
+            ControlMethod::CatalogPolicyStatus { index_id } => {
+                let policy = self.policy.borrow().clone();
+                ControlResponse::CatalogPolicyStatus {
+                    index_id,
+                    snapshot: policy.map(|policy| PolicySnapshot {
+                        schema: 1,
+                        operation_id: Incarnation::from_bytes([0x71; 16]),
+                        policy,
+                        job: Sha256Digest::from_bytes([0x72; 32]),
+                        application: None,
+                        application_job: None,
+                        last_error: None,
+                        size_adjustment_open: false,
+                    }),
+                    job: None,
+                }
+            }
             other => panic!(
                 "unexpected request {}",
                 serde_json::to_value(&other).unwrap()
@@ -740,6 +874,9 @@ impl Native for Library {
                 | "catalog_source_mutation_draft"
                 | "catalog_index_setup_receipt"
                 | "catalog_index_move_draft"
+                | "catalog_index_setup_measure"
+                | "catalog_policy_status"
+                | "catalog_policy_measure"
         ) {
             self.changes.borrow_mut().push(body);
         }
@@ -784,7 +921,13 @@ pub(super) fn watch(enabled: bool) -> WatchObservation {
 fn a_stored_path_is_shown_as_people_write_it() {
     for (stored, shown) in [
         (r"\\?\C:\code\docs", r"C:\code\docs"),
+        (r"\\?\C:\", r"C:\"),
         (r"\\?\UNC\server\share\docs", r"\\server\share\docs"),
+        (r"\\?\unc\server\share\docs", r"\\server\share\docs"),
+        (
+            r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\docs",
+            r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\docs",
+        ),
         (r"C:\code", r"C:\code"),
         ("/source/docs", "/source/docs"),
     ] {

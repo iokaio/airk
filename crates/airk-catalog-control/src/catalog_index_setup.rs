@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Explicit native filesystem preparation after an exact catalog reservation.
 //! No evidence read, indexing job, watcher or model setup is performed here.
-use crate::catalog_source_change_control::resolved_selector;
+use crate::catalog_source_change_control::{resolved_place, resolved_selector};
 use airk_core::{
     catalog_setup::{IndexSetupReceipt, IndexSetupRequest, SetupStage, SetupStorageAction},
     identity::{Incarnation, Sha256Digest, framed_digest},
@@ -199,6 +199,16 @@ fn review_filesystem(
                     &exclusion.path
                 )? == exclusion.path,
                 "native setup exclusion differs from its source"
+            );
+        }
+        for kept in request
+            .generated_files
+            .iter()
+            .flat_map(|chosen| &chosen.kept)
+        {
+            ensure!(
+                resolved_place(Path::new(&kept.source), &kept.place)? == kept.place,
+                "a folder that native setup keeps differs from its source"
             );
         }
     }
@@ -637,4 +647,4 @@ fn file_identity(file: &File) -> Result<(u32, u64, u32)> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

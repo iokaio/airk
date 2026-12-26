@@ -191,6 +191,13 @@ mod tests {
         // Each expected guide explains the action or setting named in the question.
         for (question, expected) in [
             ("index a folder", "indexing"),
+            ("my folder is too large to index", "folder-size"),
+            (
+                "choose what to leave out because of the size",
+                "folder-size",
+            ),
+            ("why are my logs missing", "generated-files"),
+            ("keep generated files in the index", "generated-files"),
             ("move an index to another drive", "index-move"),
             ("free disk space", "index-remove"),
             ("connect an agent", "agents"),

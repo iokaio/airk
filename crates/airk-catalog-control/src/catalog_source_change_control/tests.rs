@@ -34,7 +34,7 @@ fn setup_sources(review: &IndexReview) -> Vec<airk_core::catalog_setup::SetupSou
         .collect()
 }
 
-fn policy_registry_fixture() -> Result<(
+pub(super) fn policy_registry_fixture() -> Result<(
     tempfile::TempDir,
     PathBuf,
     ServiceRegistry,
@@ -83,7 +83,7 @@ fn policy_registry_fixture() -> Result<(
     Ok((owner, control, registry, index, source))
 }
 
-fn apply_policy_draft_fixture(
+pub(super) fn apply_policy_draft_fixture(
     registry: &mut ServiceRegistry,
     draft: &SourceMutationDraft,
     index: &IndexDefinition,
@@ -479,7 +479,7 @@ fn complete_native_trim_draft_binds_canonical_policy_configuration_and_review_wi
         &index.backing.collection,
     )?
     .select()?;
-    let original_settings = settings_digest(&settings.store, &index.backing.root)?;
+    let original_settings = read_settings_digest(&settings.store, &index.backing.root)?;
     let original_source = std::fs::read(Path::new(&source.canonical_path).join("original.txt"))?;
     let draft = draft_native(&mut registry, &control, &selection, instance, engine)
         .context("complete positive native trim draft")?;
@@ -556,7 +556,7 @@ fn complete_native_trim_draft_binds_canonical_policy_configuration_and_review_wi
             .is_none()
     );
     assert_eq!(
-        settings_digest(&settings.store, &index.backing.root)?,
+        read_settings_digest(&settings.store, &index.backing.root)?,
         original_settings
     );
     assert_eq!(
@@ -738,7 +738,7 @@ fn actual_owned_inspection_preserves_collection_identity_and_changes_no_configur
     )?;
     let selected = collection.select()?;
     let original = std::fs::read(selected.store.directory().join("roots.json"))?;
-    let settings = settings_digest(&selected.store, &review.index.backing.root)?;
+    let settings = read_settings_digest(&selected.store, &review.index.backing.root)?;
     let (configuration, before, after) = inspect_configuration(
         &control,
         Incarnation::from_bytes([1; 16]),
@@ -906,5 +906,77 @@ fn missing_event_review_requires_not_found_and_a_real_canonical_parent() -> Resu
         std::os::unix::fs::symlink(&base, &parent)?;
         assert!(require_missing_with_plain_parent(&parent.join("missing-child")).is_err());
     }
+    Ok(())
+}
+
+#[test]
+fn source_and_policy_preview_succeed_while_collection_writer_lock_is_held() -> Result<()> {
+    let (owner, control, mut registry, index, primary) = policy_registry_fixture()?;
+    let collection = Collection::existing(
+        Path::new(&index.backing.data_root),
+        &index.backing.root,
+        &index.backing.collection,
+    )?;
+    let selected = collection.select()?;
+    let expected_settings = read_settings_digest(&selected.store, &index.backing.root)?;
+
+    // Hold the exclusive collection writer lock (as a running Verify turn does).
+    let _held_writer_lock = selected.store.lock()?;
+
+    let state = registry.catalog_state()?.expect("activated catalog");
+    let (namespace, epoch) = registry.saved_request_epoch()?;
+    let add_root = draft(
+        &mut registry,
+        &control,
+        &SourceMutationDraftSelection {
+            key: airk_core::service::RequestKey {
+                namespace,
+                epoch,
+                nonce: Incarnation::from_bytes([55; 16]),
+            },
+            expected_catalog_revision: state.revision,
+            index_id: index.id,
+            change: SourceMutationSelection::AddRoot {
+                alias: "extra".into(),
+                path: owner
+                    .path()
+                    .canonicalize()?
+                    .join("extra")
+                    .to_str()
+                    .unwrap()
+                    .into(),
+            },
+        },
+    )?;
+    assert_eq!(
+        add_root.preview_digest,
+        add_root.preview.identity()?,
+        "source preview under held writer lock must produce canonical digest"
+    );
+
+    let trim_path = draft(
+        &mut registry,
+        &control,
+        &SourceMutationDraftSelection {
+            key: airk_core::service::RequestKey {
+                namespace,
+                epoch,
+                nonce: Incarnation::from_bytes([56; 16]),
+            },
+            expected_catalog_revision: state.revision,
+            index_id: index.id,
+            change: SourceMutationSelection::TrimPath {
+                source_root_id: primary.id,
+                kind: airk_core::index_catalog::PathScope::Exact,
+                path: "original.txt".into(),
+            },
+        },
+    )?;
+    assert_eq!(
+        trim_path.preview_digest,
+        trim_path.preview.identity()?,
+        "policy preview under held writer lock must produce canonical digest"
+    );
+    let _ = expected_settings;
     Ok(())
 }

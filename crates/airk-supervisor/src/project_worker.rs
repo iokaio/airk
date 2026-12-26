@@ -41,6 +41,7 @@ use tokio::{
 
 mod admin;
 mod admission;
+mod oversized;
 mod scopes;
 
 /// Service functions the project owner calls but does not own. The service
@@ -58,6 +59,8 @@ pub struct Hooks {
     /// delivery. The project supervisor puts its own board here. A worker in a
     /// process of its own has an empty one, so it never extends a dated check.
     pub(crate) watch: crate::source_supervisor::ContinuityBoard,
+    #[cfg(test)]
+    pub(crate) hold_idle_exit: Option<Arc<dyn Fn(WorkerIdentity) + Send + Sync>>,
 }
 struct State {
     control: std::path::PathBuf,
@@ -92,8 +95,10 @@ fn draining(error: &anyhow::Error) -> bool {
 struct WorkState {
     active: Option<airk_core::identity::Incarnation>,
     finished: Option<airk_core::identity::Incarnation>,
+    result_pending: bool,
     maintenance: Option<airk_core::service::MaintenanceObservation>,
     failure: Option<airk_host::service_logs::JobFailure>,
+    oversized: Option<Box<airk_core::source_policy::OversizedIndex>>,
     integrity_observation_failure: Option<String>,
 }
 
@@ -101,6 +106,7 @@ fn work_status_reply(
     status: &mut WorkState,
     progress: Option<Box<airk_core::service_progress::WorkProgress>>,
 ) -> Reply {
+    status.result_pending = false;
     Reply::WorkStatus {
         observation: protocol::WorkObservation {
             schema: protocol::WorkObservationSchema::V2,
@@ -108,6 +114,7 @@ fn work_status_reply(
             finished: status.finished,
             maintenance: status.maintenance.clone(),
             failure: status.failure.clone(),
+            oversized: status.oversized.clone(),
             integrity_observation_failure: status.integrity_observation_failure.take(),
             progress,
             waiting_for: status
@@ -115,6 +122,42 @@ fn work_status_reply(
                 .and_then(|_| airk_kernel::service_execution::waiting_for()),
         },
     }
+}
+
+fn idle_for_retirement(
+    connections: usize,
+    busy: bool,
+    maintenance_waiting: bool,
+    fenced: bool,
+    status: &Mutex<WorkState>,
+    broker: &Mutex<Broker>,
+    now: Instant,
+) -> bool {
+    if connections != 0
+        || busy
+        || maintenance_waiting
+        || fenced
+        || status.lock().map_or(true, |status| {
+            status.result_pending || status.active.is_some()
+        })
+    {
+        return false;
+    }
+    broker.lock().is_ok_and(|broker| {
+        let census = broker.status(now);
+        census.accepting && census.pending_connections == 0 && census.active_queries == 0
+    })
+}
+
+fn no_saved_work_before(
+    control: &Path,
+    project: airk_core::service::ProjectBinding,
+    deadline: Instant,
+) -> bool {
+    ServiceRegistry::with_saved_before(control, Some(deadline), None, |saved| {
+        Ok(!saved.has_unsettled_work(project)?)
+    })
+    .unwrap_or(false)
 }
 
 fn integrity_observation_code(error: &anyhow::Error) -> &'static str {
@@ -226,17 +269,18 @@ fn recover_jobs(
     registry: &mut ServiceRegistry,
     lease: &ProjectLease,
     receipt: Option<&airk_store::service::collection::RebuildReceipt>,
-    stored: impl FnOnce() -> Result<Option<airk_core::index_freshness::Reconciliation>>,
+    stored: impl FnOnce() -> Result<Option<airk_store::current::plain::FinishedScan>>,
 ) -> Result<Option<Instant>> {
     use airk_store::service::registry::CommittedScan;
-    let read = if registry.interrupted_scan(lease)? {
+    let read = if registry.interrupted_scan(lease, receipt)? {
         stored()
     } else {
         Ok(None)
     };
     let error = match read {
-        Ok(proof) => {
-            registry.recover_committed_jobs(lease, receipt, CommittedScan::Read(proof.as_ref()))?;
+        Ok(finished) => {
+            let scan = CommittedScan::Read(finished.as_ref());
+            registry.recover_committed_jobs(lease, receipt, scan)?;
             return Ok(None);
         }
         Err(error) => error,
@@ -260,14 +304,13 @@ fn recover_jobs(
         .as_millis()
         .try_into()?;
     let next = registry.defer_committed_scan(lease, now)?;
-    registry.recover_committed_jobs(
-        lease,
-        receipt,
-        match next {
-            Some(_) => CommittedScan::Unread,
-            None => CommittedScan::Unreadable { code: &code },
-        },
-    )?;
+    // A rebuild waits too: its scan says which exclusions it used. If the reads
+    // are used up, its receipt alone still settles it.
+    let (receipt, scan) = match next {
+        Some(_) => (None, CommittedScan::Unread),
+        None => (receipt, CommittedScan::Unreadable { code: &code }),
+    };
+    registry.recover_committed_jobs(lease, receipt, scan)?;
     Ok(next.map(|next| Instant::now() + Duration::from_millis(next.saturating_sub(now))))
 }
 
@@ -808,12 +851,22 @@ fn defer_startup_wait(
     Ok(true)
 }
 
+#[cfg(test)]
 fn execute(
     kernel: &Kernel,
     kind: JobKind,
     job: airk_core::identity::Sha256Digest,
     request: RefreshRequest,
 ) -> Result<JobOutcome> {
+    execute_observed(kernel, kind, job, request).map(|(outcome, _)| outcome)
+}
+
+fn execute_observed(
+    kernel: &Kernel,
+    kind: JobKind,
+    job: airk_core::identity::Sha256Digest,
+    request: RefreshRequest,
+) -> Result<(JobOutcome, bool)> {
     use airk_core::service_progress::WorkPhase;
     airk_kernel::service_execution::progress_phase(match kind {
         JobKind::Index | JobKind::Reconcile | JobKind::Rebuild => WorkPhase::Discovering,
@@ -825,12 +878,15 @@ fn execute(
         JobKind::Maintain => WorkPhase::Retiring,
     });
     if kind == JobKind::Recover {
-        return Ok(JobOutcome::Succeeded {
-            revision: kernel.recover_service_publication()?,
-        });
+        return Ok((
+            JobOutcome::Succeeded {
+                revision: kernel.recover_service_publication()?,
+            },
+            false,
+        ));
     }
     if kind == JobKind::Maintain {
-        return Ok(JobOutcome::Succeeded { revision: None });
+        return Ok((JobOutcome::Succeeded { revision: None }, false));
     }
     let selected =
         kernel
@@ -844,9 +900,12 @@ fn execute(
             // Committed. Reading the publication back could only turn this
             // success into a failure.
             let (_, receipt) = kernel.refresh_service_sources(request)?;
-            Ok(JobOutcome::Succeeded {
-                revision: Some(receipt.proof.publication),
-            })
+            Ok((
+                JobOutcome::Succeeded {
+                    revision: Some(receipt.proof.publication),
+                },
+                receipt.proof.in_use_files > 0,
+            ))
         }
         JobKind::Verify => unreachable!("service Verify owns its durable continuation"),
         JobKind::Recover
@@ -857,9 +916,21 @@ fn execute(
         | JobKind::Repair => {
             unreachable!("handled outside ordinary execution")
         }
-        JobKind::Rebuild => Ok(JobOutcome::Succeeded {
-            revision: Some(kernel.rebuild_service_for(job, request)?),
-        }),
+        JobKind::Rebuild => {
+            let revision = kernel.rebuild_service_for(job, request)?;
+            let in_use = kernel
+                .refresh_service_snapshot()
+                .and_then(|s| s.stored_reconciliation())
+                .ok()
+                .flatten()
+                .is_some_and(|r| r.in_use_files > 0);
+            Ok((
+                JobOutcome::Succeeded {
+                    revision: Some(revision),
+                },
+                in_use,
+            ))
+        }
     }
 }
 
@@ -997,7 +1068,7 @@ pub(crate) async fn serve(
             if incompatible_index {
                 Ok(None)
             } else {
-                kernel.stored_reconciliation()
+                kernel.finished_scan()
             }
         },
     )?;
@@ -1006,16 +1077,42 @@ pub(crate) async fn serve(
     }
     // A crash after the accepted Configure result settles but before catalog
     // bookkeeping must not require replaying a policy change or clearing its deny.
+    let mut catalog_policy_cleanup_pending = false;
     if scopes_required
         && let Some(index) = registry.catalog_index_for_binding(init.project)?
         && let Some(snapshot) = registry.catalog_policy_status(index.id)?
-        && snapshot
+    {
+        if snapshot
             .application
             .as_ref()
             .is_none_or(|report| report.physical_cleanup_pending)
-        && registry.job(snapshot.job)?.state == airk_core::service::JobState::Succeeded
-    {
-        registry.catalog_record_policy_job(index.id, snapshot.operation_id)?;
+            && registry.job(snapshot.job)?.state == airk_core::service::JobState::Succeeded
+        {
+            registry.catalog_record_policy_job(index.id, snapshot.operation_id)?;
+        }
+        // S8: if local capsule already saved clean after a prior catalog write
+        // failed, replay that clean local receipt on worker start without
+        // repeating deletion.
+        if let Some(refreshed) = registry.catalog_policy_status(index.id)?
+            && refreshed
+                .application
+                .as_ref()
+                .is_some_and(|report| report.physical_cleanup_pending)
+        {
+            if let Some(local) = kernel.applied_source_policy_report()?
+                && local.operation_id == refreshed.operation_id
+                && !local.physical_cleanup_pending
+            {
+                registry.catalog_record_policy_cleanup(
+                    &lease,
+                    index.id,
+                    refreshed.operation_id,
+                    &local,
+                )?;
+            } else {
+                catalog_policy_cleanup_pending = true;
+            }
+        }
     }
     airk_kernel::service_execution::checkpoint()?;
     // Only an actually opened retained index can become an automatic audit
@@ -1037,9 +1134,12 @@ pub(crate) async fn serve(
     airk_kernel::service_execution::checkpoint()?;
     // Recovery is durable desired work, admitted by the service rather than an
     // unaccounted startup replay. Failed recovery leaves the owner reachable.
+    let startup_now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |time| time.as_millis().min(u64::MAX as u128) as u64);
     if !incompatible_index
         && kernel.service_recovery_required().unwrap_or(false)
-        && !registry.source_failure_blocked(init.project)?
+        && !registry.source_failure_waiting(init.project, startup_now_ms)?
     {
         registry.enqueue_internal(
             init.project,
@@ -1049,9 +1149,16 @@ pub(crate) async fn serve(
         )?;
     }
     let pending_retirements = kernel.pending_service_retirements()?;
+    let local_policy_cleanup_pending = kernel
+        .applied_source_policy_report()
+        .ok()
+        .flatten()
+        .is_some_and(|report| report.physical_cleanup_pending);
     let previous_maintenance = registry.maintenance_observation(init.project)?;
     if !incompatible_index
         && (pending_retirements > 0
+            || local_policy_cleanup_pending
+            || catalog_policy_cleanup_pending
             || previous_maintenance
                 .as_ref()
                 .is_none_or(|value| !value.objects_checked))
@@ -1149,9 +1256,13 @@ pub(crate) async fn serve(
         while !job_closing.load(Ordering::Acquire) {
             // Until then no other job of this folder can be claimed.
             if unread_scan.is_some_and(|at| Instant::now() >= at) {
-                unread_scan = recover_jobs(&init.runtime, &mut registry, &job_lease, None, || {
-                    kernel.stored_reconciliation()
-                })?;
+                unread_scan = recover_jobs(
+                    &init.runtime,
+                    &mut registry,
+                    &job_lease,
+                    receipt.as_ref(),
+                    || kernel.finished_scan(),
+                )?;
             }
             let (allowance, watch) =
                 match work_runtime.block_on(next_work_turn(&mut work_receiver, &lexical_audit)) {
@@ -1173,9 +1284,13 @@ pub(crate) async fn serve(
             );
             if let Some(job) = registry.claim_job_id(&job_lease, allowance.job)? {
                 let mut automatic_settled = false;
+                let mut source_in_use = false;
                 let mut verify_admission = None;
                 let mut completed_maintenance = None;
                 let mut failure_detail = None;
+                let mut oversized_index = None;
+                // The exclusions of a scan of the whole folder that completed.
+                let mut scanned_policy = None;
                 let mut audit_drain = None;
                 let mut audit_completion = None;
                 let mut query_completion = None;
@@ -1475,9 +1590,50 @@ pub(crate) async fn serve(
                             explicit: registry.explicitly_requested(job.id, init.service)?,
                             watch,
                         };
-                        let outcome = with_private_maintenance_log(&init.runtime, &warned, || {
-                            execute(&kernel, kind, job.id, request)
-                        })?;
+                        let executed = with_private_maintenance_log(&init.runtime, &warned, || {
+                            execute_observed(&kernel, kind, job.id, request)
+                        });
+                        let scans_folder = scopes_required
+                            && matches!(
+                                job.kind,
+                                JobKind::Index | JobKind::Reconcile | JobKind::Rebuild
+                            );
+                        let outcome = match executed {
+                            Ok((outcome, in_use)) => {
+                                source_in_use = in_use;
+                                outcome
+                            }
+                            Err(error) if scans_folder => {
+                                match oversized::measure(
+                                    &kernel, &registry, &identity, job.id, &error,
+                                ) {
+                                    Ok(found) => oversized_index = found,
+                                    // The job was told to stop.
+                                    Err(stopped)
+                                        if draining(&stopped)
+                                            || stopped
+                                                .is::<airk_kernel::service_execution::Canceled>(
+                                                ) =>
+                                    {
+                                        return Err(stopped);
+                                    }
+                                    // The failure of the scan is what the job reports.
+                                    Err(unmeasured) => {
+                                        let _ = airk_host::service_logs::record_service_error(
+                                            &init.runtime,
+                                            "oversized_folder_measurement",
+                                            "oversized_folder_measurement_failed",
+                                            &unmeasured,
+                                        );
+                                    }
+                                }
+                                return Err(error);
+                            }
+                            Err(error) => return Err(error),
+                        };
+                        if scans_folder && matches!(outcome, JobOutcome::Succeeded { .. }) {
+                            scanned_policy = kernel.source_policy_digest().ok().flatten();
+                        }
                         // What follows only describes a finished result. It cannot turn a
                         // committed one into a failure.
                         let committed = matches!(
@@ -1527,9 +1683,77 @@ pub(crate) async fn serve(
                             airk_kernel::service_execution::progress_phase(
                                 airk_core::service_progress::WorkPhase::Retiring,
                             );
-                            let (mut maintenance, maintenance_detail) =
+                            let (mut maintenance, mut maintenance_detail) =
                                 observe_maintenance(&kernel)?;
                             maintenance.failed |= warned.get();
+                            let removed_files = u64::from(maintenance.removed_files);
+                            let policy_pending = maintenance
+                                .pending_incarnations
+                                .is_some_and(|count| count > 0)
+                                || maintenance.pending_objects;
+                            let catalog_pending_op = if scopes_required {
+                                registry
+                                    .catalog_index_for_binding(identity.project)?
+                                    .and_then(|index| {
+                                        registry
+                                            .catalog_policy_status(index.id)
+                                            .transpose()
+                                            .map(|res| res.map(|snap| (index.id, snap)))
+                                    })
+                                    .transpose()?
+                                    .filter(|(_, snap)| {
+                                        snap.application
+                                            .as_ref()
+                                            .is_some_and(|app| app.physical_cleanup_pending)
+                                    })
+                                    .map(|(id, snap)| (id, snap.operation_id))
+                            } else {
+                                None
+                            };
+                            apply_pending_source_policy_cleanup(
+                                &mut maintenance,
+                                &mut maintenance_detail,
+                                scopes_required,
+                                || {
+                                    // S9: share the single maintenance pass result instead of
+                                    // running maintain_service_collection() a second time.
+                                    if let Some(report) = kernel
+                                        .record_pending_source_policy_cleanup(
+                                            removed_files,
+                                            policy_pending,
+                                        )?
+                                    {
+                                        return Ok(Some(report));
+                                    }
+                                    // S8: if local capsule already saved clean after a prior
+                                    // catalog write failed, replay that clean receipt when the
+                                    // catalog snapshot still reports cleanup pending.
+                                    if let Some((_, pending_op)) = catalog_pending_op
+                                        && let Some(local) =
+                                            kernel.applied_source_policy_report()?
+                                        && !local.physical_cleanup_pending
+                                        && local.operation_id == pending_op
+                                    {
+                                        return Ok(Some(local));
+                                    }
+                                    Ok(None)
+                                },
+                                |policy_report| {
+                                    if let Some(index) =
+                                        registry.catalog_index_for_binding(identity.project)?
+                                        && let Some(snapshot) =
+                                            registry.catalog_policy_status(index.id)?
+                                    {
+                                        registry.catalog_record_policy_cleanup(
+                                            &job_lease,
+                                            index.id,
+                                            snapshot.operation_id,
+                                            policy_report,
+                                        )?;
+                                    }
+                                    Ok(())
+                                },
+                            )?;
                             let _ = registry.record_maintenance(&job_lease, &maintenance);
                             let failed = kind == JobKind::Maintain && maintenance.failed;
                             if failed {
@@ -1651,6 +1875,8 @@ pub(crate) async fn serve(
                                 "quota_ledger_busy"
                             } else if error.is::<airk_kernel::service_execution::WorkStalled>() {
                                 "work_stalled"
+                            } else if error.is::<airk_kernel::SourceFileInUse>() {
+                                "source_file_in_use"
                             } else if error.is::<airk_kernel::service_projects::SourceUnavailable>()
                             {
                                 "source_unavailable"
@@ -1698,10 +1924,10 @@ pub(crate) async fn serve(
                             "operation returned failure code: {code}"
                         ))
                     });
-                    job_status
+                    let mut status = job_status
                         .lock()
-                        .map_err(|_| anyhow::anyhow!("work status unavailable"))?
-                        .failure = Some(airk_host::service_logs::JobFailure {
+                        .map_err(|_| anyhow::anyhow!("work status unavailable"))?;
+                    status.failure = Some(airk_host::service_logs::JobFailure {
                         job: job.id,
                         grant: allowance.id,
                         worker: identity.worker,
@@ -1709,6 +1935,7 @@ pub(crate) async fn serve(
                         code: code.clone(),
                         detail,
                     });
+                    status.oversized = oversized_index.take().map(Box::new);
                 }
                 record_watch_roots(&kernel, &mut registry, &job_lease);
                 let now_ms = std::time::SystemTime::now()
@@ -1753,28 +1980,42 @@ pub(crate) async fn serve(
                     false
                 };
                 if !deferred && !automatic_settled {
-                    let completed = registry.complete_job_with_query_audit_at(
-                        &job_lease,
-                        job.id,
-                        outcome.clone(),
-                        std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)?
-                            .as_millis()
-                            .try_into()?,
-                        completed_maintenance.as_ref(),
-                        (
-                            if matches!(outcome, JobOutcome::Succeeded { .. }) {
-                                audit_completion
-                                    .as_ref()
-                                    .map(airk_store::service::registry::AuditEvidence::Complete)
-                            } else {
-                                audit_drain
-                                    .as_ref()
-                                    .map(airk_store::service::registry::AuditEvidence::Drained)
-                            },
-                            query_completion.as_ref(),
-                        ),
-                    )?;
+                    let completed_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)?
+                        .as_millis()
+                        .try_into()?;
+                    let completed = if scanned_policy.is_some() {
+                        registry.complete_scan_at(
+                            &job_lease,
+                            job.id,
+                            outcome.clone(),
+                            completed_ms,
+                            source_in_use,
+                            completed_maintenance.as_ref(),
+                            scanned_policy,
+                        )?
+                    } else {
+                        registry.complete_job_with_source_observation_at(
+                            &job_lease,
+                            job.id,
+                            outcome.clone(),
+                            completed_ms,
+                            source_in_use,
+                            completed_maintenance.as_ref(),
+                            (
+                                if matches!(outcome, JobOutcome::Succeeded { .. }) {
+                                    audit_completion
+                                        .as_ref()
+                                        .map(airk_store::service::registry::AuditEvidence::Complete)
+                                } else {
+                                    audit_drain
+                                        .as_ref()
+                                        .map(airk_store::service::registry::AuditEvidence::Drained)
+                                },
+                                query_completion.as_ref(),
+                            ),
+                        )?
+                    };
                     outcome = completed.outcome.context("settled job outcome missing")?;
                     if matches!(outcome, JobOutcome::Succeeded { .. })
                         && let Some(prepared) = source_completion.take()
@@ -1787,7 +2028,25 @@ pub(crate) async fn serve(
                         && let Some(work) = registry.configuration_work(job.id)?
                         && let airk_core::service_configuration::ProjectConfiguration::ApplySourcePolicy { policy, operation_id } = work.request.configuration
                     {
-                        registry.catalog_record_policy_job(policy.index_id, operation_id)?;
+                        let snapshot =
+                            registry.catalog_record_policy_job(policy.index_id, operation_id)?;
+                        if let Some(report) = snapshot.application.as_ref()
+                            && report.physical_cleanup_pending
+                        {
+                            let observed_unix_ms = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map_or(0, |d| d.as_millis().min(u64::MAX as u128) as u64);
+                            let maintenance = airk_core::service::MaintenanceObservation {
+                                pending_incarnations: Some(0),
+                                pending_objects: true,
+                                objects_checked: false,
+                                removed_files: u32::try_from(report.reclaimed_files.min(4096))
+                                    .unwrap_or(4096),
+                                failed: report.cleanup_error.is_some(),
+                                observed_unix_ms,
+                            };
+                            let _ = registry.record_maintenance(&job_lease, &maintenance);
+                        }
                     }
                 }
                 let integrity_failure = match observe_native_integrity(
@@ -1833,6 +2092,7 @@ pub(crate) async fn serve(
                     .map_err(|_| anyhow::anyhow!("work status unavailable"))?;
                 status.active = None;
                 status.finished = Some(allowance.id);
+                status.result_pending = true;
             }
             job_busy.store(false, Ordering::Release);
             job_activity.notify_one();
@@ -1844,11 +2104,49 @@ pub(crate) async fn serve(
     let mut idle = Instant::now();
     let mut checkpoint_sealed = false;
     let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let resident_idle = residency.scope().map(|scope| &scope.idle);
     loop {
         if closing.load(Ordering::Acquire) {
             break;
         }
+        let connection_count = connections.len();
+        let quiescent = || {
+            idle_for_retirement(
+                connection_count,
+                busy.load(Ordering::Acquire),
+                maintenance_waiting.load(Ordering::Acquire),
+                checkpoint_sealed || state.quarantined(),
+                &work_status,
+                &state.broker,
+                Instant::now(),
+            )
+        };
+        if let Some(resident_idle) = resident_idle {
+            resident_idle.publish(quiescent().then_some(idle));
+        }
         tokio::select! {
+            _=async {
+                match resident_idle {
+                    Some(resident_idle) => resident_idle.changed.notified().await,
+                    None => std::future::pending().await,
+                }
+            }=>{
+                if resident_idle.is_some_and(|resident_idle| resident_idle.consider(|| {
+                    quiescent()
+                        && no_saved_work_before(
+                            &state.control,
+                            identity.project,
+                            Instant::now() + Duration::from_millis(40),
+                        )
+                        && quiescent()
+                })) {
+                    #[cfg(test)]
+                    if let Some(hold) = &hooks.hold_idle_exit {
+                        hold(identity);
+                    }
+                    break;
+                }
+            },
             command=commands.recv()=>{
                 match command {
                     Some(Command::Checkpoint { identity: expected, operation_id, seal }) => {
@@ -1905,6 +2203,7 @@ pub(crate) async fn serve(
                             None => Reply::Failed,
                         };
                         replies.send(reply)?;
+                        idle = Instant::now();
                     },
                     // U105: an open agent read installs in the selection
                     // ledger and replies, like a selection, with its lease only.
@@ -1916,6 +2215,7 @@ pub(crate) async fn serve(
                             None => Reply::Failed,
                         };
                         replies.send(reply)?;
+                        idle = Instant::now();
                     },
                     Some(Command::RevokeScope { identity: expected, scope }) => {
                         let revoked = state.scopes.lock().map_err(|_| anyhow::anyhow!("scope policy unavailable"))?.revoke(expected, scope);
@@ -1957,7 +2257,7 @@ pub(crate) async fn serve(
                             && !busy.swap(true, Ordering::AcqRel);
                         let accepted=if accepted {
                             airk_kernel::service_execution::activate(&allowance)?;
-                            {let mut status=work_status.lock().map_err(|_|anyhow::anyhow!("work status unavailable"))?;status.active=Some(allowance.id);status.finished=None;status.failure=None;}
+                            {let mut status=work_status.lock().map_err(|_|anyhow::anyhow!("work status unavailable"))?;status.active=Some(allowance.id);status.finished=None;status.failure=None;status.oversized=None;}
                             work_sender.try_send((allowance, watch)).is_ok()
                         }else{false};
                         replies.send(if accepted{Reply::WorkAccepted}else{Reply::Failed})?;
@@ -2050,6 +2350,8 @@ pub(crate) async fn serve(
 }
 
 #[cfg(test)]
+mod idle_exit_tests;
+#[cfg(test)]
 mod response_tests;
 
 #[cfg(test)]
@@ -2064,6 +2366,11 @@ mod vector_progress_tests {
             grant,
             sequence: 1,
             phase: airk_core::service_progress::WorkPhase::Publishing,
+            activity: None,
+            work: None,
+            unit: None,
+            can_stop: None,
+            retry: None,
             paused: false,
             stalled: false,
             elapsed_ms: 10,
@@ -2071,6 +2378,7 @@ mod vector_progress_tests {
             phase_totals_ms: Default::default(),
             last_advance_age_ms: Some(0),
             unpaused_idle_ms: 0,
+            discovered_files: None,
             captured_files: 0,
             extracted_files: 0,
             prepared_changes: 0,
@@ -2095,6 +2403,52 @@ mod vector_progress_tests {
             Some(grant)
         );
     }
+}
+
+/// Reclaim any pending source-policy objects and record the cleanup outcome
+/// into the catalog. Non-draining failures from either cleanup or catalog
+/// recording mark maintenance failed so backoff/retry runs instead of recording
+/// good maintenance.
+fn apply_pending_source_policy_cleanup(
+    maintenance: &mut airk_core::service::MaintenanceObservation,
+    maintenance_detail: &mut Option<airk_host::service_logs::FailureDetail>,
+    scopes_required: bool,
+    finish: impl FnOnce() -> Result<Option<airk_core::catalog_policy::SourcePolicyApplyReport>>,
+    record_cleanup: impl FnOnce(&airk_core::catalog_policy::SourcePolicyApplyReport) -> Result<()>,
+) -> Result<()> {
+    if maintenance.failed {
+        return Ok(());
+    }
+    match finish() {
+        Ok(Some(policy_report)) => {
+            if policy_report.physical_cleanup_pending {
+                maintenance.pending_objects = true;
+                maintenance.failed |= policy_report.cleanup_error.is_some();
+            } else if scopes_required && let Err(error) = record_cleanup(&policy_report) {
+                if draining(&error) {
+                    return Err(error);
+                }
+                maintenance.pending_objects = true;
+                maintenance.failed = true;
+                if maintenance_detail.is_none() {
+                    *maintenance_detail =
+                        Some(airk_host::service_logs::FailureDetail::capture(&error));
+                }
+            }
+        }
+        Ok(None) => {}
+        Err(error) => {
+            if draining(&error) {
+                return Err(error);
+            }
+            maintenance.pending_objects = true;
+            maintenance.failed = true;
+            if maintenance_detail.is_none() {
+                *maintenance_detail = Some(airk_host::service_logs::FailureDetail::capture(&error));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2234,5 +2588,118 @@ mod admission_tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn policy_cleanup_and_record_errors_mark_maintenance_failed() {
+        let report = || airk_core::catalog_policy::SourcePolicyApplyReport {
+            observed_unix_ms: 1,
+            policy_digest: airk_core::identity::Sha256Digest::from_bytes([1; 32]),
+            operation_id: airk_core::identity::Incarnation::from_bytes([2; 16]),
+            no_index: false,
+            removal_publication: None,
+            removed_artifacts: 1,
+            physical_cleanup_pending: false,
+            reclaimed_files: 1,
+            reclaimed_bytes: Some(10),
+            cleanup_error: None,
+            retired_components: Vec::new(),
+        };
+        let fresh = || airk_core::service::MaintenanceObservation {
+            pending_incarnations: Some(0),
+            pending_objects: false,
+            objects_checked: true,
+            removed_files: 0,
+            failed: false,
+            observed_unix_ms: 1,
+        };
+
+        let mut m1 = fresh();
+        let mut d1 = None;
+        super::apply_pending_source_policy_cleanup(
+            &mut m1,
+            &mut d1,
+            true,
+            || Err(anyhow::anyhow!("cleanup failed")),
+            |_| Ok(()),
+        )
+        .expect("non-draining error marks maintenance failed");
+        assert!(
+            m1.failed,
+            "finish_pending_source_policy_cleanup error was swallowed"
+        );
+        assert!(m1.pending_objects);
+        assert!(d1.is_some());
+
+        let mut m2 = fresh();
+        let mut d2 = None;
+        super::apply_pending_source_policy_cleanup(
+            &mut m2,
+            &mut d2,
+            true,
+            || Ok(Some(report())),
+            |_| Err(anyhow::anyhow!("catalog record failed")),
+        )
+        .expect("record error marks maintenance failed");
+        assert!(
+            m2.failed,
+            "catalog_record_policy_cleanup error was swallowed"
+        );
+        assert!(m2.pending_objects);
+        assert!(d2.is_some());
+
+        let mut m3 = fresh();
+        let mut d3 = None;
+        let drained = super::apply_pending_source_policy_cleanup(
+            &mut m3,
+            &mut d3,
+            true,
+            || Err(airk_kernel::service_execution::Draining.into()),
+            |_| Ok(()),
+        );
+        assert!(drained.is_err() && super::draining(&drained.unwrap_err()));
+    }
+
+    #[test]
+    fn policy_cleanup_replays_clean_local_receipt_when_catalog_remains_pending() {
+        // S8: Local capsule already saved clean (finish returns None), while catalog still has
+        // physical_cleanup_pending = true from a prior failed catalog write. Next pass must
+        // replay the clean local receipt so catalog converges without repeating deletion.
+        let clean_local = airk_core::catalog_policy::SourcePolicyApplyReport {
+            observed_unix_ms: 42,
+            policy_digest: airk_core::identity::Sha256Digest::from_bytes([3; 32]),
+            operation_id: airk_core::identity::Incarnation::from_bytes([4; 16]),
+            no_index: false,
+            removal_publication: None,
+            removed_artifacts: 7,
+            physical_cleanup_pending: false,
+            reclaimed_files: 7,
+            reclaimed_bytes: Some(70),
+            cleanup_error: None,
+            retired_components: Vec::new(),
+        };
+        let mut maintenance = airk_core::service::MaintenanceObservation {
+            pending_incarnations: Some(0),
+            pending_objects: false,
+            objects_checked: true,
+            removed_files: 0,
+            failed: false,
+            observed_unix_ms: 50,
+        };
+        let mut detail = None;
+        let mut replayed = None;
+        super::apply_pending_source_policy_cleanup(
+            &mut maintenance,
+            &mut detail,
+            true,
+            || Ok(Some(clean_local.clone())),
+            |report| {
+                replayed = Some(report.clone());
+                Ok(())
+            },
+        )
+        .expect("replay clean local receipt");
+        assert_eq!(replayed, Some(clean_local));
+        assert!(!maintenance.failed);
     }
 }

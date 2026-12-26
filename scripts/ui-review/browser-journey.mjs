@@ -310,7 +310,7 @@ async function journey(directory, skipped, agentSetup) {
         role === 'edit_site' && support === 'definition' && subject.name === 'write_payout_row' && subject.at.path === WRITER.file);
       const lines = writer?.citations.find(({ at }) => at.path === WRITER.file)?.location.Lines;
       assert.ok(lines && lines.start <= WRITER.line && WRITER.line <= lines.end, 'The CLI does not cite the writer definition');
-      const place = `${basename(WRITER.file)}:${lines.start}–${lines.end}`;
+      const place = `${WRITER.file}:${lines.start}–${lines.end}`;
       assert.ok(seen.map.includes(`Edit site ${place} write_payout_row declares write_payout_row.`), seen.map);
       assert.ok(seen.returned.includes(WRITER.file), 'Help and back lost the results');
       await work.find('settlement date bank posts');

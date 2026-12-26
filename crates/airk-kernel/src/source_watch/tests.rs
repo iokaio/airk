@@ -234,7 +234,9 @@ fn permanent_watch_policy_prunes_denies_and_reports_unknown_names_and_ignore_con
             rule_id: DenyId::from_identity(Incarnation::from_bytes([1; 16])),
             reason: DenyReason::Trim,
             created_epoch: CatalogRevision::INITIAL,
+            size: None,
         }],
+        generated_files: None,
     };
     let (project, plan) = directory_plan_with_policy(&root, &data, Some(policy.clone()))?;
     assert_eq!(plan.failures[&project], vec![None]);

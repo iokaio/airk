@@ -4,7 +4,7 @@
 import type { IconName } from './icons';
 import { citationKey, fileName, sameFile, type Source } from './locator';
 import type {
-  ChangeRole, CitedSource, Location, ReadStatus, Relationship, ResultCategory, SearchResult, SourceCheckState,
+  ChangeRole, CitedSource, ContentStaleness, Location, ReadStatus, Relationship, ResultCategory, SearchResult, SourceCheckState,
 } from './wire';
 import { folderName, matchReason, relationshipText, ROLES, supportText } from './words';
 
@@ -26,6 +26,8 @@ export type EvidenceRow = {
   folder: string; reason: string;
   /** The check of `source`, then one for each of `others`. Null when the reply reported none. */
   check: SourceCheckState | null; otherChecks: (SourceCheckState | null)[];
+  /** Whether `source` or any of `others` came from kept content of an in-use file. */
+  staleness: ContentStaleness | null; otherStaleness: (ContentStaleness | null)[];
 };
 
 const CATEGORY_LOOK: Record<ResultCategory, [Tone, IconName]> = {
@@ -46,10 +48,10 @@ export function searchRow(result: SearchResult, checks: readonly CitedSource[], 
   const source: Source = { ...cited, spelled: result.path };
   const [tone, icon] = CATEGORY_LOOK[result.category] ?? CATEGORY_LOOK.misc;
   return {
-    key, identity: JSON.stringify([citationKey(source), result.hit, result.text ?? null, result.definition ?? null]), source, others: [], otherChecks: [], category: result.category, role: null,
+    key, identity: JSON.stringify([citationKey(source), result.hit, result.text ?? null, result.definition ?? null]), source, others: [], otherChecks: [], otherStaleness: [], category: result.category, role: null,
     label: fileName(result.at.path), tone, icon: iconFor(icon, result.at.path),
     text: result.text ?? result.path, quoted: result.category !== 'documents', folder: folderName(status, result.at.index_id), reason: matchReason(result),
-    check: checkOf(checks, result.at),
+    check: checkOf(checks, result.at), staleness: result.staleness ?? null,
   };
 }
 
@@ -61,6 +63,7 @@ export function mapRow(row: Relationship, checks: readonly CitedSource[], status
     key, identity: JSON.stringify(row), source, others, category: null, role: row.role, label: ROLES[row.role] ?? 'Related', tone, icon: iconFor(icon, at.path),
     text: relationshipText(row), quoted: false, folder: folderName(status, at.index_id), reason: supportText(row),
     check: source && checkOf(checks, source.at), otherChecks: others.map(other => checkOf(checks, other.at)),
+    staleness: null, otherStaleness: others.map(() => null),
   };
 }
 type Checked = { at: Location; check: SourceCheckState | null };

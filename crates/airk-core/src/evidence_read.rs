@@ -22,7 +22,7 @@ use crate::{
     evidence_reference::{
         EvidenceReference, InvalidReference, PublishedPlace, VerifyInput, VerifyOutput, belongs,
     },
-    evidence_report::{CoverageGap, EvidenceCitation, ReadStatus},
+    evidence_report::{ContentStaleness, CoverageGap, EvidenceCitation, ReadStatus},
     group_review::RuleReview,
     identity::{RevisionToken, Sha256Digest, framed_digest},
     index_catalog::{IndexId, SourceRootId, label},
@@ -449,6 +449,9 @@ pub struct CodeRead {
     /// The reference to `citation`.
     #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
     pub reference: Option<String>,
+    /// Present when indexed content may be out of date because the file was in use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staleness: Option<ContentStaleness>,
 }
 
 /// The producer of an outline's entries and their order. A page token binds it.
@@ -475,6 +478,9 @@ pub struct OutlineRead {
     pub total: ResultTotal,
     /// The live source check of this file.
     pub verification: SourceCheckState,
+    /// Present when indexed content may be out of date because the file was in use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staleness: Option<ContentStaleness>,
 }
 
 /// One definition of a code file, or one heading, slide, table or worksheet
@@ -641,6 +647,9 @@ pub struct SearchResult {
     /// The reference to `citation`.
     #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
     pub reference: Option<String>,
+    /// Present when indexed content may be out of date because the file was in use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staleness: Option<ContentStaleness>,
 }
 
 /// One original locator as an order: the kind of locator, then its ordinals
@@ -781,6 +790,9 @@ pub enum EvidenceRefused {
     ScopeNameAmbiguous,
     LocationFolderRequired,
     LocationNotFound,
+    /// The place is in a folder that AIRK left out because the index was over
+    /// a size limit. Only a reader of the whole folder is told.
+    LeftOutForSize,
     RepositoryNotFound,
     RepositoryUnresolved,
     SelectionEmpty,
@@ -823,6 +835,7 @@ impl EvidenceRefused {
             Self::ScopeNameAmbiguous => "scope_name_ambiguous",
             Self::LocationFolderRequired => "location_folder_required",
             Self::LocationNotFound => "location_not_found",
+            Self::LeftOutForSize => "left_out_for_size",
             Self::RepositoryNotFound => "repository_not_found",
             Self::RepositoryUnresolved => "repository_unresolved",
             Self::SelectionEmpty => "selection_empty",
@@ -856,6 +869,8 @@ impl EvidenceRefused {
             // The size of what the agent asked for, which it may know.
             Self::BriefScopeTooLarge => self,
             Self::ReadContextChanged | Self::ReadAttemptExpired => self,
+            // The member says so only to a reader of the whole folder.
+            Self::LeftOutForSize => self,
             // The text the agent sent, and a file that it may read.
             Self::ReferenceInvalid | Self::ReferenceChanged => self,
             _ => Self::ScopedReadUnavailable,
@@ -884,7 +899,7 @@ impl EvidenceRefused {
     }
 }
 
-const ALL: [EvidenceRefused; 23] = [
+const ALL: [EvidenceRefused; 24] = [
     EvidenceRefused::LocationMalformed,
     EvidenceRefused::InvalidArguments,
     EvidenceRefused::ScopeRequired,
@@ -892,6 +907,7 @@ const ALL: [EvidenceRefused; 23] = [
     EvidenceRefused::ScopeNameAmbiguous,
     EvidenceRefused::LocationFolderRequired,
     EvidenceRefused::LocationNotFound,
+    EvidenceRefused::LeftOutForSize,
     EvidenceRefused::RepositoryNotFound,
     EvidenceRefused::RepositoryUnresolved,
     EvidenceRefused::SelectionEmpty,
@@ -922,6 +938,9 @@ impl fmt::Display for EvidenceRefused {
                 "more than one folder could hold this path. Name the folder"
             }
             Self::LocationNotFound => "nothing is published there in this selection",
+            Self::LeftOutForSize => {
+                "AIRK left this folder out of the index because the index was over a size limit"
+            }
             Self::RepositoryNotFound => "the directory exists and is not a detected repository",
             Self::RepositoryUnresolved => "the repository boundary evidence does not settle it",
             Self::SelectionEmpty => "nothing is left after the inclusions and exclusions",

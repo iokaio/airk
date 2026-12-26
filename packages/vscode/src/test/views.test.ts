@@ -103,6 +103,7 @@ const MESSAGES: [string, object, string][] = [
     ['a check', act({ kind: 'check' }), 'folders workbench admin'], ['a start', act({ kind: 'start' }), 'folders workbench admin'], ['trust', act({ kind: 'trust' }), 'folders workbench admin'],
     ['the extension page', act({ kind: 'update-extension' }), 'admin'], ['a review', act({ kind: 'setup-review' }), 'admin'], ['an approval', act(APPROVAL), 'admin'],
     ['the folder list', calls('catalog.page'), 'folders workbench admin'], ['a folder state', calls('indexes.status'), 'folders admin'], ['progress', calls('indexes.progress'), 'folders workbench admin'],
+    ['policy status', calls('catalog.policy_status', { catalog_policy_status: { index_id: 'idx_1' } }), 'folders admin'],
     ['a new group', calls('catalog.preview', { catalog_preview: change('create_group') }), 'workbench admin'], ['a changed group', calls('catalog.apply', { method: { catalog_apply: change('set_group_rules') }, review: 'a' }), 'workbench admin'],
     ['a removed folder', calls('catalog.preview', { catalog_preview: change('remove_index') }), 'admin'], ['its approval', calls('catalog.apply', { method: { catalog_apply: change('remove_index') }, review: 'a' }), 'admin'],
     ['a refresh', calls('jobs.enqueue', { enqueue: { project: 'p', kind: 'index' } }), 'workbench admin'], ['another job', calls('jobs.enqueue', { enqueue: { project: 'p', kind: 'compact' } }), 'admin'],

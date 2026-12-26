@@ -62,12 +62,12 @@ if (!fixture) {
   const guide = rows.find(row => row.href === fixture.href);
   assert.ok(guide && !guide.hidden, 'frozen query finds the exact published guide');
   assertUnrelatedHidden();
-  assert.deepEqual(visible(), [fixture.href, href('groups'), href('indexing')]);
+  assert.deepEqual(visible(), [fixture.href, href('indexing'), href('groups')]);
   assert.equal(count.textContent, `3 of ${fixture.rows.length} topics`);
 
   search('exclude files from indexing');
   assertUnrelatedHidden();
-  assert.deepEqual(visible(), ['index-exclude', 'search-hide-files', 'ignore-files'].map(href));
+  assert.deepEqual(visible(), ['index-exclude', 'search-hide-files', 'indexing'].map(href));
 
   search(fixture.question + ' unmatchedword');
   assert.equal(guide.hidden, false, 'an unmatched word does not discard a matching guide');

@@ -161,6 +161,7 @@ fn retain_policy(fixture: &Fixture) -> Result<()> {
             }],
             positive_includes: None,
             denies: vec![],
+            generated_files: None,
         },
         operation_id: Incarnation::from_bytes([87; 16]),
         application: None,

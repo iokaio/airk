@@ -55,11 +55,33 @@ pub(super) fn roots(bytes: &[u8]) -> Result<Vec<String>> {
 /// Metadata-only eligibility for source admission.
 /// SQL expressions are fixed by native callers, never supplied by a request.
 pub(super) fn automatic_source_where(now_ms: &str, ignored_job: &str) -> String {
-    format!("w.enabled=1 AND p.registered=1 AND p.paused=0 AND w.requested>w.indexed AND w.attempts<3
-        AND (w.blocked_revision IS NULL OR w.blocked_revision<w.requested) AND w.next_ms<={now_ms}
-        AND NOT EXISTS(SELECT 1 FROM service_recovery_budget budget WHERE budget.scope='source:'||w.project AND (budget.failures>=3 OR budget.next_ms>{now_ms}))
-        AND NOT EXISTS(SELECT 1 FROM service_jobs busy WHERE busy.project=w.project AND ({ignored_job} IS NULL OR busy.id<>{ignored_job}) AND busy.state IN('pending','running')
-            AND NOT EXISTS(SELECT 1 FROM service_background_audit a WHERE a.job=busy.id AND a.manual=0 AND busy.state='pending'))")
+    let in_use_cap = super::recovery::IN_USE_MAX_INTERVAL_MS;
+    let failure_cap = super::recovery::FAILURE_MAX_INTERVAL_MS;
+    let size_cap = super::recovery::SIZE_LIMIT_IDLE_INTERVAL_MS;
+    let valid_sb = "json_valid(sb.engine) AND json_type(sb.engine)='object' \
+        AND json_extract(sb.engine,'$.kind') IN('in_use','failure','size_limit') \
+        AND json_type(sb.engine,'$.step')='integer' \
+        AND json_type(sb.engine,'$.last_ms')='integer'";
+    let safe_kind =
+        "CASE WHEN json_valid(sb.engine) THEN json_extract(sb.engine,'$.kind') ELSE NULL END";
+    let watch_cap = format!(
+        "coalesce((SELECT CASE {safe_kind} \
+            WHEN 'in_use' THEN {in_use_cap} \
+            WHEN 'size_limit' THEN {size_cap} \
+            ELSE {failure_cap} END \
+         FROM service_recovery_budget sb WHERE sb.scope='source_backoff:'||w.project), {failure_cap})"
+    );
+    format!(
+        "w.enabled=1 AND p.registered=1 AND p.paused=0 \
+        AND NOT EXISTS(SELECT 1 FROM service_recovery_budget sb WHERE sb.scope='source_backoff:'||w.project AND NOT ({valid_sb})) \
+        AND (w.requested>w.indexed OR EXISTS(SELECT 1 FROM service_recovery_budget sb WHERE sb.scope='source_backoff:'||w.project AND {valid_sb})) \
+        AND (w.blocked_revision IS NULL OR w.blocked_revision<w.requested) \
+        AND (w.next_ms<={now_ms} OR w.next_ms>{now_ms}+{watch_cap}) \
+        AND NOT EXISTS(SELECT 1 FROM service_recovery_budget sb WHERE sb.scope='source_backoff:'||w.project AND sb.next_ms>{now_ms} AND sb.next_ms<={now_ms}+CASE {safe_kind} WHEN 'in_use' THEN {in_use_cap} WHEN 'size_limit' THEN {size_cap} ELSE {failure_cap} END) \
+        AND NOT EXISTS(SELECT 1 FROM service_recovery_budget budget WHERE budget.scope='source:'||w.project AND NOT EXISTS(SELECT 1 FROM service_recovery_budget sb WHERE sb.scope='source_backoff:'||w.project) AND budget.next_ms>{now_ms} AND budget.next_ms<={now_ms}+{failure_cap}) \
+        AND NOT EXISTS(SELECT 1 FROM service_jobs busy WHERE busy.project=w.project AND ({ignored_job} IS NULL OR busy.id<>{ignored_job}) AND busy.state IN('pending','running') \
+            AND NOT EXISTS(SELECT 1 FROM service_background_audit a WHERE a.job=busy.id AND a.manual=0 AND busy.state='pending'))"
+    )
 }
 
 pub(super) fn automatic_source_candidate(
@@ -230,8 +252,8 @@ impl ServiceRegistry {
 
     pub fn watch(&self, project: ProjectBinding) -> Result<WatchProject> {
         let registered = self.get(project)?;
-        let row=self.connection.query_row("SELECT enabled,requested,indexed,configuration_epoch,substr(roots,1,98305),roots_observed,native_roots,backend,failure,observed_ms,last_reconciled_ms,attempts,blocked_revision FROM service_watch WHERE project=?1",
-            [project.to_string()],|row|Ok((row.get::<_,bool>(0)?,row.get::<_,i64>(1)?,row.get::<_,i64>(2)?,row.get::<_,i64>(3)?,row.get::<_,Vec<u8>>(4)?,row.get::<_,bool>(5)?,row.get::<_,u16>(6)?,row.get::<_,String>(7)?,row.get::<_,Option<String>>(8)?,row.get::<_,Option<i64>>(9)?,row.get::<_,Option<i64>>(10)?,row.get::<_,u8>(11)?,row.get::<_,Option<i64>>(12)?))).optional()?;
+        let row=self.connection.query_row("SELECT enabled,requested,indexed,configuration_epoch,substr(roots,1,98305),roots_observed,native_roots,backend,failure,observed_ms,last_reconciled_ms,blocked_revision FROM service_watch WHERE project=?1",
+            [project.to_string()],|row|Ok((row.get::<_,bool>(0)?,row.get::<_,i64>(1)?,row.get::<_,i64>(2)?,row.get::<_,i64>(3)?,row.get::<_,Vec<u8>>(4)?,row.get::<_,bool>(5)?,row.get::<_,u16>(6)?,row.get::<_,String>(7)?,row.get::<_,Option<String>>(8)?,row.get::<_,Option<i64>>(9)?,row.get::<_,Option<i64>>(10)?,row.get::<_,Option<i64>>(11)?))).optional()?;
         let Some((
             enabled,
             requested,
@@ -244,7 +266,6 @@ impl ServiceRegistry {
             failure,
             observed_ms,
             last,
-            attempts,
             blocked,
         )) = row
         else {
@@ -282,15 +303,20 @@ impl ServiceRegistry {
                 Ok((value, u64::try_from(time)?))
             })
             .transpose()?;
+        let has_backoff: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM service_recovery_budget WHERE scope=?1)",
+            [super::recovery::source_backoff_scope(project)],
+            |row| row.get(0),
+        )?;
         let observation = WatchObservation {
             enabled,
             requested_revision: u64::try_from(requested)?,
             completed_revision: u64::try_from(indexed)?,
-            automatic_retries_exhausted: enabled
-                && requested > indexed
-                && (attempts >= 3 || self.source_failure_blocked(project)?),
+            // Kept for older clients; Decision 199 replaced permanent retry
+            // exhaustion with growing automatic retry backoff.
+            automatic_retries_exhausted: false,
             automatic_retry_canceled: enabled
-                && requested > indexed
+                && (requested > indexed || has_backoff)
                 && blocked.is_some_and(|blocked| blocked >= requested),
             configuration_observed: observed,
             configured_roots: 1 + additional_roots.len() as u16,
@@ -426,20 +452,111 @@ impl ServiceRegistry {
         if duplicate {
             return Ok(false);
         }
-        ensure!(tx.execute("UPDATE service_watch SET requested=requested+1,attempts=0,next_ms=0,blocked_revision=NULL WHERE project=?1 AND requested<9223372036854775807",[project.to_string()])?==1,"source revision exhausted");
+        let next_ms = super::recovery::clamp_source_backoff_on_event(&tx, project)?.unwrap_or(0);
+        ensure!(
+            tx.execute(
+                "UPDATE service_watch SET requested=requested+1,attempts=0,next_ms=?1,blocked_revision=NULL WHERE project=?2 AND requested<9223372036854775807",
+                params![i64::try_from(next_ms)?, project.to_string()]
+            )? == 1,
+            "source revision exhausted"
+        );
         tx.execute("INSERT INTO service_watch_events VALUES(?1,?2,?3,?4) ON CONFLICT(project) DO UPDATE SET worker=excluded.worker,configuration_epoch=excluded.configuration_epoch,sequence=excluded.sequence",
             params![project.to_string(),worker.to_string(),epoch,sequence])?;
         tx.commit()?;
         Ok(true)
     }
 
+    /// The time for the periodic scan has come. Returns whether that is settled:
+    /// the scan is asked for, or a stored wait or a canceled retry stands in its
+    /// place. While a scan of the folder waits or runs, nothing changes and the
+    /// caller asks again later, because `requested` above the revision of that
+    /// scan means that the folder changed during it.
     pub fn source_changed(
         &mut self,
         project: ProjectBinding,
         configuration_epoch: u64,
+    ) -> Result<bool> {
+        let epoch = i64::try_from(configuration_epoch)?;
+        // One transaction, so that no scan begins or ends between these reads and
+        // the write.
+        let tx =
+            crate::service::registry::RegistryWrite::begin(&mut self.connection, "source_changed")?;
+        let state: Option<(String, i64, Option<i64>)> = tx
+            .query_row(
+                "SELECT backend, requested, blocked_revision FROM service_watch \
+                 WHERE project=?1 AND enabled=1 AND configuration_epoch=?2",
+                params![project.to_string(), epoch],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((backend, requested, blocked)) = state else {
+            anyhow::bail!("source watcher configuration changed or is disabled");
+        };
+        let has_backoff: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM service_recovery_budget WHERE scope=?1)",
+            [super::recovery::source_backoff_scope(project)],
+            |row| row.get(0),
+        )?;
+        // Periodic fallback polls must never shorten an active backoff wait,
+        // look like a real mid-scan change, mask `files_in_use` freshness with
+        // `reconciliation_pending`, or undo a canceled retry on a natively
+        // watched folder (Decision 199). In a folder without native change
+        // notifications (`periodic_fallback` / `disabled`), the periodic check
+        // is the only way to notice a change after a user canceled a retry:
+        // when `blocked_revision >= requested`, raise `requested` by one and
+        // clear `blocked_revision` while leaving both `next_ms` waits intact.
+        if has_backoff {
+            if backend != "native" && blocked.is_some_and(|b| b >= requested) {
+                let changed = tx.execute(
+                    "UPDATE service_watch SET requested=requested+1,attempts=0,blocked_revision=NULL \
+                     WHERE project=?1 AND enabled=1 AND configuration_epoch=?2 AND requested<9223372036854775807",
+                    params![project.to_string(), epoch],
+                )?;
+                ensure!(
+                    changed == 1,
+                    "source watcher configuration changed or is disabled"
+                );
+                tx.commit()?;
+            }
+            return Ok(true);
+        }
+        if blocked.is_some_and(|b| b >= requested) && backend == "native" {
+            return Ok(true);
+        }
+        let scan_underway: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM service_jobs j JOIN service_job_source s ON s.job=j.id \
+             WHERE j.project=?1 AND j.state IN('pending','running'))",
+            [project.to_string()],
+            |row| row.get(0),
+        )?;
+        if scan_underway {
+            return Ok(false);
+        }
+        let changed = tx.execute(
+            "UPDATE service_watch SET requested=requested+1,attempts=0,next_ms=0,blocked_revision=NULL \
+             WHERE project=?1 AND enabled=1 AND configuration_epoch=?2 AND requested<9223372036854775807",
+            params![project.to_string(), epoch],
+        )?;
+        ensure!(
+            changed == 1,
+            "source watcher configuration changed or is disabled"
+        );
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Upgrade catch-up checkpoint intent (distinct from periodic polling):
+    /// always advances `requested` by one for an enabled matching epoch.
+    pub fn checkpoint_source_catchup(
+        &mut self,
+        project: ProjectBinding,
+        configuration_epoch: u64,
     ) -> Result<()> {
-        let changed=self.connection.execute("UPDATE service_watch SET requested=requested+1,attempts=0,next_ms=0,blocked_revision=NULL
-            WHERE project=?1 AND enabled=1 AND configuration_epoch=?2 AND requested<9223372036854775807",params![project.to_string(),i64::try_from(configuration_epoch)?])?;
+        let changed = self.connection.execute(
+            "UPDATE service_watch SET requested=requested+1,attempts=0,next_ms=0,blocked_revision=NULL \
+             WHERE project=?1 AND enabled=1 AND configuration_epoch=?2 AND requested<9223372036854775807",
+            params![project.to_string(), i64::try_from(configuration_epoch)?],
+        )?;
         ensure!(
             changed == 1,
             "source watcher configuration changed or is disabled"

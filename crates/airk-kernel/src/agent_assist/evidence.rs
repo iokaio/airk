@@ -26,8 +26,9 @@ use airk_core::{
         OutlineRead, ReadOutput,
     },
     evidence_reference::reference_to,
-    evidence_report::{CoverageGap, EvidenceCitation},
+    evidence_report::{ContentStaleness, CoverageGap, EvidenceCitation},
     identity::{RevisionToken, Sha256Digest},
+    in_use_files::InUseFiles,
     index_catalog::SourceRootId,
     index_freshness::FolderFreshness,
     location_selection::Location,
@@ -48,8 +49,10 @@ use std::{collections::BTreeSet, path::Path, sync::Arc, time::Instant};
 mod cited;
 #[cfg(test)]
 mod fixture;
+mod generated;
 mod map;
 mod outline;
+mod oversized;
 mod search;
 
 /// A member's named gaps use at most this part of its payload, so its results
@@ -131,7 +134,7 @@ impl Kernel {
                         code,
                         evaluated,
                         known: code != AgentToolErrorCode::UnsupportedFormat
-                            || left_out(member, read.source_policy_restricts(), |root| {
+                            || left_out(member, read.source_policy_withholds(), |root| {
                                 read.omitted_files_in(root)
                             })?,
                     }),
@@ -194,7 +197,7 @@ impl Kernel {
         for at in member.included.iter().chain(&member.excluded) {
             ensure!(
                 published(read, &member.roots, None, at, &stopped)?,
-                EvidenceRefused::LocationNotFound
+                oversized::refusal(read, member, at.source_root_id, &at.path)?
             );
         }
         if !member.repositories.is_empty() {
@@ -204,9 +207,20 @@ impl Kernel {
             }
         }
         let (narrowed, uncertain) = self.scoped_narrowing(read, &member.selection)?;
+        // Why a path that this read may not open is refused.
+        let refused = |path: &str| -> Result<EvidenceRefused> {
+            let (root, relative) =
+                split(&member.roots, path).ok_or(EvidenceRefused::LocationNotFound)?;
+            oversized::refusal(read, member, root.source_root_id, relative)
+        };
         let mut gaps = permitted_gaps(&member.roots, uncertain, |directory| {
             read.accepts_directory(directory)
         });
+        if read.reconciliation()?.is_none() {
+            gaps.insert(CoverageGap::ScanIncomplete {
+                index_id: member.index_id,
+            });
+        }
         // These answer for the whole selection.
         let discovers = matches!(
             member.operation,
@@ -215,15 +229,57 @@ impl Kernel {
         let left_out = if discovers {
             unsupported(
                 member,
-                read.source_policy_restricts(),
+                read.source_policy_withholds(),
                 |path| read.accepts_path(path) && narrowed.allows_path(path),
                 |root| read.omitted_files_in(root),
             )?
         } else {
             None
         };
-        let omits = left_out.is_some();
+        let oversized = if discovers {
+            oversized::gap(member, &read.left_out_for_size()?, |path| {
+                narrowed.allows_path(path)
+            })
+        } else {
+            None
+        };
+        let older = read.examinations_are_older()?;
+        let generated = if discovers {
+            let left_out = generated::LeftOut {
+                on: self.may_leave_out_generated_files(read)?,
+                older,
+                judged: &|| read.generated_files(),
+            };
+            generated::gap(
+                member,
+                &self.scoped_base()?,
+                read.source_policy_withholds(),
+                &left_out,
+                |path| read.accepts_path(path) && narrowed.allows_path(path),
+            )?
+        } else {
+            None
+        };
+        let omits = left_out.is_some() || oversized.is_some() || generated.is_some();
         gaps.extend(left_out);
+        gaps.extend(oversized);
+        gaps.extend(generated);
+        if discovers {
+            gaps.extend(files_in_use_gap(
+                member,
+                read.source_policy_withholds(),
+                older,
+                |path| read.accepts_path(path) && narrowed.allows_path(path),
+                |root| read.in_use_files_in(root),
+            )?);
+            gaps.extend(skipped_links_gap(
+                member,
+                read.source_policy_withholds(),
+                older,
+                |path| read.accepts_path(path) && narrowed.allows_path(path),
+                |root| read.skipped_links_in(root),
+            )?);
+        }
         let payload = match &member.operation {
             MemberOperation::Read { payload_bytes, .. }
             | MemberOperation::Outline { payload_bytes, .. } => {
@@ -248,7 +304,8 @@ impl Kernel {
         let freshness = match &receipt {
             Some(receipt) => self.freshness_after_refresh(receipt),
             None => self.read_freshness(Some(read), Some(revision), None),
-        };
+        }
+        .for_evidence_reply();
         let output = match &member.operation {
             MemberOperation::Search { input, depth } => {
                 // What was found by then still has time to reach the caller.
@@ -286,7 +343,7 @@ impl Kernel {
                 };
                 ensure!(
                     read.accepts_path(&request.path) && narrowed.allows_path(&request.path),
-                    EvidenceRefused::LocationNotFound
+                    refused(&request.path)?
                 );
                 let Some(compact) = read.artifact(&request.path)? else {
                     ensure!(cited.is_none(), EvidenceRefused::ReferenceNotFound);
@@ -413,7 +470,7 @@ impl Kernel {
             } => {
                 ensure!(
                     read.accepts_path(path) && narrowed.allows_path(path),
-                    EvidenceRefused::LocationNotFound
+                    refused(path)?
                 );
                 ensure!(
                     read.artifact(path)?.is_some(),
@@ -461,11 +518,59 @@ impl Kernel {
             failure: None,
             ..freshness
         };
-        if !discovers || !member.selection.whole_folder(&roots) || read.source_policy_restricts() {
+        if !discovers || !member.selection.whole_folder(&roots) || read.source_policy_withholds() {
             freshness = freshness.narrowed(now);
         }
         if output_contradicts(&output) {
             freshness = freshness.contradicted(now);
+        }
+        let output_in_use = match &output {
+            MemberOutput::Read(read_out) => match read_out.as_ref() {
+                ReadOutput::Code(code) => {
+                    code.staleness == Some(ContentStaleness::FileInUse)
+                        || code.verification == SourceCheckState::FileInUse
+                }
+                ReadOutput::Document(doc) => doc.staleness == Some(ContentStaleness::FileInUse),
+                ReadOutput::Outline(outline) => {
+                    outline.staleness == Some(ContentStaleness::FileInUse)
+                        || outline.verification == SourceCheckState::FileInUse
+                }
+            },
+            MemberOutput::Search(found) => {
+                found
+                    .verification
+                    .iter()
+                    .any(|source| source.check == SourceCheckState::FileInUse)
+                    || found
+                        .hits
+                        .iter()
+                        .any(|hit| hit.result.staleness == Some(ContentStaleness::FileInUse))
+            }
+            MemberOutput::Overview(profile) => profile
+                .verification
+                .iter()
+                .any(|source| source.check == SourceCheckState::FileInUse),
+            MemberOutput::Map(answered) => answered
+                .verification
+                .iter()
+                .any(|source| source.check == SourceCheckState::FileInUse),
+            MemberOutput::Located(_) | MemberOutput::CitedFile(_) | MemberOutput::Copies(_) => {
+                false
+            }
+        };
+        if output_in_use
+            && !gaps
+                .iter()
+                .any(|gap| matches!(gap, CoverageGap::FilesInUse { index_id, .. } if *index_id == member.index_id))
+        {
+            let count = (matches!(output, MemberOutput::Read(_))
+                && member.audience == ReadAudience::Owner)
+                .then_some(1);
+            gaps.push(CoverageGap::FilesInUse {
+                index_id: member.index_id,
+                files: count,
+                stale_files: count,
+            });
         }
         gaps.sort();
         gaps.dedup();
@@ -553,6 +658,7 @@ impl Kernel {
             entries: Vec::new(),
             total,
             verification: longest_state()?,
+            staleness: Some(ContentStaleness::FileInUse),
             at,
         };
         let mut left = max_bytes
@@ -567,7 +673,9 @@ impl Kernel {
             left -= size;
             page.entries.push(entry);
         }
-        page.verification = source_check(read, path, deadline, &mut (1, MAX_FILE_CHECK_BYTES));
+        let state = source_check(read, path, deadline, &mut (1, MAX_FILE_CHECK_BYTES));
+        page.verification = state;
+        page.staleness = file_staleness(read, member, path, Some(state))?;
         // A page that shows nothing of what is there would never end.
         ensure!(
             !page.entries.is_empty() || wanted == 0,
@@ -640,6 +748,7 @@ impl Kernel {
         let mut code = CodeRead {
             citation: cited(widest)?,
             verification: longest_state()?,
+            staleness: Some(ContentStaleness::FileInUse),
             at: at.clone(),
             path: path.to_owned(),
             language: source.language.clone(),
@@ -682,7 +791,9 @@ impl Kernel {
         code.truncated = code.lines.end < end;
         code.citation = cited(code.lines)?;
         code.reference = reference_to(&code.citation);
-        code.verification = source_check(read, path, deadline, &mut (1, MAX_FILE_CHECK_BYTES));
+        let state = source_check(read, path, deadline, &mut (1, MAX_FILE_CHECK_BYTES));
+        code.verification = state;
+        code.staleness = file_staleness(read, member, path, Some(state))?;
         Ok(code)
     }
 }
@@ -923,6 +1034,379 @@ fn output_contradicts(output: &MemberOutput) -> bool {
         }
         MemberOutput::Copies(found) => found.contradicted,
     }
+}
+
+/// Files that another program held during the last complete scan, for this
+/// selection. When anything is withheld from an agent (by a denial or by the
+/// permanent policy), only listed names that the agent may see are checked; a
+/// cut list is never a signal, and no count is disclosed. An `older` list comes
+/// from a scan with other exclusions. It shows only that such files may exist, so
+/// its names are checked against the present ones and it gives no count.
+fn files_in_use_gap(
+    member: &EvidenceMember,
+    restricts: bool,
+    older: bool,
+    admits: impl Fn(&str) -> bool,
+    mut roster: impl FnMut(SourceRootId) -> Result<Option<InUseFiles>>,
+) -> Result<Option<CoverageGap>> {
+    let selection = &member.selection;
+    let selected = || {
+        member.roots.iter().filter_map(|root| {
+            let id = root.source_root_id;
+            let mut arms = selection
+                .arms
+                .iter()
+                .filter(move |arm| arm.include.at.source_root_id == id)
+                .peekable();
+            arms.peek().is_some().then_some((id, arms))
+        })
+    };
+    let withheld = |id| restricts || selection.withheld.iter().any(|at| at.source_root_id == id);
+    if member.audience == ReadAudience::Agent && selected().any(|(id, _)| withheld(id)) {
+        for (id, _) in selected() {
+            let Some(files) = roster(id)? else {
+                continue;
+            };
+            if files.entries.iter().any(|entry| {
+                let at = Location {
+                    index_id: member.index_id,
+                    source_root_id: id,
+                    path: entry.path.clone(),
+                };
+                own_spelling(&member.roots, &at).is_some_and(|spelled| admits(&spelled))
+            }) {
+                return Ok(Some(CoverageGap::FilesInUse {
+                    index_id: member.index_id,
+                    files: None,
+                    stale_files: None,
+                }));
+            }
+        }
+        return Ok(None);
+    }
+    let mut proved_files = Some(0u64);
+    let mut proved_stale = Some(0u64);
+    let mut possible = false;
+    for (id, mut arms) in selected() {
+        let Some(files) = roster(id)? else {
+            continue;
+        };
+        if files.total() == 0 {
+            continue;
+        }
+        let whole = !restricts
+            && !older
+            && !selection.exclude.iter().any(|at| at.source_root_id == id)
+            && arms.any(|arm| arm.include.at.path.is_empty() && arm.include.repository.is_none());
+        let counts = if whole {
+            Some((files.total(), files.stale))
+        } else if !files.is_truncated() {
+            let mut total = 0u64;
+            let mut stale = 0u64;
+            let mut exact = true;
+            for entry in &files.entries {
+                let at = Location {
+                    index_id: member.index_id,
+                    source_root_id: id,
+                    path: entry.path.clone(),
+                };
+                match own_spelling(&member.roots, &at) {
+                    Some(spelled) if admits(&spelled) => {
+                        total = total.saturating_add(1);
+                        if entry.stale {
+                            stale = stale.saturating_add(1);
+                        }
+                    }
+                    Some(_) => {}
+                    None => {
+                        exact = false;
+                        break;
+                    }
+                }
+            }
+            exact.then_some((total, stale))
+        } else {
+            None
+        };
+        possible |= counts.is_none_or(|(total, _)| total > 0);
+        let counts = counts.filter(|(total, _)| !older || *total == 0);
+        proved_files = proved_files
+            .zip(counts)
+            .map(|(sum, (total, _))| sum.saturating_add(total));
+        proved_stale = proved_stale
+            .zip(counts)
+            .map(|(sum, (_, stale))| sum.saturating_add(stale));
+    }
+    Ok(if possible {
+        let files = proved_files.filter(|n| *n > 0);
+        Some(CoverageGap::FilesInUse {
+            index_id: member.index_id,
+            files,
+            stale_files: files.and(proved_stale),
+        })
+    } else {
+        None
+    })
+}
+
+/// Whether a skipped link entry's stored in-folder indexed target is also
+/// admitted by this reader's selection without any excluded or withheld subtree
+/// underneath it. In every case of doubt, returns `false` so the link stays in
+/// the gap. An `older` list proves a file at most: which files a folder still
+/// has below the present exclusions is not known before the next complete scan,
+/// and the missing gap would tell an agent that some are there.
+fn skipped_link_target_covered(
+    entry: &airk_core::skipped_links::SkippedLinkEntry,
+    id: SourceRootId,
+    member: &EvidenceMember,
+    whole: bool,
+    older: bool,
+    admits: &impl Fn(&str) -> bool,
+) -> bool {
+    use airk_core::skipped_links::SkippedLinkKind;
+
+    let Some(target) = entry.indexed_target.as_deref() else {
+        return false;
+    };
+    if older && entry.kind != SkippedLinkKind::File {
+        return false;
+    }
+    if whole {
+        return true;
+    }
+    let selection = &member.selection;
+    // A target pointing to the source root itself is covered only when the
+    // whole root is selected as an unrestricted subtree (handled by `whole`).
+    if target.is_empty() {
+        return false;
+    }
+    let target_at = Location {
+        index_id: member.index_id,
+        source_root_id: id,
+        path: target.to_owned(),
+    };
+    let Some(spelled) = own_spelling(&member.roots, &target_at) else {
+        return false;
+    };
+    if !admits(&spelled) {
+        return false;
+    }
+    // Reject if any excluded or withheld path lies at or below `target` (keeps
+    // folder targets from acting as an existence oracle for withheld subtrees).
+    // Saved exclusions use exact matching; denials use `withholds`, which also
+    // matches alternate spellings (as in `location_resolution.rs`).
+    let prefix = format!("{target}/");
+    if selection
+        .exclude
+        .iter()
+        .filter(|at| at.source_root_id == id)
+        .any(|at| at.path == target || at.path.starts_with(&prefix))
+        || selection
+            .withheld
+            .iter()
+            .any(|denied| airk_core::agent_availability::withholds(&target_at, denied))
+    {
+        return false;
+    }
+    // If the link could point to a folder, require a subtree arm covering
+    // `target` so a repository-bounded arm that stops at nested repos stays
+    // conservative.
+    if entry.kind != SkippedLinkKind::File {
+        let covered_by_subtree = selection.arms.iter().any(|arm| {
+            arm.include.at.source_root_id == id
+                && arm.include.repository.is_none()
+                && (arm.include.at.path.is_empty()
+                    || arm.include.at.path == target
+                    || target.starts_with(&format!("{}/", arm.include.at.path)))
+        });
+        if !covered_by_subtree {
+            return false;
+        }
+    }
+    true
+}
+
+/// Symbolic links and Windows junctions skipped during the last complete scan,
+/// for this selection. A link whose stored `indexed_target` is admitted by this
+/// reader's selection is left out of the gap. When anything is withheld from an
+/// agent (by a denial or by the permanent policy), only listed names that the
+/// agent may see are checked; a cut list is never a signal, and no count is
+/// disclosed. An `older` list is used as in [`files_in_use_gap`]: only a link
+/// to a file that the present exclusions still admit is left out of the gap.
+fn skipped_links_gap(
+    member: &EvidenceMember,
+    restricts: bool,
+    older: bool,
+    admits: impl Fn(&str) -> bool,
+    mut roster: impl FnMut(SourceRootId) -> Result<Option<airk_core::skipped_links::SkippedLinks>>,
+) -> Result<Option<CoverageGap>> {
+    use airk_core::skipped_links::SkippedLinkKind;
+
+    let selection = &member.selection;
+    let selected = || {
+        member.roots.iter().filter_map(|root| {
+            let id = root.source_root_id;
+            let mut arms = selection
+                .arms
+                .iter()
+                .filter(move |arm| arm.include.at.source_root_id == id)
+                .peekable();
+            arms.peek().is_some().then_some((id, arms))
+        })
+    };
+    let withheld = |id| restricts || selection.withheld.iter().any(|at| at.source_root_id == id);
+    if member.audience == ReadAudience::Agent && selected().any(|(id, _)| withheld(id)) {
+        for (id, _) in selected() {
+            let Some(skipped) = roster(id)? else {
+                continue;
+            };
+            if skipped.entries.iter().any(|entry| {
+                let at = Location {
+                    index_id: member.index_id,
+                    source_root_id: id,
+                    path: entry.path.clone(),
+                };
+                own_spelling(&member.roots, &at).is_some_and(|spelled| admits(&spelled))
+                    && !skipped_link_target_covered(entry, id, member, false, older, &admits)
+            }) {
+                return Ok(Some(CoverageGap::SkippedLinks {
+                    index_id: member.index_id,
+                    links: None,
+                    directories: None,
+                }));
+            }
+        }
+        return Ok(None);
+    }
+    let mut proved_links = Some(0u64);
+    let mut proved_dirs = Some(0u64);
+    let mut possible = false;
+    for (id, mut arms) in selected() {
+        let Some(skipped) = roster(id)? else {
+            continue;
+        };
+        if skipped.total() == 0 {
+            continue;
+        }
+        let whole = !restricts
+            && !older
+            && !selection.exclude.iter().any(|at| at.source_root_id == id)
+            && !selection.withheld.iter().any(|at| at.source_root_id == id)
+            && arms.any(|arm| arm.include.at.path.is_empty() && arm.include.repository.is_none());
+        let counts = if !skipped.is_truncated() {
+            let mut total = 0u64;
+            let mut dirs = 0u64;
+            let mut exact = true;
+            for entry in &skipped.entries {
+                let in_selection = if whole {
+                    true
+                } else {
+                    let at = Location {
+                        index_id: member.index_id,
+                        source_root_id: id,
+                        path: entry.path.clone(),
+                    };
+                    match own_spelling(&member.roots, &at) {
+                        Some(spelled) => admits(&spelled),
+                        None => {
+                            exact = false;
+                            break;
+                        }
+                    }
+                };
+                if in_selection
+                    && !skipped_link_target_covered(entry, id, member, whole, older, &admits)
+                {
+                    total = total.saturating_add(1);
+                    if entry.kind == SkippedLinkKind::Directory {
+                        dirs = dirs.saturating_add(1);
+                    }
+                }
+            }
+            exact.then_some((total, dirs))
+        } else if whole {
+            // Unnamed links beyond the stored sample have no proven in-folder
+            // target and always stay in the gap; subtract only listed entries
+            // proven covered inside this root.
+            let mut covered_total = 0u64;
+            let mut covered_dirs = 0u64;
+            for entry in &skipped.entries {
+                if skipped_link_target_covered(entry, id, member, true, older, &admits) {
+                    covered_total = covered_total.saturating_add(1);
+                    if entry.kind == SkippedLinkKind::Directory {
+                        covered_dirs = covered_dirs.saturating_add(1);
+                    }
+                }
+            }
+            Some((
+                skipped.total().saturating_sub(covered_total),
+                skipped.directories.saturating_sub(covered_dirs),
+            ))
+        } else {
+            None
+        };
+        possible |= counts.is_none_or(|(total, _)| total > 0);
+        let counts = counts.filter(|(total, _)| !older || *total == 0);
+        proved_links = proved_links
+            .zip(counts)
+            .map(|(sum, (total, _))| sum.saturating_add(total));
+        proved_dirs = proved_dirs
+            .zip(counts)
+            .map(|(sum, (_, dirs))| sum.saturating_add(dirs));
+    }
+    Ok(if possible {
+        let links = proved_links.filter(|n| *n > 0);
+        let directories = links.and(proved_dirs).filter(|n| *n > 0);
+        Some(CoverageGap::SkippedLinks {
+            index_id: member.index_id,
+            links,
+            directories,
+        })
+    } else {
+        None
+    })
+}
+
+/// Whether indexed content for `path` may be out of date because another
+/// program held the file during the last scan or the live check.
+///
+/// - A live `FileInUse` check always marks staleness.
+/// - A live `Matched` check proves the indexed bytes match right now, so it
+///   clears staleness even if the file is still in the stored list (F7-B2-6).
+/// - For restricted agents (any withheld subtree or permanent source policy),
+///   only a listed held name in the stored roster counts — never the truncated
+///   `!has_file_stat` fallback, which could disclose hidden holds (A1).
+pub(super) fn file_staleness(
+    read: &CurrentRead,
+    member: &EvidenceMember,
+    path: &str,
+    live_check: Option<SourceCheckState>,
+) -> Result<Option<ContentStaleness>> {
+    match live_check {
+        Some(SourceCheckState::FileInUse) => return Ok(Some(ContentStaleness::FileInUse)),
+        Some(SourceCheckState::Matched) => return Ok(None),
+        _ => {}
+    }
+    let Some((root, relative)) = split(&member.roots, path) else {
+        return Ok(None);
+    };
+    let Some(in_use) = read.in_use_files_in(root.source_root_id)? else {
+        return Ok(None);
+    };
+    let restricted = member.audience == ReadAudience::Agent
+        && (read.source_policy_withholds()
+            || member
+                .selection
+                .withheld
+                .iter()
+                .any(|at| at.source_root_id == root.source_root_id));
+    let stale = match in_use.entry(relative) {
+        Some(entry) => entry.stale,
+        None => {
+            !restricted && in_use.is_truncated() && in_use.stale > 0 && !read.has_file_stat(path)?
+        }
+    };
+    Ok(stale.then_some(ContentStaleness::FileInUse))
 }
 
 /// One live check of an indexed file, within the page's budget. A file the

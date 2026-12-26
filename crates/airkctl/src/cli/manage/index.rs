@@ -4,8 +4,9 @@
 use super::{
     super::{Context, Selection, reads},
     Answer, Catalog, Folder, InScope, JsonOutput, Native, Outcome, Scope, connect, finish,
-    internal, job, refusal, refused,
+    generated, internal, job, refusal, refused,
     review::{self, Change, Edit, ReviewOptions, Step, Terminal, mint},
+    sizes::{left_out_rows, limit_text},
     uncertain, value,
 };
 use crate::contract::{
@@ -15,8 +16,9 @@ use crate::contract::{
 };
 use airk_core::{
     catalog_management::{CatalogOperation, CatalogRequest},
+    generated_files::{GeneratedFilesState, GeneratedFilesStatus},
     identity::{Incarnation, Sha256Digest},
-    index_catalog::RemovedIndexData,
+    index_catalog::{IndexId, RemovedIndexData},
     index_freshness::{FolderFreshness, FreshnessReason},
     read_attempt::ReadAttemptBudget,
     service::{
@@ -26,7 +28,10 @@ use airk_core::{
         MaintenancePlan, PlanItem, PlanOutcome, PlanPage, PlanPhase, RepairOperation,
         RepairRequest, RepairSelection,
     },
+    service_progress::{ProgressObservation, WorkActivity, WorkPhase, WorkProgress},
     service_resources::{WORKER_START_EXHAUSTED, WORKER_START_EXHAUSTED_MESSAGE},
+    size_exclusions::SizeLimit,
+    source_policy::{LeftOutFolder, LeftOutForSize, largest_first},
 };
 use airk_ipc::agent_clients::check::IndexCause;
 use clap::Subcommand;
@@ -37,6 +42,9 @@ use std::time::{Duration, Instant};
 #[command(disable_help_subcommand = true)]
 pub(in crate::cli) enum IndexCommand {
     /// Show what is indexed, how current it is, and what runs now.
+    #[command(
+        after_long_help = "After index status succeeds, AIRK takes up to one second to check for missing exclusions. Exclude the new path or remove the old exclusion in Admin. JSON includes missing_exclusions beside index_status for each affected folder."
+    )]
     Status {
         #[command(flatten)]
         scope: InScope,
@@ -119,8 +127,10 @@ pub(in crate::cli) fn run(cx: &mut Context, selection: &Selection, command: Inde
             let outcome = scope.parse().and_then(|base| {
                 let attempt = reads::attempt(cx, STATUS_TOOL)?;
                 let native = connect(selection)?;
-                let folders = Catalog::read(&native)?.whole_folders(&native, &base)?;
-                status(&native, &folders, &attempt)
+                let catalog = Catalog::read(&native)?;
+                let folders = catalog.whole_folders(&native, &base)?;
+                let ordinary = status(&native, &folders, &attempt)?;
+                super::missing_exclusions::add_to_status(&native, &catalog, &folders, ordinary)
             });
             finish(cx, "index status", output, outcome)
         }
@@ -133,7 +143,17 @@ pub(in crate::cli) fn run(cx: &mut Context, selection: &Selection, command: Inde
                 let until = job::until(wait.timeout.as_deref())?;
                 let native = connect(selection)?;
                 let folders = Catalog::read(&native)?.whole_folders(&native, &base)?;
-                refresh(&native, &folders, wait.wait.then_some(until), &mut pause)
+                let mut make_attempt = || reads::attempt(cx, STATUS_TOOL);
+                refresh_with_status(
+                    &native,
+                    &folders,
+                    wait.wait.then_some(until),
+                    wait.wait.then_some(
+                        &mut make_attempt
+                            as &mut dyn FnMut() -> Result<ReadAttemptBudget, CliFailure>,
+                    ),
+                    &mut pause,
+                )
             });
             finish(cx, "index refresh", output, outcome)
         }
@@ -203,6 +223,38 @@ fn one(library: &Catalog, base: &ReadBase) -> Result<Folder, CliFailure> {
 
 pub(super) use airk_core::read_attempt::INDEX_STATUS_OPERATION as STATUS_TOOL;
 
+/// Whether the last scan stopped because the folder is over a size limit.
+/// Admin reads the same two fields in the same order.
+fn stopped_for_size(status: &Value) -> bool {
+    ["/freshness/failure", "/index_error/code"]
+        .iter()
+        .find_map(|field| status.pointer(field).and_then(Value::as_str))
+        == Some("source_limit_exceeded")
+}
+
+/// [`stopped_for_size`] of a folder whose status is not read yet. A status that
+/// AIRK cannot read now says nothing about the size.
+pub(super) fn is_over_a_size_limit(native: &dyn Native, folder: &Folder) -> bool {
+    crate::cli::reads::own_attempt(STATUS_TOOL)
+        .and_then(|attempt| index_status(native, folder, &attempt))
+        .is_ok_and(|status| stopped_for_size(&status))
+}
+
+/// Whether the index of `folder` leaves generated files out. An index that says
+/// nothing about it was made by an earlier version, and AIRK found none in it.
+pub(super) fn generated_files_state(
+    native: &dyn Native,
+    folder: &Folder,
+) -> Result<GeneratedFilesState, CliFailure> {
+    let attempt = crate::cli::reads::own_attempt(STATUS_TOOL)?;
+    let status = index_status(native, folder, &attempt)?;
+    Ok(generated_files(&status).map_or(GeneratedFilesState::Suggested, |status| status.state))
+}
+
+fn generated_files(status: &Value) -> Option<GeneratedFilesStatus> {
+    serde_json::from_value(status["generated_files"].clone()).ok()
+}
+
 /// The unchanged `airk.index.status/3` document of one folder.
 fn index_status(
     native: &dyn Native,
@@ -215,6 +267,15 @@ fn index_status(
     })?;
     let result = match response {
         ControlResponse::ToolResult { result } => result,
+        ControlResponse::Retry(retry) if retry.code != "registry_busy" => {
+            let mut failure = refused(
+                &retry.code,
+                &format!("The index of {} is busy. Try again soon.", folder.name),
+            );
+            failure.error.retryable = true;
+            failure.error.retry_after_ms = Some(retry.retry_after_ms.get());
+            return Err(failure);
+        }
         ControlResponse::Failure { code } if code == WORKER_START_EXHAUSTED => {
             return Err(status_unavailable(folder, &code));
         }
@@ -240,7 +301,13 @@ fn index_status(
         if code != WORKER_START_EXHAUSTED && error["retryable"] == true {
             failure.error.retryable = true;
             failure.error.retry_after_ms = error["retry_after_ms"].as_u64();
-            failure.error.message = format!("The index of {} is busy. Try again.", folder.name);
+            failure.error.message = match error["resident_limit"]
+                .as_u64()
+                .and_then(|limit| usize::try_from(limit).ok())
+            {
+                Some(limit) => airk_core::service_resources::resident_capacity_message(limit),
+                None => format!("The index of {} is busy. Try again soon.", folder.name),
+            };
         }
         return Err(failure);
     }
@@ -329,6 +396,7 @@ fn status_row(
     let progress = native.ask(ControlMethod::Progress { project })?;
     let ControlResponse::Progress {
         observation,
+        pending_job,
         queued_jobs,
         project_paused,
         ..
@@ -351,11 +419,119 @@ fn status_row(
             .replace('_', " ")
     };
     // The same words as in the replies to reads, with the changed files.
-    let freshness = serde_json::from_value::<FolderFreshness>(status["freshness"].clone())
-        .map_or_else(
-            |_| word("/freshness/state"),
-            |folder| folder_freshness_text(&folder),
-        );
+    let parsed_freshness =
+        serde_json::from_value::<FolderFreshness>(status["freshness"].clone()).ok();
+    let freshness = parsed_freshness
+        .as_ref()
+        .map_or_else(|| word("/freshness/state"), folder_freshness_text);
+    let fresh_observation = observation.as_deref().filter(|obs| {
+        obs.worker.fencing_generation == obs.current_fencing_generation
+            && obs.job.fencing_generation == obs.worker.fencing_generation
+    });
+    let running_observation = fresh_observation.filter(|obs| obs.job.state == JobState::Running);
+    let removal_pending = status
+        .pointer("/source_policy/removal_pending")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let available = status["index_state"].as_str() == Some("available");
+    let has_index = available
+        || status.get("publication").is_some_and(|v| !v.is_null())
+        || status
+            .get("files")
+            .and_then(Value::as_u64)
+            .is_some_and(|n| n > 0);
+    let partial_index = available
+        && parsed_freshness
+            .as_ref()
+            .is_some_and(|folder| folder.reason == Some(FreshnessReason::NeverIndexed));
+    let freshness_refreshing = parsed_freshness.as_ref().is_some_and(|folder| {
+        folder.state == airk_core::index_freshness::IndexFreshness::Refreshing
+    });
+    let policy_blocked = !available
+        && (status.pointer("/index_error/code").and_then(Value::as_str)
+            == Some("source_policy_unavailable")
+            || removal_pending);
+    enum PolicyState {
+        NotBlocked,
+        Running(JobRecord),
+        Waiting(JobRecord),
+        Failed(JobRecord, bool),
+        Unknown,
+    }
+    let policy_state = if policy_blocked {
+        match native.ask(ControlMethod::CatalogPolicyStatus {
+            index_id: folder.id,
+        }) {
+            Ok(ControlResponse::CatalogPolicyStatus { snapshot, job, .. }) => match job {
+                Some(j) if j.state == JobState::Running => PolicyState::Running(j),
+                Some(j) if j.state == JobState::Pending => PolicyState::Waiting(j),
+                Some(j)
+                    if matches!(j.state, JobState::Failed | JobState::Canceled)
+                        && snapshot
+                            .as_ref()
+                            .is_some_and(|snap| snap.application.is_none()) =>
+                {
+                    let has_deny = snapshot
+                        .as_ref()
+                        .is_some_and(|snap| !snap.policy.denies.is_empty());
+                    PolicyState::Failed(j, has_deny)
+                }
+                _ => PolicyState::Unknown,
+            },
+            _ => PolicyState::Unknown,
+        }
+    } else {
+        PolicyState::NotBlocked
+    };
+    let index_line = match &policy_state {
+        PolicyState::Running(_) => "unavailable (applying an exclusion)".into(),
+        PolicyState::Waiting(_) => "unavailable (waiting to apply an exclusion)".into(),
+        PolicyState::Failed(_, true) => "unavailable (AIRK could not finish applying the exclusions of this folder. Refresh the folder to try again, or remove the exclusion in Admin Exclusions.)".into(),
+        PolicyState::Failed(_, false) => "unavailable (AIRK could not finish applying the exclusions of this folder. Refresh the folder to try again.)".into(),
+        PolicyState::Unknown => "unavailable (exclusion status unknown)".into(),
+        PolicyState::NotBlocked => {
+            if let Some(obs) = running_observation {
+                let activity = cli_job_activity(
+                    obs.job.kind,
+                    obs.progress.work.or(obs.job.work),
+                    obs.progress.activity,
+                    removal_pending,
+                );
+                let is_indexing = obs.progress.work.or(obs.job.work).map_or(
+                    matches!(
+                        obs.job.kind,
+                        JobKind::Index | JobKind::Reconcile | JobKind::Rebuild
+                    ),
+                    |w| w == airk_core::service_progress::JobWork::Indexing,
+                );
+                if partial_index {
+                    if is_indexing {
+                        "partial index (first full pass in progress)".into()
+                    } else {
+                        format!("partial index ({activity})")
+                    }
+                } else if available {
+                    format!("available ({activity})")
+                } else if has_index {
+                    format!("unavailable ({activity})")
+                } else {
+                    format!("none yet ({activity})")
+                }
+            } else if partial_index && freshness_refreshing {
+                "partial index (first full pass in progress)".into()
+            } else if partial_index {
+                match status.pointer("/freshness/failure").and_then(Value::as_str) {
+                    Some(failure) => format!(
+                        "partial index (first full pass failed: {})",
+                        failure.replace('_', " ")
+                    ),
+                    None => "partial index (first full pass did not finish)".into(),
+                }
+            } else {
+                word("/discovery_readiness/state")
+            }
+        }
+    };
     let mut line = format!(
         "{}\n  Files: {}\n  Freshness: {}\n  Index: {}\n  Watching: {}\n",
         folder.name,
@@ -363,51 +539,909 @@ fn status_row(
             .as_u64()
             .map_or_else(|| "unknown".into(), |files| files.to_string()),
         freshness,
-        word("/discovery_readiness/state"),
+        index_line,
         if watch.enabled { "on" } else { "off" },
     );
     if *project_paused == Some(true) {
         line.push_str("  Indexing: paused\n");
-    } else if let Some(observation) = observation {
+    }
+    if let Ok(left_out) = serde_json::from_value(status["left_out_for_size"].clone()) {
+        line.push_str(&left_out_text(native, folder.id, left_out));
+    }
+    if let Some(generated) = generated_files(&status) {
+        line.push_str(&generated::status_text(folder.id, &generated));
+    }
+    if running_observation.is_none() && stopped_for_size(&status) {
         line.push_str(&format!(
-            "  Job: {} {}\n",
-            observation.job.id,
-            job::state(&observation.job)
+            "  Size: the last indexing stopped because this folder is over a size limit. If AIRK cannot leave out enough subfolders by itself, leave out files or folders: airk folder edit {} --exclude <path> --preview
+",
+            folder.id
         ));
+    }
+    match &policy_state {
+        PolicyState::Running(pj) => {
+            if let Some(obs) = running_observation.filter(|obs| obs.job.id == pj.id) {
+                line.push_str(&format!(
+                    "  Job: {} {} ({})\n",
+                    obs.job.id,
+                    job::state(&obs.job),
+                    cli_progress_detail(obs, removal_pending)
+                ));
+            } else {
+                line.push_str(&format!(
+                    "  Job: {} {} (applying an exclusion)\n",
+                    pj.id,
+                    job::state(pj)
+                ));
+            }
+        }
+        PolicyState::Waiting(pj) => {
+            line.push_str(&format!(
+                "  Job: {} {} (waiting: applying an exclusion)\n",
+                pj.id,
+                job::state(pj)
+            ));
+        }
+        PolicyState::Failed(pj, _) => {
+            line.push_str(&format!("  Job: {} {}\n", pj.id, job::state(pj)));
+        }
+        PolicyState::Unknown => {}
+        PolicyState::NotBlocked => {
+            if *project_paused == Some(true) {
+                if let Some(obs) = running_observation {
+                    line.push_str(&format!(
+                        "  Job: {} {} ({})\n",
+                        obs.job.id,
+                        job::state(&obs.job),
+                        cli_progress_detail(obs, removal_pending)
+                    ));
+                }
+            } else if let Some(observation) = observation.as_deref() {
+                let generation_matches = observation.worker.fencing_generation
+                    == observation.current_fencing_generation
+                    && observation.job.fencing_generation == observation.worker.fencing_generation;
+                if matches!(observation.job.state, JobState::Running | JobState::Pending) {
+                    if generation_matches {
+                        line.push_str(&format!(
+                            "  Job: {} {} ({})\n",
+                            observation.job.id,
+                            job::state(&observation.job),
+                            cli_progress_detail(observation, removal_pending)
+                        ));
+                    }
+                } else {
+                    line.push_str(&format!(
+                        "  Job: {} {}\n",
+                        observation.job.id,
+                        job::state(&observation.job)
+                    ));
+                }
+            }
+        }
     }
     if !queued_jobs.is_empty() {
         line.push_str(&format!("  Waiting jobs: {}\n", queued_jobs.len()));
     }
+    if status
+        .pointer("/source_policy/application/physical_cleanup_pending")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        let cleanup_error = status
+            .pointer("/source_policy/application/cleanup_error")
+            .and_then(Value::as_str);
+        let is_cleanup_job = |job: &JobRecord| {
+            job.work == Some(airk_core::service_progress::JobWork::CleaningUp)
+                || job.kind == JobKind::Maintain
+                || (job.work == Some(airk_core::service_progress::JobWork::ApplyingExclusion)
+                    && job.state == JobState::Succeeded)
+        };
+        let cleanup_retrying = observation
+            .as_deref()
+            .filter(|obs| is_cleanup_job(&obs.job))
+            .and_then(|obs| obs.job.retry)
+            .or_else(|| {
+                pending_job
+                    .as_ref()
+                    .filter(|job| is_cleanup_job(job))
+                    .and_then(|job| job.retry)
+            })
+            .or_else(|| {
+                queued_jobs
+                    .iter()
+                    .find(|job| is_cleanup_job(job))
+                    .and_then(|job| job.retry)
+            })
+            == Some(airk_core::service_progress::JobRetry::Automatic);
+        match (cleanup_error, cleanup_retrying) {
+            (Some(_), true) => line.push_str(
+                "  Cleanup: pending (cleanup of excluded data will retry automatically)\n",
+            ),
+            (Some(_), false) => {
+                line.push_str("  Cleanup: pending (cleanup of excluded data did not finish yet)\n")
+            }
+            (None, _) => line.push_str("  Cleanup: pending (excluded data cleanup remaining)\n"),
+        }
+    }
+    if status.pointer("/freshness/failure").and_then(Value::as_str) == Some("source_file_in_use") {
+        line.push_str(
+            "  Failure: Another program is using a file that AIRK needs. Close the program, then try again.\n",
+        );
+    }
+    append_omissions(
+        &mut line,
+        status.get("omissions"),
+        Some(watch.enabled && *project_paused != Some(true) && !watch.automatic_retry_canceled),
+    );
     let row = folder.row(json!({
         "index_status": status, "progress": value(&progress)?, "watch": value(watch)?,
     }));
     Ok((row, line))
 }
 
+/// Which folders AIRK left out because the index was over a size limit, and how
+/// to choose others. The status lists only the largest, so a longer list comes
+/// from the exclusions of the index.
+fn left_out_text(native: &dyn Native, index: IndexId, status: LeftOutForSize) -> String {
+    let mut folders = status.folders;
+    if status.truncated
+        && let Ok(ControlResponse::CatalogPolicyStatus {
+            snapshot: Some(snapshot),
+            ..
+        }) = native.ask(ControlMethod::CatalogPolicyStatus { index_id: index })
+    {
+        let policy = &snapshot.policy;
+        folders = largest_first(&policy.denies)
+            .into_iter()
+            .filter_map(|rule| LeftOutFolder::of(policy, rule))
+            .collect();
+    }
+    let mut text = String::new();
+    for limit in SizeLimit::ALL {
+        let over: Vec<_> = folders
+            .iter()
+            .filter(|folder| folder.limit == limit)
+            .collect();
+        let Some(first) = over.first() else {
+            continue;
+        };
+        text.push_str(&format!(
+            "  Left out because the folder is over the limit of {}:\n{}",
+            limit_text(limit, first.allowed),
+            left_out_rows(over)
+        ));
+    }
+    let unnamed = status.total.saturating_sub(folders.len() as u64);
+    if unnamed > 0 {
+        text.push_str(&format!("    and {unnamed} more\n"));
+    }
+    text.push_str(&format!(
+        "    To leave out something else: airk folder edit {index} --replace-size-exclusion <directory> --exclude <path> --preview\n"
+    ));
+    text
+}
+
+fn format_count(value: u64) -> String {
+    let digits = value.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, ch) in digits.chars().rev().enumerate() {
+        if index > 0 && index % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out.chars().rev().collect()
+}
+
+fn files_word(value: u64) -> String {
+    format!(
+        "{} {}",
+        format_count(value),
+        if value == 1 { "file" } else { "files" }
+    )
+}
+
+fn append_omissions(out: &mut String, omissions: Option<&Value>, auto_retry: Option<bool>) {
+    let Some(report) = omissions.and_then(Value::as_object) else {
+        return;
+    };
+    let Some(files) = report.get("files").and_then(Value::as_u64) else {
+        return;
+    };
+    let Some(raw_formats) = report.get("formats").and_then(Value::as_array) else {
+        return;
+    };
+    let mut formats = Vec::with_capacity(raw_formats.len());
+    for entry in raw_formats {
+        let Some(row) = entry.as_object() else {
+            return;
+        };
+        let Some(extension) = row.get("extension").and_then(Value::as_str) else {
+            return;
+        };
+        let Some(held) = row.get("files").and_then(Value::as_u64) else {
+            return;
+        };
+        let paths: Vec<String> = row
+            .get("paths")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|path| !path.is_empty())
+                    .map(crate::contract::literal::literal)
+                    .collect()
+            })
+            .unwrap_or_default();
+        formats.push((extension, held, paths));
+    }
+    let withheld_folders: Vec<String> = report
+        .get("withheld_folders")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|path| !path.is_empty())
+                .map(|path| {
+                    if path == "." {
+                        "The whole folder".to_owned()
+                    } else {
+                        crate::contract::literal::literal(path)
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let truncated = report
+        .get("truncated")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let unexamined = report
+        .get("unexamined_roots")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let in_use = report.get("in_use_files").and_then(Value::as_object);
+    let skipped_links = report.get("skipped_links").and_then(Value::as_object);
+    if files == 0
+        && withheld_folders.is_empty()
+        && !truncated
+        && unexamined == 0
+        && in_use.is_none()
+        && skipped_links.is_none()
+    {
+        return;
+    }
+
+    if files > 0 {
+        let is_binary = |ext: &str| airk_core::omitted_files::is_known_binary_extension(ext);
+        let has_possible_text = formats.iter().any(|(ext, _, _)| !is_binary(ext));
+        let has_known_binary = formats.iter().any(|(ext, _, _)| is_binary(ext));
+        let summary = if has_possible_text && !has_known_binary {
+            if files == 1 {
+                "1 file could not be read as UTF-8 text.".to_owned()
+            } else {
+                format!(
+                    "{} files could not be read as UTF-8 text.",
+                    format_count(files)
+                )
+            }
+        } else if has_possible_text && has_known_binary {
+            format!(
+                "{} files could not be read as UTF-8 text or have formats that AIRK cannot read as text.",
+                format_count(files)
+            )
+        } else if files == 1 {
+            "1 file has a format that AIRK cannot read as text.".to_owned()
+        } else {
+            format!(
+                "{} files have formats that AIRK cannot read as text.",
+                format_count(files)
+            )
+        };
+        out.push_str(&format!("  Left out: {summary}\n"));
+        for (extension, held, paths) in &formats {
+            let name = if extension.is_empty() {
+                "Other files".to_owned()
+            } else {
+                format!(".{}", crate::contract::literal::literal(extension))
+            };
+            let examples = if paths.is_empty() {
+                String::new()
+            } else {
+                let joiner = if (paths.len() as u64) < *held {
+                    ", such as "
+                } else {
+                    ", "
+                };
+                format!("{joiner}{}", paths.join(", "))
+            };
+            out.push_str(&format!("    {name}: {}{examples}\n", files_word(*held)));
+        }
+        if has_possible_text {
+            if files == 1 {
+                out.push_str(
+                    "    If this is a text file, save it as UTF-8 and refresh so AIRK can index it.\n",
+                );
+            } else {
+                out.push_str(
+                    "    If these are text files, save them as UTF-8 and refresh so AIRK can index them.\n",
+                );
+            }
+        }
+    } else if !withheld_folders.is_empty() || truncated || unexamined > 0 {
+        out.push_str("  Left out:\n");
+    }
+    if !withheld_folders.is_empty() {
+        out.push_str(&format!(
+            "    Folders left out because their ignore rules could not be read: {}\n",
+            withheld_folders.join(", ")
+        ));
+    }
+    if truncated {
+        out.push_str("    More is left out than this list shows.\n");
+    }
+    if unexamined > 0 {
+        if unexamined == 1 {
+            out.push_str("    AIRK has not finished checking one of its folders.\n");
+        } else {
+            out.push_str(&format!(
+                "    AIRK has not finished checking {} of its folders.\n",
+                format_count(unexamined)
+            ));
+        }
+    }
+    if let Some(in_use) = in_use {
+        append_in_use_files(out, in_use, auto_retry);
+    }
+    if let Some(skipped_links) = skipped_links {
+        append_skipped_links(out, skipped_links);
+    }
+}
+
+fn append_skipped_links(out: &mut String, skipped: &serde_json::Map<String, Value>) {
+    let Some(total) = skipped
+        .get("total")
+        .and_then(Value::as_u64)
+        .filter(|n| *n > 0)
+    else {
+        return;
+    };
+    let folders = skipped
+        .get("directories")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let files = skipped.get("files").and_then(Value::as_u64).unwrap_or(0);
+    let other = skipped
+        .get("other")
+        .and_then(Value::as_u64)
+        .unwrap_or_else(|| total.saturating_sub(folders.saturating_add(files)));
+    let truncated = skipped
+        .get("truncated")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let paths: Vec<String> = skipped
+        .get("paths")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|path| !path.is_empty())
+                .map(crate::contract::literal::literal)
+                .collect()
+        })
+        .unwrap_or_default();
+    let sentence = if folders == total && files == 0 && other == 0 {
+        if total == 1 {
+            "1 link to a folder was skipped.".to_owned()
+        } else {
+            format!("{} links to folders were skipped.", format_count(total))
+        }
+    } else if files == total && folders == 0 && other == 0 {
+        if total == 1 {
+            "1 link to a file was skipped.".to_owned()
+        } else {
+            format!("{} links to files were skipped.", format_count(total))
+        }
+    } else if folders == 0 && files == 0 {
+        if total == 1 {
+            "1 link was skipped.".to_owned()
+        } else {
+            format!("{} links were skipped.", format_count(total))
+        }
+    } else {
+        let mut parts = Vec::new();
+        if folders > 0 {
+            parts.push(if folders == 1 {
+                "1 to a folder".to_owned()
+            } else {
+                format!("{} to folders", format_count(folders))
+            });
+        }
+        if files > 0 {
+            parts.push(if files == 1 {
+                "1 to a file".to_owned()
+            } else {
+                format!("{} to files", format_count(files))
+            });
+        }
+        if other > 0 {
+            parts.push(format!("{} other", format_count(other)));
+        }
+        format!(
+            "{} links were skipped: {}.",
+            format_count(total),
+            parts.join(", ")
+        )
+    };
+    out.push_str(&format!(
+        "  Skipped links: AIRK does not follow links. {sentence}\n"
+    ));
+    if !paths.is_empty() {
+        let label = if (paths.len() as u64) < total || truncated {
+            "Links, such as"
+        } else if paths.len() == 1 {
+            "Link"
+        } else {
+            "Links"
+        };
+        out.push_str(&format!("    {label}: {}\n", paths.join(", ")));
+    }
+    if truncated {
+        out.push_str("    More links were skipped than this list shows.\n");
+    }
+    out.push_str("    Links to files that are indexed here anyway do not affect searches.\n");
+}
+
+fn append_in_use_files(
+    out: &mut String,
+    in_use: &serde_json::Map<String, Value>,
+    auto_retry: Option<bool>,
+) {
+    let Some(total) = in_use
+        .get("total")
+        .and_then(Value::as_u64)
+        .filter(|n| *n > 0)
+    else {
+        return;
+    };
+    let stale = in_use.get("stale").and_then(Value::as_u64).unwrap_or(0);
+    let missing = in_use.get("missing").and_then(Value::as_u64).unwrap_or(0);
+    let truncated = in_use
+        .get("truncated")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let paths: Vec<String> = in_use
+        .get("files")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|entry| entry.get("path").and_then(Value::as_str))
+                .filter(|path| !path.is_empty())
+                .map(crate::contract::literal::literal)
+                .collect()
+        })
+        .unwrap_or_default();
+    let detail = match (stale, missing) {
+        (s, 0) if s > 0 => "kept earlier content may be out of date".to_owned(),
+        (0, m) if m > 0 => "not indexed yet".to_owned(),
+        (s, m) => format!(
+            "{} with kept earlier content that may be out of date, {} not indexed yet",
+            format_count(s),
+            format_count(m)
+        ),
+    };
+    let next_step = match auto_retry {
+        Some(true) => "AIRK will retry automatically.",
+        Some(false) => "Refresh the folder after you close the program.",
+        None => {
+            "Refresh the folder after you close the program, or wait for the next automatic check if watching is on."
+        }
+    };
+    out.push_str(&format!(
+        "  In use by another program: {} ({detail}). {next_step}\n",
+        files_word(total)
+    ));
+    if !paths.is_empty() {
+        let label = if (paths.len() as u64) < total || truncated {
+            "Files, such as"
+        } else if paths.len() == 1 {
+            "File"
+        } else {
+            "Files"
+        };
+        out.push_str(&format!("    {label}: {}\n", paths.join(", ")));
+    }
+    if truncated {
+        out.push_str("    More files are in use than this list shows.\n");
+    }
+}
+
+const NO_PROGRESS_THRESHOLD_MS: u64 = 30_000;
+
+fn format_cli_duration(ms: u64) -> String {
+    let secs = ms / 1_000;
+    if secs < 60 {
+        format!("{secs}s")
+    } else if secs < 3_600 {
+        let mins = secs / 60;
+        let rem = secs % 60;
+        if rem == 0 {
+            format!("{mins}m")
+        } else {
+            format!("{mins}m {rem}s")
+        }
+    } else {
+        let hours = secs / 3_600;
+        let mins = (secs % 3_600) / 60;
+        if mins == 0 {
+            format!("{hours}h")
+        } else {
+            format!("{hours}h {mins}m")
+        }
+    }
+}
+
+fn cli_job_activity(
+    kind: JobKind,
+    work: Option<airk_core::service_progress::JobWork>,
+    activity: Option<WorkActivity>,
+    removal_pending: bool,
+) -> &'static str {
+    use airk_core::service_progress::JobWork;
+    if let Some(work) = work {
+        return match work {
+            JobWork::Indexing => "indexing in progress",
+            JobWork::ApplyingExclusion => "applying an exclusion",
+            JobWork::FolderSettings => "updating folder settings",
+            JobWork::Checking => "checking the index",
+            JobWork::CleaningUp => "cleaning up",
+            JobWork::Recovering => "recovering the index",
+        };
+    }
+    match kind {
+        JobKind::Configure
+            if activity == Some(WorkActivity::ApplyingExclusion) || removal_pending =>
+        {
+            "applying an exclusion"
+        }
+        JobKind::Configure => "updating folder settings",
+        JobKind::Index | JobKind::Reconcile | JobKind::Rebuild => "indexing in progress",
+        JobKind::Verify | JobKind::Inspect | JobKind::PlanInspect => "checking the index",
+        JobKind::Maintain => "cleaning up",
+        JobKind::Recover => "recovering the index",
+        JobKind::Repair => "repairing the index",
+    }
+}
+
+fn cli_step_text(kind: JobKind, progress: &WorkProgress, removal_pending: bool) -> String {
+    use airk_core::service_progress::{JobWork, ProgressUnit};
+    let plural = |n: u64, singular: &str, plural_word: &str| {
+        if n == 1 {
+            format!("1 {singular}")
+        } else {
+            format!("{n} {plural_word}")
+        }
+    };
+    let exclusion = progress.work == Some(JobWork::ApplyingExclusion)
+        || (progress.work.is_none()
+            && kind == JobKind::Configure
+            && (progress.activity == Some(WorkActivity::ApplyingExclusion) || removal_pending));
+    if exclusion {
+        return match progress.phase {
+            WorkPhase::Preparing => match progress.total_files.filter(|total| *total > 0) {
+                Some(total) => format!(
+                    "applying an exclusion: {} of {total} excluded files processed",
+                    progress.prepared_changes
+                ),
+                None if progress.prepared_changes > 0 => format!(
+                    "applying an exclusion: {} processed",
+                    plural(progress.prepared_changes, "excluded file", "excluded files")
+                ),
+                None => "applying an exclusion: checking indexed files".into(),
+            },
+            WorkPhase::Publishing => match progress.total_files.filter(|total| *total > 0) {
+                Some(total) if progress.committed_changes > 0 => format!(
+                    "applying an exclusion: {} of {total} excluded files removed",
+                    progress.committed_changes
+                ),
+                _ if progress.committed_changes > 0 => format!(
+                    "applying an exclusion: {} removed",
+                    plural(
+                        progress.committed_changes,
+                        "excluded file",
+                        "excluded files"
+                    )
+                ),
+                _ => "applying an exclusion: saving the index".into(),
+            },
+            WorkPhase::Retiring => {
+                if progress.verified_objects > 0 {
+                    if progress.unit == Some(ProgressUnit::ObjectsChecked) {
+                        format!(
+                            "cleaning up: {} checked",
+                            plural(progress.verified_objects, "object", "objects")
+                        )
+                    } else {
+                        format!(
+                            "cleaning up: {} cleaned up",
+                            plural(progress.verified_objects, "file", "files")
+                        )
+                    }
+                } else {
+                    "cleaning up".into()
+                }
+            }
+            WorkPhase::Finished => "finishing exclusion".into(),
+            _ => "applying an exclusion".into(),
+        };
+    }
+    if progress.work == Some(JobWork::FolderSettings)
+        || (progress.work.is_none() && kind == JobKind::Configure)
+    {
+        return match progress.phase {
+            WorkPhase::Retiring => "cleaning up".into(),
+            _ => "updating folder settings".into(),
+        };
+    }
+    if progress.work == Some(JobWork::Checking)
+        || (progress.work.is_none()
+            && matches!(
+                kind,
+                JobKind::Verify | JobKind::Inspect | JobKind::PlanInspect
+            ))
+    {
+        return if progress.unit == Some(ProgressUnit::ObjectsChecked) {
+            if matches!(kind, JobKind::Inspect | JobKind::PlanInspect) {
+                if progress.verified_objects > 0 {
+                    format!(
+                        "checking the index: {} checked",
+                        plural(progress.verified_objects, "object", "objects")
+                    )
+                } else {
+                    "checking the index".into()
+                }
+            } else if let Some(total) = progress.total_files.filter(|t| *t > 0)
+                && progress.verified_objects > 0
+            {
+                format!(
+                    "checking the index: {} of {total} objects checked",
+                    progress.verified_objects
+                )
+            } else if progress.verified_objects > 0 {
+                format!(
+                    "checking the index: {} checked",
+                    plural(progress.verified_objects, "object", "objects")
+                )
+            } else {
+                "checking the index".into()
+            }
+        } else if let Some(total) = progress.total_files.filter(|t| *t > 0)
+            && progress.verified_objects > 0
+        {
+            format!(
+                "checking the index: {} of {total} files checked",
+                progress.verified_objects
+            )
+        } else if progress.verified_objects > 0 {
+            format!(
+                "checking the index: {} checked",
+                plural(progress.verified_objects, "file", "files")
+            )
+        } else {
+            "checking the index".into()
+        };
+    }
+    if progress.work == Some(JobWork::CleaningUp)
+        || (progress.work.is_none() && kind == JobKind::Maintain)
+    {
+        return if progress.verified_objects > 0 {
+            if progress.unit == Some(ProgressUnit::ObjectsReclaimed) {
+                format!(
+                    "cleaning up: {} reclaimed",
+                    plural(progress.verified_objects, "object", "objects")
+                )
+            } else if progress.unit == Some(ProgressUnit::ObjectsChecked) {
+                format!(
+                    "cleaning up: {} checked",
+                    plural(progress.verified_objects, "object", "objects")
+                )
+            } else {
+                format!(
+                    "cleaning up: {} cleaned up",
+                    plural(progress.verified_objects, "file", "files")
+                )
+            }
+        } else {
+            "cleaning up".into()
+        };
+    }
+    if progress.work == Some(JobWork::Recovering)
+        || (progress.work.is_none() && kind == JobKind::Recover)
+    {
+        return "recovering the index".into();
+    }
+    if progress.work.is_none() && kind == JobKind::Repair {
+        return match progress.phase {
+            WorkPhase::Verifying => "checking the index".into(),
+            WorkPhase::Retiring => "cleaning up".into(),
+            _ => "repairing the index".into(),
+        };
+    }
+    match progress.phase {
+        WorkPhase::Starting => "starting".into(),
+        WorkPhase::Discovering => match progress.discovered_files.filter(|n| *n > 0) {
+            Some(found) => format!(
+                "looking for files: {} found",
+                plural(found, "file", "files")
+            ),
+            None => "looking for files".into(),
+        },
+        WorkPhase::Extracting => {
+            let read_count = progress
+                .captured_files
+                .max(progress.indexed_files.unwrap_or(0));
+            if let Some(total) = progress.total_files.filter(|t| *t > 0 && read_count <= *t) {
+                format!("reading files: {read_count} of {total} files read")
+            } else if read_count > 0 {
+                format!(
+                    "reading files: {} read",
+                    plural(read_count, "file", "files")
+                )
+            } else {
+                "reading files".into()
+            }
+        }
+        WorkPhase::Preparing => {
+            if progress.prepared_changes > 0 {
+                format!(
+                    "preparing the index: {} prepared",
+                    plural(progress.prepared_changes, "change", "changes")
+                )
+            } else {
+                "preparing the index".into()
+            }
+        }
+        WorkPhase::Publishing => {
+            if progress.committed_changes > 0 && progress.prepared_changes > 0 {
+                format!(
+                    "saving the index: {} of {} changes saved",
+                    progress.committed_changes, progress.prepared_changes
+                )
+            } else if progress.committed_changes > 0 {
+                format!(
+                    "saving the index: {} saved",
+                    plural(progress.committed_changes, "change", "changes")
+                )
+            } else {
+                "saving the index".into()
+            }
+        }
+        WorkPhase::Embedding => "preparing for search".into(),
+        WorkPhase::Verifying => {
+            if progress.verified_objects > 0 {
+                format!(
+                    "checking the index: {} checked",
+                    plural(progress.verified_objects, "file", "files")
+                )
+            } else {
+                "checking the index".into()
+            }
+        }
+        WorkPhase::Recovering => "recovering the index".into(),
+        WorkPhase::Retiring => {
+            if progress.verified_objects > 0 {
+                format!(
+                    "cleaning up: {} cleaned up",
+                    plural(progress.verified_objects, "file", "files")
+                )
+            } else {
+                "cleaning up".into()
+            }
+        }
+        WorkPhase::Finished => "finishing".into(),
+    }
+}
+
+fn cli_progress_detail(observation: &ProgressObservation, removal_pending: bool) -> String {
+    if observation.job.state != JobState::Running {
+        return format!(
+            "waiting: {}",
+            cli_job_activity(
+                observation.job.kind,
+                observation.progress.work.or(observation.job.work),
+                observation.progress.activity,
+                removal_pending
+            )
+        );
+    }
+    let progress = &observation.progress;
+    let mut parts = vec![cli_step_text(
+        observation.job.kind,
+        progress,
+        removal_pending,
+    )];
+    parts.push(format!(
+        "running for {}",
+        format_cli_duration(progress.elapsed_ms)
+    ));
+    if !progress.paused
+        && (progress.stalled || progress.unpaused_idle_ms >= NO_PROGRESS_THRESHOLD_MS)
+    {
+        parts.push(format!(
+            "no progress for {}",
+            format_cli_duration(progress.unpaused_idle_ms)
+        ));
+    }
+    parts.join("; ")
+}
+
+#[cfg(test)]
 pub(super) fn refresh(
     native: &dyn Native,
     folders: &[Folder],
     wait: Option<Option<Instant>>,
     pause: &mut dyn FnMut(Duration),
 ) -> Outcome {
+    refresh_with_status(native, folders, wait, None, pause)
+}
+
+pub(super) fn refresh_with_status(
+    native: &dyn Native,
+    folders: &[Folder],
+    wait: Option<Option<Instant>>,
+    mut make_attempt: Option<&mut dyn FnMut() -> Result<ReadAttemptBudget, CliFailure>>,
+    pause: &mut dyn FnMut(Duration),
+) -> Outcome {
     let queued = match refresh_jobs(native, folders, wait, pause) {
         Ok(queued) => queued,
         Err(Unfinished { failure, jobs }) => return Err(keep(failure, rows(&jobs)?)),
     };
-    let text = queued
-        .iter()
-        .map(|Queued { folder, job, .. }| {
-            format!("{}: {} {}\n", folder.name, job.id, job::state(job))
-        })
-        .collect::<String>();
-    Answer::new(json!({"folders": rows(&queued)?}), text)
+    let mut json_rows = Vec::with_capacity(queued.len());
+    let mut text = String::new();
+    for Queued { folder, job, nonce } in &queued {
+        let mut fields = json!({"job": value(job)?, "request_nonce": nonce});
+        text.push_str(&format!(
+            "{}: {} {}\n",
+            folder.name,
+            job.id,
+            job::state(job)
+        ));
+        if wait.is_some()
+            && job.state == JobState::Succeeded
+            && let Some(attempt_fn) = make_attempt.as_deref_mut()
+        {
+            match attempt_fn().and_then(|budget| index_status(native, folder, &budget)) {
+                Ok(status) => {
+                    if let Some(in_use) = status.pointer("/omissions/in_use_files")
+                        && let Some(in_use_obj) = in_use.as_object()
+                    {
+                        fields["in_use_files"] = in_use.clone();
+                        append_in_use_files(&mut text, in_use_obj, None);
+                    }
+                }
+                Err(_) => {
+                    fields["in_use_check_failed"] = json!(true);
+                    text.push_str(&format!(
+                        "  Could not check for files in use. Run airk index status --in {}\n",
+                        crate::contract::literal::literal(&folder.name)
+                    ));
+                }
+            }
+        }
+        json_rows.push(folder.row(fields));
+    }
+    Answer::new(json!({"folders": json_rows}), text)
 }
 
 /// One folder's index job and the request that started it.
 pub(in crate::cli) struct Queued<'a> {
     pub folder: &'a Folder,
     pub job: JobRecord,
-    nonce: Incarnation,
+    pub(in crate::cli) nonce: Incarnation,
 }
 
 /// A refresh that did not finish, and the jobs that exist nevertheless.

@@ -1318,6 +1318,7 @@ mod tests {
             }],
             positive_includes: None,
             denies: Vec::new(),
+            generated_files: None,
         };
         let reference = PolicyReference {
             epoch: policy.epoch,
@@ -1346,6 +1347,7 @@ mod tests {
                 application,
                 application_job: None,
                 last_error: last_error.map(Into::into),
+                size_adjustment_open: false,
             };
             match policy_applied(&snapshot, &f.index, &reference) {
                 Ok(()) => "applied",
@@ -1384,6 +1386,7 @@ mod tests {
             application: None,
             application_job: None,
             last_error: None,
+            size_adjustment_open: false,
         };
         let refused = policy_applied(&snapshot, &other, &reference).unwrap_err();
         assert!(refused.is::<ScopeReadRefused>() && !refused.is::<PolicyApplying>());

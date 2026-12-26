@@ -53,8 +53,11 @@ fn settlement(method: &Method) -> Settlement {
         | Method::CatalogSourceMutationDraft { .. }
         | Method::CatalogSourceChangeObservation { .. }
         | Method::CatalogPolicyStatus { .. }
+        | Method::CatalogMissingExclusions { .. }
         | Method::CatalogIndexRetirementEvidence { .. }
         | Method::CatalogIndexSetupDraft { .. }
+        | Method::CatalogIndexSetupMeasure { .. }
+        | Method::CatalogPolicyMeasure { .. }
         | Method::CatalogIndexMoveDraft { .. }
         | Method::CatalogIndexSetupReceipt { .. }
         | Method::CatalogPreview { .. }

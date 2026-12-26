@@ -77,6 +77,12 @@ For example, `rk service status` and `airk service status` are equivalent;
 substitute the selected name if setup records a different alias. These installed
 choices do not change portable packages' local `.\rk.cmd` launcher.
 
+## Leftover setup files
+
+Setup clears copies it can verify belong to finished runs, including copies from older versions. Look in **AIRK setup leftovers** for files that still need your attention. A silent run writes those details to its log. A file that another program is using can be tried again after you close that program.
+
+Keep the saved request and setup image if setup or uninstall stopped partway. **Remove everything** can leave small locks, empty parent folders and records needed by an earlier uninstall that kept its data. [What stays after uninstall](../../docs/product/setup/service-installation.md#setup-files-that-stay-after-an-uninstall)
+
 ## PATH ownership and recovery
 
 The per-user `user-path-owner.txt` receipt records a pending update before writing
@@ -84,6 +90,14 @@ The per-user `user-path-owner.txt` receipt records a pending update before writi
 modified receipts remain an explicit failure for review. Uninstall removes only
 one exact directory entry proved by a completed receipt, preserving pre-existing
 manual entries, later edits, foreign installation paths and the system `PATH`.
+When Setup replaces a proven orphaned AIRK installation whose program folder and
+uninstaller were deleted by hand on a connected, readable drive (Decision 198),
+it removes the deleted folder's single leftover `PATH` entry (leaving duplicate
+entries untouched) and retires any matching legacy `AIRK Admin.lnk` Start menu
+shortcut immediately after proving the entry and before deleting the uninstall
+key — including when reinstalling into the same folder — then adds `{app}\bin`
+with a fresh `user-path-owner.txt` receipt by its normal route at `ssPostInstall`
+and cleans any leftover AIRK sign-in task for that deleted installation.
 Failed native setup never publishes a new `PATH` entry. Failed native uninstall
 does not remove it or the packaged bootstrap files.
 

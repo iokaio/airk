@@ -52,6 +52,14 @@ impl RequiredCapabilities {
 
 /// Read only. A registry of another schema is refused by the open itself.
 pub fn required_capabilities(control: &Path) -> Result<RequiredCapabilities> {
+    required_capabilities_before(control, None)
+}
+
+/// Read the runtime contract within the caller's existing observation deadline.
+pub fn required_capabilities_before(
+    control: &Path,
+    until: Option<std::time::Instant>,
+) -> Result<RequiredCapabilities> {
     let control = control.canonicalize()?;
     if !control.join("service-1.4.sqlite3").try_exists()? {
         ensure!(
@@ -64,7 +72,9 @@ pub fn required_capabilities(control: &Path) -> Result<RequiredCapabilities> {
             policy_contract: 0,
         });
     }
-    let state = ServiceRegistry::open_saved(&control)?.catalog_state()?;
+    let state = ServiceRegistry::with_saved_before(&control, until, None, |registry| {
+        registry.catalog_state()
+    })?;
     Ok(RequiredCapabilities {
         minimum_registry_schema: airk_core::index_catalog::REGISTRY_SCHEMA,
         authority_contract: state.as_ref().map_or(0, |state| state.authority_contract),

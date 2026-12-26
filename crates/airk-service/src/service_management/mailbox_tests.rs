@@ -739,6 +739,7 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
         additional_roots: vec![],
         setup_watch: false,
         exclusions: vec![],
+        generated_files: None,
     };
     // Each named surface must still reach its canonical response while both
     // maintenance and a WAL writer remain held.

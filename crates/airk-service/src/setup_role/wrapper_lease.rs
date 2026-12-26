@@ -45,6 +45,17 @@ pub(super) fn windows_handle() -> Result<usize> {
     }
 }
 
+#[cfg(windows)]
+pub(super) fn take_windows_cleanup() -> Result<airk_process::named_mutex::Owned> {
+    use std::os::windows::io::AsHandle;
+    airk_ipc::endpoint::with_current_user_job_security(|attributes, user| {
+        let handle = airk_process::named_mutex::create(attributes, &name()?)?;
+        airk_ipc::endpoint::require_job_user(handle.as_handle(), user)?;
+        airk_process::named_mutex::Owned::try_take(handle)?
+            .context("installation_in_progress: another outer installer owns finalization")
+    })
+}
+
 #[cfg(unix)]
 fn inherited_file() -> Result<Option<(i32, std::fs::File)>> {
     use std::{ffi::OsStr, os::fd::FromRawFd};
@@ -152,7 +163,7 @@ pub(super) fn exec_script(
         // The lease serializes installers. The installation lock keeps one
         // settled installation in view while this run decides what is left to do.
         let settled = files::lock_until(deadline)?;
-        let mut setup = recovery::review(request, clock)?;
+        let (mut setup, orphaned_pointer) = recovery::review(request, clock)?;
         ensure!(
             matches!(setup.operation.requested_by.as_str(), "install-sh" | "dmg")
                 || setup.operation.requested_by == "airkctl" && plan::removes(setup.operation.kind),
@@ -179,12 +190,22 @@ pub(super) fn exec_script(
                     && reviewed.operation_digest.is_none(),
                 "setup_review_refused: resume the original admitted operation without placement review arguments"
             );
+            let orphaned = match orphaned_pointer.as_ref() {
+                Some(transaction::PlacementRead::Orphaned(pointer)) => Some(
+                    in_place::inspect_orphaned_pointer(setup.host, pointer, &reviewed.bases, true)?,
+                ),
+                Some(transaction::PlacementRead::UnsettledKeepStorage(locations)) => Some(
+                    in_place::inspect_unsettled_keep_storage(setup.host, locations)?,
+                ),
+                _ => None,
+            };
             reuse::settle_review(
                 setup.host,
                 &request.operation,
                 &setup.operation,
                 &setup.inventory,
                 setup.existing.as_ref(),
+                orphaned.as_ref(),
                 reviewed,
                 clock(),
             )?;

@@ -12,7 +12,7 @@ publish.workspace = true
 [features]
 default = []
 
-test-support = ["airk-retrieval/test-support", "airk-store/test-support"]
+test-support = ["airk-ingest/test-support", "airk-retrieval/test-support", "airk-store/test-support"]
 
 [dependencies]
 airk-core.workspace = true
@@ -34,6 +34,7 @@ libc.workspace = true
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_WindowsProgramming"] }
 
 [dev-dependencies]
+airk-ingest = { workspace = true, features = ["test-support"] }
 airk-ipc = { workspace = true, features = ["test-support"] }
 airk-store = { workspace = true, features = ["test-support"] }
 rusqlite.workspace = true

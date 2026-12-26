@@ -1,0 +1,7 @@
+Contents/Info.plist
+Contents/Library/LaunchAgents/io.iokaio.airk.service.stable.plist
+Contents/Library/LaunchAgents/io.iokaio.airk.service.preview.plist
+Contents/MacOS/airk
+Contents/MacOS/airksvc
+Contents/_CodeSignature/CodeResources
+Contents/CodeResources

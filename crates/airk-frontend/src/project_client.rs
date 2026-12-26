@@ -6,7 +6,7 @@ use crate::{
     project_protocol::{self as protocol, Accepted, Query},
 };
 use airk_core::service::{ControlMethod, ControlResponse, PROTOCOL_VERSION, ProjectBinding};
-use airk_supervisor::project_supervisor::ConnectionSetupPending;
+use airk_supervisor::project_supervisor::{ConnectionSetupPending, ResidentDemand, ResidentRead};
 use anyhow::{Context, Result, ensure};
 use std::{
     future::Future,
@@ -38,7 +38,7 @@ impl std::error::Error for RetrySetup {}
 /// `Management::connect_selection` then `ScopedConnectionDelivery::
 /// take_in_process` (selection authority §3.2 step 4). Called for the first
 /// connect and for every reconnect, so each re-runs admission.
-pub type SelectionConnector = Arc<dyn Fn() -> SelectionGrantFuture + Send + Sync>;
+pub type SelectionConnector = Arc<dyn Fn(ResidentDemand) -> SelectionGrantFuture + Send + Sync>;
 /// Receives only a closed diagnostic class and an optional numeric OS code.
 pub type SetupFailureLog = Arc<dyn Fn(&str) + Send + Sync>;
 pub type SelectionGrantFuture =
@@ -195,7 +195,7 @@ async fn retry_setup<T, F, Fut>(
     mut connect: F,
     budget: Duration,
     attempts: usize,
-    backoff: Duration,
+    backoff: std::ops::RangeInclusive<Duration>,
     retryable: impl Fn(&anyhow::Error) -> bool,
 ) -> Result<T>
 where
@@ -211,8 +211,9 @@ where
                     last_retryable = Some(error);
                     tokio::time::sleep(
                         backoff
+                            .start()
                             .saturating_mul(1u32 << attempt.min(6))
-                            .min(Duration::from_secs(5)),
+                            .min(*backoff.end()),
                     )
                     .await;
                 }
@@ -305,7 +306,7 @@ impl Connection {
             || Self::connect_once(root, project, client),
             Duration::from_secs(30),
             8,
-            Duration::from_millis(100),
+            Duration::from_millis(100)..=Duration::from_secs(5),
             setup_retryable,
         )
         .await
@@ -321,7 +322,7 @@ impl Connection {
             || Self::connect_once_checked(root, project, client, Some((owner, &ticket))),
             Duration::from_secs(30),
             8,
-            Duration::from_millis(100),
+            Duration::from_millis(100)..=Duration::from_secs(5),
             setup_retryable,
         )
         .await
@@ -433,11 +434,30 @@ impl Connection {
         // The same bounded pre-query retry as the brokered path. A worker that
         // stopped while idle reports `previous_workers_draining` until it exits;
         // each attempt takes a fresh in-process grant and submits no query.
+        let budget = Duration::from_secs(30);
+        let read = ResidentRead::new(budget);
+        // The enclosing status call has three seconds for setup and its query.
+        // Recheck resident availability without spending most of that in sleeps.
+        let backoff_ceiling = if single_index_status {
+            Duration::from_millis(300)
+        } else {
+            Duration::from_secs(5)
+        };
         retry_setup(
-            || Self::connect_selection_once(root, project, client, owner, ticket, session),
-            Duration::from_secs(30),
+            || {
+                Self::connect_selection_once(
+                    root,
+                    project,
+                    client,
+                    owner,
+                    ticket,
+                    session,
+                    read.demand(),
+                )
+            },
+            budget,
             8,
-            Duration::from_millis(100),
+            Duration::from_millis(100)..=backoff_ceiling,
             |error| {
                 !(single_index_status && waiting_for_resident_memory(error))
                     && setup_retryable(error)
@@ -452,11 +472,12 @@ impl Connection {
         owner: &StatusOwner,
         ticket: RequestTicket,
         session: &SelectionSession,
+        demand: ResidentDemand,
     ) -> Result<Self> {
         let _admitted = owner
             .after_evidence_wait(ticket)
             .and_then(|fresh| owner.admit_ticket(&fresh))?;
-        let grant = (session.connect)().await?;
+        let grant = (session.connect)(demand).await?;
         let scope = grant
             .scope
             .context("selection connection omitted its native authority")?;
@@ -1331,7 +1352,15 @@ impl Backend {
                     }
                     Err(error) => {
                         if let Some(session) = &self.selection_session {
-                            if single_index_status && waiting_for_resident_memory(&error) {
+                            if single_index_status
+                                && matches!(
+                                    error.downcast_ref(),
+                                    Some(
+                                        ConnectionSetupPending::ResidentMemoryBudget
+                                            | ConnectionSetupPending::ResidentMemoryReclaim
+                                    )
+                                )
+                            {
                                 return Ok(airk_mcp::unified::success(serde_json::json!({
                                     "version": env!("CARGO_PKG_VERSION"),
                                     "health": "unknown",
@@ -1593,7 +1622,7 @@ mod tests {
             },
             Duration::from_secs(1),
             4,
-            Duration::from_millis(1),
+            Duration::from_millis(1)..=Duration::from_secs(5),
             setup_retryable,
         )
         .await?;
@@ -1607,7 +1636,7 @@ mod tests {
             },
             Duration::from_secs(1),
             4,
-            Duration::from_millis(1),
+            Duration::from_millis(1)..=Duration::from_secs(5),
             setup_retryable,
         )
         .await;
@@ -1625,7 +1654,7 @@ mod tests {
             },
             Duration::from_secs(1),
             3,
-            Duration::from_millis(1),
+            Duration::from_millis(1)..=Duration::from_secs(5),
             setup_retryable,
         )
         .await;
@@ -1635,7 +1664,7 @@ mod tests {
             std::future::pending,
             Duration::from_millis(10),
             3,
-            Duration::from_millis(1),
+            Duration::from_millis(1)..=Duration::from_secs(5),
             setup_retryable,
         )
         .await;
@@ -1837,7 +1866,7 @@ mod selection_session_tests {
                 window_selection: selection,
                 scope_identity: airk_core::identity::Sha256Digest::from_bytes([0x5c; 32]),
                 index_id: "idx_01010101010101010101010101010101".parse()?,
-                connect: Arc::new(move || {
+                connect: Arc::new(move |_| {
                     let attempt = counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     Box::pin(async move {
                         if attempt == 0 {
@@ -1886,7 +1915,7 @@ mod selection_session_tests {
                 window_selection: serde_json::from_value(selection.clone())?,
                 scope_identity: airk_core::identity::Sha256Digest::from_bytes([0x5c; 32]),
                 index_id: "idx_01010101010101010101010101010101".parse()?,
-                connect: Arc::new(move || {
+                connect: Arc::new(move |_| {
                     let attempt = counted.fetch_add(1, Ordering::SeqCst);
                     Box::pin(async move {
                         if attempt < 2 {
@@ -2041,7 +2070,7 @@ mod selection_session_tests {
                 }))?,
                 scope_identity: scope.selection.scope_identity,
                 index_id: scope.index_id,
-                connect: Arc::new(move || {
+                connect: Arc::new(move |_| {
                     let grant = grant.clone();
                     let admission = Arc::clone(&admission);
                     Box::pin(async move {
@@ -2150,7 +2179,7 @@ mod selection_session_tests {
                     }))?,
                     scope_identity: airk_core::identity::Sha256Digest::from_bytes([0x5c; 32]),
                     index_id,
-                    connect: Arc::new(move || {
+                    connect: Arc::new(move |_| {
                         let attempt = counted.fetch_add(1, Ordering::SeqCst);
                         started.notify_one();
                         Box::pin(async move {
@@ -2258,7 +2287,7 @@ mod selection_session_tests {
                     }))?,
                     scope_identity: airk_core::identity::Sha256Digest::from_bytes([0x5c; 32]),
                     index_id,
-                    connect: Arc::new(move || {
+                    connect: Arc::new(move |_| {
                         Box::pin(async move {
                             let Some(registry) = registry else {
                                 return std::future::pending().await;
@@ -2320,7 +2349,7 @@ mod selection_session_tests {
                 window_selection: selection,
                 scope_identity: airk_core::identity::Sha256Digest::from_bytes([0x5c; 32]),
                 index_id: "idx_01010101010101010101010101010101".parse()?,
-                connect: Arc::new(move || {
+                connect: Arc::new(move |_| {
                     counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     Box::pin(async { anyhow::bail!("private nonce and source path must not leak") })
                 }),
@@ -2415,7 +2444,7 @@ mod selection_session_tests {
             window_selection: serde_json::from_value(selection.clone()).unwrap(),
             scope_identity: airk_core::identity::Sha256Digest::from_bytes([0x5c; 32]),
             index_id: "idx_01010101010101010101010101010101".parse().unwrap(),
-            connect: Arc::new(|| -> SelectionGrantFuture {
+            connect: Arc::new(|_| -> SelectionGrantFuture {
                 Box::pin(async {
                     Result::<airk_core::service::ConnectionGrant>::Err(anyhow::anyhow!("unused"))
                 })
@@ -2502,7 +2531,7 @@ mod selection_session_tests {
             window_selection: serde_json::from_value(selection.clone()).unwrap(),
             scope_identity: airk_core::identity::Sha256Digest::from_bytes([0x5c; 32]),
             index_id: "idx_01010101010101010101010101010101".parse().unwrap(),
-            connect: Arc::new(|| -> SelectionGrantFuture {
+            connect: Arc::new(|_| -> SelectionGrantFuture {
                 Box::pin(async {
                     Result::<airk_core::service::ConnectionGrant>::Err(anyhow::anyhow!("unused"))
                 })
@@ -2513,7 +2542,7 @@ mod selection_session_tests {
         let body = selection_setup_rejection(&session, &capped);
         let expected = json!({
             "error": {"code": "scoped_connection_unavailable", "retryable": true,
-                "query_submitted": false, "retry_after_ms": 100,
+                "query_submitted": false, "retry_after_ms": 2000,
                 "fresh_brokerage_required": true,
                 "message": "This machine keeps 2 projects in memory at a time and another project is in use. Try again when it is idle, or choose a larger memory preset in AIRK's service resources.",
                 "resident_limit": 2},

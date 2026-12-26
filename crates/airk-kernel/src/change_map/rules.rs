@@ -30,16 +30,16 @@ use airk_core::{
     DocumentLocation,
     agent_assist::FileRole,
     change_map::{
-        ChangeMapReply, ChangeMapRequest, ChangeRole, ChangeSubject, FilterEffect, MAX_CANDIDATES,
-        MAX_END_CITATIONS, MAX_MAP_TARGETS, MAX_MISSING, MAX_RELATIONSHIPS, MissingEvidence,
-        MissingKind, RELATED_SCHEMA, RULE_ASSIGNMENT, RULE_BINDING, RULE_CALL, RULE_CONFIGURATION,
-        RULE_DEFINITION, RULE_DOCUMENT, RULE_ORDER, RULE_READER, RULE_SHARED_FIELD, RULE_TARGET,
-        RULE_TEST, RULE_TRACE, RULE_UNPROVEN_CONSUMER, Relationship, ResolvingCheck, RuleSupport,
-        Support,
+        ChangeMapReply, ChangeMapRequest, ChangeRole, ChangeSubject, FilterEffect, LineLimit,
+        MAX_CANDIDATES, MAX_END_CITATIONS, MAX_MAP_TARGETS, MAX_MISSING, MAX_RELATIONSHIPS,
+        MissingEvidence, MissingKind, RELATED_SCHEMA, RULE_ASSIGNMENT, RULE_BINDING, RULE_CALL,
+        RULE_CONFIGURATION, RULE_DEFINITION, RULE_DOCUMENT, RULE_ORDER, RULE_READER,
+        RULE_SHARED_FIELD, RULE_TARGET, RULE_TEST, RULE_TRACE, RULE_UNPROVEN_CONSUMER,
+        Relationship, RenamedImportSite, ResolvingCheck, RuleSupport, Support,
         member::{
             Binding, CALLS_PER_DEFINITION, DEFINITIONS_LOOKED_UP, DefinitionSite, Definitions,
-            Found, Guard, LineSite, PathMatch, PlacesOutside, REFERENCES_PER_TARGET, Reference,
-            UseKind,
+            Found, Guard, LineSite, MemberRenamedImport, PathMatch, PlacesOutside,
+            REFERENCES_PER_TARGET, Reference, UseKind,
         },
         names_symbol,
     },
@@ -74,6 +74,27 @@ pub(super) enum Ownership {
     Cut,
 }
 
+/// Admitted references to a target, together with which folders observed a
+/// renamed import (or local export alias) whose alias uses were not followed.
+#[derive(Clone, Debug)]
+pub(super) struct FoundReferences {
+    pub found: Found<Reference>,
+    pub renamed_import_indexes: BTreeSet<IndexId>,
+    pub renamed_import_in_test: bool,
+    pub renamed_import_site: Option<MemberRenamedImport>,
+}
+
+impl From<Found<Reference>> for FoundReferences {
+    fn from(found: Found<Reference>) -> Self {
+        Self {
+            found,
+            renamed_import_indexes: BTreeSet::new(),
+            renamed_import_in_test: false,
+            renamed_import_site: None,
+        }
+    }
+}
+
 /// The read side of one canonical resolved selection. The native executor
 /// implements it over the member publications it pinned; tests implement it
 /// over hand-written evidence.
@@ -81,6 +102,8 @@ pub(super) trait SelectionEvidence {
     /// Whether a citation lies in an admitted member, root and path at the
     /// pinned revision.
     fn admits(&self, citation: &EvidenceCitation) -> bool;
+    /// Whether a file location lies in an admitted member, root and path.
+    fn admits_location(&self, at: &Location) -> bool;
     /// Admitted definitions whose qualified name ends with `written`, segment
     /// by segment, at most `max`. For a phrase or a requirement ID, the
     /// passages that define it.
@@ -91,7 +114,7 @@ pub(super) trait SelectionEvidence {
     /// its own definition, and an assignment for a value that the declaration
     /// itself writes, in index, root, path and line order, at most `max`
     /// after admission. Every distinct site is returned.
-    fn references_to(&mut self, target: &DefinitionSite, max: usize) -> Result<Found<Reference>>;
+    fn references_to(&mut self, target: &DefinitionSite, max: usize) -> Result<FoundReferences>;
     /// Every call site written inside one definition, in file order.
     fn calls_in(&mut self, definition: &DefinitionSite, max: usize) -> Result<Found<Reference>>;
     /// Whether two places belong to one component, from pinned component and
@@ -116,6 +139,14 @@ pub struct MapAnswer {
     /// False when a lookup was cut before ranking, so later evidence could
     /// rank ahead of what is held. The executor then offers no continuation.
     pub stable: bool,
+    /// True when anything other than a renamed import made the map partial
+    /// (such as a cut lookup, unread folder, withheld condition, or relationship
+    /// bound).
+    pub limited: bool,
+    /// Folders where an admitted file imports (or may import) a target under
+    /// another name whose uses were not followed, or exports it locally under
+    /// another name.
+    pub renamed_import_indexes: Vec<IndexId>,
 }
 
 impl MapAnswer {
@@ -229,7 +260,12 @@ pub(crate) fn map_change(
         }
         rows.retain(|row| in_focus(request.focus, row));
         if !targets.is_empty() {
-            for missing in map_gaps(request.focus, &rows) {
+            for missing in map_gaps(
+                request.focus,
+                &rows,
+                !work.renamed_import_indexes.is_empty(),
+                work.renamed_import_in_test,
+            ) {
                 work.missing.insert(missing);
             }
         }
@@ -273,6 +309,19 @@ pub(crate) fn map_change(
         relationship.validate()?;
     }
 
+    let has_renamed_import = !work.renamed_import_indexes.is_empty();
+    if has_renamed_import {
+        work.missing.insert(MissingEvidence {
+            gap: ClaimGap::NoSupportingEvidence,
+            evidence: MissingKind::RenamedImport,
+            check: ResolvingCheck::ReadSource,
+            line_limit: None,
+            renamed_import: work.renamed_import_site.map(|site| RenamedImportSite {
+                at: site.at,
+                line: site.line,
+            }),
+        });
+    }
     let mut missing: Vec<MissingEvidence> = std::mem::take(&mut work.missing).into_iter().collect();
     if missing.len() > MAX_MISSING {
         let coverage = gap(
@@ -289,7 +338,7 @@ pub(crate) fn map_change(
     let count = relationships.len() as u64;
     let total = if abstained {
         ResultTotal::Unknown {}
-    } else if work.partial {
+    } else if work.partial || has_renamed_import {
         ResultTotal::AtLeast { count }
     } else {
         ResultTotal::Exact { count }
@@ -309,6 +358,8 @@ pub(crate) fn map_change(
         filtered,
         rules: rules.into_iter().collect(),
         stable: work.stable,
+        limited: work.partial,
+        renamed_import_indexes: work.renamed_import_indexes.into_iter().collect(),
     })
 }
 
@@ -540,6 +591,13 @@ struct Work<'a> {
     stable: bool,
     /// A selected folder gave no evidence.
     unread: bool,
+    /// Folders that saw a renamed import (or local export alias) of a target.
+    renamed_import_indexes: BTreeSet<IndexId>,
+    /// At least one such renamed import lies in an admitted test file.
+    renamed_import_in_test: bool,
+    /// Best admitted renamed-import site across all targets (bound preferred
+    /// over unproven, then ordered by index, source folder, path and line).
+    renamed_import_site: Option<MemberRenamedImport>,
 }
 
 /// The enclosing definition of a use, with its own range and guards.
@@ -556,6 +614,9 @@ impl<'a> Work<'a> {
             missing: BTreeSet::new(),
             partial: false,
             stable: true,
+            renamed_import_indexes: BTreeSet::new(),
+            renamed_import_in_test: false,
+            renamed_import_site: None,
         }
     }
 
@@ -721,14 +782,26 @@ impl<'a> Work<'a> {
     }
 
     fn references(&mut self, target: &DefinitionSite) -> Result<Found<Reference>> {
-        let found = self.evidence.references_to(target, REFERENCES_PER_TARGET)?;
-        for reference in &found.items {
+        let matched = self.evidence.references_to(target, REFERENCES_PER_TARGET)?;
+        for reference in &matched.found.items {
             self.admit_reference(reference)?;
         }
-        if !found.complete {
+        if !matched.found.complete {
             self.cut();
         }
-        Ok(found)
+        if let Some(site) = matched.renamed_import_site {
+            ensure!(
+                self.evidence.admits_location(&site.at),
+                "the evidence seam returned a renamed import outside the selection"
+            );
+            MemberRenamedImport::keep_earlier(&mut self.renamed_import_site, site);
+        }
+        if !matched.renamed_import_indexes.is_empty() {
+            self.renamed_import_indexes
+                .extend(matched.renamed_import_indexes);
+            self.renamed_import_in_test |= matched.renamed_import_in_test;
+        }
+        Ok(matched.found)
     }
 
     fn calls(&mut self, definition: &DefinitionSite) -> Result<Found<Reference>> {
@@ -889,6 +962,18 @@ impl<'a> Work<'a> {
                     self.found_start();
                 }
                 return Ok(found.items);
+            }
+            PathMatch::LineOutOfRange { path, total_lines } => {
+                if !self.unread {
+                    self.missing.insert(MissingEvidence {
+                        gap: ClaimGap::NoSupportingEvidence,
+                        evidence: MissingKind::LineOutOfRange,
+                        check: ResolvingCheck::ChooseValidLine,
+                        line_limit: Some(LineLimit { path, total_lines }),
+                        renamed_import: None,
+                    });
+                }
+                return Ok(Vec::new());
             }
             PathMatch::Copies => {
                 self.ambiguous_start();
@@ -1296,7 +1381,7 @@ impl<'a> Work<'a> {
                 )
             };
             // Repeated for the map, so filters and pages cannot hide it.
-            self.missing.insert(lacking);
+            self.missing.insert(lacking.clone());
             if let Some(side) = &writer.side {
                 rows.extend(self.row(
                     (
@@ -1629,6 +1714,8 @@ fn gap(gap: ClaimGap, evidence: MissingKind, check: ResolvingCheck) -> MissingEv
         gap,
         evidence,
         check,
+        line_limit: None,
+        renamed_import: None,
     }
 }
 
@@ -1781,20 +1868,29 @@ fn in_focus(focus: Option<RelationshipFocus>, row: &Row) -> bool {
 }
 
 /// Evidence the whole map lacks, from the focused rows before filters. An
-/// empty role is reported, never read as safe.
-fn map_gaps(focus: Option<RelationshipFocus>, rows: &[Row]) -> Vec<MissingEvidence> {
+/// empty role is reported, never read as safe. When a test file has a renamed
+/// import, `MissingKind::Test` is suppressed; when any file has a renamed
+/// import, `MissingKind::Consumer` is suppressed because AIRK cannot prove no
+/// consumer or caller exists without following the alias.
+fn map_gaps(
+    focus: Option<RelationshipFocus>,
+    rows: &[Row],
+    has_renamed_import: bool,
+    renamed_import_in_test: bool,
+) -> Vec<MissingEvidence> {
     let has = |role: ChangeRole| rows.iter().any(|row| row.relationship.role == role);
     let mut missing = Vec::new();
     if matches!(focus, None | Some(RelationshipFocus::Tests)) {
-        if !has(ChangeRole::Test) {
+        if !has(ChangeRole::Test) && !renamed_import_in_test {
             missing.push(gap(
                 ClaimGap::NoSupportingEvidence,
                 MissingKind::Test,
                 ResolvingCheck::TestAssertion,
             ));
-        } else if !rows
-            .iter()
-            .any(|row| row.relationship.support == Support::SourceCheck)
+        } else if has(ChangeRole::Test)
+            && !rows
+                .iter()
+                .any(|row| row.relationship.support == Support::SourceCheck)
         {
             missing.push(gap(
                 ClaimGap::NoSupportingEvidence,
@@ -1814,6 +1910,7 @@ fn map_gaps(focus: Option<RelationshipFocus>, rows: &[Row]) -> Vec<MissingEviden
         focus,
         Some(RelationshipFocus::Consumers | RelationshipFocus::Callers)
     ) && !has(ChangeRole::PossibleConsumer)
+        && !has_renamed_import
     {
         missing.push(gap(
             ClaimGap::NoSupportingEvidence,

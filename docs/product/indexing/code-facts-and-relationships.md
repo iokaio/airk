@@ -16,6 +16,8 @@ Bundled `airk-framework-cues/1` rules recognize selected app/router route calls,
 
 Use `search` to find indexed symbols, `related_code` to follow one relationship, and `map_change` to bring together evidence relevant to a planned edit. Relationship candidates describe what indexed syntax or a rule supports. Missing edges do not prove absence of impact.
 
+Map change does not follow uses of a target under another name (aliases), a default export, or names taken from `require()` under another name. When a file AIRK may read imports (or may import) a target under another name, or exports it locally under another name (including `export { name as default }`), Map change marks coverage partial, reports an "at least" total, and notes the first such import so you can read the source. For an ordinary default export (`export default ...`) or a name taken from `require()`, Map change gives no such note.
+
 ~~~console
 airk search "Auth::authenticate" --match exact --kind definition --detail
 airk map "Auth::authenticate" --focus callers

@@ -679,6 +679,173 @@ fn hold_storage(storage: &Path) -> Result<fs::File> {
     }
 }
 
+/// The status of an unwatched folder once nothing runs for it. A new index has no
+/// sample of the service yet, and a check of the folder may still run. Its status
+/// says so until both are done.
+fn settled_folder(
+    service: &common::Service,
+    folder: &str,
+    binding: airk_core::service::ProjectBinding,
+) -> Result<Value> {
+    let until =
+        std::time::Instant::now() + airk_host::test_support::scaled_wait(Duration::from_secs(60));
+    loop {
+        let shown = service.ask(&["index", "status", "--in", folder])?;
+        let freshness = &shown["folders"][0]["index_status"]["freshness"];
+        let settled = freshness["state"] == "unknown" && freshness["reason"] == "unwatched";
+        let settled = settled && {
+            use airk_store::service::registry::{ServiceRegistry, is_read_contention};
+            // Freshness can settle before the registry's verification job.
+            // Source-policy review requires the exact backing's queue to settle too.
+            let idle = || -> Result<bool> {
+                let registry = ServiceRegistry::open_saved_before(&service.control, Some(until))?;
+                Ok(registry.pending_job_observation(binding)?.is_none()
+                    && !service.background_pending_until(binding, until)?)
+            };
+            match idle() {
+                Ok(idle) => idle,
+                Err(error) if is_read_contention(&error) => false,
+                Err(error) => return Err(error),
+            }
+        };
+        if settled {
+            return Ok(shown);
+        }
+        ensure!(
+            std::time::Instant::now() < until,
+            "the reviewed folder did not settle before its next change: {shown}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The preview of `folder edit`. A busy catalog draft reports a retry for the
+/// unchanged read. Applying the reviewed change is a separate, single submission.
+fn previewed_edit(service: &common::Service, change: &[&str]) -> Result<Value> {
+    let mut draft = service.cli();
+    draft.args(change).args(["--preview", "--json"]);
+    // Budget the whole CLI read and its retries, as for other public reads.
+    let deadline = Instant::now() + airk_host::test_support::scaled_wait(Duration::from_secs(60));
+    loop {
+        let output = common::read_retry::once_until(&draft, deadline)?;
+        if let Some((code, delay)) = common::read_retry::public_retry(&output)
+            && code == "registry_busy"
+            && delay < deadline.saturating_duration_since(Instant::now())
+        {
+            std::thread::sleep(delay);
+            continue;
+        }
+        return common::ctl::data(&output).context("folder edit preview");
+    }
+}
+
+/// The rule for generated files from the review of a new folder to its index, and
+/// what the user keeps of them, with the real service and command line.
+#[test]
+fn generated_files_are_left_out_until_the_user_keeps_them() -> Result<()> {
+    let owner = tempfile::tempdir()?;
+    let place = |name: &str| -> Result<std::path::PathBuf> {
+        let path = owner.path().join(name);
+        fs::create_dir_all(&path)?;
+        Ok(path)
+    };
+    let (first, first_data) = (place("first")?, place("first-data")?);
+    fs::write(first.join("a.md"), "# First\n")?;
+    let service = common::Service::reviewed(&first, &first_data, "first");
+    let source = place("source")?;
+    fs::write(source.join("notes.md"), "payout notes\n")?;
+    for name in ["runs/a/logs", "exports"] {
+        let folder = source.join(name);
+        fs::create_dir_all(&folder)?;
+        for at in 0..60 {
+            fs::write(
+                folder.join(format!("call-20260303T1015{at:02}.{at:03}.json")),
+                "{\"payout\":1}\n",
+            )?;
+        }
+    }
+    // Without these, all of `runs/a` is one folder with generated files.
+    for part in 0..5 {
+        fs::write(source.join(format!("runs/a/part{part}.md")), "text\n")?;
+    }
+    let storage = place("storage")?.join("docs");
+    let (preview, added) = service.review(
+        &[
+            "folder",
+            "add",
+            source.to_str().context("source path")?,
+            "--name",
+            "Docs",
+            "--storage",
+            storage.to_str().context("storage path")?,
+            "--watch",
+            "off",
+        ],
+        None,
+    )?;
+    let found = |state: &Value, files: u64, places: &[&str]| {
+        assert_eq!(state["state"], "on", "{state}");
+        assert_eq!(state["left_out"]["files"], files, "{state}");
+        let named = state["left_out"]["places"].as_array().unwrap().iter();
+        let named = named.map(|row| row["place"]["path"].as_str().unwrap());
+        assert_eq!(named.collect::<Vec<_>>(), places, "{state}");
+    };
+    found(
+        &preview["generated_files"],
+        120,
+        &["exports", "runs/a/logs"],
+    );
+    assert_eq!(preview["size_check"]["measured"]["files"], 6, "{preview}");
+    let folder = added["receipt"]["index_id"]
+        .as_str()
+        .context("the setup receipt names its folder")?
+        .to_owned();
+    let binding: airk_core::service::ProjectBinding =
+        serde_json::from_value(added["receipt"]["request"]["registration"]["binding"].clone())?;
+    service.run(&["index", "refresh", "--in", &folder, "--wait"])?;
+    let shown = settled_folder(&service, &folder, binding)?;
+    let status = &shown["folders"][0]["index_status"];
+    assert_eq!(status["files"], 6, "{shown}");
+    found(&status["generated_files"], 120, &["exports", "runs/a/logs"]);
+    let search = service.ask(&["search", "payout", "--in", &folder])?;
+    assert_eq!(
+        search["results"].as_array().map(Vec::len),
+        Some(1),
+        "{search}"
+    );
+    assert_eq!(search["results"][0]["path"], "notes.md", "{search}");
+
+    // The class covers this folder and every later one of this name.
+    let keep = [
+        "folder",
+        "edit",
+        &folder,
+        "--keep-generated",
+        "runs/*/logs/",
+    ];
+    let preview = previewed_edit(&service, &keep)?;
+    found(&preview["generated_files"], 60, &["exports"]);
+    assert_eq!(preview["size_check"]["measured"]["files"], 66, "{preview}");
+    let request = preview["request_id"]
+        .as_str()
+        .context("the preview has no request_id")?;
+    let apply = ["--apply", request, "--confirm", "Docs"];
+    // The review holds only for the folder that it named.
+    let other = ["folder", "edit", &folder, "--keep-generated", "exports/"];
+    let other = [&other[..], &apply].concat();
+    let (_, refused, _) = common::ctl::error(&service.cli().args(other).arg("--json").output()?)?;
+    assert_eq!(refused["code"], "request_mismatch", "{refused}");
+    service.run(&[&keep[..], &apply].concat())?;
+    let shown = settled_folder(&service, &folder, binding)?;
+    let status = &shown["folders"][0]["index_status"];
+    assert_eq!(status["files"], 66, "{shown}");
+    found(&status["generated_files"], 60, &["exports"]);
+    let kept = &status["generated_files"]["kept"];
+    assert_eq!(kept.as_array().map(Vec::len), Some(1), "{shown}");
+    assert_eq!(kept[0]["place"], json!({"parent": "runs", "name": "logs"}));
+    service.shutdown_reviewed()
+}
+
 /// The owner of a folder that agents may not read still sees its status, and an
 /// agent's selection of it stays refused. While an exclusion is still being
 /// applied, a search tells the owner when to try again and tells an agent
@@ -736,38 +903,7 @@ fn a_folder_kept_from_agents_answers_its_owner_during_an_exclusion() -> Result<(
     let both = ["src/csv.rs", "src/deep/more.rs"].map(str::to_owned).into();
     assert_eq!(paths(&service.ask(&search)?)?, both);
 
-    // A new index has no sample of the service yet, and a check of the folder
-    // may still run. Its status says so until both are done.
-    let until =
-        std::time::Instant::now() + airk_host::test_support::scaled_wait(Duration::from_secs(60));
-    let shown = loop {
-        let shown = service.ask(&["index", "status", "--in", &folder])?;
-        let freshness = &shown["folders"][0]["index_status"]["freshness"];
-        let settled = freshness["state"] == "unknown" && freshness["reason"] == "unwatched";
-        let settled = settled && {
-            use airk_store::service::registry::{ServiceRegistry, is_read_contention};
-            // Freshness can settle before the registry's verification job.
-            // Source-policy review requires the exact backing's queue to settle too.
-            let idle = || -> Result<bool> {
-                let registry = ServiceRegistry::open_saved_before(&service.control, Some(until))?;
-                Ok(registry.pending_job_observation(binding)?.is_none()
-                    && !service.background_pending_until(binding, until)?)
-            };
-            match idle() {
-                Ok(idle) => idle,
-                Err(error) if is_read_contention(&error) => false,
-                Err(error) => return Err(error),
-            }
-        };
-        if settled {
-            break shown;
-        }
-        ensure!(
-            std::time::Instant::now() < until,
-            "the reviewed folder did not settle before exclusion: {shown}"
-        );
-        std::thread::sleep(Duration::from_millis(100));
-    };
+    let shown = settled_folder(&service, &folder, binding)?;
     let status = &shown["folders"][0]["index_status"];
     assert_eq!(status["index_state"], "available", "{shown}");
     assert_eq!(status["files"], 2, "{shown}");
@@ -809,23 +945,7 @@ fn a_folder_kept_from_agents_answers_its_owner_during_an_exclusion() -> Result<(
     // The job that applies the exclusion cannot write until the owner and an
     // agent have both been answered.
     let exclude = ["folder", "edit", &folder, "--exclude", "src/deep/"];
-    // A busy catalog draft reports a retry for the unchanged read. Applying
-    // the reviewed change below is still a separate, single submission.
-    let mut draft = service.cli();
-    draft.args(exclude).args(["--preview", "--json"]);
-    // Budget the whole CLI read and its retries, as for other public reads.
-    let deadline = Instant::now() + airk_host::test_support::scaled_wait(Duration::from_secs(60));
-    let preview = loop {
-        let output = common::read_retry::once_until(&draft, deadline)?;
-        if let Some((code, delay)) = common::read_retry::public_retry(&output)
-            && code == "registry_busy"
-            && delay < deadline.saturating_duration_since(Instant::now())
-        {
-            std::thread::sleep(delay);
-            continue;
-        }
-        break common::ctl::data(&output).context("folder edit --exclude preview")?;
-    };
+    let preview = previewed_edit(&service, &exclude)?;
     let request = preview["request_id"]
         .as_str()
         .context("the preview has no request_id")?;
@@ -851,6 +971,155 @@ fn a_folder_kept_from_agents_answers_its_owner_during_an_exclusion() -> Result<(
     let left: std::collections::BTreeSet<_> = [String::from("src/csv.rs")].into();
     assert_eq!(paths(&service.ask(&search)?)?, left);
     assert!(Path::new(source).join("src/deep/more.rs").is_file());
+    service.shutdown_reviewed()
+}
+
+/// A folder above the largest source limit that was never indexed, next to two
+/// folders that are indexed at the same time. All are watched. The service stops
+/// after the first scan has failed, and starts again. AIRK leaves out the subfolder
+/// that is too much, nobody asks for it, and the status of every folder stays readable.
+#[test]
+#[ignore = "writes 4.3 GiB below the temporary folder and takes minutes"]
+fn a_folder_above_four_gibibytes_is_adjusted_while_others_are_indexed() -> Result<()> {
+    use airk_core::{
+        index_freshness::FailureCode,
+        service::{ControlMethod, ControlResponse},
+    };
+    use airk_store::service::registry::ServiceRegistry;
+    use std::io::Write;
+    let owner = tempfile::tempdir()?;
+    let folder = |name: &str| -> Result<(std::path::PathBuf, std::path::PathBuf)> {
+        let places = (
+            owner.path().join(name),
+            owner.path().join(format!("{name}-data")),
+        );
+        fs::create_dir_all(places.0.join("current"))?;
+        fs::create_dir_all(&places.1)?;
+        Ok(places)
+    };
+    let small = |place: &Path, files: usize| -> Result<()> {
+        for number in 0..files {
+            let line = format!("The harbor ledger number {number} records tides and copper.\n");
+            fs::write(
+                place.join(format!("current/ledger-{number}.txt")),
+                line.repeat(100),
+            )?;
+        }
+        Ok(())
+    };
+    let (large, large_data) = folder("large")?;
+    let (second, second_data) = folder("second")?;
+    let (third, third_data) = folder("third")?;
+    small(&large, 40)?;
+    small(&second, 3000)?;
+    small(&third, 3000)?;
+    fs::create_dir(large.join("archive"))?;
+    let line = "An old tide table that nobody needs any more, kept for the archive.\n";
+    let part = line.repeat(16 * 1024 * 1024 / line.len());
+    for number in 0..275 {
+        let mut file = fs::File::create(large.join(format!("archive/table-{number}.txt")))?;
+        writeln!(file, "Tide table {number}.")?;
+        file.write_all(part.as_bytes())?;
+    }
+
+    let service = common::Service::reviewed(&second, &second_data, "second");
+    let registered = service.additional_project(&large, &large_data, "large")?;
+    let third = service.additional_project(&third, &third_data, "third")?;
+    let listed = service.ask(&["folder", "list"])?;
+    let folders = (listed["folders"].as_array().context("folders")?.iter())
+        .map(|folder| {
+            let id = folder["index"]["id"].as_str().context("index ID")?;
+            Ok((id.to_owned(), folder["index"]["backing"]["binding"].clone()))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    assert_eq!(folders.len(), 3, "{listed}");
+    let (large, _) = (folders.iter())
+        .find(|(_, binding)| *binding == json!(registered.binding))
+        .context("large folder")?;
+    for registration in [&service.project, &registered, &third] {
+        let method = ControlMethod::ConfigureWatch {
+            project: registration.binding,
+            enabled: true,
+        };
+        ensure!(matches!(
+            service.request(method),
+            ControlResponse::Watch { .. }
+        ));
+    }
+    let scanning = Instant::now();
+    loop {
+        let until = Instant::now() + Duration::from_secs(5);
+        let failed = ServiceRegistry::open_saved_before(&service.control, Some(until))
+            .and_then(|registry| registry.source_freshness(registered.binding, 0, None))
+            .ok()
+            .and_then(|observed| observed.attempt?.failure);
+        if failed == Some(FailureCode::SourceLimitExceeded) {
+            break;
+        }
+        ensure!(
+            scanning.elapsed() < Duration::from_secs(1200),
+            "the first scan did not fail"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    eprintln!("first scan failed after {:?}", scanning.elapsed());
+    service.with_stopped_owner(|_| {
+        let registry = ServiceRegistry::open_saved(&service.control)?;
+        let index = registry.catalog_index_for_binding(registered.binding)?;
+        ensure!(
+            index.context("large index")?.policy.is_none(),
+            "the exclusion was made before the stop, so this run proves nothing"
+        );
+        Ok(())
+    })?;
+
+    // Ask for every folder all the time, once each, and keep the longest time
+    // without an answer. A change of the folders may close reads for a moment.
+    let started = Instant::now();
+    let mut answered = vec![started; folders.len()];
+    let mut longest = Duration::ZERO;
+    let mut last = Value::Null;
+    loop {
+        let mut complete = 0;
+        for (at, (id, _)) in folders.iter().enumerate() {
+            match service.run(&["index", "status", "--in", id]) {
+                Ok(shown) => {
+                    longest = longest.max(answered[at].elapsed());
+                    answered[at] = Instant::now();
+                    let status = &shown["folders"][0]["index_status"];
+                    let left_out = status["left_out_for_size"]["total"] == 1;
+                    let files = if id == large { 40 } else { 3000 };
+                    if status["files"] == files && (id != large || left_out) {
+                        complete += 1;
+                    }
+                    if id == large {
+                        last = shown;
+                    }
+                }
+                Err(error) => eprintln!("{:?} {id}: {error:#}", started.elapsed()),
+            }
+            ensure!(
+                answered[at].elapsed() < Duration::from_secs(15),
+                "the status of {id} cannot be read"
+            );
+        }
+        if complete == folders.len() {
+            break;
+        }
+        ensure!(
+            started.elapsed() < Duration::from_secs(1200),
+            "not adjusted: {last}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    eprintln!(
+        "complete after {:?}, longest gap {longest:?}",
+        started.elapsed()
+    );
+    let out = &last["folders"][0]["index_status"]["left_out_for_size"];
+    assert_eq!(out["folders"][0]["path"], "archive", "{last}");
+    let found = service.ask(&["search", "harbor ledger", "--in", large])?;
+    ensure!(found.to_string().contains("current/ledger-"), "{found}");
     service.shutdown_reviewed()
 }
 

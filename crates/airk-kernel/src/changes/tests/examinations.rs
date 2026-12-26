@@ -13,15 +13,15 @@ use airk_store::current::plain_writer::{PlainPublication, PlainResource};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
 
-fn id(byte: u8) -> SourceRootId {
+pub(super) fn id(byte: u8) -> SourceRootId {
     SourceRootId::from_identity(Incarnation::from_bytes([byte; 16]))
 }
 
-fn text(path: &Path) -> Result<String> {
+pub(super) fn text(path: &Path) -> Result<String> {
     Ok(path.to_str().context("UTF-8 fixture")?.into())
 }
 
-fn write(path: PathBuf, bytes: &[u8]) -> Result<()> {
+pub(super) fn write(path: PathBuf, bytes: &[u8]) -> Result<()> {
     std::fs::create_dir_all(path.parent().context("fixture parent")?)?;
     Ok(std::fs::write(path, bytes)?)
 }
@@ -31,7 +31,7 @@ type Repositories = BTreeMap<SourceRootId, Vec<String>>;
 
 impl Folder {
     /// The worker's one registry read before a job.
-    fn catalog(&self, sources: &[(u8, &Path)]) -> Result<()> {
+    pub(super) fn catalog(&self, sources: &[(u8, &Path)]) -> Result<()> {
         let sources = sources
             .iter()
             .map(|(byte, root)| {
@@ -318,7 +318,9 @@ fn exclusions_hide_stored_paths_at_once_and_a_withheld_branch_is_named() -> Resu
             rule_id: DenyId::from_identity(Incarnation::from_bytes([13; 16])),
             reason: DenyReason::Trim,
             created_epoch: CatalogRevision::INITIAL,
+            size: None,
         }],
+        generated_files: None,
     };
     let bound = folder
         .kernel

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Explicit native recovery evidence. A tombstone or missing journal is never
 //! equivalent to the full committed native retirement fence.
-use super::{ServiceRegistry, operations::index_record, state, validate_existing};
+use super::{
+    ServiceRegistry, is_whole_receipt, operations::index_record, receipt_body, state,
+    validate_existing,
+};
 pub use airk_core::catalog_fences::NativeIndexRetirementEvidence;
 use airk_core::{
     catalog_fences::FencedReceipt,
@@ -15,7 +18,7 @@ use rusqlite::{OptionalExtension, params};
 
 impl ServiceRegistry {
     /// Explicit selected-index recovery only. This scans at most the bounded
-    /// 1024 native receipt rows, each capped before decoding to 16 KiB. There is
+    /// 1024 native receipt rows, each capped before decoding to 56 KiB. There is
     /// no JSON expression index, source scan, mutation or retrieval-path work.
     pub fn catalog_index_retirement_evidence(
         &self,
@@ -44,7 +47,7 @@ impl ServiceRegistry {
         if !index.tombstone {
             return Ok(None);
         }
-        let mut statement = read.prepare("SELECT id,kind,stage,revision,length(payload),substr(payload,1,16385) FROM index_operation_receipts ORDER BY id LIMIT 1025")?;
+        let mut statement = read.prepare(&format!("SELECT id,kind,stage,revision,length(payload),{} FROM index_operation_receipts ORDER BY id LIMIT 1025",receipt_body()))?;
         let mut rows = statement.query([])?;
         let mut count = 0;
         let mut retirement = None;
@@ -54,9 +57,7 @@ impl ServiceRegistry {
             let length: i64 = row.get(4)?;
             let bytes: Vec<u8> = row.get(5)?;
             ensure!(
-                length >= 0
-                    && length <= i64::try_from(MAX_RECEIPT_BYTES)?
-                    && usize::try_from(length)? == bytes.len(),
+                is_whole_receipt(length, &bytes),
                 "native retirement receipt exceeds bound"
             );
             let kind: String = row.get(1)?;

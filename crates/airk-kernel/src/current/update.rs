@@ -91,7 +91,7 @@ impl CurrentUpdater<'_> {
         changes: &[ArtifactChange],
         observer: &mut dyn FnMut(CurrentUpdateStage),
     ) -> Result<CurrentUpdateResult> {
-        self.apply_plain(changes, vec![], PlainOptions::default(), observer)
+        self.apply_plain(changes, vec![], PlainOptions::default(), observer, None)
     }
 
     pub fn apply_with_resources(
@@ -99,7 +99,32 @@ impl CurrentUpdater<'_> {
         changes: &[ArtifactChange],
         resources: Vec<PlainResource>,
     ) -> Result<CurrentUpdateResult> {
-        self.apply_plain(changes, resources, PlainOptions::default(), &mut |_| {})
+        self.apply_plain(
+            changes,
+            resources,
+            PlainOptions::default(),
+            &mut |_| {},
+            None,
+        )
+    }
+
+    /// Apply changes with incremental pre-commit progress (`prepared_changes`
+    /// for removed files, `verified_objects` for reclaimed payloads) inside the
+    /// open SQLite transaction. `committed_changes` advances only after the
+    /// transaction commits (Decision 196).
+    pub fn apply_with_resources_progress(
+        &self,
+        changes: &[ArtifactChange],
+        resources: Vec<PlainResource>,
+        on_progress: &mut dyn FnMut(airk_store::index::BatchProgress) -> Result<()>,
+    ) -> Result<CurrentUpdateResult> {
+        self.apply_plain(
+            changes,
+            resources,
+            PlainOptions::default(),
+            &mut |_| {},
+            Some(on_progress),
+        )
     }
 
     /// One scan batch, with the extractions the scan captured for it.
@@ -109,7 +134,7 @@ impl CurrentUpdater<'_> {
         resources: Vec<PlainResource>,
         options: PlainOptions<'_>,
     ) -> Result<CurrentUpdateResult> {
-        self.apply_plain(changes, resources, options, &mut |_| {})
+        self.apply_plain(changes, resources, options, &mut |_| {}, None)
     }
 
     fn apply_plain(
@@ -118,6 +143,7 @@ impl CurrentUpdater<'_> {
         resources: Vec<PlainResource>,
         mut options: PlainOptions<'_>,
         observer: &mut dyn FnMut(CurrentUpdateStage),
+        mut on_progress: Option<&mut dyn FnMut(airk_store::index::BatchProgress) -> Result<()>>,
     ) -> Result<CurrentUpdateResult> {
         let _publish = airk_core::stage_timing::scope("publish");
         crate::service_execution::progress_phase(airk_core::service_progress::WorkPhase::Preparing);
@@ -150,12 +176,18 @@ impl CurrentUpdater<'_> {
                     .with_reservation(self.reservation),
             ),
         };
-        crate::service_execution::progress_prepared(changes.len() as u64);
-        observer(CurrentUpdateStage::Prepared);
-        crate::service_execution::progress_phase(
-            airk_core::service_progress::WorkPhase::Publishing,
-        );
-        observer(CurrentUpdateStage::Applying);
+        let mut incrementally_prepared = 0u64;
+        if on_progress.is_none() {
+            crate::service_execution::progress_prepared(changes.len() as u64);
+            observer(CurrentUpdateStage::Prepared);
+            crate::service_execution::progress_phase(
+                airk_core::service_progress::WorkPhase::Publishing,
+            );
+            observer(CurrentUpdateStage::Applying);
+        } else {
+            observer(CurrentUpdateStage::Prepared);
+            observer(CurrentUpdateStage::Applying);
+        }
         let publication = PlainPublication {
             changes: plain,
             resources,
@@ -168,10 +200,36 @@ impl CurrentUpdater<'_> {
             (Some(stage), _) => {
                 stage.publish_reserved(publication, options.reconciled, observed, self.reservation)
             }
-            (None, Some(writer)) => writer.publish_final(publication, options.reconciled, observed),
+            (None, Some(writer)) => match on_progress.as_deref_mut() {
+                Some(callback) => {
+                    let mut wrapped = |event: airk_store::index::BatchProgress| -> Result<()> {
+                        callback(event)?;
+                        if let airk_store::index::BatchProgress::FilesRemoved(delta) = event {
+                            incrementally_prepared = incrementally_prepared.saturating_add(delta);
+                        }
+                        Ok(())
+                    };
+                    writer.publish_final_with_progress(
+                        publication,
+                        options.reconciled,
+                        observed,
+                        &mut wrapped,
+                    )
+                }
+                None => writer.publish_final(publication, options.reconciled, observed),
+            },
             (None, None) => unreachable!("a batch has a stage or a writer"),
         }
         .context("publish current batch")?;
+        if on_progress.is_some() {
+            let remaining = (changes.len() as u64).saturating_sub(incrementally_prepared);
+            if remaining > 0 {
+                crate::service_execution::progress_prepared(remaining);
+            }
+            crate::service_execution::progress_phase(
+                airk_core::service_progress::WorkPhase::Publishing,
+            );
+        }
         if stage.is_none() {
             crate::service_execution::progress_committed(changes.len() as u64);
             observer(CurrentUpdateStage::Committed);

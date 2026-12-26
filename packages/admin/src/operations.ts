@@ -13,6 +13,8 @@
 // "generate" row is sent as the bare method and answers a `review` token; a
 // "review" row is sent as a ReviewedCall (api.ts `reviewedCall`) naming it.
 
+import type { MissingExclusionsRequest } from '../../contracts-gen/i3';
+
 /** Every operation that the pages call, in the browser and in VS Code. */
 export const CALLS = {
   evidenceRead: 'evidence.read',
@@ -37,11 +39,14 @@ export const CALLS = {
   catalogApply: 'catalog.apply',
   catalogReceipt: 'catalog.receipt',
   setupDraft: 'catalog.index_setup_draft',
+  setupMeasure: 'catalog.index_setup_measure',
   moveDraft: 'catalog.index_move_draft',
   setupApply: 'catalog.index_setup_apply',
   setupReceipt: 'catalog.index_setup_receipt',
   sourceDraft: 'catalog.source_draft',
   policyStatus: 'catalog.policy_status',
+  missingExclusions: 'catalog.missing_exclusions',
+  policyMeasure: 'catalog.policy_measure',
   recoveryPlan: 'recovery.plan',
   recoveryPlanCreate: 'recovery.plan_create',
   recoveryPlanExecute: 'recovery.plan_execute',
@@ -100,7 +105,13 @@ export type IndexSetupSelectionBody = {
   setup_watch: boolean;
   /** Left out when empty. */
   exclusions?: SetupExclusion[];
+  /** Left out when AIRK leaves all generated files out, which it does by itself. */
+  generated_files?: { on: boolean; kept?: { root: string | null; place: FolderPlace }[] };
 };
+/** One folder, or every folder `name` in a subfolder of `parent`. An empty `parent` is the source folder. */
+export type FolderPlace = { path: string } | { parent: string; name: string };
+/** The same with the ID of its source folder. */
+export type KeptFolders = { root: string } & FolderPlace;
 /** One folder or file that is never indexed. `root` null is the main folder, otherwise the alias of an added one. */
 export type SetupExclusion = { root: string | null; kind: 'subtree' | 'exact'; path: string };
 
@@ -110,6 +121,10 @@ export type SourceMutationSelection =
   | { operation: 'remove_root'; alias: string }
   | { operation: 'trim_path'; source_root_id: string; kind: 'exact' | 'subtree'; path: string }
   | { operation: 'unblock_path'; rule_id: string }
+  /** Takes back what AIRK left out for size and leaves these out instead. The refresh is part of it. */
+  | { operation: 'replace_size_exclusions'; removed: string[]; added: { source_root_id: string; kind: 'exact' | 'subtree'; path: string }[] }
+  /** Replaces the earlier choice about generated files as a whole. The refresh is part of it. */
+  | { operation: 'choose_generated_files'; on: boolean; kept: KeptFolders[] }
   | { operation: 'retire_index' };
 
 /**
@@ -153,6 +168,8 @@ export const body = {
   }),
   catalogReceipt: () => ({ catalog_receipt: {} }),
   indexSetupDraft: (selection: IndexSetupSelectionBody) => ({ catalog_index_setup_draft: { selection } }),
+  /** The size of the folder in that draft. Send inside `reviewedCall` with the draft's token. It changes nothing. */
+  indexSetupMeasure: (draft: unknown) => ({ catalog_index_setup_measure: { draft } }),
   /** The storage folder of an index. The service answers with a setup draft. */
   indexMoveDraft: (revision: number, index: string, storage: string) => ({
     catalog_index_move_draft: { selection: { expected_catalog_revision: revision, index_id: index, data_root: storage } },
@@ -165,7 +182,10 @@ export const body = {
       selection: { expected_catalog_revision: expectedRevision, index_id: indexId, change },
     },
   }),
+  /** The size of an index with the exclusions of that draft. Send inside `reviewedCall` with the draft's token. It changes nothing. */
+  policyMeasure: (request: unknown, previewDigest: string) => ({ catalog_policy_measure: { request, preview_digest: previewDigest } }),
   policyStatus: (indexId: string) => ({ catalog_policy_status: { index_id: indexId } }),
+  missingExclusions: (request: MissingExclusionsRequest) => ({ catalog_missing_exclusions: { request } }),
   /** Generate row: the service fills `caller`/`key`. */
   jobsEnqueue: (project: string) => ({ enqueue: { project, kind: 'index' } }),
   /** Generate row: the service fills `caller`/`key`. */

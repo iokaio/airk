@@ -80,6 +80,7 @@ fn retired_index_name_is_available_before_backing_cleanup() -> Result<()> {
         setup_watch: false,
         exclusions: vec![],
         moves: None,
+        generated_files: None,
     };
     registry.preflight_index_setup_name(&setup)?;
     let reservation = registry.reserve_index_setup(&setup)?;
@@ -349,6 +350,7 @@ fn completed_native_purge_preserves_retirement_evidence_across_new_same_root_set
         setup_watch: false,
         exclusions: vec![],
         moves: None,
+        generated_files: None,
     };
     let reserved = registry.reserve_index_setup(&setup)?;
     assert!(!registry.project_was_removed(backing.binding)?);
@@ -826,6 +828,7 @@ fn retained_storage_refuses_a_new_folder_until_it_is_purged() -> Result<()> {
             setup_watch: false,
             exclusions: vec![],
             moves: None,
+            generated_files: None,
         };
         for error in [
             registry.preflight_index_setup_storage(&setup).unwrap_err(),

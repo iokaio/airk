@@ -241,6 +241,8 @@ enum Scan {
     NoRoster,
     /// A full scan of another set of roots.
     OtherRoots,
+    /// A completed check that recorded no root identities.
+    NoIdentities,
 }
 
 fn publish_scan(docs: &Folder, scan: Scan) -> Result<()> {
@@ -293,6 +295,7 @@ fn publish_scan(docs: &Folder, scan: Scan) -> Result<()> {
     };
     let mut roots =
         vec![airk_process::root_identity::RootIdentity::of(&docs.root)?.canonical_bytes()];
+    let has_identities = !matches!(&scan, Scan::NoIdentities);
     let batch = match scan {
         Scan::Unscanned => {
             writer.publish(publication(
@@ -306,7 +309,7 @@ fn publish_scan(docs: &Folder, scan: Scan) -> Result<()> {
             Some(encode_boundaries(&found)?),
         ),
         // A scan deletes the roster of a root that it did not examine.
-        Scan::NoRoster => publication(boundaries_key(docs.source), None),
+        Scan::NoRoster | Scan::NoIdentities => publication(boundaries_key(docs.source), None),
         Scan::OtherRoots => {
             roots.push(b"another root".to_vec());
             publication("scan-work".into(), Some(b"two roots".to_vec()))
@@ -316,14 +319,35 @@ fn publish_scan(docs: &Folder, scan: Scan) -> Result<()> {
         batch,
         Some(ReconciledScan {
             sources,
-            roots: Some(scanned_roots_digest(roots)),
+            roots: has_identities.then(|| scanned_roots_digest(roots)),
             watch: None,
             refresh: None,
             started_unix_ms: 1,
             completed_unix_ms: 2,
+            in_use_files: 0,
         }),
         &ObservedFiles::default(),
     )?;
+    Ok(())
+}
+
+#[test]
+fn missing_exclusions_use_the_last_root_proof_across_partial_publications() -> Result<()> {
+    use super::super::{operations::index_record, root_witness::exclusion_roots_digest};
+    use airk_core::index_freshness::scanned_roots_digest;
+    let (_temp, registry, [docs]) = library(["docs"])?;
+    let registration = index_record(&registry.connection, docs.index)?.backing;
+    publish_scan(&docs, Scan::Unscanned)?;
+    assert_eq!(exclusion_roots_digest(&registration)?, None);
+    publish_scan(&docs, Scan::NoIdentities)?;
+    assert_eq!(exclusion_roots_digest(&registration)?, None);
+    publish_scan(&docs, Scan::NoRoster)?;
+    let expected = scanned_roots_digest(vec![
+        airk_process::root_identity::RootIdentity::of(&docs.root)?.canonical_bytes(),
+    ]);
+    assert_eq!(exclusion_roots_digest(&registration)?, Some(expected));
+    publish_scan(&docs, Scan::Unscanned)?;
+    assert_eq!(exclusion_roots_digest(&registration)?, Some(expected));
     Ok(())
 }
 

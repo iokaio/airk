@@ -322,6 +322,8 @@ pub enum PathMatch {
     /// line are all given. A cut says that the file is known and its
     /// definitions are not.
     Found(Found<DefinitionSite>),
+    /// One admitted line-based file matched, and the requested line is past its end.
+    LineOutOfRange { path: String, total_lines: u64 },
 }
 
 /// What owns a file.
@@ -365,6 +367,42 @@ pub enum MapLookup {
     Component { at: Location },
 }
 
+/// The first admitted renamed import (or local export alias) found in one
+/// folder for a target, together with whether its binding to the target was
+/// proven (`bound == true`) or unproven (`bound == false`).
+///
+/// Ordered so a proven binding (`bound == true`) sorts before an unproven one,
+/// then by location (index, source folder, path) and line.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemberRenamedImport {
+    pub bound: bool,
+    pub at: Location,
+    pub line: u64,
+}
+
+impl Ord for MemberRenamedImport {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (!self.bound, &self.at, self.line).cmp(&(!other.bound, &other.at, other.line))
+    }
+}
+
+impl PartialOrd for MemberRenamedImport {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl MemberRenamedImport {
+    /// Keep the earlier site in `slot` under [`Ord`] (bound before unproven,
+    /// then earliest location and line).
+    pub fn keep_earlier(slot: &mut Option<Self>, candidate: Self) {
+        if slot.as_ref().is_none_or(|current| &candidate < current) {
+            *slot = Some(candidate);
+        }
+    }
+}
+
 /// The answer to one [`MapLookup`], of the same kind.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -376,6 +414,19 @@ pub enum MapEvidence {
         /// Admitted files that a workbook of the target's comment could name,
         /// at most two for each one, in order.
         cited: Vec<CitedFile>,
+        /// True when an admitted file imports (or may import) the target under
+        /// another name whose uses are not followed, or exports the target
+        /// under a local alias in its defining file.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        renamed_import: bool,
+        /// True when at least one such renamed import lies in an admitted test
+        /// file.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        renamed_import_in_test: bool,
+        /// First admitted renamed import in this folder, preferring a bound
+        /// import over an unproven one, then ordered by location and line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        renamed_import_site: Option<MemberRenamedImport>,
     },
     Calls(Found<Reference>),
     Component(ComponentOwner),
@@ -398,4 +449,46 @@ pub struct MemberMapAsk {
 pub struct MemberMap {
     pub answers: Vec<MapEvidence>,
     pub verification: Vec<CitedSource>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::identity::Incarnation;
+    use crate::index_catalog::{IndexId, SourceRootId};
+
+    fn loc(index_byte: u8, path: &str) -> Location {
+        Location {
+            index_id: IndexId::from_identity(Incarnation::from_bytes([index_byte; 16])),
+            source_root_id: SourceRootId::from_identity(Incarnation::from_bytes([0x01; 16])),
+            path: path.to_owned(),
+        }
+    }
+
+    #[test]
+    fn member_renamed_import_orders_bound_before_unproven_then_location_and_line() {
+        let bound_later = MemberRenamedImport {
+            bound: true,
+            at: loc(2, "z.py"),
+            line: 99,
+        };
+        let unproven_earlier = MemberRenamedImport {
+            bound: false,
+            at: loc(1, "a.py"),
+            line: 1,
+        };
+        let bound_earlier = MemberRenamedImport {
+            bound: true,
+            at: loc(2, "z.py"),
+            line: 10,
+        };
+        assert!(bound_earlier < bound_later);
+        assert!(bound_later < unproven_earlier);
+
+        let mut slot = None;
+        MemberRenamedImport::keep_earlier(&mut slot, unproven_earlier);
+        MemberRenamedImport::keep_earlier(&mut slot, bound_later);
+        MemberRenamedImport::keep_earlier(&mut slot, bound_earlier.clone());
+        assert_eq!(slot, Some(bound_earlier));
+    }
 }

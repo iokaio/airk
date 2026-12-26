@@ -9,6 +9,8 @@
 use crate::{
     identity::{RevisionToken, Sha256Digest, framed_digest},
     index_catalog::IndexId,
+    service_progress::{JobRetry, JobWork, ProgressUnit, WorkActivity, WorkPhase},
+    service_records::JobKind,
     service_watch::{WatchMark, WatchReading},
 };
 use anyhow::{Result, ensure};
@@ -73,6 +75,8 @@ pub enum FreshnessReason {
     ReconciliationPending,
     /// The folder is paused with a reconciliation outstanding.
     Paused,
+    /// One or more files were held by another program during the last scan.
+    FilesInUse,
     /// The evidence could not be read, or this caller may not see it.
     EvidenceUnavailable,
 }
@@ -85,6 +89,7 @@ pub enum FailureCode {
     SourceUnavailable,
     SourceChanged,
     SourceLimitExceeded,
+    SourceFileInUse,
     ProtectedSourceBoundary,
     StorageFull,
     StorageQuotaReached,
@@ -102,6 +107,7 @@ impl FailureCode {
         match code {
             "source_unavailable" => Self::SourceUnavailable,
             "source_root_changed" => Self::SourceChanged,
+            "source_file_in_use" => Self::SourceFileInUse,
             "protected_source_boundary" => Self::ProtectedSourceBoundary,
             "physical_storage_headroom" | "filesystem_storage_full" | "sqlite_storage_full" => {
                 Self::StorageFull
@@ -136,14 +142,93 @@ pub enum FreshnessCoverage {
     Selection,
 }
 
-/// The running reconciliation. Queued and paused work is job status only.
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// The running job for a folder. Queued and paused work is job status only.
+/// Optional fields (`kind`, `phase`, `activity`, `elapsed_ms`, `unpaused_idle_ms`,
+/// `stalled`) appear only in `airk_status` (`airk.index.status/3`), never in
+/// search, overview or map-change evidence replies (Decision 196).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RefreshJob {
     pub job_id: Sha256Digest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<JobKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<JobWork>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<WorkPhase>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<WorkActivity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<ProgressUnit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_stop: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry: Option<JobRetry>,
     pub processed: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elapsed_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unpaused_idle_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub stalled: bool,
+}
+
+impl RefreshJob {
+    /// Minimal reconciliation shape used by evidence replies and legacy callers.
+    pub fn simple(job_id: Sha256Digest, processed: u64, total: Option<u64>) -> Self {
+        Self {
+            job_id,
+            kind: None,
+            work: None,
+            phase: None,
+            activity: None,
+            unit: None,
+            can_stop: None,
+            retry: None,
+            processed,
+            total,
+            elapsed_ms: None,
+            unpaused_idle_ms: None,
+            stalled: false,
+        }
+    }
+
+    /// Whether this running job is an indexing/reconciliation pass that puts
+    /// freshness into `IndexFreshness::Refreshing` (Decision 196).
+    pub fn is_reconcile(self) -> bool {
+        match self.work {
+            Some(work) => work == JobWork::Indexing,
+            None => matches!(
+                self.kind,
+                None | Some(JobKind::Index | JobKind::Reconcile | JobKind::Rebuild)
+            ),
+        }
+    }
+
+    /// Evidence-reply projection (Search, Overview, Map change): keeps only an
+    /// indexing pass, with only its ID and 1.10.2 count semantics (files read
+    /// with a known total, or no count) (Decision 196).
+    pub fn for_evidence_reply(self) -> Option<Self> {
+        self.is_reconcile().then(|| {
+            let keep_counts = match self.unit {
+                Some(ProgressUnit::FilesRead) => self.total.is_some(),
+                Some(_) => false,
+                None => self.phase.is_none(),
+            };
+            let (processed, total) = if keep_counts {
+                (self.processed, self.total)
+            } else {
+                (0, None)
+            };
+            Self::simple(self.job_id, processed, total)
+        })
+    }
 }
 
 /// One indexed folder's answer. It never names a file.
@@ -229,13 +314,23 @@ impl FolderFreshness {
         Self {
             state: IndexFreshness::Refreshing,
             reason: Some(FreshnessReason::NeverIndexed),
-            job: Some(RefreshJob {
-                job_id: Sha256Digest::from_bytes([0; 32]),
-                processed: u64::from(u32::MAX),
-                total: Some(u64::from(u32::MAX)),
-            }),
+            job: Some(RefreshJob::simple(
+                Sha256Digest::from_bytes([0; 32]),
+                u64::from(u32::MAX),
+                Some(u64::from(u32::MAX)),
+            )),
             failure: Some(FailureCode::ProtectedSourceBoundary),
             ..dated
+        }
+    }
+
+    /// Evidence-reply projection (Search, Overview, Map change): drops folder
+    /// failure codes and non-reconcile or detailed status fields (Decision 196).
+    pub fn for_evidence_reply(self) -> Self {
+        Self {
+            failure: None,
+            job: self.job.and_then(RefreshJob::for_evidence_reply),
+            ..self
         }
     }
 
@@ -296,6 +391,10 @@ pub struct WatchOpening {
     pub mark: Option<WatchMark>,
 }
 
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
 /// Proof that one complete scan accounted for the saved files of one exact
 /// publication. Stored with that publication, also when nothing changed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -319,6 +418,9 @@ pub struct Reconciliation {
     /// Both times are for display. They order nothing.
     pub started_unix_ms: u64,
     pub completed_unix_ms: u64,
+    /// Files held by another program during this scan. Omitted when zero.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub in_use_files: u64,
 }
 
 impl Reconciliation {
@@ -362,6 +464,7 @@ pub struct ReconciledScan {
     pub refresh: Option<RefreshAttempt>,
     pub started_unix_ms: u64,
     pub completed_unix_ms: u64,
+    pub in_use_files: u64,
 }
 
 impl ReconciledScan {
@@ -375,6 +478,7 @@ impl ReconciledScan {
             refresh: self.refresh,
             started_unix_ms: self.started_unix_ms,
             completed_unix_ms: self.completed_unix_ms,
+            in_use_files: self.in_use_files,
         }
     }
 }
@@ -479,9 +583,12 @@ impl SourceObservation {
         ensure!(
             self.attempt.as_ref().is_none_or(|attempt| {
                 attempt.failure.is_none() || attempt.outcome == AttemptOutcome::Failed
-            }) && self
-                .active
-                .is_none_or(|job| job.total.is_none_or(|total| job.processed <= total)),
+            }) && self.active.is_none_or(|job| {
+                job.total.is_none_or(|total| job.processed <= total)
+                    && job
+                        .unpaused_idle_ms
+                        .is_none_or(|idle| job.elapsed_ms.is_none_or(|elapsed| idle <= elapsed))
+            }),
             "invalid folder observation"
         );
         ensure!(
@@ -521,9 +628,10 @@ pub struct FreshnessInput {
 pub fn derive(input: &FreshnessInput) -> FolderFreshness {
     let source = input.source.as_ref();
     let active = source
-        .filter(|source| input.live && !source.paused)
-        .and_then(|source| source.active);
-    let (state, reason) = decide(input, source, active.is_some());
+        .filter(|_| input.live)
+        .and_then(|source| source.active)
+        .filter(|job| !source.is_some_and(|s| s.paused) || !job.is_reconcile());
+    let (state, reason) = decide(input, source, active.is_some_and(RefreshJob::is_reconcile));
     let dated = input.reconciliation.as_ref().map(|r| r.completed_unix_ms);
     if !input.whole_folder {
         // Anything else would tell this caller about work or files outside what
@@ -605,7 +713,8 @@ fn decide(
     if changed_after(source, proof) {
         let reason = failed
             .or(watch_limit.filter(|reason| *reason != Reason::ReconciliationPending))
-            .or(paused.then_some(Reason::Paused));
+            .or(paused.then_some(Reason::Paused))
+            .or((proof.in_use_files > 0).then_some(Reason::FilesInUse));
         return (State::ChangesDetected, reason);
     }
     if let Some(failed) = failed {
@@ -631,6 +740,11 @@ fn decide(
                 .filter(|reason| *reason == Reason::WatchGap)
                 .unwrap_or(Reason::ReconciliationPending),
         );
+    }
+    // Held files prevent reporting `current`, including with a refresh receipt,
+    // polling, or watching off.
+    if proof.in_use_files > 0 {
+        return unknown(Reason::FilesInUse);
     }
     let Some(limit) = watch_limit else {
         return (State::Current, None);

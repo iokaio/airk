@@ -481,3 +481,102 @@ fn windows_alias_note_and_owner_ads_refuse_update_and_removal() {
         assert_eq!(std::fs::read(&stream).unwrap(), b"retained stream");
     }
 }
+
+#[test]
+fn orphaned_unix_launcher_target_matches_only_exact_generated_airk_launcher() {
+    let linux_target = Path::new("/home/alice/.local/lib/airk-service/bin/airk");
+    let linux_bytes = b"#!/bin/sh\n# SPDX-License-Identifier: Apache-2.0\nexec '/home/alice/.local/lib/airk-service/bin/airk' \"$@\"\n";
+    assert_eq!(
+        orphaned_unix_launcher_target(linux_bytes),
+        Some(linux_target.to_path_buf())
+    );
+    let mac_target = Path::new("/Users/alice/Applications/AIRK.app/Contents/MacOS/airk");
+    let mac_bytes = b"#!/bin/sh\n# SPDX-License-Identifier: Apache-2.0\nexec '/Users/alice/Applications/AIRK.app/Contents/MacOS/airk' \"$@\"\n";
+    assert_eq!(
+        orphaned_unix_launcher_target(mac_bytes),
+        Some(mac_target.to_path_buf())
+    );
+    let quoted_target = Path::new("/Users/o'connor/AIRK/bin/airk");
+    let quoted_bytes = b"#!/bin/sh\n# SPDX-License-Identifier: Apache-2.0\nexec '/Users/o'\\''connor/AIRK/bin/airk' \"$@\"\n";
+    assert_eq!(
+        orphaned_unix_launcher_target(quoted_bytes),
+        Some(quoted_target.to_path_buf())
+    );
+    // Any modification or non-AIRK target is rejected.
+    let mut modified = linux_bytes.to_vec();
+    modified.extend_from_slice(b"# user edit\n");
+    assert_eq!(orphaned_unix_launcher_target(&modified), None);
+    let foreign_bytes =
+        b"#!/bin/sh\n# SPDX-License-Identifier: Apache-2.0\nexec '/usr/local/bin/other' \"$@\"\n";
+    assert_eq!(orphaned_unix_launcher_target(foreign_bytes), None);
+    assert_eq!(orphaned_unix_launcher_target(b"#!/bin/sh\necho hi\n"), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn unmounted_removable_volume_alias_launcher_is_preserved_and_named() -> Result<()> {
+    use crate::setup_role::CliAliasSelection;
+    use std::os::unix::fs::PermissionsExt;
+
+    for (old_target, expected_mount) in [
+        ("/mnt/airk-unplugged/old/bin/airk", "/mnt/airk-unplugged"),
+        (
+            "/media/alice/airk-unplugged/old/bin/airk",
+            "/media/alice/airk-unplugged",
+        ),
+        (
+            "/run/media/alice/airk-unplugged/old/bin/airk",
+            "/run/media/alice/airk-unplugged",
+        ),
+        (
+            "/Volumes/AirkUnplugged/AIRK.app/Contents/MacOS/airk",
+            "/Volumes/AirkUnplugged",
+        ),
+    ] {
+        let (_temp, context) = fixture();
+        let bin = context.home.join(".local/bin");
+        airk_ipc::endpoint::prepare_root(context.home.join(".local").as_path())?;
+        airk_ipc::endpoint::prepare_root(&bin)?;
+        let rk_path = bin.join("rk");
+        let launcher_bytes = posix_launcher(Path::new(old_target))?;
+        std::fs::write(&rk_path, &launcher_bytes)?;
+        std::fs::set_permissions(&rk_path, std::fs::Permissions::from_mode(0o700))?;
+
+        // Must NOT be treated as orphaned/replaceable when the volume is not mounted.
+        assert!(
+            !is_orphaned_launcher(&context.home, &context.target, "rk")?,
+            "{old_target}"
+        );
+        // Must be reported so Setup leaves it in place and names it.
+        let preserved = unverified_orphaned_launcher(&context.home, &context.target, "rk")
+            .expect("unmounted volume launcher must be named");
+        assert_eq!(preserved.0, rk_path);
+        assert_eq!(preserved.1, PathBuf::from(old_target));
+        assert!(preserved.2.contains(expected_mount), "{}", preserved.2);
+
+        // Auto-selection leaves rk in place and chooses rk1; Named("rk") refuses and names it.
+        let auto = select(&context, &CliAliasSelection::Auto, "")?;
+        assert_eq!(auto.alias.as_deref(), Some("rk1"));
+        let named_err = select(&context, &CliAliasSelection::Named("rk".into()), "").unwrap_err();
+        let err_text = format!("{named_err:#}");
+        assert!(err_text.contains("cli_alias_collision"), "{err_text}");
+        assert!(err_text.contains(expected_mount), "{err_text}");
+        assert_eq!(std::fs::read(&rk_path)?, launcher_bytes);
+    }
+
+    // By contrast, a deleted local path on a connected readable parent IS replaceable.
+    let (_temp, context) = fixture();
+    let bin = context.home.join(".local/bin");
+    airk_ipc::endpoint::prepare_root(context.home.join(".local").as_path())?;
+    airk_ipc::endpoint::prepare_root(&bin)?;
+    let deleted_local = context.home.join("deleted-install/bin/airk");
+    let rk_path = bin.join("rk");
+    let launcher_bytes = posix_launcher(&deleted_local)?;
+    std::fs::write(&rk_path, &launcher_bytes)?;
+    std::fs::set_permissions(&rk_path, std::fs::Permissions::from_mode(0o700))?;
+    assert!(is_orphaned_launcher(&context.home, &context.target, "rk")?);
+    assert!(unverified_orphaned_launcher(&context.home, &context.target, "rk").is_none());
+    let auto = select(&context, &CliAliasSelection::Auto, "")?;
+    assert_eq!(auto.alias.as_deref(), Some("rk"));
+    Ok(())
+}
