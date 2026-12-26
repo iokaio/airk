@@ -38,6 +38,7 @@ use std::{
 };
 
 mod examinations;
+mod generated_files;
 mod resource_bodies;
 
 struct Folder {
@@ -616,11 +617,7 @@ fn a_member_read_of_a_replaced_publication_is_never_current() -> Result<()> {
         (State::Unknown, Some(Reason::ReconciliationInterrupted))
     );
     // While the job view shows a running scan, that is the answer.
-    let running = RefreshJob {
-        job_id: job(3),
-        processed: 1,
-        total: None,
-    };
+    let running = RefreshJob::simple(job(3), 1, None);
     folder.deliver(SourceObservation {
         active: Some(running),
         ..at_rest(&folder, &first, 1)?
@@ -1009,11 +1006,7 @@ fn a_waited_refresh_claims_nothing_while_its_job_or_later_work_is_outstanding() 
         })?,
         paused
     );
-    let running = RefreshJob {
-        job_id: job(3),
-        processed: 1,
-        total: None,
-    };
+    let running = RefreshJob::simple(job(3), 1, None);
     // Paused work is not refreshing, whatever else the sample says.
     assert_eq!(
         answer(SourceObservation {
@@ -1545,11 +1538,7 @@ fn a_caller_limited_to_part_of_the_folder_learns_one_bit() -> Result<()> {
         ),
         (
             SourceObservation {
-                active: Some(RefreshJob {
-                    job_id: job(3),
-                    processed: 4,
-                    total: Some(9),
-                }),
+                active: Some(RefreshJob::simple(job(3), 4, Some(9))),
                 pending: true,
                 ..idle.clone()
             },
@@ -1739,5 +1728,69 @@ fn a_worker_knows_a_refresh_from_the_sample_after_it() -> Result<()> {
     assert!(!folder.kernel.knows_refresh(job(3)), "still open");
     folder.observe(folder.reading(0, 3)?, attempt)?;
     assert!(folder.kernel.knows_refresh(job(3)));
+    Ok(())
+}
+
+/// A folder whose first full pass publishes a batch and fails before completing
+/// emits `CoverageGap::ScanIncomplete` on agent evidence reads until a full pass
+/// records reconciliation.
+#[test]
+fn incomplete_first_scan_emits_scan_incomplete_gap_until_reconciled() -> Result<()> {
+    let mut folder = Folder::large()?;
+    folder.kernel.freeze_service_freshness_clock(Instant::now());
+    // Allow the first progressive batch (32 files) to publish, then fail before
+    // the 40-file pass completes.
+    folder
+        .kernel
+        .configure_scan_limits(crate::limits::ScanLimits {
+            files: 35,
+            ..crate::limits::ScanLimits::default()
+        })?;
+    assert!(
+        folder
+            .kernel
+            .refresh_service_sources(Folder::request(1, 0))
+            .is_err(),
+        "first pass should fail on file limit after publishing an intermediate batch"
+    );
+    assert!(
+        folder.kernel.current_reader()?.reconciliation()?.is_none(),
+        "failed first pass must not record a complete reconciliation"
+    );
+
+    let authority = authority(&folder)?;
+    let index_id = authority.index_id;
+    let search = member(
+        &authority,
+        MemberOperation::Search {
+            input: serde_json::from_value(serde_json::json!({"query": "alpha"}))?,
+            depth: 8,
+        },
+    );
+    let session = folder.kernel.with_selection_reads(authority)?;
+    let partial = page(&session, &folder, &search)?;
+    assert_eq!(partial.freshness.reason, Some(Reason::NeverIndexed));
+    assert!(
+        partial
+            .gaps
+            .contains(&airk_core::evidence_report::CoverageGap::ScanIncomplete { index_id }),
+        "partial index must report scan_incomplete gap, got {:?}",
+        partial.gaps
+    );
+
+    // After resetting limits and finishing a complete pass, scan_incomplete clears.
+    folder.kernel.reset_scan_limits()?;
+    let (_, receipt) = folder
+        .kernel
+        .refresh_service_sources(Folder::request(2, 0))?;
+    folder.observe(folder.reading(0, 2)?, succeeded(&receipt))?;
+    let complete = page(&session, &folder, &search)?;
+    assert!(
+        !complete
+            .gaps
+            .contains(&airk_core::evidence_report::CoverageGap::ScanIncomplete { index_id }),
+        "complete reconciled index must not report scan_incomplete, got {:?}",
+        complete.gaps
+    );
     Ok(())
 }

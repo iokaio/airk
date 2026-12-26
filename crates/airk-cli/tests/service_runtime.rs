@@ -5714,8 +5714,13 @@ mod watch_recovery {
         let before = watch.events()?.snapshot_through;
         fs::remove_file(source.join("initial.txt"))?;
         fs::remove_dir(&source)?;
+        // A sample can report the failure before the traversal that follows it.
         let gone = watch.await_watch("removed root", |sample| {
             sample.failure == Some(WatchFailure::RootUnavailable)
+                && sample
+                    .traversal
+                    .as_ref()
+                    .is_some_and(|traversal| traversal.incomplete_roots == [0])
         })?;
         assert_eq!(gone.native_roots, 0);
 
@@ -6005,4 +6010,319 @@ mod watch_recovery {
         assert_eq!(watch.service.published_status()?["files"], 2);
         watch.finish()
     }
+}
+
+/// Real service + worker process end-to-end proof for Slice A:
+/// 1. An automatic integrity check starts and enters SQLite `verify_database`.
+/// 2. While held inside SQLite, a folder policy change is drafted and applied;
+///    the supervisor wakes the worker, SQLite interrupts the check cleanly,
+///    and the change applies and settles.
+/// 3. After the change settles, the automatic integrity check becomes due
+///    again and runs a new Verify job to completion.
+#[test]
+fn automatic_check_yields_to_policy_change_and_runs_again_in_real_worker() -> Result<()> {
+    use airk_core::{
+        catalog_fences::FenceObservation,
+        catalog_management::{CatalogItem, CatalogKind, CatalogPageRequest},
+        catalog_source_draft::{SourceMutationDraftSelection, SourceMutationSelection},
+        identity::{Incarnation, Sha256Digest},
+        index_catalog::PathScope,
+        service::{ControlMethod, ControlResponse, JobKind, JobOutcome, JobState, RequestKey},
+    };
+    use airk_store::service::registry::ServiceRegistry;
+    use rusqlite::OptionalExtension;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let source = tempfile::tempdir()?;
+    let data = tempfile::tempdir()?;
+    let agent_home = tempfile::tempdir()?;
+    fs::create_dir_all(source.path().join("api"))?;
+    fs::create_dir_all(source.path().join("private"))?;
+    let visible = "pub fn visible_symbol() -> u32 { 1 }\n";
+    let secret = "pub fn secret_symbol() -> u32 { 2 }\n";
+    fs::write(source.path().join("api/visible.rs"), visible)?;
+    fs::write(source.path().join("private/secret.rs"), secret)?;
+
+    let runtime = tokio::runtime::Runtime::new()?;
+    let listener = runtime.block_on(tokio::net::TcpListener::bind(("127.0.0.1", 0)))?;
+    let port = listener.local_addr()?.port().to_string();
+    let home = agent_home.path().to_string_lossy().into_owned();
+    let service = common::Service::reviewed_with_env(
+        source.path(),
+        data.path(),
+        "yield-e2e",
+        &[
+            ("AIRK_TEST_VERIFY_RENDEZVOUS_PORT", &port),
+            ("HOME", &home),
+            ("CODEX_HOME", &home),
+            ("CLAUDE_CONFIG_DIR", &home),
+            ("COPILOT_HOME", &home),
+        ],
+    );
+    let project = service.project.binding;
+    let index_id = service.reviewed_scope().index_id;
+
+    // The first index makes the automatic check due at once. Wait for the job
+    // alone: `index` would also wait for a check that has already started, and
+    // that check waits for the listener below.
+    let job = service.submit(JobKind::Index)?;
+    let job = service.wait_outcome_until(job.id, Instant::now() + Duration::from_secs(60));
+    ensure!(
+        matches!(job.outcome, Some(JobOutcome::Succeeded { .. })),
+        "the first index failed: {job:?}"
+    );
+
+    runtime.block_on(async {
+        // 1. Hold the real worker's automatic check inside SQLite verify_database.
+        let (first_verify_conn, _) = tokio::time::timeout(Duration::from_secs(60), async {
+            let (mut socket, addr) = listener.accept().await?;
+            assert_eq!(socket.read_u8().await?, b'v');
+            socket.write_all(b"h").await?;
+            Result::<_>::Ok((socket, addr))
+        })
+        .await
+        .context("first automatic Verify job did not reach SQLite verify_database")??;
+
+        let first_verify_id = {
+            let deadline = Instant::now() + Duration::from_secs(15);
+            loop {
+                let sql =
+                    rusqlite::Connection::open(service.control.join("service-1.4.sqlite3"))?;
+                let found: Option<String> = sql
+                    .query_row(
+                        "SELECT j.id FROM service_jobs j
+                         JOIN service_background_audit a ON a.job = j.id
+                         WHERE j.project=?1 AND j.kind='verify' AND j.state='running' AND a.manual=0",
+                        [project.to_string()],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .context("read the running automatic Verify job")?;
+                if let Some(id) = found {
+                    break id.parse::<Sha256Digest>()?;
+                }
+                ensure!(
+                    Instant::now() < deadline,
+                    "running automatic Verify job not observed in registry"
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+
+        // 2. Preview and apply a folder policy change while the automatic check is held in SQLite.
+        let epoch_reply =
+            crate::common::registry::request(&service.control, ControlMethod::RequestEpoch).await?;
+        let ControlResponse::RequestEpoch { namespace, epoch } = epoch_reply else {
+            anyhow::bail!(
+                "request epoch refused: {}",
+                serde_json::to_string(&epoch_reply)?
+            );
+        };
+        let list_reply = crate::common::registry::request(
+            &service.control,
+            ControlMethod::CatalogPage {
+                request: CatalogPageRequest {
+                    kind: CatalogKind::Sources,
+                    index_id: Some(index_id),
+                    project_id: None,
+                    after: None,
+                    expected_catalog_revision: None,
+                    limit: 8,
+                    max_bytes: airk_core::catalog_management::MAX_PAGE_BYTES,
+                },
+            },
+        )
+        .await?;
+        let ControlResponse::CatalogPage { page, .. } = list_reply else {
+            anyhow::bail!(
+                "catalog sources list refused: {}",
+                serde_json::to_string(&list_reply)?
+            );
+        };
+        let source_root_id = page
+            .items
+            .iter()
+            .find_map(|item| match item {
+                CatalogItem::Source(source_item) if source_item.index_id == index_id => {
+                    Some(source_item.id)
+                }
+                _ => None,
+            })
+            .context("index source root missing")?;
+        let selection = SourceMutationDraftSelection {
+            key: RequestKey {
+                namespace,
+                epoch,
+                nonce: Incarnation::from_bytes([81; 16]),
+            },
+            expected_catalog_revision: page.revision,
+            index_id,
+            change: SourceMutationSelection::TrimPath {
+                source_root_id,
+                kind: PathScope::Subtree,
+                path: "private".into(),
+            },
+        };
+        let draft_reply = crate::common::registry::request(
+            &service.control,
+            ControlMethod::CatalogSourceMutationDraft { selection },
+        )
+        .await?;
+        let ControlResponse::CatalogSourceMutationDraft { draft } = draft_reply else {
+            anyhow::bail!(
+                "policy draft refused while automatic check running: {}",
+                serde_json::to_string(&draft_reply)?
+            );
+        };
+        draft.validate()?;
+
+        let mut apply_reply = crate::common::registry::request(
+            &service.control,
+            ControlMethod::CatalogApply {
+                request: draft.request.clone(),
+                preview_digest: draft.preview_digest,
+            },
+        )
+        .await?;
+        let apply_deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            match &apply_reply {
+                ControlResponse::CatalogApplied { .. }
+                | ControlResponse::CatalogReceipt {
+                    receipt: Some(_),
+                    fence: Some(FenceObservation::Applied(_)),
+                } => break,
+                ControlResponse::CatalogOutcomeUnknown { .. }
+                | ControlResponse::CatalogReceipt {
+                    receipt: None,
+                    fence: Some(FenceObservation::Pending(_)),
+                } => {}
+                other => anyhow::bail!(
+                    "policy apply refused while automatic check yielded: {}",
+                    serde_json::to_string(other)?
+                ),
+            }
+            ensure!(
+                Instant::now() < apply_deadline,
+                "policy apply did not settle: {}",
+                serde_json::to_string(&apply_reply)?
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            apply_reply = crate::common::registry::request(
+                &service.control,
+                ControlMethod::CatalogReceipt {
+                    caller: draft.request.caller,
+                    key: draft.request.key.clone(),
+                },
+            )
+            .await?;
+        }
+        drop(first_verify_conn);
+
+        // Wait for the Configure job triggered by the policy change to finish.
+        let policy_deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let status_reply = crate::common::registry::request(
+                &service.control,
+                ControlMethod::CatalogPolicyStatus { index_id },
+            )
+            .await?;
+            let ControlResponse::CatalogPolicyStatus {
+                snapshot: Some(snapshot),
+                ..
+            } = status_reply
+            else {
+                anyhow::bail!(
+                    "policy status omitted snapshot: {}",
+                    serde_json::to_string(&status_reply)?
+                );
+            };
+            snapshot.validate()?;
+            let job_reply = crate::common::registry::request(
+                &service.control,
+                ControlMethod::Job { id: snapshot.job },
+            )
+            .await?;
+            let ControlResponse::Job { job } = job_reply else {
+                anyhow::bail!(
+                    "policy job status refused: {}",
+                    serde_json::to_string(&job_reply)?
+                );
+            };
+            if let Some(outcome) = job.outcome {
+                ensure!(
+                    matches!(outcome, JobOutcome::Succeeded { .. }),
+                    "policy Configure job failed: {outcome:?}; policy: {snapshot:?}"
+                );
+                if snapshot.application.is_some()
+                    && snapshot
+                        .policy
+                        .denies
+                        .iter()
+                        .any(|rule| rule.path == "private")
+                {
+                    break;
+                }
+            }
+            ensure!(
+                Instant::now() < policy_deadline,
+                "policy change did not finish Configure: {snapshot:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+
+        // The interrupted automatic check settled as Canceled (yielded), never Failed.
+        let first_record = ServiceRegistry::open_saved(&service.control)?.job(first_verify_id)?;
+        assert_eq!(
+            first_record.state,
+            JobState::Canceled,
+            "yielding automatic check should settle as Canceled: {first_record:?}"
+        );
+
+        // 3. After the change settles, the automatic check runs again and succeeds.
+        let (second_verify_conn, _) = tokio::time::timeout(Duration::from_secs(60), async {
+            let (mut socket, addr) = listener.accept().await?;
+            assert_eq!(socket.read_u8().await?, b'v');
+            socket.write_all(b"g").await?;
+            Result::<_>::Ok((socket, addr))
+        })
+        .await
+        .context("second automatic Verify job did not start after policy change")??;
+        drop(second_verify_conn);
+
+        let verify_deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let sql = rusqlite::Connection::open(service.control.join("service-1.4.sqlite3"))?;
+            let succeeded: Option<String> = sql
+                .query_row(
+                    "SELECT id FROM service_jobs
+                     WHERE project=?1 AND kind='verify' AND state='succeeded' AND id<>?2
+                     ORDER BY seq DESC LIMIT 1",
+                    rusqlite::params![project.to_string(), first_verify_id.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()
+                .context("read the second automatic Verify job")?;
+            if succeeded.is_some() {
+                break;
+            }
+            ensure!(
+                Instant::now() < verify_deadline,
+                "automatic Verify job did not run again to completion after folder change"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        Ok::<_, anyhow::Error>(())
+    })?;
+
+    service.shutdown_reviewed()?;
+    assert_eq!(
+        fs::read_to_string(source.path().join("api/visible.rs"))?,
+        visible
+    );
+    assert_eq!(
+        fs::read_to_string(source.path().join("private/secret.rs"))?,
+        secret
+    );
+    Ok(())
 }

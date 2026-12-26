@@ -996,6 +996,11 @@ impl Kernel {
             &state.configuration.roots,
         )
     }
+    /// The authorized base of this folder, which a read can only narrow.
+    pub(crate) fn scoped_base(&self) -> Result<airk_core::scoped_reads::MemberSelection> {
+        let scope = self.read_scope.as_ref().ok_or(ScopeReadRefused)?;
+        scope.authority.member()
+    }
     /// The catalog identity of the folder this scoped session reads.
     pub(crate) fn scoped_index_id(&self) -> Option<IndexId> {
         self.read_scope
@@ -1584,7 +1589,9 @@ pub(crate) mod tests {
                 rule_id: DenyId::from_identity(Incarnation::from_bytes([91; 16])),
                 reason: DenyReason::Trim,
                 created_epoch: CatalogRevision::INITIAL,
+                size: None,
             }],
+            generated_files: None,
         };
         policy.validate()?;
         let bound = admin.with_expected_source_policy(Some(policy.clone()))?;

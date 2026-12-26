@@ -583,6 +583,17 @@ impl Session {
             let Some(value) = object.get(field) else {
                 continue;
             };
+            if field == "freshness"
+                && value
+                    .as_object()
+                    .and_then(|state| state.get("job"))
+                    .is_some_and(|job| !job.is_null())
+            {
+                // Decision 196: no time or progress value enters a digest, and
+                // live job status is always disclosed.
+                *observed.field(field) = None;
+                continue;
+            }
             let mut substantive = value.clone();
             if let Some(state) = substantive.as_object_mut() {
                 // Observation time can vary within the same status. The date of
@@ -994,5 +1005,76 @@ mod tests {
             evidence, before,
             "only the canonical capabilities envelope is summarized"
         );
+    }
+
+    #[test]
+    fn live_job_freshness_never_hashes_progress_or_time_and_always_discloses() {
+        let base_reply = |processed: u64, elapsed_ms: u64, idle_ms: u64, stalled: bool| {
+            serde_json::json!({
+                "collection": "col",
+                "publication": {"token": "rev-1"},
+                "freshness": {
+                    "describes": "folder",
+                    "state": "unknown",
+                    "reason": "evidence_unavailable",
+                    "checked_unix_ms": 1_700_000_000_000u64 + elapsed_ms,
+                    "job": {
+                        "job_id": "11".repeat(32),
+                        "kind": "configure",
+                        "phase": "preparing",
+                        "activity": "applying_exclusion",
+                        "processed": processed,
+                        "total": 100,
+                        "elapsed_ms": elapsed_ms,
+                        "unpaused_idle_ms": idle_ms,
+                        "stalled": stalled
+                    }
+                }
+            })
+        };
+
+        for scope in [
+            None,
+            Some(airk_core::identity::Sha256Digest::from_bytes([7; 32])),
+        ] {
+            for mode in [ResponseMode::Terse, ResponseMode::Full] {
+                let session = Session::for_scope(scope);
+                // First seed an idle freshness digest so we also prove a live job invalidates it.
+                let mut idle = serde_json::json!({
+                    "collection": "col",
+                    "publication": {"token": "rev-1"},
+                    "freshness": {
+                        "describes": "folder",
+                        "state": "current",
+                        "checked_unix_ms": 1_700_000_000_000u64
+                    }
+                });
+                session.display(&mut idle, mode, false);
+                assert!(
+                    session.observed.lock().unwrap().freshness.is_some(),
+                    "idle freshness should record a receipt"
+                );
+
+                // Live job calls with changing clocks, stall state, and counts must never enter
+                // any digest (Decision 196 / S2) and must always keep `freshness` visible.
+                for (processed, elapsed_ms, idle_ms, stalled) in [
+                    (10, 5_000, 1_000, false),
+                    (10, 45_000, 40_000, false),
+                    (10, 45_000, 40_000, false),
+                    (32, 60_000, 0, true),
+                ] {
+                    let mut reply = base_reply(processed, elapsed_ms, idle_ms, stalled);
+                    session.display(&mut reply, mode, false);
+                    assert!(
+                        session.observed.lock().unwrap().freshness.is_none(),
+                        "live-job freshness must not record progress/time in omission digest (scope={scope:?}, mode={mode:?})"
+                    );
+                    assert!(
+                        reply.get("freshness").is_some(),
+                        "live-job freshness must remain visible (scope={scope:?}, mode={mode:?})"
+                    );
+                }
+            }
+        }
     }
 }

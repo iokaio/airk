@@ -2,6 +2,7 @@
 //! Normal reviewed index setup, distinct from upgrade imports. Native adapters
 //! validate filesystem identity; this adapter owns bounded metadata and receipts.
 use super::ServiceRegistry;
+use crate::service::collection::Collection;
 pub use airk_core::catalog_setup::{
     IndexSetupReceipt, IndexSetupRequest, PreparationEvidence, SetupCompletion,
     SetupPolicyAdmission, SetupPreparationReview, SetupSource, SetupStage,
@@ -9,9 +10,10 @@ pub use airk_core::catalog_setup::{
 use airk_core::{
     catalog_management::{MAX_RECEIPT_BYTES, catalog_operation_id},
     catalog_setup::{
-        SetupExclusion, SetupMove, canonical_setup_exclusions, canonical_setup_sources,
-        setup_index_id, setup_policy, setup_source_ids, validate_setup_sources,
+        MovedGeneratedFiles, SetupExclusion, SetupMove, canonical_setup_exclusions,
+        canonical_setup_sources, setup_index_id, setup_source_ids, validate_setup_sources,
     },
+    generated_files::GeneratedFilesDefault,
     identity::{Incarnation, Sha256Digest, framed_digest},
     index_catalog::{CatalogRevision, IndexId, SourceImportState, SourceRootId, encoded_size},
     service::{ProjectBinding, ProjectRegistration, RequestKey},
@@ -264,10 +266,29 @@ pub struct MovedIndex {
     /// In the order of `sources`.
     pub source_ids: Vec<SourceRootId>,
     pub exclusions: Vec<SetupExclusion>,
+    /// Read from its policy and its present storage.
+    pub generated_files: Option<MovedGeneratedFiles>,
     pub watch: bool,
     pub paused: bool,
     pub definition_revision: CatalogRevision,
     pub source_revision: CatalogRevision,
+}
+
+/// The default for generated files in the present storage of an index. An index
+/// whose storage is gone or damaged beyond use has none, so its files are not
+/// left out in another place without the user.
+fn stored_default(registration: &ProjectRegistration) -> Result<Option<GeneratedFilesDefault>> {
+    let data = Path::new(&registration.data_root);
+    let collection = data.join("collections-1.4").join(&registration.collection);
+    if !collection.try_exists()? {
+        return Ok(None);
+    }
+    let selected = Collection::existing(data, &registration.root, &registration.collection)?;
+    match selected.select() {
+        Ok(selected) => crate::generated_files::load(selected.store.directory()),
+        Err(error) if error.is::<crate::index::CorruptIndex>() => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// The index of a move as it is now. A folder that is gone, or that is not
@@ -331,13 +352,19 @@ fn movable(db: &Connection, id: IndexId) -> Result<MovedIndex> {
                 source: source.canonical_path.clone(),
                 kind: rule.kind,
                 path: rule.path.clone(),
+                size: rule.size,
             });
         }
     }
     let source_ids = roots.iter().map(|root| root.id).collect();
+    let registration = super::super::decode(&payload, 0, paused)?.registration;
+    let generated_files = MovedGeneratedFiles::of(
+        stored_default(&registration)?,
+        policy.and_then(|policy| policy.policy.generated_files),
+    );
     Ok(MovedIndex {
         name: index.name,
-        registration: super::super::decode(&payload, 0, paused)?.registration,
+        registration,
         sources: roots
             .into_iter()
             .map(|root| SetupSource {
@@ -348,6 +375,7 @@ fn movable(db: &Connection, id: IndexId) -> Result<MovedIndex> {
             .collect(),
         source_ids,
         exclusions: canonical_setup_exclusions(exclusions),
+        generated_files,
         watch: watch.unwrap_or(false),
         paused,
         definition_revision: index.definition_revision,
@@ -503,9 +531,14 @@ fn switch_storage(
 pub(super) fn reserved_sources(db: &Connection, receipt: &IndexSetupReceipt) -> Result<()> {
     let request = &receipt.request;
     if let Some(moves) = request.moves {
+        let index = check_move(db, request, moves)?;
         ensure!(
-            check_move(db, request, moves)?.source_ids == receipt.source_ids,
+            index.source_ids == receipt.source_ids,
             "moved index sources changed"
+        );
+        ensure!(
+            index.generated_files == receipt.generated_files,
+            IndexSetupConflict::StaleRevision
         );
         return Ok(());
     }
@@ -672,8 +705,9 @@ impl ServiceRegistry {
             IndexSetupConflict::StaleRevision
         );
         no_retained_index(tx, request)?;
-        let source_ids = if let Some(moves) = request.moves {
-            check_move(tx, request, moves)?.source_ids
+        let (source_ids, generated_files) = if let Some(moves) = request.moves {
+            let index = check_move(tx, request, moves)?;
+            (index.source_ids, index.generated_files)
         } else {
             let occupied: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM index_definitions WHERE legacy_binding=?1 OR id=?2)",
@@ -690,7 +724,7 @@ impl ServiceRegistry {
                 |row| row.get(0),
             )?;
             ensure!(!existing, IndexSetupConflict::ExistingRegistration);
-            setup_source_ids(request)?
+            (setup_source_ids(request)?, None)
         };
         let source_revision = request.starting_source_revision();
         super::super::super::data_scope::check(
@@ -717,6 +751,7 @@ impl ServiceRegistry {
             preparation: None,
             completion: None,
             legacy_adoption,
+            generated_files,
         };
         // Reserve enough encoded space for the largest terminal receipt before
         // accepting this metadata intent or authorizing any filesystem effects.
@@ -750,7 +785,8 @@ impl ServiceRegistry {
                     compatibility_sha256: Sha256Digest::from_bytes([255; 32]),
                 }
             }),
-            exclusions: setup_policy(request, &receipt.source_ids)?
+            exclusions: receipt
+                .policy()?
                 .map(|policy| {
                     anyhow::Ok(SetupPolicyAdmission {
                         job: Sha256Digest::from_bytes([255; 32]),
@@ -962,6 +998,11 @@ impl ServiceRegistry {
         after.catalog_revision = state.revision.next()?;
         after.source_revision = before.source_revision.next()?;
         after.validate()?;
+        // A change that AIRK made for the size stays the only one until a complete
+        // scan, and a move is none. The switch deletes the policy that says so.
+        let size_adjustment_open = before.request.moves.is_some()
+            && super::policy::snapshot(&tx, after.index_id)?
+                .is_some_and(|policy| policy.size_adjustment_open);
         if before.request.moves.is_some() {
             switch_storage(&tx, &self.root, &before, &after)?;
         } else {
@@ -971,7 +1012,7 @@ impl ServiceRegistry {
                 [after.index_id.to_string()],
             )?;
         }
-        super::policy::admit_setup(&tx, &after, policy)?;
+        super::policy::admit_setup(&tx, &after, policy, size_adjustment_open)?;
         super::super::schedule_project_setup(
             &tx,
             before.request.registration.binding,

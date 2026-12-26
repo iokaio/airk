@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native durable catalog authority fences. Store owns transactions and opaque
 //! absence observations; Core wire validation alone never authenticates workers.
-use super::*;
+use super::{super::receipt_body, *};
 pub use airk_core::catalog_fences::{
     CatalogFenceProof, FenceConfirmation, FenceConfirmationMethod, FenceIntent, FenceObservation,
     FencePlan, FencePreparation, FencePrepareRejected, FenceStage, FenceTarget, FencedReceipt,
@@ -13,6 +13,19 @@ use airk_core::catalog_fences::{
 };
 
 const KIND: &str = "catalog_management_fenced";
+/// How long each write of a fenced change may wait for a busy registry.
+const WRITE_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Begin one write of a fenced change. The work before it, such as stopping a
+/// worker, can take longer than the whole turn of the caller. So the write has a
+/// wait of its own, also because no folder can be read until the change ends.
+fn begin<'connection>(
+    connection: &'connection mut Connection,
+    site: &'static str,
+) -> rusqlite::Result<crate::service::registry::RegistryWrite<'connection>> {
+    let _wait = crate::service::registry::scope::busy_scope_of_at_least(WRITE_WAIT);
+    crate::service::registry::RegistryWrite::begin(connection, site)
+}
 
 #[cfg(test)]
 mod tests;
@@ -87,7 +100,16 @@ pub(super) fn observation(
     caller: Incarnation,
     key: &RequestKey,
 ) -> Result<Option<FenceObservation>> {
-    let row: Option<(String, i64, Vec<u8>)> = db.query_row("SELECT stage,revision,substr(payload,1,57345) FROM index_operation_receipts WHERE id=?1 AND kind=?2", params![operation_id(caller,key)?.to_string(),KIND], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional()?;
+    let row: Option<(String, i64, Vec<u8>)> = db
+        .query_row(
+            &format!(
+                "SELECT stage,revision,{} FROM index_operation_receipts WHERE id=?1 AND kind=?2",
+                receipt_body()
+            ),
+            params![operation_id(caller, key)?.to_string(), KIND],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
     let Some((stage, revision, bytes)) = row else {
         return Ok(None);
     };
@@ -261,10 +283,11 @@ impl ServiceRegistry {
     ) -> Result<FencePreparation> {
         request.validate()?;
         plan.validate()?;
-        let tx = crate::service::registry::RegistryWrite::begin(
-            &mut self.connection,
-            "catalog_prepare_fence",
-        )?;
+        let tx = begin(&mut self.connection, "catalog_prepare_fence")
+            // Without a transaction nothing can have been saved.
+            .map_err(|error| {
+                anyhow::Error::from(error).context(FencePrepareRejected::NotStarted)
+            })?;
         ready(&tx)?;
         if let Some(saved) = observation(&tx, request.caller, &request.key)? {
             return match saved {
@@ -310,16 +333,17 @@ impl ServiceRegistry {
         }
         // This known rejection is safe only before the durable fence exists.
         // Reserved-apply failures must retain their outcome-unknown semantics.
-        let reviewed = preview(&tx, request, &self.root, self.look.as_ref()).map_err(|error| {
-            if error.is::<airk_core::catalog_source_change::SourceChangeBusy>() {
-                error.context(FencePrepareRejected::SourceBusy)
-            } else if error.is::<super::super::look::LookMissing>() {
-                // The rows name another directory than when it was looked at.
-                error.context(FencePrepareRejected::StaleReview)
-            } else {
-                error
-            }
-        })?;
+        let reviewed =
+            preview_for_fence(&tx, request, &self.root, self.look.as_ref()).map_err(|error| {
+                if error.is::<airk_core::catalog_source_change::SourceChangeBusy>() {
+                    error.context(FencePrepareRejected::SourceBusy)
+                } else if error.is::<super::super::look::LookMissing>() {
+                    // The rows name another directory than when it was looked at.
+                    error.context(FencePrepareRejected::StaleReview)
+                } else {
+                    error
+                }
+            })?;
         ensure!(
             reviewed.authority_fence_required,
             "catalog native fence unnecessary"
@@ -431,7 +455,7 @@ impl ServiceRegistry {
     /// before exposing Health/Connect; none of these APIs starts normal admission.
     pub fn catalog_pending_fence(&self) -> Result<Option<FenceIntent>> {
         ready(&self.connection)?;
-        let mut stmt = self.connection.prepare("SELECT substr(payload,1,57345) FROM index_operation_receipts WHERE kind=?1 AND stage<>'metadata_applied' ORDER BY id LIMIT 2")?;
+        let mut stmt = self.connection.prepare(&format!("SELECT {} FROM index_operation_receipts WHERE kind=?1 AND stage<>'metadata_applied' ORDER BY id LIMIT 2",receipt_body()))?;
         let rows = stmt
             .query_map([KIND], |row| row.get::<_, Vec<u8>>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -461,10 +485,7 @@ impl ServiceRegistry {
             intent.request.operation.enables_agents().is_some(),
             "only a change that lets agents read can be taken back"
         );
-        let tx = crate::service::registry::RegistryWrite::begin(
-            &mut self.connection,
-            "catalog_withdraw_fence",
-        )?;
+        let tx = begin(&mut self.connection, "catalog_withdraw_fence")?;
         require_exact_pending(&tx, intent.operation_id)?;
         changed(tx.execute(
             "DELETE FROM index_operation_receipts WHERE id=?1 AND kind=?2 AND payload=?3",
@@ -486,10 +507,7 @@ impl ServiceRegistry {
         prepared_digest: Sha256Digest,
         confirmations: &[FenceConfirmation],
     ) -> Result<FenceIntent> {
-        let tx = crate::service::registry::RegistryWrite::begin(
-            &mut self.connection,
-            "catalog_record_fence_confirmations",
-        )?;
+        let tx = begin(&mut self.connection, "catalog_record_fence_confirmations")?;
         ready(&tx)?;
         let before = match observation(&tx, caller, key)? {
             Some(FenceObservation::Pending(intent)) => intent,
@@ -536,7 +554,7 @@ impl ServiceRegistry {
         prepared_digest: Sha256Digest,
         confirmations: &[WorkerFenceConfirmation],
     ) -> Result<FenceIntent> {
-        let tx = crate::service::registry::RegistryWrite::begin(
+        let tx = begin(
             &mut self.connection,
             "catalog_record_worker_fence_confirmations",
         )?;
@@ -584,10 +602,7 @@ impl ServiceRegistry {
         prepared_digest: Sha256Digest,
     ) -> Result<FencedReceipt> {
         request.validate()?;
-        let tx = crate::service::registry::RegistryWrite::begin(
-            &mut self.connection,
-            "catalog_apply_fenced",
-        )?;
+        let tx = begin(&mut self.connection, "catalog_apply_fenced")?;
         ready(&tx)?;
         let intent = match observation(&tx, request.caller, &request.key)? {
             Some(FenceObservation::Applied(receipt)) => {

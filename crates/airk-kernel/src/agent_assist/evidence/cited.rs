@@ -134,7 +134,7 @@ pub(super) fn state(
             .map(|root| root.source_root_id)
             .collect();
         ensure!(
-            !read.source_policy_restricts() && member.selection.whole_folder(&roots),
+            !read.source_policy_withholds() && member.selection.whole_folder(&roots),
             EvidenceRefused::ReferenceNotFound
         );
         return Ok(CitedFileState::NotIndexed);

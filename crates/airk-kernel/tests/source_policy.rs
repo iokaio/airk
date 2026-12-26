@@ -4,12 +4,12 @@ use airk_core::{
     FactQuery, RelationshipQuery, SearchQuery,
     evidence::EvidenceReadOptions,
     extraction::IndexDetail,
-    identity::Incarnation,
+    identity::{Incarnation, Sha256Digest},
     index_catalog::{CatalogRevision, DenyId, IndexId, PathScope, SourceRootId},
     service::ProjectRegistration,
     source_policy::{DenyReason, DenyRule, POLICY_SCHEMA, SourcePolicy, SourceRoot},
 };
-use airk_kernel::Kernel;
+use airk_kernel::{Kernel, RefreshRequest};
 use airk_store::FileStore;
 use anyhow::{Context, Result, ensure};
 use protobuf::{Message, MessageField};
@@ -534,7 +534,9 @@ fn policy(kernel: &Kernel, path: &str, kind: PathScope) -> Result<SourcePolicy> 
             rule_id: DenyId::from_identity(Incarnation::from_bytes([13; 16])),
             reason: DenyReason::Trim,
             created_epoch: CatalogRevision::INITIAL,
+            size: None,
         }],
+        generated_files: None,
     };
     value.validate()?;
     Ok(value)
@@ -1424,5 +1426,37 @@ fn service_policy_cleanup_waits_for_the_external_pin_and_records_completion() ->
             .text
             .contains("healthy public evidence")
     );
+    Ok(())
+}
+
+/// The owner that settles the scan of a worker that is gone gets the exclusions
+/// of that very scan, and none once they have changed.
+#[test]
+fn a_finished_scan_names_its_exclusions_until_they_change() -> Result<()> {
+    let (_owned, kernel) = coverage_fixture()?;
+    let scan = |kernel: &Kernel| kernel.refresh_service_sources(RefreshRequest::default());
+    let named = |kernel: &Kernel| -> Result<Option<Sha256Digest>> {
+        Ok(kernel
+            .finished_scan()?
+            .context("a finished scan")?
+            .source_policy)
+    };
+    scan(&kernel)?;
+    assert_eq!(named(&kernel)?, None, "a scan without exclusions");
+
+    let first = policy(&kernel, "private", PathScope::Subtree)?;
+    let bound = kernel.with_expected_source_policy(Some(first.clone()))?;
+    bound.apply_source_policy(&first, Incarnation::from_bytes([51; 16]))?;
+    assert_eq!(named(&bound)?, None, "applied after the scan");
+    scan(&bound)?;
+    assert_eq!(named(&bound)?, Some(first.identity()?));
+
+    let mut second = policy(&kernel, "public.md", PathScope::Exact)?;
+    second.epoch = first.epoch.next()?;
+    second.denies.splice(0..0, first.denies.clone());
+    second.denies[1].rule_id = DenyId::from_identity(Incarnation::from_bytes([14; 16]));
+    let bound = kernel.with_expected_source_policy(Some(second.clone()))?;
+    bound.apply_source_policy(&second, Incarnation::from_bytes([52; 16]))?;
+    assert_eq!(named(&bound)?, None, "changed after the scan");
     Ok(())
 }

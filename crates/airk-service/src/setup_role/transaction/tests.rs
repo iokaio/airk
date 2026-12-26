@@ -10,8 +10,24 @@ use airk_core::{
 use serde_json::{Value, json};
 use std::fs;
 
+enum FixtureOwner {
+    Temporary(tempfile::TempDir),
+    #[cfg(windows)]
+    Private(airk_ipc::test_support::PrivateTempDir),
+}
+
+impl FixtureOwner {
+    fn path(&self) -> &Path {
+        match self {
+            Self::Temporary(temp) => temp.path(),
+            #[cfg(windows)]
+            Self::Private(temp) => temp.path(),
+        }
+    }
+}
+
 pub(in crate::setup_role) struct Fixture {
-    _owner: tempfile::TempDir,
+    _owner: FixtureOwner,
     pub(in crate::setup_role) pointer: PathBuf,
     pub(in crate::setup_role) operation: SetupOperation,
     pub(in crate::setup_role) original: InstallationImage,
@@ -22,8 +38,26 @@ pub(in crate::setup_role) fn fixture(fresh: bool) -> Result<Fixture> {
     fixture_in(fresh, airk_host::test_support::tempdir()?)
 }
 
+#[cfg(windows)]
+pub(in crate::setup_role) fn private_fixture(fresh: bool) -> Result<Fixture> {
+    use airk_process::user_folders::{KnownFolder, known_folder};
+
+    // The removal kit adds several long components to the fixture path.
+    let local = known_folder(KnownFolder::LocalAppData)?;
+    let owner = airk_ipc::test_support::PrivateTempDir::new_in(&local)?;
+    fixture_with_owner(fresh, FixtureOwner::Private(owner), "i")
+}
+
 pub(in crate::setup_role) fn fixture_in(fresh: bool, owner: tempfile::TempDir) -> Result<Fixture> {
-    let root = owner.path().canonicalize()?.join("private-installation");
+    fixture_with_owner(
+        fresh,
+        FixtureOwner::Temporary(owner),
+        "private-installation",
+    )
+}
+
+fn fixture_with_owner(fresh: bool, owner: FixtureOwner, directory: &str) -> Result<Fixture> {
+    let root = owner.path().canonicalize()?.join(directory);
     #[cfg(windows)]
     let root = PathBuf::from(root.to_str().unwrap().trim_start_matches(r"\\?\"));
     airk_ipc::endpoint::prepare_root(&root)?;
@@ -381,7 +415,7 @@ fn inno_cannot_adopt_a_settled_portable_keep_from_active_or_archived_history() -
 
     let mut install = f.operation.clone();
     install.options.delete_indexes = IndexDeletion::Keep;
-    assert!(Owner::kept_removal(&f.pointer, &install, 0)?.is_none());
+    assert!(Owner::kept_removal(&f.pointer, &install, 0, true)?.is_none());
     let detached = DetachedRemoval::find(&f.pointer, &install)?.context("portable custody")?;
     let error = detached.protect_kept_roots(&install.locations).unwrap_err();
     assert!(
@@ -395,7 +429,7 @@ fn inno_cannot_adopt_a_settled_portable_keep_from_active_or_archived_history() -
     airk_ipc::endpoint::prepare_root(&history)?;
     let archive = history.join(format!("{}.json", settled.operation.operation_id));
     fs::rename(&journal, &archive)?;
-    let error = Owner::kept_removal(&f.pointer, &install, 0)
+    let error = Owner::kept_removal(&f.pointer, &install, 0, true)
         .err()
         .context("an archived portable Keep must refuse adoption")?;
     assert!(
@@ -440,7 +474,7 @@ fn keep_settlement_with_deleted_data_and_state_allows_fresh_setup() -> Result<()
 
     let mut install = f.operation.clone();
     install.options.delete_indexes = IndexDeletion::Keep;
-    assert!(Owner::kept_removal(&f.pointer, &install, 0)?.is_none());
+    assert!(Owner::kept_removal(&f.pointer, &install, 0, true)?.is_none());
     Owner::observe(&f.pointer)?
         .context("missing settled removal")?
         .verify_settled_for_setup(&f.pointer)?;
@@ -2368,7 +2402,7 @@ fn a_schema_two_installation_is_no_settled_predecessor() -> Result<()> {
     Ok(())
 }
 
-struct MetadataReadiness;
+pub(in crate::setup_role) struct MetadataReadiness;
 impl airk_store::service::registry::catalog::genesis::activation::AuthorityV1ReadinessProducer
     for MetadataReadiness
 {
@@ -2974,6 +3008,7 @@ pub(in crate::setup_role) fn seed_retained(fixture: &Fixture) -> Result<Retained
     let configuration = CollectionConfiguration {
         retained_profile: None,
         source_policy_digest: None,
+        generated_files_digest: None,
         roots: Default::default(),
         extractor_version: "fixture/1".into(),
         extraction_policy_digest: files::digest_bytes(b"policy"),
@@ -3046,7 +3081,7 @@ impl RetainedFixture {
             .registry_path
             .parent()
             .context("fixture registry parent")?;
-        super::super::in_place::verify_state(control)?;
+        super::super::in_place::verify_state(control, None, true)?;
         let after = ServiceRegistry::open_saved(control)?
             .catalog_state()?
             .context("retained catalog")?;
@@ -3080,7 +3115,7 @@ fn in_place_upgrade_preserves_catalog_revision_and_searchable_index() -> Result<
         &fixture.candidate.record.version,
     )?;
     assert_eq!(fixture.operation.kind, OperationKind::Upgrade);
-    super::super::in_place::verify_state(control)?;
+    super::super::in_place::verify_state(control, None, true)?;
     let mut owner = admit(&fixture, false)?;
     owner.ensure_roots()?;
     owner.advance(Stage::Prepared)?;
@@ -3109,7 +3144,7 @@ fn in_place_upgrade_preserves_catalog_revision_and_searchable_index() -> Result<
     let invalid_format = rusqlite::Connection::open(&retained.index_path)?;
     invalid_format.pragma_update(None, "user_version", 32767)?;
     drop(invalid_format);
-    let error = super::super::in_place::verify_state(control).unwrap_err();
+    let error = super::super::in_place::verify_state(control, None, true).unwrap_err();
     assert!(format!("{error:#}").contains("in_place_state_incompatible"));
     Ok(())
 }

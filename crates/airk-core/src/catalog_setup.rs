@@ -3,6 +3,7 @@
 //! operations; syntax, IDs and reported digests never establish filesystem proof.
 use crate::{
     catalog_management::{MAX_RECEIPT_BYTES, catalog_operation_id},
+    generated_files::{FolderPlace, GeneratedFilesChoices, GeneratedFilesDefault, RULE},
     identity::{Incarnation, Sha256Digest, framed_digest},
     index_catalog::{
         CatalogRevision, DenyId, IndexId, MAX_SOURCE_ROOTS, PathScope, SourceRootId, encoded_size,
@@ -10,6 +11,7 @@ use crate::{
     },
     service_configuration::{ConfigurationRequest, ProjectConfiguration},
     service_records::{ProjectBinding, ProjectRegistration, RequestKey},
+    size_exclusions::SizeExclusion,
     source_policy::{
         DenyReason, DenyRule, POLICY_SCHEMA, SourcePolicy, SourceRoot, validate_root_path,
     },
@@ -34,6 +36,27 @@ pub struct IndexSetupSelection {
     /// Parts of the sources that are never indexed. Left out when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exclusions: Vec<SetupExclusionSelection>,
+    /// What the user chose about generated files. Left out without a choice: a
+    /// new index then leaves them all out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated_files: Option<SetupGeneratedFilesSelection>,
+}
+
+/// Whether a new index leaves generated files out, and what it keeps of them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetupGeneratedFilesSelection {
+    pub on: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<SetupKeptSelection>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetupKeptSelection {
+    /// The alias of an additional root, or null for the primary root.
+    pub root: Option<String>,
+    pub place: FolderPlace,
 }
 
 /// The exclusions of one setup.
@@ -82,6 +105,30 @@ pub struct SetupMove {
     pub from: ProjectBinding,
     pub definition_revision: CatalogRevision,
     pub source_revision: CatalogRevision,
+}
+
+/// What an index that moves takes along of its rule for generated files. The
+/// service reads it from the index in the transaction that reserves the move, so
+/// no request names it and no reply asks the user to confirm it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MovedGeneratedFiles {
+    /// The default in its present storage. Left out if AIRK only suggests to
+    /// leave generated files out of this index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<GeneratedFilesDefault>,
+    /// What the user chose, as the source policy holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choices: Option<GeneratedFilesChoices>,
+}
+impl MovedGeneratedFiles {
+    /// `None` if there is nothing to take along.
+    pub fn of(
+        default: Option<GeneratedFilesDefault>,
+        choices: Option<GeneratedFilesChoices>,
+    ) -> Option<Self> {
+        (default.is_some() || choices.is_some()).then_some(Self { default, choices })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -187,6 +234,86 @@ pub struct IndexSetupRequest {
     /// folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moves: Option<SetupMove>,
+    /// The reviewed choice about generated files. Left out if a new index leaves
+    /// them all out, so that such a request keeps its identity, and for an index
+    /// that moves, which takes its own choice along.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated_files: Option<SetupGeneratedFiles>,
+}
+
+/// The choice with the rule that the user saw.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetupGeneratedFiles {
+    pub rule: u32,
+    pub on: bool,
+    /// Sorted, without repeats.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<SetupKept>,
+}
+
+/// A place that a new index keeps, in the spelling of its source.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetupKept {
+    /// The canonical path of the source.
+    pub source: String,
+    pub place: FolderPlace,
+}
+
+impl SetupGeneratedFiles {
+    /// `None` if the user chose nothing else than AIRK does by itself.
+    pub fn chosen(on: bool, mut kept: Vec<SetupKept>) -> Option<Self> {
+        kept.sort();
+        kept.dedup();
+        (!on || !kept.is_empty()).then_some(Self {
+            rule: RULE,
+            on,
+            kept,
+        })
+    }
+
+    /// The choices that the source policy starts with. `id` finds a source folder
+    /// by its canonical path.
+    fn choices(&self, id: impl Fn(&str) -> Option<SourceRootId>) -> Result<GeneratedFilesChoices> {
+        let mut kept = self
+            .kept
+            .iter()
+            .map(|kept| {
+                let root = id(&kept.source).context("a kept folder names an unknown source")?;
+                Ok(kept.place.clone().in_root(root))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        kept.sort();
+        let choices = GeneratedFilesChoices {
+            rule: self.rule,
+            on: self.on,
+            kept,
+        };
+        choices.validate()?;
+        Ok(choices)
+    }
+
+    fn validate(&self, sources: &[SetupSource]) -> Result<()> {
+        ensure!(
+            !self.on || !self.kept.is_empty(),
+            "a choice about generated files changes nothing"
+        );
+        ensure!(
+            self.kept.windows(2).all(|pair| pair[0] < pair[1]),
+            "kept folders are not in their canonical order"
+        );
+        // The IDs only tell the sources apart here.
+        self.choices(|path| {
+            let position = sources
+                .iter()
+                .position(|source| source.canonical_path == path)?;
+            Some(SourceRootId::from_identity(Incarnation::from_bytes(
+                [u8::try_from(position).ok()?; 16],
+            )))
+        })?;
+        Ok(())
+    }
 }
 
 /// A reviewed exclusion in the spelling of its source.
@@ -197,6 +324,10 @@ pub struct SetupExclusion {
     pub source: String,
     pub kind: PathScope,
     pub path: String,
+    /// The exclusion is one that AIRK made for the size of the folder. Only an
+    /// index that moves brings it along; no other request can set it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<SizeExclusion>,
 }
 impl SetupExclusion {
     fn order(&self) -> (&str, &str, PathScope) {
@@ -313,6 +444,21 @@ impl IndexSetupRequest {
         validate_setup_sources(&self.registration, &self.sources)?;
         validate_setup_exclusions(&self.sources, &self.exclusions)?;
         ensure!(
+            self.moves.is_some()
+                || self
+                    .exclusions
+                    .iter()
+                    .all(|exclusion| exclusion.size.is_none()),
+            "only an index that moves brings size exclusions along"
+        );
+        if let Some(chosen) = &self.generated_files {
+            ensure!(
+                self.moves.is_none(),
+                "an index that moves keeps its choice about generated files"
+            );
+            chosen.validate(&self.sources)?;
+        }
+        ensure!(
             self.moves
                 .is_none_or(|moves| moves.from != self.registration.binding),
             "an index moves to other storage"
@@ -368,20 +514,38 @@ pub fn setup_source_ids(request: &IndexSetupRequest) -> Result<Vec<SourceRootId>
         .collect()
 }
 
-/// The source policy that a setup with exclusions starts with. The service
-/// writes it in the transaction that completes the setup, so no index job can
-/// read an excluded file first. None without exclusions. `ids` are the source
-/// IDs of the receipt, in the order of the request's sources.
+/// The source policy that a setup starts with, if it has exclusions or a choice
+/// about generated files. `choices` are those of the index that it moves. The
+/// service writes
+/// it in the transaction that completes the setup, so no index job can read an
+/// excluded file first. `ids` are the source IDs of the receipt, in the order of
+/// the request's sources.
 pub fn setup_policy(
     request: &IndexSetupRequest,
     ids: &[SourceRootId],
+    choices: Option<&GeneratedFilesChoices>,
 ) -> Result<Option<SourcePolicy>> {
     request.validate()?;
     ensure!(
         ids.len() == request.sources.len(),
         "setup source IDs differ"
     );
-    if request.exclusions.is_empty() {
+    let chosen = request
+        .generated_files
+        .as_ref()
+        .map(|chosen| {
+            chosen.choices(|path| {
+                let mut sources = request.sources.iter().zip(ids);
+                sources.find_map(|(source, id)| (source.canonical_path == path).then_some(*id))
+            })
+        })
+        .transpose()?;
+    ensure!(
+        chosen.is_none() || choices.is_none(),
+        "two choices about generated files"
+    );
+    let choices = chosen.or_else(|| choices.cloned());
+    if request.exclusions.is_empty() && choices.is_none() {
         return Ok(None);
     }
     let index = setup_index_id(request)?;
@@ -419,8 +583,13 @@ pub fn setup_policy(
                         exclusion.path.as_bytes(),
                     ],
                 )?),
-                reason: DenyReason::Trim,
+                reason: if exclusion.size.is_some() {
+                    DenyReason::Size
+                } else {
+                    DenyReason::Trim
+                },
                 created_epoch: CatalogRevision::INITIAL,
+                size: exclusion.size,
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -434,20 +603,22 @@ pub fn setup_policy(
         roots,
         positive_includes: None,
         denies,
+        generated_files: choices,
     };
     policy.validate()?;
     Ok(Some(policy))
 }
 
-/// The one job that applies the first policy. None without exclusions. It
-/// fails when the policy is larger than a job may be.
+/// The one job that applies the first policy. None without one. It fails when
+/// the policy is larger than a job may be.
 pub fn setup_policy_configuration(
     request: &IndexSetupRequest,
     ids: &[SourceRootId],
+    choices: Option<&GeneratedFilesChoices>,
     incarnation: Incarnation,
     settings: Sha256Digest,
 ) -> Result<Option<ConfigurationRequest>> {
-    let Some(policy) = setup_policy(request, ids)? else {
+    let Some(policy) = setup_policy(request, ids, choices)? else {
         return Ok(None);
     };
     let configuration = ConfigurationRequest {
@@ -463,7 +634,64 @@ pub fn setup_policy_configuration(
     Ok(Some(configuration))
 }
 
-/// What a completed setup records about its exclusions.
+/// The policy job and the largest receipt have fixed budgets. Long paths can
+/// use them up with fewer exclusions than the count allows. `moved` are the
+/// source IDs that an index keeps when it moves, and `generated_files` is what
+/// it takes along.
+pub fn setup_exclusions_fit(
+    request: &IndexSetupRequest,
+    moved: Option<&[SourceRootId]>,
+    generated_files: Option<&MovedGeneratedFiles>,
+) -> Result<()> {
+    let choices = generated_files.and_then(|moved| moved.choices.as_ref());
+    if request.exclusions.is_empty() && request.generated_files.is_none() && choices.is_none() {
+        return Ok(());
+    }
+    encoded_size(&(request, choices), MAX_RECEIPT_BYTES - 2048)?;
+    let ids = moved.map_or_else(|| setup_source_ids(request), |ids| Ok(ids.to_vec()))?;
+    setup_policy_configuration(
+        request,
+        &ids,
+        choices,
+        Incarnation::from_bytes([255; 16]),
+        Sha256Digest::from_bytes([255; 32]),
+    )?;
+    Ok(())
+}
+
+/// So many bytes a later storage path can take beyond the present one.
+const LONGER_STORAGE: usize = 1024;
+
+/// An index that can be saved can also move. The receipt of a move names the
+/// sources, the exclusions and the kept places of the index, so places that a
+/// job could still carry can be too many for it. `request` has the sources and
+/// the exclusions of the index. It is not the fault of the places if the index
+/// could not move without them either.
+pub fn kept_places_can_move(
+    request: &IndexSetupRequest,
+    choices: &GeneratedFilesChoices,
+) -> Result<()> {
+    let mut moved = request.clone();
+    moved.generated_files = None;
+    moved.moves = Some(SetupMove {
+        index_id: IndexId::from_identity(Incarnation::from_bytes([255; 16])),
+        from: request.registration.binding,
+        definition_revision: request.expected_catalog_revision,
+        source_revision: request.expected_catalog_revision,
+    });
+    let fits = |choices: Option<&GeneratedFilesChoices>| {
+        encoded_size(
+            &(&moved, choices),
+            MAX_RECEIPT_BYTES - 2048 - LONGER_STORAGE,
+        )
+    };
+    match fits(Some(choices)) {
+        Err(error) if fits(None).is_ok() => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// What a completed setup records about its source policy.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SetupPolicyAdmission {
@@ -534,8 +762,37 @@ pub struct IndexSetupReceipt {
     pub completion: Option<SetupCompletion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legacy_adoption: Option<Sha256Digest>,
+    /// Only an index that moves has this, and only if there is something.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated_files: Option<MovedGeneratedFiles>,
 }
 impl IndexSetupReceipt {
+    /// What the user of an index that moves chose about generated files.
+    pub fn generated_files_choices(&self) -> Option<&GeneratedFilesChoices> {
+        self.generated_files.as_ref()?.choices.as_ref()
+    }
+    /// The first source policy of this setup.
+    pub fn policy(&self) -> Result<Option<SourcePolicy>> {
+        setup_policy(
+            &self.request,
+            &self.source_ids,
+            self.generated_files_choices(),
+        )
+    }
+    /// The job that applies it.
+    pub fn policy_configuration(
+        &self,
+        incarnation: Incarnation,
+        settings: Sha256Digest,
+    ) -> Result<Option<ConfigurationRequest>> {
+        setup_policy_configuration(
+            &self.request,
+            &self.source_ids,
+            self.generated_files_choices(),
+            incarnation,
+            settings,
+        )
+    }
     pub fn validate(&self) -> Result<()> {
         self.request.validate()?;
         ensure!(
@@ -569,19 +826,39 @@ impl IndexSetupReceipt {
             "invalid setup receipt stage"
         );
         ensure!(
-            (self.request.exclusions.is_empty() && self.request.moves.is_none())
+            (self.request.exclusions.is_empty()
+                && self.request.generated_files.is_none()
+                && self.request.moves.is_none())
                 || self.legacy_adoption.is_none(),
-            "a legacy adoption cannot add exclusions or move an index"
+            "a legacy adoption cannot add exclusions, choose about generated files or move an index"
         );
+        if let Some(moved) = &self.generated_files {
+            ensure!(
+                self.request.moves.is_some()
+                    && *moved
+                        != MovedGeneratedFiles {
+                            default: None,
+                            choices: None
+                        },
+                "only an index that moves brings its rule for generated files along"
+            );
+            ensure!(
+                moved
+                    .default
+                    .is_none_or(|default| default == GeneratedFilesDefault::ON),
+                "unsupported setting for generated files"
+            );
+            if let Some(choices) = &moved.choices {
+                choices.validate()?;
+            }
+        }
         if let Some(completion) = &self.completion {
             ensure!(
                 completion
                     .exclusions
                     .as_ref()
                     .map(|admission| admission.policy_digest)
-                    == setup_policy(&self.request, &self.source_ids)?
-                        .map(|policy| policy.identity())
-                        .transpose()?,
+                    == self.policy()?.map(|policy| policy.identity()).transpose()?,
                 "setup completion changed the reviewed exclusions"
             );
         }
@@ -662,6 +939,7 @@ mod tests {
             setup_watch: false,
             exclusions: vec![],
             moves: None,
+            generated_files: None,
         })
     }
 
@@ -670,6 +948,7 @@ mod tests {
         let request = request()?;
         let receipt = IndexSetupReceipt {
             legacy_adoption: None,
+            generated_files: None,
             schema: 1,
             operation_id: catalog_operation_id(request.caller, &request.key)?,
             request_digest: request.identity()?,
@@ -727,7 +1006,10 @@ mod tests {
         );
         let encoded = serde_json::to_value(&plain)?;
         assert!(encoded.get("exclusions").is_none());
-        assert_eq!(setup_policy(&plain, &setup_source_ids(&plain)?)?, None);
+        assert_eq!(
+            setup_policy(&plain, &setup_source_ids(&plain)?, None)?,
+            None
+        );
 
         let mut encoded = encoded;
         encoded["exclusions"] = serde_json::json!([
@@ -740,7 +1022,8 @@ mod tests {
             "72c18d722c9861d90f196bd76669db84a58214043b78d823c61fb3d9139be662"
         );
         assert_eq!(serde_json::to_value(&request)?, encoded);
-        let policy = setup_policy(&request, &setup_source_ids(&request)?)?.context("policy")?;
+        let policy =
+            setup_policy(&request, &setup_source_ids(&request)?, None)?.context("policy")?;
         assert_eq!(
             policy.identity()?.to_string(),
             "cb475b4efbdf987b4e13fc8dbc6797b92c5956e89173e1c480a0e6869035fa99"
@@ -756,6 +1039,132 @@ mod tests {
         ] {
             assert_eq!(policy.allows_canonical(source, path), allowed, "{path}");
         }
+        Ok(())
+    }
+
+    /// The request without a choice is the one of the test above, with its digest.
+    #[test]
+    fn a_choice_about_generated_files_is_part_of_the_request_and_starts_the_policy() -> Result<()> {
+        let plain = request()?;
+        assert!(
+            serde_json::to_value(&plain)?
+                .get("generated_files")
+                .is_none()
+        );
+        assert_eq!(SetupGeneratedFiles::chosen(true, vec![]), None);
+        let kept = |source: &str, place: FolderPlace| SetupKept {
+            source: source.into(),
+            place,
+        };
+        let mut encoded = serde_json::to_value(&plain)?;
+        encoded["sources"] = serde_json::json!([
+            {"canonical_path": "/other", "aliases": ["docs"], "owner": false},
+            {"canonical_path": "/source", "aliases": [], "owner": true},
+        ]);
+        encoded["generated_files"] = serde_json::json!({"rule": 1, "on": true, "kept": [
+            {"source": "/other", "place": {"path": "logs"}},
+            {"source": "/source", "place": {"parent": "runs", "name": "logs"}},
+        ]});
+        let request: IndexSetupRequest = serde_json::from_value(encoded.clone())?;
+        assert_eq!(serde_json::to_value(&request)?, encoded);
+        assert_ne!(request.identity()?, plain.identity()?);
+        let ids = setup_source_ids(&request)?;
+        let policy = setup_policy(&request, &ids, None)?.context("policy")?;
+        let choices = policy.generated_files.as_ref().context("choices")?;
+        assert!(choices.on && policy.denies.is_empty());
+        for (place, id) in [
+            (FolderPlace::folder("logs"), ids[0]),
+            (FolderPlace::class("runs", "logs"), ids[1]),
+        ] {
+            assert!(choices.kept.contains(&place.in_root(id)));
+        }
+        setup_exclusions_fit(&request, None, None)?;
+
+        // The rule can start switched off.
+        let mut off = plain.clone();
+        off.generated_files = SetupGeneratedFiles::chosen(false, vec![]);
+        let policy = setup_policy(&off, &setup_source_ids(&off)?, None)?.context("policy")?;
+        assert!(!policy.generated_files.context("choices")?.on);
+
+        let place = || FolderPlace::folder("logs");
+        let refused = [
+            SetupGeneratedFiles {
+                rule: 1,
+                on: true,
+                kept: vec![],
+            },
+            SetupGeneratedFiles {
+                rule: 2,
+                on: false,
+                kept: vec![],
+            },
+            SetupGeneratedFiles {
+                rule: 1,
+                on: true,
+                kept: vec![kept("/unknown", place())],
+            },
+            SetupGeneratedFiles {
+                rule: 1,
+                on: true,
+                kept: vec![kept("/source", place()), kept("/source", place())],
+            },
+            SetupGeneratedFiles {
+                rule: 1,
+                on: true,
+                kept: vec![kept("/source", FolderPlace::folder("../logs"))],
+            },
+        ];
+        for chosen in refused {
+            let mut request = plain.clone();
+            request.generated_files = Some(chosen);
+            assert!(request.validate().is_err(), "{:?}", request.generated_files);
+        }
+        // An index that moves takes its own choice along.
+        let mut moves = off.clone();
+        moves.moves = Some(SetupMove {
+            index_id: format!("idx_{}", "0a".repeat(16)).parse()?,
+            from: "b66451fb4ee71359f31d4a5423edff733a4e7aae2c1d011f5bd5ea7905af4fbb".parse()?,
+            definition_revision: CatalogRevision::INITIAL,
+            source_revision: CatalogRevision::INITIAL,
+        });
+        moves.registration =
+            ProjectRegistration::new("/source".into(), "/other".into(), "fixture".into())?;
+        assert!(moves.validate().is_err());
+        moves.generated_files = None;
+        moves.validate()?;
+        Ok(())
+    }
+
+    /// 64 places that a setup and a job can carry, but not a move with a longer
+    /// storage path. Exclusions that leave no room by themselves are another case.
+    #[test]
+    fn kept_places_leave_room_for_a_later_move() -> Result<()> {
+        let mut request = request()?;
+        let mut keep = |length: usize| {
+            let kept = (0..64).map(|at| SetupKept {
+                source: "/source".into(),
+                place: FolderPlace::folder(format!("{at:02}{}", "n".repeat(length - 2))),
+            });
+            request.generated_files = SetupGeneratedFiles::chosen(true, kept.collect());
+            let ids = setup_source_ids(&request)?;
+            setup_exclusions_fit(&request, None, None)?;
+            let policy = setup_policy(&request, &ids, None)?.context("policy")?;
+            let choices = policy.generated_files.context("choices")?;
+            anyhow::Ok((request.clone(), choices))
+        };
+        let (large, choices) = keep(165)?;
+        assert!(kept_places_can_move(&large, &choices).is_err());
+        let (mut small, choices) = keep(120)?;
+        kept_places_can_move(&small, &choices)?;
+        small.exclusions = (0..64)
+            .map(|at| SetupExclusion {
+                source: "/source".into(),
+                kind: PathScope::Subtree,
+                path: format!("{at:02}{}", "x".repeat(200)),
+                size: None,
+            })
+            .collect();
+        kept_places_can_move(&small, &choices)?;
         Ok(())
     }
 
@@ -795,7 +1204,7 @@ mod tests {
         let source: SourceRootId = format!("src_{}", "0b".repeat(16)).parse()?;
         assert_eq!(setup_index_id(&request)?, index);
         assert!(setup_source_ids(&request).is_err());
-        let policy = setup_policy(&request, &[source])?.context("policy")?;
+        let policy = setup_policy(&request, &[source], None)?.context("policy")?;
         assert_eq!((policy.index_id, policy.roots[0].id), (index, source));
         assert_eq!(policy.owner_binding, request.registration.binding);
         assert!(
@@ -854,6 +1263,7 @@ mod tests {
                 exclusions: None,
             }),
             legacy_adoption: None,
+            generated_files: None,
         };
         receipt.validate()?;
         let changes: [fn(&mut IndexSetupReceipt); 4] = [
@@ -882,6 +1292,7 @@ mod tests {
             source: source.into(),
             kind,
             path: path.into(),
+            size: None,
         };
         let reviewed = canonical_setup_exclusions(vec![
             rule("/source", PathScope::Subtree, "target"),

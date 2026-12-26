@@ -171,6 +171,7 @@ pub fn reviewed_folder(
         setup_watch: false,
         exclusions: vec![],
         moves: None,
+        generated_files: None,
     };
     let reserved = registry.reserve_index_setup(&request)?;
     let native = NativeIndexPreparation::from_validated_native_review(

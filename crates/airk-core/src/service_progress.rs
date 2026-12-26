@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Content-free work observations. Liveness is deliberately not work advancement.
+pub use crate::service_records::{JobRetry, JobWork};
 use crate::{
     identity::{Incarnation, RevisionToken, Sha256Digest},
     service_records::{JobRecord, WorkerIdentity},
@@ -7,7 +8,9 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkPhase {
     Starting,
@@ -22,6 +25,28 @@ pub enum WorkPhase {
     Finished,
 }
 
+/// Content-free activity label when `JobKind` and `WorkPhase` alone cannot
+/// distinguish an operation (Decision 196).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkActivity {
+    ApplyingExclusion,
+}
+
+/// Unit of a job's reported count (Decision 196). Totals are sent only in the
+/// same unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgressUnit {
+    FilesFound,
+    FilesRead,
+    ChangesPrepared,
+    ChangesCommitted,
+    ExcludedFilesRemoved,
+    ObjectsChecked,
+    ObjectsReclaimed,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkProgress {
@@ -29,6 +54,16 @@ pub struct WorkProgress {
     pub grant: Incarnation,
     pub sequence: u64,
     pub phase: WorkPhase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<WorkActivity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<JobWork>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<ProgressUnit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_stop: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry: Option<JobRetry>,
     pub paused: bool,
     pub stalled: bool,
     pub elapsed_ms: u64,
@@ -37,6 +72,8 @@ pub struct WorkProgress {
     pub last_advance_age_ms: Option<u64>,
     /// Time without actual work advancement, excluding explicit project pause.
     pub unpaused_idle_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discovered_files: Option<u64>,
     pub captured_files: u64,
     pub extracted_files: u64,
     pub prepared_changes: u64,

@@ -290,6 +290,31 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
             self.assertEqual(observed["ProgramArguments"], ["airksvc", "__airk_role", "service-login-current"])
             self.assertEqual(observed["Label"], "io.iokaio.airk.service." + channel)
 
+    def test_packaged_mac_resources_match_cleanup_inventory_and_v1102(self):
+        script = Path(__file__).resolve().parents[1] / "build-service-runtime.py"
+        specification = importlib.util.spec_from_file_location("mac_bundle_builder", script)
+        builder = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(builder)
+        previous_resources = {
+            "Contents/Info.plist",
+            "Contents/Library/LaunchAgents/io.iokaio.airk.service.stable.plist",
+            "Contents/Library/LaunchAgents/io.iokaio.airk.service.preview.plist",
+        }
+        self.assertEqual(
+            set(builder.macos_bundle_inventory()),
+            previous_resources | {
+                "Contents/MacOS/airk",
+                "Contents/MacOS/airksvc",
+                "Contents/_CodeSignature/CodeResources",
+                "Contents/CodeResources",
+            },
+        )
+        for version in ("1.10.2", "1.10.3"):
+            self.assertEqual(
+                {name.removeprefix("AIRK.app/") for name in builder.macos_bundle_files(version)},
+                previous_resources,
+            )
+
     def test_mac_sealed_login_entry_changes_only_for_direct_service_versions(self):
         script = Path(__file__).resolve().parents[1] / "build-service-runtime.py"
         specification = importlib.util.spec_from_file_location("service_runtime_builder", script)

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Durable desired-state jobs, idempotent receipts and fencing-checked completion.
 use super::ServiceRegistry;
-use crate::service::ProjectLease;
+use crate::{current::plain::FinishedScan, service::ProjectLease};
 use airk_core::{
     identity::{Incarnation, Sha256Digest, framed_digest},
     service::{JobError, JobKind, JobOutcome, JobRecord, JobState, ProjectBinding, RequestKey},
@@ -60,7 +60,7 @@ pub(super) fn require_request_capacity(connection: &Connection) -> Result<()> {
 // Unregister changes registration metadata only. It must not require resuming
 // source work to remove a paused project. Reviewed retained-only source policy
 // removal also runs while paused; it never captures or indexes source bytes.
-const RUN_WHILE_PAUSED: &str = "(j.kind IN('inspect','plan_inspect') OR (j.kind='configure' AND EXISTS(SELECT 1 FROM service_configuration c WHERE c.job=j.id AND (json_extract(CAST(c.payload AS TEXT),'$.request.configuration.operation') IN('unregister','prepare_derived_cleanup','delete_derived','apply_source_policy')))))";
+pub(super) const RUN_WHILE_PAUSED: &str = "(j.kind IN('inspect','plan_inspect') OR (j.kind='configure' AND EXISTS(SELECT 1 FROM service_configuration c WHERE c.job=j.id AND (json_extract(CAST(c.payload AS TEXT),'$.request.configuration.operation') IN('unregister','prepare_derived_cleanup','delete_derived','apply_source_policy')))))";
 
 fn runs_while_paused(
     kind: JobKind,
@@ -80,6 +80,17 @@ fn job_eligibility() -> String {
         super::recovery::ELIGIBLE,
         super::catalog::policy::JOB_ELIGIBILITY
     )
+}
+
+/// What the owner of a finished job observed beside its outcome.
+#[derive(Default)]
+struct Settlement<'a> {
+    now_ms: Option<u64>,
+    /// A successful scan left files that another program holds.
+    source_in_use: bool,
+    maintenance: Option<&'a airk_core::service::MaintenanceObservation>,
+    /// The exclusions of a completed scan of the whole index.
+    scanned_policy: Option<Sha256Digest>,
 }
 
 #[derive(Default)]
@@ -163,15 +174,185 @@ pub(super) fn record(connection: &Connection, id: Sha256Digest) -> Result<JobRec
             | (JobState::Canceled, Some(JobOutcome::Canceled))
     );
     ensure!(coherent && attempts <= 3, "invalid durable job state");
+    let project: ProjectBinding = project.parse()?;
+    let kind: JobKind = serde_json::from_value(kind.into())?;
+    let (work, can_stop, retry) = classify_job_in(connection, id, project, kind, state, attempts)?;
     Ok(JobRecord {
         id,
-        project: project.parse()?,
-        kind: serde_json::from_value(kind.into())?,
+        project,
+        kind,
         state,
         fencing_generation: u64::try_from(epoch)?,
         attempts,
         outcome,
+        work: Some(work),
+        can_stop: Some(can_stop),
+        retry: Some(retry),
     })
+}
+
+pub(super) fn maintenance_retrying_in(
+    connection: &Connection,
+    project: ProjectBinding,
+) -> Result<bool> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM service_maintenance m JOIN projects p ON p.binding=m.project WHERE m.project=?1 AND p.paused=0 AND (m.pending>0 OR m.failed=1) AND m.retries<CASE WHEN m.failed=1 THEN 3 ELSE 7 END)",
+        [project.to_string()],
+        |row| row.get(0),
+    )?)
+}
+
+pub(super) fn job_runs_while_paused_in(
+    connection: &Connection,
+    id: Sha256Digest,
+    kind: JobKind,
+) -> Result<bool> {
+    let config = (kind == JobKind::Configure)
+        .then(|| super::configuration::work(connection, id))
+        .transpose()?
+        .flatten();
+    Ok(runs_while_paused(
+        kind,
+        config.as_ref().map(|work| &work.request.configuration),
+    ))
+}
+
+/// Canonical native job classification owned by the registry (Decision 196).
+/// Every surface consumes `work`, `can_stop`, and `retry` from here instead of
+/// guessing from `JobKind`, status flags, or cleanup error text.
+pub(in crate::service::registry) fn classify_job_in(
+    connection: &Connection,
+    id: Sha256Digest,
+    project: ProjectBinding,
+    kind: JobKind,
+    state: JobState,
+    attempts: u32,
+) -> Result<(
+    airk_core::service_progress::JobWork,
+    bool,
+    airk_core::service_progress::JobRetry,
+)> {
+    use airk_core::service_configuration::ProjectConfiguration;
+    use airk_core::service_progress::{JobRetry, JobWork};
+
+    let config = (kind == JobKind::Configure)
+        .then(|| super::configuration::work(connection, id))
+        .transpose()?
+        .flatten();
+    let work = match kind {
+        JobKind::Index | JobKind::Reconcile | JobKind::Rebuild => JobWork::Indexing,
+        JobKind::Configure => {
+            if config.as_ref().is_some_and(|w| {
+                matches!(
+                    w.request.configuration,
+                    ProjectConfiguration::ApplySourcePolicy { .. }
+                )
+            }) {
+                JobWork::ApplyingExclusion
+            } else {
+                JobWork::FolderSettings
+            }
+        }
+        JobKind::Verify | JobKind::Inspect | JobKind::PlanInspect => JobWork::Checking,
+        JobKind::Maintain => JobWork::CleaningUp,
+        JobKind::Recover => JobWork::Recovering,
+        JobKind::Repair => {
+            let action: Option<String> = connection
+                .query_row(
+                    "SELECT json_extract(CAST(m.payload AS TEXT),'$.action') FROM service_plan_jobs l JOIN service_plan_items m ON m.plan=l.plan AND m.project=l.project WHERE l.job=?1",
+                    [id.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .flatten();
+            match action.as_deref() {
+                Some("reconcile" | "rebuild") => JobWork::Indexing,
+                Some("verify") => JobWork::Checking,
+                Some("recover") => JobWork::Recovering,
+                _ => {
+                    let has_source: bool = connection.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM service_job_source WHERE job=?1)",
+                        [id.to_string()],
+                        |row| row.get(0),
+                    )?;
+                    if has_source {
+                        JobWork::Indexing
+                    } else {
+                        JobWork::Recovering
+                    }
+                }
+            }
+        }
+    };
+    let active = matches!(state, JobState::Pending | JobState::Running);
+    let can_stop = active && work != JobWork::ApplyingExclusion;
+    let paused: bool = connection
+        .query_row(
+            "SELECT paused FROM projects WHERE binding=?1",
+            [project.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(false);
+    let retry = if active {
+        match work {
+            JobWork::ApplyingExclusion => {
+                // C5 / Fable-5: Count only the policy job's own attempts (3 in all),
+                // independent of the project's work: recovery budget. Waiting jobs
+                // with attempts < 3 (including after 2 stops, when attempt 3 is left)
+                // report Automatic; running attempt 3 reports None.
+                if attempts < 3 {
+                    JobRetry::Automatic
+                } else {
+                    JobRetry::None
+                }
+            }
+            JobWork::CleaningUp => {
+                if maintenance_retrying_in(connection, project)? {
+                    JobRetry::Automatic
+                } else {
+                    JobRetry::None
+                }
+            }
+            JobWork::FolderSettings => {
+                let auto = config.as_ref().is_some_and(|w| {
+                    w.request.prepare || w.request.configuration.is_derived_cleanup()
+                });
+                if auto && attempts < 3 {
+                    JobRetry::Automatic
+                } else {
+                    JobRetry::None
+                }
+            }
+            JobWork::Indexing => {
+                if matches!(kind, JobKind::Index | JobKind::Reconcile) && attempts < 3 && !paused {
+                    JobRetry::Automatic
+                } else {
+                    JobRetry::None
+                }
+            }
+            JobWork::Checking | JobWork::Recovering => {
+                let pause_ok = !paused
+                    || runs_while_paused(kind, config.as_ref().map(|w| &w.request.configuration));
+                if kind != JobKind::Repair && attempts < 3 && pause_ok {
+                    JobRetry::Automatic
+                } else {
+                    JobRetry::None
+                }
+            }
+        }
+    } else if kind == JobKind::Maintain
+        || (state == JobState::Succeeded && work == JobWork::ApplyingExclusion)
+    {
+        if maintenance_retrying_in(connection, project)? {
+            JobRetry::Automatic
+        } else {
+            JobRetry::None
+        }
+    } else {
+        JobRetry::None
+    };
+    Ok((work, can_stop, retry))
 }
 
 pub(super) fn worker_epoch(
@@ -195,12 +376,16 @@ const INTERRUPTED_SCAN: &str = "project=?1 AND state='running' AND epoch<>?2
      AND kind IN('index','reconcile','repair')
      AND EXISTS(SELECT 1 FROM service_job_source WHERE job=service_jobs.id)";
 
+/// A rebuild that a departed worker left running.
+const INTERRUPTED_REBUILD: &str =
+    "project=?1 AND state='running' AND epoch<>?2 AND kind IN('rebuild','repair')";
+
 /// What the index said about the last scan when a new worker asked it.
 #[derive(Clone, Copy, Debug)]
 pub enum CommittedScan<'a> {
-    /// The stored check, or `None` if the index has none. A check of another
-    /// job or attempt is as good as none for the interrupted one.
-    Read(Option<&'a airk_core::index_freshness::Reconciliation>),
+    /// The last finished scan, or `None` if the index has none. A scan of
+    /// another job or attempt is as good as none for the interrupted one.
+    Read(Option<&'a FinishedScan>),
     /// The read failed. Whether the interrupted job finished is not known, so
     /// it stays as it is, and no other job of the folder starts before it.
     Unread,
@@ -208,19 +393,21 @@ pub enum CommittedScan<'a> {
     Unreadable { code: &'a str },
 }
 
-/// The attempt that committed `proof` finished its work, so a departed worker's
+/// The attempt that committed `finished` finished its work, so a departed worker's
 /// job is settled exactly as if its receipt had been written. Any later attempt
 /// of the same job is different work and is left alone.
 fn settle_reconciled_job(
     transaction: &Transaction<'_>,
     project: ProjectBinding,
     epoch: u64,
-    proof: &airk_core::index_freshness::Reconciliation,
+    finished: &FinishedScan,
 ) -> Result<()> {
+    let proof = &finished.check;
     let Some(refresh) = proof.refresh else {
         return Ok(());
     };
-    let (job, project) = (refresh.job_id.to_string(), project.to_string());
+    let (job, binding) = (refresh.job_id.to_string(), project);
+    let project = project.to_string();
     let outcome = serde_json::to_vec(&JobOutcome::Succeeded {
         revision: Some(proof.publication),
     })?;
@@ -238,16 +425,42 @@ fn settle_reconciled_job(
     )?;
     if settled == 1 {
         super::project_removal::settle_build(transaction, refresh.job_id)?;
+        let changed_during_scan: bool = transaction
+            .query_row(
+                "SELECT w.requested > s.revision FROM service_watch w JOIN service_job_source s ON s.job=?1 WHERE w.project=?2",
+                params![job, project],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(false);
         transaction.execute(
-            "UPDATE service_watch SET indexed=max(indexed,s.revision),last_reconciled_ms=?1
-             FROM service_job_source s WHERE s.job=?2 AND service_watch.project=?3
+            "UPDATE service_watch SET indexed=max(indexed,s.revision),last_reconciled_ms=?1,attempts=0 \
+             FROM service_job_source s WHERE s.job=?2 AND service_watch.project=?3 \
              AND service_watch.requested>=s.revision",
             params![i64::try_from(proof.completed_unix_ms)?, job, project],
         )?;
         transaction.execute(
             "DELETE FROM service_recovery_budget WHERE scope IN('source:'||?1,'work:'||?1)",
-            [project],
+            [&project],
         )?;
+        if let Some(scanned) = finished.source_policy {
+            super::catalog::policy::whole_scan_completed(transaction, binding, scanned)?;
+        }
+        if proof.in_use_files > 0 {
+            super::recovery::advance_source_backoff(
+                transaction,
+                binding,
+                super::recovery::SourceBackoffKind::InUse,
+                proof.completed_unix_ms,
+                changed_during_scan,
+            )?;
+        } else {
+            super::recovery::clear_source_backoff(transaction, binding)?;
+            transaction.execute(
+                "UPDATE service_watch SET next_ms=0 WHERE project=?1",
+                [&project],
+            )?;
+        }
     }
     Ok(())
 }
@@ -291,9 +504,31 @@ impl ServiceRegistry {
             "invalid pending project page bound"
         );
         let mut statement = self.connection.prepare(
-            &format!("SELECT j.project FROM service_jobs j JOIN projects p ON p.binding=j.project WHERE j.state='running' OR (j.state='pending' AND (p.paused=0 OR {RUN_WHILE_PAUSED}) AND {}) GROUP BY j.project ORDER BY min(j.seq) LIMIT ?1",job_eligibility()))?;
-        let rows = statement.query_map([limit as i64], |row| row.get::<_, String>(0))?;
-        rows.map(|row| row?.parse()).collect()
+            &format!("SELECT j.project, j.id, j.state FROM service_jobs j JOIN projects p ON p.binding=j.project WHERE j.state='running' OR (j.state='pending' AND (p.paused=0 OR {RUN_WHILE_PAUSED}) AND {}) ORDER BY j.seq ASC",job_eligibility()))?;
+        let mut rows = statement.query([])?;
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            let project: ProjectBinding = row.get::<_, String>(0)?.parse()?;
+            if seen.contains(&project) {
+                continue;
+            }
+            let job_id: Sha256Digest = row.get::<_, String>(1)?.parse()?;
+            let state: String = row.get(2)?;
+            if state == "running"
+                || super::background::audit::automatic::queued_automatic_audit_intent_valid(
+                    &self.connection,
+                    job_id,
+                )?
+            {
+                seen.insert(project);
+                out.push(project);
+                if out.len() >= limit {
+                    break;
+                }
+            }
+        }
+        Ok(out)
     }
     /// Stable bounded cursor across all registered pending/running projects.
     pub fn pending_project_page(
@@ -306,28 +541,50 @@ impl ServiceRegistry {
             "invalid pending project page bound"
         );
         let mut statement = self.connection.prepare(
-            &format!("SELECT DISTINCT j.project FROM service_jobs j JOIN projects p ON p.binding=j.project
+            &format!("SELECT j.project, j.id, j.state FROM service_jobs j JOIN projects p ON p.binding=j.project
              WHERE (j.state='running' OR (j.state='pending' AND (p.paused=0 OR {RUN_WHILE_PAUSED}) AND {}))
-             AND (?1 IS NULL OR j.project>?1) ORDER BY j.project LIMIT ?2",job_eligibility()),
+             AND (?1 IS NULL OR j.project>?1) ORDER BY j.project ASC, j.seq ASC",job_eligibility()),
         )?;
-        let rows = statement.query_map(
-            params![after.map(|id| id.to_string()), limit as i64],
-            |row| row.get::<_, String>(0),
-        )?;
-        rows.map(|row| row?.parse()).collect()
+        let mut rows = statement.query(params![after.map(|id| id.to_string())])?;
+        let mut out: Vec<ProjectBinding> = Vec::new();
+        while let Some(row) = rows.next()? {
+            let project: ProjectBinding = row.get::<_, String>(0)?.parse()?;
+            if out.last() == Some(&project) {
+                continue;
+            }
+            let job_id: Sha256Digest = row.get::<_, String>(1)?.parse()?;
+            let state: String = row.get(2)?;
+            if state == "running"
+                || super::background::audit::automatic::queued_automatic_audit_intent_valid(
+                    &self.connection,
+                    job_id,
+                )?
+            {
+                out.push(project);
+                if out.len() >= limit {
+                    break;
+                }
+            }
+        }
+        Ok(out)
     }
     pub fn next_pending_job(&self, project: ProjectBinding) -> Result<Option<JobRecord>> {
-        let id: Option<String> = self
-            .connection
-            .query_row(
-                &format!("SELECT j.id FROM service_jobs j JOIN projects p ON p.binding=j.project
-             WHERE j.project=?1 AND j.state='pending' AND (p.paused=0 OR {RUN_WHILE_PAUSED}) AND {} ORDER BY j.seq LIMIT 1",job_eligibility()),
-                [project.to_string()],
-                |row| row.get(0),
-            )
-            .optional()?;
-        id.map(|id| record(&self.connection, id.parse()?))
-            .transpose()
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT j.id FROM service_jobs j JOIN projects p ON p.binding=j.project
+             WHERE j.project=?1 AND j.state='pending' AND (p.paused=0 OR {RUN_WHILE_PAUSED}) AND {} ORDER BY j.seq ASC",
+            job_eligibility()
+        ))?;
+        let mut rows = statement.query([project.to_string()])?;
+        while let Some(row) = rows.next()? {
+            let job_id: Sha256Digest = row.get::<_, String>(0)?.parse()?;
+            if super::background::audit::automatic::queued_automatic_audit_intent_valid(
+                &self.connection,
+                job_id,
+            )? {
+                return Ok(Some(record(&self.connection, job_id)?));
+            }
+        }
+        Ok(None)
     }
     /// Cached-console observation includes paused jobs without admitting work.
     pub fn pending_job_observation(&self, project: ProjectBinding) -> Result<Option<JobRecord>> {
@@ -337,6 +594,17 @@ impl ServiceRegistry {
         ).optional()?;
         id.map(|id| record(&self.connection, id.parse()?))
             .transpose()
+    }
+    /// Whether any job waits or runs. A job that a departed worker left running
+    /// counts: its next worker has yet to settle it, without a grant that names it.
+    pub fn has_unsettled_work(&self, project: ProjectBinding) -> Result<bool> {
+        self.connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM service_jobs WHERE project=?1 AND state IN('pending','running'))",
+                [project.to_string()],
+                |row| row.get(0),
+            )
+            .map_err(Into::into)
     }
     /// Full saved desired-state predicate for an offline rebuild owner. Unlike
     /// a bounded console queue page, this includes paused and running work. A
@@ -579,11 +847,27 @@ impl ServiceRegistry {
             |row| row.get(0),
         ).optional()?;
         if let Some(id) = existing {
+            let existing = record(&self.connection, id.parse()?)?;
+            if explicit
+                && matches!(kind, JobKind::Index | JobKind::Reconcile)
+                && configuration.is_none()
+                && manual_retry.is_none()
+                && existing.project == project
+                && existing.kind == JobKind::Configure
+                && retry_origin(&self.connection, caller, key)?.is_some()
+                && super::configuration::work(&self.connection, existing.id)?.is_some_and(|work| {
+                    matches!(
+                        work.request.configuration,
+                        airk_core::service_configuration::ProjectConfiguration::ApplySourcePolicy { .. }
+                    )
+                })
+            {
+                return Ok(existing);
+            }
             ensure!(
                 retry_origin(&self.connection, caller, key)? == manual_retry,
                 JobError::KeyConflict
             );
-            let existing = record(&self.connection, id.parse()?)?;
             super::configuration::same_request(
                 &self.connection,
                 existing.id,
@@ -623,11 +907,27 @@ impl ServiceRegistry {
             )
             .optional()?;
         if let Some(id) = existing {
+            let existing = record(&transaction, id.parse()?)?;
+            if explicit
+                && matches!(kind, JobKind::Index | JobKind::Reconcile)
+                && configuration.is_none()
+                && manual_retry.is_none()
+                && existing.project == project
+                && existing.kind == JobKind::Configure
+                && retry_origin(&transaction, caller, key)?.is_some()
+                && super::configuration::work(&transaction, existing.id)?.is_some_and(|work| {
+                    matches!(
+                        work.request.configuration,
+                        airk_core::service_configuration::ProjectConfiguration::ApplySourcePolicy { .. }
+                    )
+                })
+            {
+                return Ok(existing);
+            }
             ensure!(
                 retry_origin(&transaction, caller, key)? == manual_retry,
                 JobError::KeyConflict
             );
-            let existing = record(&transaction, id.parse()?)?;
             super::configuration::same_request(
                 &transaction,
                 existing.id,
@@ -689,6 +989,40 @@ impl ServiceRegistry {
         if derived {
             super::catalog::source_change::require_retired(&transaction, project)?;
         } else {
+            // Decision 197 / S7: Refresh (`Index` or `Reconcile`) retries an
+            // unapplied exclusion change whose policy job has ended without
+            // success, whether an exclusion is still listed or the last
+            // exclusion was removed.
+            if explicit
+                && matches!(kind, JobKind::Index | JobKind::Reconcile)
+                && configuration.is_none()
+                && plan.is_none()
+                && let Some(index_id) = transaction
+                    .query_row(
+                        "SELECT id FROM index_definitions WHERE active_registration=?1 AND legacy_binding=?1 AND tombstone=0 AND source_import_state='complete'",
+                        [project.to_string()],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?
+                && let Some(policy) =
+                    super::catalog::policy::snapshot(&transaction, index_id.parse()?)?
+                && policy.application.is_none()
+                && matches!(
+                    record(&transaction, policy.job)?.state,
+                    JobState::Failed | JobState::Canceled
+                )
+            {
+                let resumed = super::catalog::policy::resume_policy_job_in(
+                    &transaction,
+                    index_id.parse()?,
+                    policy.operation_id,
+                    caller,
+                    key,
+                )?;
+                let job = record(&transaction, resumed.job)?;
+                transaction.commit()?;
+                return Ok(job);
+            }
             super::catalog::source_change::require_ready_registration(&transaction, project)?;
         }
         ensure!(!metadata_pressure(&transaction)?, JobError::Capacity);
@@ -706,9 +1040,10 @@ impl ServiceRegistry {
         {
             super::background::audit::automatic::resume(&transaction, project)?;
             transaction.execute(
-                "DELETE FROM service_recovery_budget WHERE scope IN(?1,?2,?3)",
+                "DELETE FROM service_recovery_budget WHERE scope IN(?1,?2,?3,?4)",
                 params![
                     format!("source:{project}"),
+                    super::recovery::source_backoff_scope(project),
                     format!("work:{project}"),
                     format!("scan:{project}")
                 ],
@@ -772,7 +1107,7 @@ impl ServiceRegistry {
         };
         if let Some((revision, now)) = audit_revision {
             ensure!(kind == JobKind::Verify, "invalid automatic audit kind");
-            ensure!(transaction.execute("UPDATE service_background_audit SET job=?1,parked=0,manual=0,campaign=campaign+1,revision=revision+1 WHERE project=?2 AND revision=?3 AND job IS NULL AND intent IS NOT NULL AND blocked IS NULL AND next_ms<=?4 AND campaign<9223372036854775807 AND NOT EXISTS(SELECT 1 FROM service_background b WHERE b.project=service_background_audit.project AND b.source_pending=1) AND EXISTS(SELECT 1 FROM projects p WHERE p.binding=service_background_audit.project AND p.paused=0 AND p.registered=1) AND NOT EXISTS(SELECT 1 FROM service_jobs busy WHERE busy.project=service_background_audit.project AND busy.id<>?1 AND busy.state IN('pending','running'))",params![id.to_string(),project.to_string(),i64::try_from(revision)?,i64::try_from(now)?])?==1,"automatic audit admission changed");
+            ensure!(transaction.execute("UPDATE service_background_audit SET job=?1,parked=0,manual=0,campaign=campaign+1,revision=revision+1 WHERE project=?2 AND revision=?3 AND job IS NULL AND intent IS NOT NULL AND blocked IS NULL AND next_ms<=?4 AND coalesce(json_extract(CAST(intent AS TEXT),'$.suspend_until_ms'),0)<=?4 AND campaign<9223372036854775807 AND NOT EXISTS(SELECT 1 FROM service_background b WHERE b.project=service_background_audit.project AND b.source_pending=1) AND EXISTS(SELECT 1 FROM projects p WHERE p.binding=service_background_audit.project AND p.paused=0 AND p.registered=1) AND NOT EXISTS(SELECT 1 FROM service_jobs busy WHERE busy.project=service_background_audit.project AND busy.id<>?1 AND busy.state IN('pending','running'))",params![id.to_string(),project.to_string(),i64::try_from(revision)?,i64::try_from(now)?])?==1,"automatic audit admission changed");
         } else if explicit && kind == JobKind::Verify {
             super::background::audit::automatic::resume(&transaction, project)?;
             super::background::audit::automatic::promote(&transaction, id)?;
@@ -821,8 +1156,9 @@ impl ServiceRegistry {
         if matches!(kind, JobKind::Index | JobKind::Reconcile | JobKind::Rebuild) || planned_source
         {
             super::watch::ensure_row(&transaction, project)?;
-            if manual_retry.is_some() {
+            if explicit || manual_retry.is_some() || planned_source || source_request.is_none() {
                 transaction.execute("UPDATE service_watch SET attempts=0,next_ms=0,blocked_revision=NULL WHERE project=?1",[project.to_string()])?;
+                super::recovery::clear_source_backoff(&transaction, project)?;
             }
             if let Some((revision, now_ms)) = source_request {
                 ensure!(
@@ -840,10 +1176,10 @@ impl ServiceRegistry {
                     |row| row.get(0),
                 )?;
                 let next = now_ms
-                    .checked_add((1u64 << (attempts + 1)) * 1000)
+                    .checked_add((1u64 << (attempts.min(2) + 1)) * 1000)
                     .context("source retry deadline exhausted")?;
                 transaction.execute(
-                    "UPDATE service_watch SET attempts=attempts+1,next_ms=?1 WHERE project=?2",
+                    "UPDATE service_watch SET attempts=min(attempts+1,3),next_ms=?1 WHERE project=?2",
                     params![i64::try_from(next)?, project.to_string()],
                 )?;
             }
@@ -909,7 +1245,7 @@ impl ServiceRegistry {
             .transpose()
     }
     pub fn maintenance_retrying(&self, project: ProjectBinding) -> Result<bool> {
-        Ok(self.connection.query_row("SELECT EXISTS(SELECT 1 FROM service_maintenance m JOIN projects p ON p.binding=m.project WHERE m.project=?1 AND p.paused=0 AND (m.pending>0 OR m.failed=1) AND m.retries<CASE WHEN m.failed=1 THEN 3 ELSE 7 END)",[project.to_string()],|row|row.get(0))?)
+        maintenance_retrying_in(&self.connection, project)
     }
     pub fn due_maintenance(&self, now_ms: u64) -> Result<Vec<ProjectBinding>> {
         let mut statement=self.connection.prepare("SELECT m.project FROM service_maintenance m JOIN projects p ON p.binding=m.project WHERE p.paused=0 AND (m.pending>0 OR m.failed=1) AND m.retries<CASE WHEN m.failed=1 THEN 3 ELSE 7 END AND m.next_ms<=?1 AND NOT EXISTS(SELECT 1 FROM service_jobs j WHERE j.project=m.project AND j.state IN('pending','running') AND NOT EXISTS(SELECT 1 FROM service_background_audit a WHERE a.job=j.id AND a.manual=0 AND j.state='pending')) ORDER BY m.next_ms,m.project LIMIT 32")?;
@@ -1178,13 +1514,25 @@ impl ServiceRegistry {
         Ok(changed)
     }
 
-    /// Whether a departed worker left a scan job that may have committed. Read
-    /// the stored check before [`Self::recover_committed_jobs`] if so.
-    pub fn interrupted_scan(&self, lease: &ProjectLease) -> Result<bool> {
+    /// Whether a departed worker left a scan job that may have committed, or the
+    /// rebuild that `receipt` names. Read the finished scan before
+    /// [`Self::recover_committed_jobs`] if so.
+    pub fn interrupted_scan(
+        &self,
+        lease: &ProjectLease,
+        receipt: Option<&crate::service::collection::RebuildReceipt>,
+    ) -> Result<bool> {
         let epoch = lease.epoch.ok_or(JobError::StaleWorker)?;
         Ok(self.connection.query_row(
-            &format!("SELECT EXISTS(SELECT 1 FROM service_jobs WHERE {INTERRUPTED_SCAN})"),
-            params![lease.binding.to_string(), i64::try_from(epoch)?],
+            &format!(
+                "SELECT EXISTS(SELECT 1 FROM service_jobs WHERE {INTERRUPTED_SCAN})
+                 OR EXISTS(SELECT 1 FROM service_jobs WHERE id=?3 AND {INTERRUPTED_REBUILD})"
+            ),
+            params![
+                lease.binding.to_string(),
+                i64::try_from(epoch)?,
+                receipt.map(|receipt| receipt.job.to_string())
+            ],
             |row| row.get(0),
         )?)
     }
@@ -1202,22 +1550,46 @@ impl ServiceRegistry {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let epoch = worker_epoch(&transaction, &self.root, lease)?;
-        super::background::audit::automatic::recovered(&transaction, lease.binding, epoch)?;
+        super::background::audit::automatic::recovered(
+            &transaction,
+            lease.binding,
+            epoch,
+            super::maintenance::clock_ms()?,
+        )?;
         if let Some(receipt) = receipt {
+            let revision = airk_core::identity::RevisionToken {
+                incarnation: receipt.token.incarnation,
+                generation: receipt.token.sequence,
+                revision: receipt.token.digest,
+            };
             let outcome = serde_json::to_vec(&JobOutcome::Succeeded {
-                revision: Some(airk_core::identity::RevisionToken {
-                    incarnation: receipt.token.incarnation,
-                    generation: receipt.token.sequence,
-                    revision: receipt.token.digest,
-                }),
+                revision: Some(revision),
             })?;
-            transaction.execute("UPDATE service_jobs SET state='succeeded',outcome=?1 WHERE id=?2 AND project=?3 AND kind IN('rebuild','repair') AND state='running' AND epoch<>?4",
-                params![outcome,receipt.job.to_string(),lease.binding.to_string(),i64::try_from(epoch)?])?;
+            let settled = transaction.execute(
+                &format!(
+                    "UPDATE service_jobs SET state='succeeded',outcome=?4 WHERE id=?3 AND {INTERRUPTED_REBUILD}"
+                ),
+                params![
+                    lease.binding.to_string(),
+                    i64::try_from(epoch)?,
+                    receipt.job.to_string(),
+                    outcome
+                ],
+            )?;
+            // The rebuild publishes what its one scan read, so a finished scan
+            // of exactly that publication is its own.
+            if settled == 1
+                && let CommittedScan::Read(Some(finished)) = scan
+                && finished.check.publication == revision
+                && let Some(scanned) = finished.source_policy
+            {
+                super::catalog::policy::whole_scan_completed(&transaction, lease.binding, scanned)?;
+            }
             super::project_removal::settle_build(&transaction, receipt.job)?;
         }
         match scan {
-            CommittedScan::Read(Some(proof)) => {
-                settle_reconciled_job(&transaction, lease.binding, epoch, proof)?;
+            CommittedScan::Read(Some(finished)) => {
+                settle_reconciled_job(&transaction, lease.binding, epoch, finished)?;
             }
             CommittedScan::Read(None) => {}
             CommittedScan::Unread => {
@@ -1255,12 +1627,16 @@ impl ServiceRegistry {
         })?;
         let stalled_job:Option<String>=transaction.query_row("SELECT j.id FROM service_jobs j JOIN service_progress p ON p.job=j.id WHERE j.project=?1 AND j.state='running' AND j.epoch<>?2 AND json_extract(CAST(p.observation AS TEXT),'$.progress.stalled')=1 AND NOT EXISTS(SELECT 1 FROM service_job_cancellation WHERE job=j.id) LIMIT 1",params![lease.binding.to_string(),i64::try_from(epoch)?],|r|r.get(0)).optional()?;
         if let Some(id) = stalled_job {
-            let scope = format!("work:{}", lease.binding);
-            let failures: u32 = transaction.query_row(
-                "SELECT coalesce((SELECT failures FROM service_recovery_budget WHERE scope=?1),0)",
-                [&scope],
-                |r| r.get(0),
-            )?;
+            let is_apply_source_policy = id
+                .parse::<Sha256Digest>()
+                .ok()
+                .and_then(|job_id| super::configuration::work(&transaction, job_id).ok().flatten())
+                .is_some_and(|w| {
+                    matches!(
+                        w.request.configuration,
+                        airk_core::service_configuration::ProjectConfiguration::ApplySourcePolicy { .. }
+                    )
+                });
             let now = super::maintenance::clock_ms()?;
             transaction.execute(
                 "INSERT OR IGNORE INTO service_job_recovery VALUES(?1,'work_stalled',?2,0,?3,?3)",
@@ -1270,15 +1646,31 @@ impl ServiceRegistry {
                     i64::try_from(now)?
                 ],
             )?;
-            if failures > 0 {
-                transaction.execute(
-                    "UPDATE service_jobs SET state='failed',outcome=?1 WHERE id=?2",
-                    params![stalled, id],
+            // C5: Policy stalls count only the policy job's own attempts (up to 3 in all)
+            // and neither read nor charge the project's shared work: budget.
+            if !is_apply_source_policy {
+                let scope = format!("work:{}", lease.binding);
+                let failures: u32 = transaction.query_row(
+                    "SELECT coalesce((SELECT failures FROM service_recovery_budget WHERE scope=?1),0)",
+                    [&scope],
+                    |r| r.get(0),
                 )?;
+                if failures > 0 {
+                    transaction.execute(
+                        "UPDATE service_jobs SET state='failed',outcome=?1 WHERE id=?2",
+                        params![stalled, id],
+                    )?;
+                }
+                transaction.execute("INSERT INTO service_recovery_budget VALUES(?1,'work',1,0,?2,0) ON CONFLICT(scope) DO UPDATE SET failures=min(failures+1,3)",params![scope,i64::try_from(now)?])?;
             }
-            transaction.execute("INSERT INTO service_recovery_budget VALUES(?1,'work',1,0,?2,0) ON CONFLICT(scope) DO UPDATE SET failures=min(failures+1,3)",params![scope,i64::try_from(now)?])?;
         }
-        transaction.execute("UPDATE service_jobs SET state='failed',outcome=?1 WHERE project=?2 AND state='running' AND epoch<>?3 AND attempts>=2 AND id IN(SELECT job FROM service_progress WHERE json_extract(CAST(observation AS TEXT),'$.progress.stalled')=1) AND NOT EXISTS(SELECT 1 FROM service_job_cancellation WHERE job=service_jobs.id)",params![stalled,lease.binding.to_string(),i64::try_from(epoch)?])?;
+        transaction.execute(
+            "UPDATE service_jobs SET state='failed',outcome=?1 WHERE project=?2 AND state='running' AND epoch<>?3
+             AND attempts >= CASE WHEN kind='configure' AND id IN(SELECT job FROM service_configuration WHERE json_extract(CAST(payload AS TEXT),'$.request.configuration.operation')='apply_source_policy') THEN 3 ELSE 2 END
+             AND id IN(SELECT job FROM service_progress WHERE json_extract(CAST(observation AS TEXT),'$.progress.stalled')=1)
+             AND NOT EXISTS(SELECT 1 FROM service_job_cancellation WHERE job=service_jobs.id)",
+            params![stalled, lease.binding.to_string(), i64::try_from(epoch)?],
+        )?;
         super::catalog::source_change::recover_pending_jobs(&transaction, lease, epoch)?;
         transaction.execute("UPDATE service_jobs SET state='pending' WHERE project=?1 AND kind='configure' AND state='running' AND epoch<>?2 AND attempts<3 AND id IN(SELECT job FROM service_configuration WHERE json_extract(CAST(payload AS TEXT),'$.request.prepare')=1 OR json_extract(CAST(payload AS TEXT),'$.request.configuration.operation') IN('prepare_derived_cleanup','delete_derived','apply_source_policy'))",
             params![lease.binding.to_string(),i64::try_from(epoch)?])?;
@@ -1346,11 +1738,33 @@ impl ServiceRegistry {
         if running {
             return Ok(None);
         }
-        let candidate: Option<String> = transaction.query_row(&format!("SELECT j.id FROM service_jobs j WHERE j.project=?1 AND j.state='pending' AND (?2 IS NULL OR j.id=?2) AND (NOT ?3 OR {RUN_WHILE_PAUSED}) AND {} ORDER BY j.seq LIMIT 1",job_eligibility()), params![lease.binding.to_string(), selected.map(|id|id.to_string()),paused], |row| row.get(0)).optional()?;
-        let Some(id) = candidate else {
+        let mut found: Option<(String, Sha256Digest)> = None;
+        {
+            let mut statement = transaction.prepare(&format!(
+                "SELECT j.id FROM service_jobs j WHERE j.project=?1 AND j.state='pending' AND (?2 IS NULL OR j.id=?2) AND (NOT ?3 OR {RUN_WHILE_PAUSED}) AND {} ORDER BY j.seq ASC",
+                job_eligibility()
+            ))?;
+            let mut rows = statement.query(params![
+                lease.binding.to_string(),
+                selected.map(|id| id.to_string()),
+                paused
+            ])?;
+            while let Some(row) = rows.next()? {
+                let candidate_id: String = row.get(0)?;
+                let parsed: Sha256Digest = candidate_id.parse()?;
+                if super::background::audit::automatic::queued_automatic_audit_intent_valid(
+                    &transaction,
+                    parsed,
+                )? {
+                    found = Some((candidate_id, parsed));
+                    break;
+                }
+            }
+        }
+        let Some((id, job_id)) = found else {
             return Ok(None);
         };
-        super::catalog::source_change::require_claim(&transaction, id.parse()?)?;
+        super::catalog::source_change::require_claim(&transaction, job_id)?;
         let derived = super::configuration::work(&transaction, id.parse()?)?
             .is_some_and(|work| work.request.configuration.is_derived_cleanup());
         let registered: bool = transaction.query_row(
@@ -1364,6 +1778,15 @@ impl ServiceRegistry {
         );
         transaction.execute("UPDATE service_jobs SET state='running',epoch=?1,attempts=attempts+CASE WHEN EXISTS(SELECT 1 FROM service_background_audit a WHERE a.job=service_jobs.id AND a.parked=1) THEN 0 ELSE 1 END WHERE id=?2 AND state='pending'",
             params![i64::try_from(epoch)?, id])?;
+        // C4: Clear any saved progress sample of an earlier attempt of this job
+        // in the same claim transaction so no reader sees the earlier attempt's
+        // counts or stall mark and the new attempt's grant is accepted on the
+        // same worker lease. Forced-exit recovery runs before claim and still
+        // observes the stalled sample.
+        transaction.execute(
+            "DELETE FROM service_progress WHERE project=?1 AND job=?2",
+            params![lease.binding.to_string(), &id],
+        )?;
         transaction.execute(
             "UPDATE service_background_audit SET parked=0 WHERE job=?1",
             [&id],
@@ -1395,7 +1818,7 @@ impl ServiceRegistry {
         id: Sha256Digest,
         outcome: JobOutcome,
     ) -> Result<JobRecord> {
-        self.complete_job_observed(lease, id, outcome, None, None, (None, None))
+        self.complete_job_observed(lease, id, outcome, Settlement::default(), (None, None))
     }
 
     pub fn complete_job_at(
@@ -1405,7 +1828,11 @@ impl ServiceRegistry {
         outcome: JobOutcome,
         now_ms: u64,
     ) -> Result<JobRecord> {
-        self.complete_job_observed(lease, id, outcome, Some(now_ms), None, (None, None))
+        let settlement = Settlement {
+            now_ms: Some(now_ms),
+            ..Settlement::default()
+        };
+        self.complete_job_observed(lease, id, outcome, settlement, (None, None))
     }
 
     pub fn complete_job_with_maintenance_at(
@@ -1416,7 +1843,35 @@ impl ServiceRegistry {
         now_ms: u64,
         maintenance: Option<&airk_core::service::MaintenanceObservation>,
     ) -> Result<JobRecord> {
-        self.complete_job_observed(lease, id, outcome, Some(now_ms), maintenance, (None, None))
+        let settlement = Settlement {
+            now_ms: Some(now_ms),
+            maintenance,
+            ..Settlement::default()
+        };
+        self.complete_job_observed(lease, id, outcome, settlement, (None, None))
+    }
+
+    /// Settle a scan of the whole index. `scanned_policy` names the exclusions
+    /// that the scan ran with, and `source_in_use` says that another program held
+    /// some of its files.
+    #[allow(clippy::too_many_arguments)]
+    pub fn complete_scan_at(
+        &mut self,
+        lease: &ProjectLease,
+        id: Sha256Digest,
+        outcome: JobOutcome,
+        now_ms: u64,
+        source_in_use: bool,
+        maintenance: Option<&airk_core::service::MaintenanceObservation>,
+        scanned_policy: Option<Sha256Digest>,
+    ) -> Result<JobRecord> {
+        let settlement = Settlement {
+            now_ms: Some(now_ms),
+            source_in_use,
+            maintenance,
+            scanned_policy,
+        };
+        self.complete_job_observed(lease, id, outcome, settlement, (None, None))
     }
 
     /// The supervisor may settle work that never started only while an exclusive
@@ -1471,8 +1926,11 @@ impl ServiceRegistry {
             lease,
             id,
             outcome,
-            Some(now_ms),
-            maintenance,
+            Settlement {
+                now_ms: Some(now_ms),
+                maintenance,
+                ..Settlement::default()
+            },
             (evidence, None),
         )
     }
@@ -1491,13 +1949,44 @@ impl ServiceRegistry {
             Option<&crate::service::collection::integrity::verify::QueryComponentAuditProof>,
         ),
     ) -> Result<JobRecord> {
+        self.complete_job_with_source_observation_at(
+            lease,
+            id,
+            outcome,
+            now_ms,
+            false,
+            maintenance,
+            audits,
+        )
+    }
+
+    /// Settle a job with optional knowledge of whether held in-use source files
+    /// remained after a successful scan.
+    #[allow(clippy::too_many_arguments)]
+    pub fn complete_job_with_source_observation_at(
+        &mut self,
+        lease: &ProjectLease,
+        id: Sha256Digest,
+        outcome: JobOutcome,
+        now_ms: u64,
+        source_in_use: bool,
+        maintenance: Option<&airk_core::service::MaintenanceObservation>,
+        audits: (
+            Option<super::AuditEvidence<'_>>,
+            Option<&crate::service::collection::integrity::verify::QueryComponentAuditProof>,
+        ),
+    ) -> Result<JobRecord> {
         let (evidence, query) = audits;
         self.complete_job_observed(
             lease,
             id,
             outcome,
-            Some(now_ms),
-            maintenance,
+            Settlement {
+                now_ms: Some(now_ms),
+                source_in_use,
+                maintenance,
+                ..Settlement::default()
+            },
             (evidence, query),
         )
     }
@@ -1507,13 +1996,18 @@ impl ServiceRegistry {
         lease: &ProjectLease,
         id: Sha256Digest,
         outcome: JobOutcome,
-        now_ms: Option<u64>,
-        maintenance: Option<&airk_core::service::MaintenanceObservation>,
+        settlement: Settlement<'_>,
         audits: (
             Option<super::AuditEvidence<'_>>,
             Option<&crate::service::collection::integrity::verify::QueryComponentAuditProof>,
         ),
     ) -> Result<JobRecord> {
+        let Settlement {
+            now_ms,
+            source_in_use,
+            maintenance,
+            scanned_policy,
+        } = settlement;
         let (evidence, query) = audits;
         if let JobOutcome::Failed { code } = &outcome {
             ensure!(
@@ -1620,29 +2114,99 @@ impl ServiceRegistry {
         let publication_recovery = current.kind == JobKind::Recover
             || (current.kind == JobKind::Repair
                 && super::maintenance::job_recovers_publication(&transaction, id)?);
+        let changed_during_scan = if let Some(revision) = source_revision {
+            transaction
+                .query_row(
+                    "SELECT requested > ?1 FROM service_watch WHERE project=?2",
+                    params![revision, lease.binding.to_string()],
+                    |row| row.get::<_, bool>(0),
+                )
+                .optional()?
+                .unwrap_or(false)
+        } else {
+            false
+        };
         if source_revision.is_some() || publication_recovery {
             let scope = format!("source:{}", lease.binding);
             match &outcome {
                 JobOutcome::Failed { code } => {
                     let now = now_ms.unwrap_or(0);
-                    // Filesystem hints may advance desired source revision, but cannot
-                    // replenish the project's terminal-failure budget.
-                    transaction.execute("INSERT INTO service_recovery_budget VALUES(?1,?2,1,?3,?4,0)
-                        ON CONFLICT(scope) DO UPDATE SET engine=excluded.engine,failures=min(failures+1,3),next_ms=excluded.next_ms",
-                        params![scope,code,i64::try_from(now.saturating_add(8000))?,i64::try_from(now)?])?;
+                    let kind = if super::recovery::is_source_limit_failure(code) {
+                        super::recovery::SourceBackoffKind::SizeLimit
+                    } else {
+                        super::recovery::SourceBackoffKind::Failure
+                    };
+                    // Decision 199 (F7-B2-14): when a folder has no native
+                    // change notifications, AIRK cannot tell whether files were
+                    // removed after a size failure, so use the 1-hour wait.
+                    let size_limit_without_native_watch = kind
+                        == super::recovery::SourceBackoffKind::SizeLimit
+                        && !transaction
+                            .query_row(
+                                "SELECT backend = 'native' FROM service_watch WHERE project=?1",
+                                [lease.binding.to_string()],
+                                |row| row.get::<_, bool>(0),
+                            )
+                            .optional()?
+                            .unwrap_or(false);
+                    let next_ms = super::recovery::advance_source_backoff(
+                        &transaction,
+                        lease.binding,
+                        kind,
+                        now,
+                        changed_during_scan || size_limit_without_native_watch,
+                    )?;
+                    let initial_failures = if kind == super::recovery::SourceBackoffKind::SizeLimit
+                    {
+                        3u32
+                    } else {
+                        1u32
+                    };
+                    transaction.execute(
+                        "INSERT INTO service_recovery_budget VALUES(?1,?2,?3,?4,?5,0) \
+                         ON CONFLICT(scope) DO UPDATE SET engine=excluded.engine,failures=CASE WHEN ?3=3 THEN 3 ELSE min(failures+1,3) END,next_ms=excluded.next_ms",
+                        params![
+                            scope,
+                            code,
+                            initial_failures,
+                            i64::try_from(next_ms)?,
+                            i64::try_from(now)?
+                        ],
+                    )?;
                 }
                 JobOutcome::Succeeded { .. } => {
                     transaction.execute(
                         "DELETE FROM service_recovery_budget WHERE scope=?1",
                         [scope],
                     )?;
+                    if source_revision.is_some() {
+                        transaction.execute(
+                            "DELETE FROM service_recovery_budget WHERE scope=?1",
+                            [format!("work:{}", lease.binding)],
+                        )?;
+                        if source_in_use {
+                            let now = now_ms.unwrap_or(0);
+                            super::recovery::advance_source_backoff(
+                                &transaction,
+                                lease.binding,
+                                super::recovery::SourceBackoffKind::InUse,
+                                now,
+                                changed_during_scan,
+                            )?;
+                        } else {
+                            super::recovery::clear_source_backoff(&transaction, lease.binding)?;
+                        }
+                    }
                 }
                 JobOutcome::Canceled => {}
             }
         }
-        if publication_recovery && matches!(outcome, JobOutcome::Succeeded { .. }) {
-            // Recovery makes another source pass useful. Keep desired revisions,
-            // watching preferences, pause and explicit cancellation unchanged.
+        if publication_recovery
+            && source_revision.is_none()
+            && matches!(outcome, JobOutcome::Succeeded { .. })
+        {
+            // Recovery makes another source pass useful without discarding any
+            // active source backoff step.
             transaction.execute(
                 "UPDATE service_watch SET attempts=0,next_ms=0 WHERE project=?1",
                 [lease.binding.to_string()],
@@ -1651,8 +2215,33 @@ impl ServiceRegistry {
         if let Some(revision) = source_revision {
             match &outcome {
                 JobOutcome::Succeeded { .. } => {
-                    ensure!(transaction.execute("UPDATE service_watch SET indexed=max(indexed,?1),last_reconciled_ms=coalesce(?2,last_reconciled_ms)
-                        WHERE project=?3 AND requested>=?1",params![revision,now_ms.map(i64::try_from).transpose()?,lease.binding.to_string()])?==1,"source completion revision exceeds desired state");
+                    if source_in_use {
+                        ensure!(
+                            transaction.execute(
+                                "UPDATE service_watch SET indexed=max(indexed,?1),last_reconciled_ms=coalesce(?2,last_reconciled_ms),attempts=0 \
+                                 WHERE project=?3 AND requested>=?1",
+                                params![
+                                    revision,
+                                    now_ms.map(i64::try_from).transpose()?,
+                                    lease.binding.to_string()
+                                ]
+                            )? == 1,
+                            "source completion revision exceeds desired state"
+                        );
+                    } else {
+                        ensure!(
+                            transaction.execute(
+                                "UPDATE service_watch SET indexed=max(indexed,?1),last_reconciled_ms=coalesce(?2,last_reconciled_ms),attempts=0,next_ms=0 \
+                                 WHERE project=?3 AND requested>=?1",
+                                params![
+                                    revision,
+                                    now_ms.map(i64::try_from).transpose()?,
+                                    lease.binding.to_string()
+                                ]
+                            )? == 1,
+                            "source completion revision exceeds desired state"
+                        );
+                    }
                 }
                 JobOutcome::Canceled => {
                     super::watch::block_source_retry(&transaction, id)?;
@@ -1686,6 +2275,9 @@ impl ServiceRegistry {
             maintenance,
         )?;
         let succeeded = matches!(outcome, JobOutcome::Succeeded { .. });
+        if succeeded && let Some(scanned) = scanned_policy {
+            super::catalog::policy::whole_scan_completed(&transaction, current.project, scanned)?;
+        }
         if succeeded {
             super::unregistration::finish_if_requested(&transaction, current.project, id)?;
             super::cleanup::finish_if_requested(&transaction, current.project, id)?;
@@ -1708,6 +2300,20 @@ impl ServiceRegistry {
         transaction.commit()?;
         Ok(result)
     }
+    /// User/agent cancellation request (Decision 197): atomically checks state
+    /// and refuses waiting or running `ApplySourcePolicy` jobs with
+    /// `ExclusionJobNotCancelable` inside one transaction. Already-ended jobs
+    /// and all other job kinds keep their present behavior.
+    pub fn request_user_cancellation(&mut self, id: Sha256Digest) -> Result<JobRecord> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current = record(&transaction, id)?;
+        refuse_exclusion_job_cancel(&transaction, &current)?;
+        let result = request_cancellation_in(&transaction, id)?;
+        transaction.commit()?;
+        Ok(result)
+    }
     pub fn cancellation_requested(&self, id: Sha256Digest) -> Result<bool> {
         Ok(self.connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM service_job_cancellation WHERE job=?1)",
@@ -1717,10 +2323,26 @@ impl ServiceRegistry {
     }
     /// Cancel queued work only. Running work needs a worker cancellation acknowledgement.
     pub fn cancel_pending(&mut self, id: Sha256Digest) -> Result<JobRecord> {
+        self.cancel_pending_inner(id, false)
+    }
+    /// User/agent pending cancellation request (Decision 197): atomically
+    /// refuses waiting or running `ApplySourcePolicy` jobs with
+    /// `ExclusionJobNotCancelable` inside one transaction.
+    pub fn cancel_user_pending(&mut self, id: Sha256Digest) -> Result<JobRecord> {
+        self.cancel_pending_inner(id, true)
+    }
+    fn cancel_pending_inner(
+        &mut self,
+        id: Sha256Digest,
+        refuse_exclusion: bool,
+    ) -> Result<JobRecord> {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let current = record(&transaction, id)?;
+        if refuse_exclusion {
+            refuse_exclusion_job_cancel(&transaction, &current)?;
+        }
         ensure!(
             current.state == JobState::Pending,
             "running or completed job requires worker-aware cancellation"
@@ -1744,6 +2366,39 @@ impl ServiceRegistry {
         transaction.commit()?;
         Ok(canceled)
     }
+}
+
+/// Refusal returned when a user or agent requests cancellation of a waiting or
+/// running `ApplySourcePolicy` job (Decision 197).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExclusionJobNotCancelable;
+
+impl ExclusionJobNotCancelable {
+    pub const CODE: &'static str = "exclusion_job_not_cancelable";
+}
+
+impl std::fmt::Display for ExclusionJobNotCancelable {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(
+            "AIRK is applying an exclusion. Stopping it would leave the folder unsearchable, so wait for it to finish.",
+        )
+    }
+}
+
+impl std::error::Error for ExclusionJobNotCancelable {}
+
+fn refuse_exclusion_job_cancel(connection: &Connection, current: &JobRecord) -> Result<()> {
+    if matches!(current.state, JobState::Pending | JobState::Running)
+        && current.kind == JobKind::Configure
+        && let Some(work) = super::configuration::work(connection, current.id)?
+        && matches!(
+            work.request.configuration,
+            airk_core::service_configuration::ProjectConfiguration::ApplySourcePolicy { .. }
+        )
+    {
+        return Err(ExclusionJobNotCancelable.into());
+    }
+    Ok(())
 }
 
 pub(super) fn request_cancellation_in(
@@ -1789,6 +2444,14 @@ mod rebuild_settings_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A finished scan that used no exclusions.
+    fn finished(check: airk_core::index_freshness::Reconciliation) -> FinishedScan {
+        FinishedScan {
+            check,
+            source_policy: None,
+        }
+    }
     use airk_core::service::ProjectRegistration;
 
     #[test]
@@ -1962,11 +2625,12 @@ mod tests {
             failures.push(job.id);
         }
         assert!(
-            registry
+            !registry
                 .watch(project.binding)?
                 .observation
                 .automatic_retries_exhausted
         );
+        assert!(registry.source_backoff(project.binding)?.is_some());
         registry.pause(project.binding, true)?;
         let (namespace, epoch) = registry.request_epoch()?;
         let key = RequestKey {
@@ -2814,18 +3478,21 @@ mod tests {
             generation: 4,
             revision: Sha256Digest::from_bytes([10; 32]),
         };
-        let proof = |attempt| Reconciliation {
-            version: RECONCILIATION_VERSION,
-            publication,
-            sources: Sha256Digest::from_bytes([11; 32]),
-            roots: None,
-            watch: None,
-            refresh: Some(RefreshAttempt {
-                job_id: job.id,
-                attempt,
-            }),
-            started_unix_ms: 100,
-            completed_unix_ms: 200,
+        let proof = |attempt| {
+            finished(Reconciliation {
+                version: RECONCILIATION_VERSION,
+                publication,
+                sources: Sha256Digest::from_bytes([11; 32]),
+                roots: None,
+                watch: None,
+                refresh: Some(RefreshAttempt {
+                    job_id: job.id,
+                    attempt,
+                }),
+                started_unix_ms: 100,
+                completed_unix_ms: 200,
+                in_use_files: 0,
+            })
         };
         let mut lease = ProjectLease::acquire(root.path(), project)?;
         registry.admit_worker(&mut lease)?;
@@ -2839,7 +3506,7 @@ mod tests {
         // worker left it, and no other work of the folder starts before it.
         let mut lease = ProjectLease::acquire(root.path(), project)?;
         registry.admit_worker(&mut lease)?;
-        assert!(registry.interrupted_scan(&lease)?);
+        assert!(registry.interrupted_scan(&lease, None)?);
         registry.recover_committed_jobs(&lease, None, CommittedScan::Unread)?;
         assert_eq!(registry.job(job.id)?.state, JobState::Running);
         assert!(registry.claim_job(&lease)?.is_none());
@@ -2868,7 +3535,7 @@ mod tests {
         assert_eq!(watch.requested_revision, watch.completed_revision);
         assert_eq!(watch.last_reconciled_unix_ms, Some(200));
         assert!(registry.claim_job(&lease)?.is_none());
-        assert!(!registry.interrupted_scan(&lease)?);
+        assert!(!registry.interrupted_scan(&lease, None)?);
         Ok(())
     }
 

@@ -401,6 +401,58 @@
    }
   },
   {
+   "operation": "catalog.index_setup_measure",
+   "method": "CatalogIndexSetupMeasure",
+   "plane": "management",
+   "surfaces": [
+    "pipe",
+    "airkctl",
+    "admin"
+   ],
+   "authorization": [
+    "owner_pipe",
+    "admin_local"
+   ],
+   "effect": "read",
+   "idempotency": "read",
+   "conformance": [
+    "P3",
+    "P5",
+    "P8"
+   ],
+   "request_key": {
+    "mode": "review",
+    "caller": "draft.request.caller",
+    "key": "draft.request.key"
+   }
+  },
+  {
+   "operation": "catalog.policy_measure",
+   "method": "CatalogPolicyMeasure",
+   "plane": "management",
+   "surfaces": [
+    "pipe",
+    "airkctl",
+    "admin"
+   ],
+   "authorization": [
+    "owner_pipe",
+    "admin_local"
+   ],
+   "effect": "read",
+   "idempotency": "read",
+   "conformance": [
+    "P3",
+    "P5",
+    "P8"
+   ],
+   "request_key": {
+    "mode": "review",
+    "caller": "request.caller",
+    "key": "request.key"
+   }
+  },
+  {
    "operation": "catalog.index_setup_receipt",
    "method": "CatalogIndexSetupReceipt",
    "plane": "management",
@@ -478,6 +530,27 @@
    ],
    "authorization": [
     "owner_pipe"
+   ],
+   "effect": "read",
+   "idempotency": "read",
+   "conformance": [
+    "P3",
+    "P5",
+    "P8"
+   ]
+  },
+  {
+   "operation": "catalog.missing_exclusions",
+   "method": "CatalogMissingExclusions",
+   "plane": "management",
+   "surfaces": [
+    "pipe",
+    "airkctl",
+    "admin"
+   ],
+   "authorization": [
+    "owner_pipe",
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",

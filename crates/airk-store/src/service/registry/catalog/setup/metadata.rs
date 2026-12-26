@@ -5,6 +5,7 @@ use super::IndexSetupReceipt;
 use super::IndexSetupRequest;
 use airk_core::{
     catalog_management::catalog_operation_id,
+    generated_files::GeneratedFilesDefault,
     identity::{Incarnation, Sha256Digest, framed_digest},
 };
 use anyhow::{Context, Result};
@@ -14,6 +15,10 @@ pub(crate) struct Metadata {
     pub(crate) owner: Vec<u8>,
     pub(crate) files: Vec<(&'static str, Vec<u8>)>,
     pub(crate) roots: Vec<u8>,
+    /// A new index leaves generated files out. An index of an earlier version
+    /// that is adopted gets only suggestions, and one that moves keeps what it
+    /// had.
+    generated_files: Option<Vec<u8>>,
     pub(crate) slot: String,
     pub(crate) configuration: Sha256Digest,
 }
@@ -21,7 +26,18 @@ impl Metadata {
     #[cfg(any(unix, windows))]
     pub(crate) fn new(control: &Path, receipt: &IndexSetupReceipt) -> Result<Self> {
         receipt.validate()?;
-        Self::from_request(control, &receipt.request)
+        let mut metadata = Self::from_request(control, &receipt.request)?;
+        if receipt.legacy_adoption.is_some() {
+            metadata.generated_files = None;
+        }
+        if let Some(default) = receipt
+            .generated_files
+            .as_ref()
+            .and_then(|moved| moved.default)
+        {
+            metadata.generated_files = Some(default.bytes()?);
+        }
+        Ok(metadata)
     }
     pub(crate) fn from_request(control: &Path, request: &IndexSetupRequest) -> Result<Self> {
         Self::format_request(control, request, false)
@@ -75,6 +91,10 @@ impl Metadata {
             owner,
             files,
             roots,
+            // The request of a move does not say what the index has.
+            generated_files: (!saved && request.moves.is_none())
+                .then(|| GeneratedFilesDefault::ON.bytes())
+                .transpose()?,
             slot: slot.to_string(),
             configuration,
         };
@@ -87,6 +107,14 @@ impl Metadata {
             .map(|(name, bytes)| (*name, bytes.as_slice()))
             .collect()
     }
+    /// The settings beside the published data.
+    pub(crate) fn slot_files(&self) -> Vec<(&str, &[u8])> {
+        let mut files = vec![("roots.json", self.roots.as_slice())];
+        if let Some(bytes) = &self.generated_files {
+            files.push((GeneratedFilesDefault::FILE, bytes));
+        }
+        files
+    }
     pub(crate) fn digest(&self, request: &IndexSetupRequest) -> Result<Sha256Digest> {
         Ok(framed_digest(
             b"airk/catalog-native-setup-encodings/1",
@@ -94,7 +122,7 @@ impl Metadata {
                 request.identity()?,
                 &self.owner,
                 &self.files,
-                &self.roots,
+                self.slot_files(),
                 &self.slot,
                 self.configuration,
                 self.encoded_bytes()?,
@@ -104,8 +132,9 @@ impl Metadata {
     pub(crate) fn collection_bytes(&self) -> Result<u64> {
         self.collection_files()
             .into_iter()
+            .chain(self.slot_files())
             .map(|(_, bytes)| bytes.len() as u64)
-            .try_fold(self.roots.len() as u64, |total, bytes| {
+            .try_fold(0_u64, |total, bytes| {
                 total
                     .checked_add(bytes)
                     .context("setup metadata byte budget overflow")

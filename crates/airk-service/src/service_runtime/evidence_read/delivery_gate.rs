@@ -73,6 +73,31 @@ impl Step {
     }
 }
 
+pub(in crate::service_runtime) fn hold_group_exclusion() {
+    hold_exclusion_probe("group-exclusion");
+}
+
+pub(in crate::service_runtime) fn hold_folder_exclusion(index: airk_core::index_catalog::IndexId) {
+    hold_exclusion_probe(&format!("folder-exclusion-{index}"));
+}
+
+/// Stand in for a native disk call that cannot be stopped when the reply's time runs out.
+fn hold_exclusion_probe(name: &str) {
+    use std::io::Read;
+    let Some(port) = GATE.get().and_then(|directory| {
+        std::fs::read_to_string(directory.join(format!("hold-{name}")))
+            .ok()?
+            .strip_prefix("rendezvous:")?
+            .parse::<u16>()
+            .ok()
+    }) else {
+        return;
+    };
+    if let Ok(mut accepted) = std::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)) {
+        let _ = accepted.read(&mut [0]);
+    }
+}
+
 /// Keep a question outstanding as a stalled registered drive would. This is
 /// called by the look only when the registry actually needs directory answers.
 pub(super) fn availability_eyes(eyes: &Eyes, context: &ReadAttemptContext) -> Eyes {

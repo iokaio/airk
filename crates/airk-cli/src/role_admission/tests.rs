@@ -568,6 +568,10 @@ fn removal_admission_and_inno_sealing_are_exclusive_private_setup_modes() {
     for (flag, expected) in [
         ("--seal-inno", crate::setup_role::SetupMode::SealInno),
         (
+            "--retire-finished-setup",
+            crate::setup_role::SetupMode::RetireFinishedSetup,
+        ),
+        (
             "--report-complete",
             crate::setup_role::SetupMode::Report { failed: false },
         ),
@@ -1062,7 +1066,12 @@ fn managed_wrapper_review_arguments_are_private_and_mode_bound() -> Result<()> {
         confirmed.managed_placement,
         Some(ManagedPlacement::Initial(_))
     ));
-    for mode in ["--report-complete", "--report-failure", "--seal-inno"] {
+    for mode in [
+        "--report-complete",
+        "--report-failure",
+        "--seal-inno",
+        "--retire-finished-setup",
+    ] {
         assert!(parse_setup(&[&[mode], &reviewed[..]].concat()).is_err());
     }
 

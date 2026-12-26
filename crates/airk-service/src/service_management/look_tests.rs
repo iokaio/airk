@@ -181,6 +181,15 @@ impl Service {
         eyes: Eyes,
         on_missing_retired: Option<super::MissingRetired>,
     ) -> Result<Self> {
+        Self::with_folders(eyes, on_missing_retired, &[40, 80], None)
+    }
+
+    fn with_folders(
+        eyes: Eyes,
+        on_missing_retired: Option<super::MissingRetired>,
+        seeds: &[u8],
+        initial_resources: Option<airk_core::service_resources::ResourceConfiguration>,
+    ) -> Result<Self> {
         let owner = airk_host::test_support::tempdir()?;
         let base = owner.path().canonicalize()?;
         let root = base.join("control");
@@ -192,12 +201,23 @@ impl Service {
         registry.record_service_instance(&lease, INSTANCE)?;
         airk_host::install_layout::record_registry_root(&lease, registry.incarnation()?)?;
         let mut folders = Vec::new();
-        for seed in [40, 80] {
+        for &seed in seeds {
             let data = base.join(format!("folder-{seed}-data"));
             std::fs::create_dir(&data)?;
             airk_store::service::data_scope::bind(&data, &root, registry.incarnation()?)?;
             let folder = airk_host::catalog_test_fixture::empty_folder(&mut registry, &base, seed)?;
             folders.push(folder.index_id);
+        }
+        if let Some(configuration) = initial_resources {
+            airk_host::service_resource_policy::save(&root, &configuration)?;
+            // The test opens workers by reading. Initial setup jobs would
+            // already occupy the places before the first read.
+            for project in registry.bindings()? {
+                registry.pause(project, true)?;
+                while let Some(job) = registry.pending_job_observation(project)? {
+                    registry.cancel_pending(job.id)?;
+                }
+            }
         }
         let rows = rusqlite::Connection::open(root.join("service-1.4.sqlite3"))?;
         for folder in &folders {
@@ -241,13 +261,22 @@ impl Service {
         Ok(Self {
             management,
             gate,
-            folders: folders.try_into().expect("two folders"),
+            folders: [folders[0], folders[1]],
             nonces: AtomicUsize::new(100),
             _supervisor: supervisor,
             _sources: sources,
             root,
             _owner: owner,
         })
+    }
+
+    async fn administrative_grant(
+        &self,
+        project: airk_core::service::ProjectBinding,
+    ) -> Result<airk_supervisor::project_supervisor::NativeAdministrativeRead> {
+        self.management
+            .request_administrative_read(project, Instant::now() + Duration::from_secs(3))
+            .await
     }
 
     fn saved(&self) -> Result<ServiceRegistry> {
@@ -380,6 +409,186 @@ fn applied(response: &ControlResponse) {
     );
 }
 
+async fn full_administrative_places() -> Result<(
+    Service,
+    [airk_supervisor::project_supervisor::NativeAdministrativeConnection; 2],
+    airk_core::service::ProjectBinding,
+)> {
+    use airk_core::{service_resources::ResourceConfiguration, usage::ClientFamily};
+
+    let service = Service::with_folders(
+        eyes_here(),
+        None,
+        &[40, 80, 120],
+        Some(ResourceConfiguration {
+            memory_bytes: Some(2 << 30),
+            ..Default::default()
+        }),
+    )?;
+    let [first, second, third] = service
+        .saved()?
+        .bindings()?
+        .try_into()
+        .expect("three fixtures");
+    let resources = service._supervisor.resource_status();
+    assert!(
+        matches!(resources, ControlResponse::Resources { observation, .. } if observation.resident_limit == 2)
+    );
+    let first = service
+        .administrative_grant(first)
+        .await?
+        .connect(ClientFamily::Unknown)
+        .await?;
+    let second = service
+        .administrative_grant(second)
+        .await?
+        .connect(ClientFamily::Unknown)
+        .await?;
+    let census_by = Instant::now() + Duration::from_secs(2);
+    loop {
+        let census = service._supervisor.resource_status();
+        if matches!(&census, ControlResponse::Resources { observation, .. } if observation.resident_workers == 2)
+        {
+            break;
+        }
+        // The public resource census is cached before the actor grants the
+        // connection. Wait for its next sample while both pipes stay open.
+        anyhow::ensure!(
+            Instant::now() < census_by,
+            "{}",
+            serde_json::to_value(census)?
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_ne!(first.key().worker, second.key().worker);
+    Ok((service, [first, second], third))
+}
+
+#[tokio::test]
+async fn administrative_read_reclaims_a_resident_place_when_a_connection_closes() -> Result<()> {
+    use airk_core::usage::ClientFamily;
+
+    let (service, [first, second], third) = full_administrative_places().await?;
+    let setup = service.administrative_grant(third);
+    tokio::pin!(setup);
+    match tokio::time::timeout(Duration::from_millis(150), &mut setup).await {
+        Err(_) => {}
+        Ok(Err(error)) => {
+            anyhow::bail!("admission refused while both native connections were open: {error:#}")
+        }
+        Ok(Ok(_)) => anyhow::bail!("admission succeeded while both native connections were open"),
+    }
+    let retired = first.key().worker;
+    drop(first);
+    let third = tokio::time::timeout(Duration::from_secs(3), setup)
+        .await??
+        .connect(ClientFamily::Unknown)
+        .await?;
+    assert_ne!(third.key().worker, second.key().worker);
+    assert!(second.reusable(second.key()));
+    // A reap receipt for an administrative owner can be forgotten after
+    // its charge is released. The old project's lease is free.
+    drop(airk_store::service::ProjectLease::acquire(
+        &service.root,
+        retired.project,
+    )?);
+    Ok(())
+}
+
+fn administrative_settings(project: airk_core::service::ProjectBinding) -> ControlMethod {
+    use airk_core::native_reads::{NativeRead, SettingsView};
+
+    ControlMethod::NativeRead {
+        project,
+        request: NativeRead::Settings {
+            view: SettingsView::ScanLimits,
+            cursor: None,
+            max_bytes: 48 << 10,
+        },
+        usage_client: airk_core::usage::ClientFamily::Unknown,
+    }
+}
+
+#[tokio::test]
+async fn administrative_read_refuses_within_the_control_pipe_budget() -> Result<()> {
+    let (service, _held, third) = full_administrative_places().await?;
+    let (mut client, mut server) = tokio::io::duplex(4096);
+    let pool = crate::native_admin_connections::NativeAdministrativePool::default();
+    let method = administrative_settings(third);
+    let budget = crate::ipc::control::response_budget(&method);
+    let started = Instant::now();
+    let serving = async {
+        let answer = crate::service_runtime::native_administrative_read(
+            &mut server,
+            &pool,
+            &service.management,
+            &service.gate,
+            crate::local_ipc::caller_identity()?,
+            method,
+        )
+        .await?
+        .context("busy administrative read did not give a refusal")?;
+        crate::local_ipc::write_message(&mut server, &answer, budget).await
+    };
+    let answered = crate::local_ipc::read_message::<_, ControlResponse>(&mut client, budget);
+    let (_, answer) = tokio::try_join!(
+        async {
+            tokio::time::timeout_at((started + budget).into(), serving)
+                .await
+                .context("busy administrative read exceeded the control-pipe budget")?
+        },
+        answered
+    )?;
+    assert!(
+        matches!(answer, Some(ControlResponse::Failure { code }) if code == "native_administrative_connection_rebind")
+    );
+    assert!(started.elapsed() < budget);
+    eprintln!("busy administrative refusal took {:?}", started.elapsed());
+    Ok(())
+}
+
+#[tokio::test]
+async fn administrative_read_drops_its_demand_when_the_control_pipe_closes() -> Result<()> {
+    use airk_core::usage::ClientFamily;
+    use std::task::Poll;
+
+    let (service, [first, _second], third) = full_administrative_places().await?;
+    let identity = first.key().worker;
+    let (client, mut server) = tokio::io::duplex(4096);
+    let pool = crate::native_admin_connections::NativeAdministrativePool::default();
+    let serving = crate::service_runtime::native_administrative_read(
+        &mut server,
+        &pool,
+        &service.management,
+        &service.gate,
+        crate::local_ipc::caller_identity()?,
+        administrative_settings(third),
+    );
+    tokio::pin!(serving);
+    std::future::poll_fn(|cx| {
+        assert!(serving.as_mut().poll(cx).is_pending());
+        Poll::Ready(())
+    })
+    .await;
+    drop(client);
+    let answer = tokio::time::timeout(Duration::from_millis(500), &mut serving)
+        .await
+        .context("the departed read still waited for a resident place")??;
+    assert!(answer.is_none(), "the closed pipe should receive no reply");
+    drop(first);
+    let current = service
+        .administrative_grant(identity.project)
+        .await?
+        .connect(ClientFamily::Unknown)
+        .await?;
+    assert_eq!(
+        current.key().worker,
+        identity,
+        "a departed client displaced the idle owner"
+    );
+    Ok(())
+}
+
 /// An agent connects to a folder while a registered drive does not answer.
 /// Everybody else goes on: the owner withholds that folder and the other one,
 /// and an owner's connection still gets through the supervisor.
@@ -390,13 +599,20 @@ async fn a_drive_that_hangs_during_a_connection_holds_up_nobody_else() -> Result
     let [one, two] = service.folders;
     let connect = |request| {
         let service = service.clone();
-        tokio::spawn(async move { service.management.connect_open(request).await })
+        tokio::spawn(async move {
+            let read =
+                airk_supervisor::project_supervisor::ResidentRead::new(Duration::from_secs(30));
+            service
+                .management
+                .connect_open(request, read.demand())
+                .await
+        })
     };
     let hanging = connect(service.agent(one)?);
     asked.recv().await.context("the connection looks")?;
 
     let binding = service.saved()?.bindings()?[1];
-    let owner = service.management.request_administrative_read(binding);
+    let owner = service.administrative_grant(binding);
     tokio::time::timeout(Duration::from_secs(12), owner)
         .await
         .context("the supervisor waited for the drive")??;
@@ -489,6 +705,102 @@ async fn a_live_group_show_waits_for_a_drive_while_group_list_uses_the_saved_row
     Ok(())
 }
 
+#[tokio::test]
+async fn optional_exclusions_are_known_before_group_membership_pagination() -> Result<()> {
+    let service = Service::start(eyes_here())?;
+    let mut indexes = service.folders;
+    indexes.sort();
+    let mut whole = Vec::new();
+    let mut excluded = None;
+    for index_id in indexes {
+        let sources = service.saved()?.catalog_page(&CatalogPageRequest {
+            kind: CatalogKind::Sources,
+            index_id: Some(index_id),
+            project_id: None,
+            expected_catalog_revision: None,
+            after: None,
+            limit: 1,
+            max_bytes: MAX_PAGE_BYTES,
+        })?;
+        let [CatalogItem::Source(source)] = sources.items.as_slice() else {
+            anyhow::bail!("fixture source missing");
+        };
+        let at = Location {
+            index_id,
+            source_root_id: source.id,
+            path: String::new(),
+        };
+        whole.push(GroupRuleDraft {
+            at: at.clone(),
+            mode: RuleMode::Subtree,
+        });
+        if index_id == indexes[1] {
+            std::fs::create_dir(PathBuf::from(&source.canonical_path).join("archive"))?;
+            excluded = Some(GroupRuleDraft {
+                at: Location {
+                    path: "archive".into(),
+                    ..at
+                },
+                mode: RuleMode::Exclude,
+            });
+        }
+    }
+    for (seed, name, extra) in [
+        (25, "Whole folders", None),
+        (26, "Folders with exclusions", excluded),
+    ] {
+        let expects_probe = extra.is_some();
+        let group = QueryProjectId::from_identity(Incarnation::from_bytes([seed; 16]));
+        let (request, response) = service
+            .preview(CatalogOperation::CreateGroup {
+                id: group,
+                name: name.into(),
+                rules: whole.iter().cloned().chain(extra).collect(),
+            })
+            .await?;
+        let ControlResponse::CatalogPreview { preview_digest, .. } = response else {
+            anyhow::bail!("{}", told(&response));
+        };
+        applied(&service.apply(request, preview_digest).await);
+
+        let mut observed = None;
+        let reply = service
+            .management
+            .request_guarded_with_look(
+                ControlMethod::CatalogPage {
+                    request: CatalogPageRequest {
+                        kind: CatalogKind::Memberships,
+                        index_id: None,
+                        project_id: Some(group),
+                        after: None,
+                        expected_catalog_revision: None,
+                        limit: 1,
+                        max_bytes: MAX_PAGE_BYTES,
+                    },
+                },
+                None,
+                Some(&mut observed),
+            )
+            .await;
+        let ControlResponse::CatalogPage { page, .. } = reply else {
+            anyhow::bail!("{}", told(&reply));
+        };
+        let [CatalogItem::Membership(member)] = page.items.as_slice() else {
+            anyhow::bail!("fixture first member missing");
+        };
+        assert_eq!(member.index_id, indexes[0]);
+        assert!(
+            member
+                .rules
+                .iter()
+                .all(|rule| rule.mode == RuleMode::Subtree)
+        );
+        assert!(page.continuation.is_some());
+        assert_eq!(observed.is_some(), expects_probe);
+    }
+    Ok(())
+}
+
 /// The drive never answers. The connection expires, and the caller may ask
 /// again. So does a review or a change that lets agents read a folder: it has
 /// changed nothing. A change that withholds a folder asks no drive at all.
@@ -508,7 +820,11 @@ async fn only_a_change_that_lets_agents_read_waits_for_a_drive() -> Result<()> {
     let service = Service::start(eyes)?;
     let [one, two] = service.folders;
     let request = service.agent(one)?;
-    let expired = (service.management.connect_open(request).await)
+    let read = airk_supervisor::project_supervisor::ResidentRead::new(Duration::from_secs(30));
+    let expired = service
+        .management
+        .connect_open(request, read.demand())
+        .await
         .err()
         .context("no drive answered")?;
     assert!(source_scope_retryable(&expired), "{expired:#}");

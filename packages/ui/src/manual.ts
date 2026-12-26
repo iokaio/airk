@@ -15,7 +15,7 @@ export type SectionId = 'getting-started' | 'indexing' | 'searching' | 'architec
 /** The first topic of a section is its guide and has the ID of the section. */
 export const SECTIONS: readonly { id: SectionId; title: string; topics: readonly string[] }[] = [
   { id: 'getting-started', title: 'Getting started', topics: ['getting-started', 'installation', 'existing-vsix', 'portable', 'upgrades', 'portable-registration', 'upgrade-installer', 'upgrade-portable', 'upgrade-vsix', 'repair', 'uninstall-airk', 'privacy', 'about-ioka', 'join-the-community', 'about-inspiration'] },
-  { id: 'indexing', title: 'Indexing', topics: ['indexing', 'index-exclude', 'ignore-files', 'index-watching', 'index-move', 'index-remove', 'groups'] },
+  { id: 'indexing', title: 'Indexing', topics: ['indexing', 'index-exclude', 'folder-size', 'generated-files', 'ignore-files', 'index-watching', 'index-move', 'index-remove', 'groups'] },
   { id: 'searching', title: 'Searching', topics: ['searching', 'search-expressions', 'search-hide-files', 'search-file-types', 'search-citations', 'verify-outcomes'] },
   { id: 'architecture', title: 'Architecture', topics: ['architecture', 'map-change', 'map-rules'] },
   { id: 'requirements', title: 'Requirements', topics: ['requirements', 'read-document'] },

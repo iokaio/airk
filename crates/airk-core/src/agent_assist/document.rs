@@ -236,6 +236,9 @@ pub struct DocumentReply {
     /// Selected slides, worksheet rows and cells whose content the reply cannot supply.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unavailable: Vec<UnavailableContent>,
+    /// Present when indexed content may be out of date because the file was in use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staleness: Option<crate::in_use_files::ContentStaleness>,
 }
 
 fn is_false(value: &bool) -> bool {

@@ -116,6 +116,75 @@ fn write_operation(folder: &Path, operation: &SetupOperation) -> Result<PathBuf,
     Ok(path)
 }
 
+/// The public result plus private cleanup custody for a completed native removal.
+pub struct UninstallResult {
+    pub value: Value,
+    #[cfg(unix)]
+    image: PathBuf,
+    #[cfg(unix)]
+    image_sha256: Sha256Digest,
+    #[cfg(unix)]
+    request: PathBuf,
+}
+
+impl UninstallResult {
+    pub(crate) fn new(
+        value: Value,
+        _image: &Path,
+        _image_sha256: Sha256Digest,
+        _request: &Path,
+    ) -> Self {
+        Self {
+            value,
+            #[cfg(unix)]
+            image: _image.to_owned(),
+            #[cfg(unix)]
+            image_sha256: _image_sha256,
+            #[cfg(unix)]
+            request: _request.to_owned(),
+        }
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn retire(&self, diagnostics: &mut dyn std::io::Write) {
+        use std::io::{Read, Seek, SeekFrom};
+        use std::time::Duration;
+
+        let cleanup = (|| -> anyhow::Result<()> {
+            let observed =
+                file_digest(&self.image).map_err(|line| anyhow::anyhow!("{}", line.message))?;
+            anyhow::ensure!(
+                observed == self.image_sha256,
+                "the saved setup program changed"
+            );
+            // A child still finishing after our deadline must not keep the
+            // caller's stdout or stderr pipe open.
+            let mut log = tempfile::tempfile()?;
+            let mut child =
+                recovery_child::retire_finished_setup(&self.image, &self.request, log.try_clone()?)
+                    .map_err(|line| anyhow::anyhow!("{}", line.message))?;
+            let Some(status) = child.wait_for_cleanup(Duration::from_secs(30))? else {
+                let _ = writeln!(
+                    diagnostics,
+                    "AIRK removal finished. Setup is still cleaning up its saved files."
+                );
+                return Ok(());
+            };
+            log.seek(SeekFrom::Start(0))?;
+            std::io::copy(&mut log.take(8 * 1024 * 1024), diagnostics)?;
+            anyhow::ensure!(status.success(), "setup cleanup exited with {status}");
+            Ok(())
+        })();
+        if let Err(error) = cleanup {
+            let _ = writeln!(
+                diagnostics,
+                "AIRK finished removing the installation and kept setup files at {}. {error:#}",
+                self.request.display()
+            );
+        }
+    }
+}
+
 enum RemovalProcess {
     #[cfg(windows)]
     Dispatched(u32),
@@ -217,7 +286,7 @@ fn spawn_setup(airk: &Path, operation: &Path) -> Result<RemovalProcess, ErrorLin
 /// was started.
 /// Show or resume an admitted CLI removal before trying to discover a live
 /// installation. The program pointer may already have been removed.
-pub(crate) fn resume_started(purge: bool) -> Result<Option<Value>, ErrorLine> {
+pub(crate) fn resume_started(purge: bool) -> Result<Option<UninstallResult>, ErrorLine> {
     use airk_core::install_record::{
         MAX_SETUP_OPERATION_BYTES,
         payload_inventory::{INVENTORY_FILE, MAX_INVENTORY_BYTES, PayloadInventory},
@@ -363,12 +432,19 @@ pub(crate) fn resume_started(purge: bool) -> Result<Option<Value>, ErrorLine> {
         .join("setup")
         .join(format!("{}.json", operation.operation_id));
     let process = process.finish(operation, &path, &receipt)?;
-    Ok(Some(pending(
-        operation, &path, &recovery, process, &receipt,
+    let value = pending(operation, &path, &recovery, process, &receipt);
+    Ok(Some(UninstallResult::new(
+        value,
+        &service,
+        executable.sha256,
+        &path,
     )))
 }
 
-pub fn launch(verified: &Verified, delete_indexes: IndexDeletion) -> Result<Value, ErrorLine> {
+pub fn launch(
+    verified: &Verified,
+    delete_indexes: IndexDeletion,
+) -> Result<UninstallResult, ErrorLine> {
     let pointer = crate::install::pointer_path().map_err(|error| failed(error.to_string()))?;
     if let Some(message) =
         airk_ipc::install_reader::retired_portable_refusal(&pointer, None, Some(&verified.record))
@@ -509,12 +585,13 @@ pub fn launch(verified: &Verified, delete_indexes: IndexDeletion) -> Result<Valu
         .join(format!("{operation_id}.json"));
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     if airk_ipc::portable_fixture::selected().is_some() {
-        return Ok(pending(
-            &operation,
+        let process = process.finish(&operation, &path, &receipt)?;
+        let value = pending(&operation, &path, &recovery, process, &receipt);
+        return Ok(UninstallResult::new(
+            value,
+            &airk,
+            verified.record.executables.airk.sha256,
             &path,
-            &recovery,
-            process.finish(&operation, &path, &receipt)?,
-            &receipt,
         ));
     }
     // The retained CLI starts hook cleanup before native removal may retire
@@ -529,7 +606,12 @@ pub fn launch(verified: &Verified, delete_indexes: IndexDeletion) -> Result<Valu
     if let Some(line) = hooks {
         result["hooks"] = serde_json::json!({"skipped": line.message});
     }
-    Ok(result)
+    Ok(UninstallResult::new(
+        result,
+        &airk,
+        verified.record.executables.airk.sha256,
+        &path,
+    ))
 }
 
 fn uses_inno(installer: airk_core::install_record::Installer, windows: bool) -> bool {

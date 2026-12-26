@@ -1,11 +1,12 @@
 # Release records
 
-AIRK 1.10.2 is the current release. Open issues are in [known issues](known-issues.md), which is updated with each release note.
+AIRK 1.10.3 is the current release. Open issues are in [known issues](known-issues.md), which is updated with each release note.
 
 ## Current: AIRK 1.10
 
 | Version | Published | Changes |
 | --- | --- | --- |
+| [1.10.3](release-1.10.3.md) | 26 December 2026 | Measures large folders before indexing, shows why index changes are blocked and cleans up finished Setup files |
 | [1.10.2](release-1.10.2.md) | 24 December 2026 | Changes how VS Code shows MCP tools, explains how agents connect and removes duplicate skill warnings |
 | [1.10.1](release-1.10.1.md) | 24 December 2026 | Gives Workbench a shorter VS Code tab and explains how to replace AIRK 1.9 |
 | [1.10.0](release-1.10.0.md) | 24 December 2026 | Deterministic local search, the simplified Workbench, agent setup and upgrading from 1.9 |

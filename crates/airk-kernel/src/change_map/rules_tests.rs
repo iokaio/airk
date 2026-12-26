@@ -394,6 +394,10 @@ impl SelectionEvidence for Fixture {
             && serde_json::to_value(citation.revision).ok() == Some(json!(REVISION))
     }
 
+    fn admits_location(&self, at: &Location) -> bool {
+        self.admitted(at)
+    }
+
     fn definitions(&mut self, written: &str, max: usize) -> Result<Definitions> {
         let wanted = segments(written);
         let mut inside = Vec::new();
@@ -471,7 +475,11 @@ impl SelectionEvidence for Fixture {
         Ok(PathMatch::Found(found(items, max)))
     }
 
-    fn references_to(&mut self, target: &DefinitionSite, max: usize) -> Result<Found<Reference>> {
+    fn references_to(
+        &mut self,
+        target: &DefinitionSite,
+        max: usize,
+    ) -> Result<super::rules::FoundReferences> {
         let mut items = Vec::new();
         for file in self.sorted() {
             // Admission comes before the cap.
@@ -484,7 +492,7 @@ impl SelectionEvidence for Fixture {
                 }
             }
         }
-        Ok(found(items, max))
+        Ok(found(items, max).into())
     }
 
     fn calls_in(&mut self, definition: &DefinitionSite, max: usize) -> Result<Found<Reference>> {
@@ -956,7 +964,7 @@ fn one_writer_and_two_readers() -> Result<()> {
         answer.version_names(),
         [
             "airk.map.assignment/1",
-            "airk.map.binding/1",
+            "airk.map.binding/2",
             "airk.map.call/1",
             "airk.map.configuration/1",
             "airk.map.definition/1",
@@ -964,7 +972,7 @@ fn one_writer_and_two_readers() -> Result<()> {
             "airk.map.order/1",
             "airk.map.reader/1",
             "airk.map.shared-field/1",
-            "airk.map.target/1",
+            "airk.map.target/2",
             "airk.map.test-assertion/1",
             "airk.map.unproven-consumer/1",
         ]
@@ -2750,7 +2758,7 @@ fn every_contributing_rule_is_bound() -> Result<()> {
     assert_eq!(names(&empty), ABSTAINED_RULE_IDS);
     assert_eq!(
         empty.version_names(),
-        ["airk.map.order/1", "airk.map.target/1"]
+        ["airk.map.order/1", "airk.map.target/2"]
     );
     assert_eq!(empty.total, ResultTotal::Unknown {});
     Ok(())

@@ -38,11 +38,15 @@ fn a_report_spells_paths_as_the_index_does_and_adds_up_its_roots() {
                 alias: "",
                 boundaries: &first,
                 omitted: &here,
+                in_use: None,
+                skipped_links: None,
             },
             ExaminedRoot {
                 alias: "docs",
                 boundaries: &second,
                 omitted: &there,
+                in_use: None,
+                skipped_links: None,
             },
         ],
         0,
@@ -64,6 +68,8 @@ fn an_examined_root_with_nothing_left_out_differs_from_an_unexamined_one() {
         alias: "",
         boundaries: &boundaries,
         omitted: &nothing,
+        in_use: None,
+        skipped_links: None,
     };
     let text = |report: &IndexOmissions| serde_json::to_string(report).unwrap();
     assert_eq!(
@@ -90,6 +96,8 @@ fn every_cut_list_is_marked_and_the_count_stays_complete() {
                 alias: "",
                 boundaries,
                 omitted,
+                in_use: None,
+                skipped_links: None,
             }],
             0,
         )
@@ -144,4 +152,86 @@ fn likely_omissions_hold_counts_and_never_a_path() {
         text(&LikelyOmissions::Unavailable {}),
         r#"{"state":"unavailable"}"#
     );
+}
+
+#[test]
+fn in_use_files_summary_uses_its_own_1024_byte_budget_without_starving_formats() {
+    use crate::in_use_files::InUseFiles;
+    let clear = SourceBoundaries::default();
+    let pdfs = omitted(r#"{"formats":[{"extension":"pdf","files":2,"paths":["a.pdf","b.pdf"]}]}"#);
+    let mut held = InUseFiles::default();
+    // Add long paths that exceed 1,024 bytes for in_use_files.
+    for idx in 0..8 {
+        held.record(
+            &format!("locked/{}_{}.xlsx", idx, "x".repeat(180)),
+            idx % 2 == 0,
+        );
+    }
+    let report = IndexOmissions::of(
+        &[ExaminedRoot {
+            alias: "",
+            boundaries: &clear,
+            omitted: &pdfs,
+            in_use: Some(&held),
+            skipped_links: None,
+        }],
+        0,
+    );
+    // Formats retain both PDFs intact even though in_use_files hit its 1,024-byte cap.
+    assert_eq!(report.files, 2);
+    assert_eq!(report.formats[0].paths, vec!["a.pdf", "b.pdf"]);
+    let summary = report.in_use_files.expect("in_use_files present");
+    assert_eq!(summary.total, 8);
+    assert_eq!(summary.stale, 4);
+    assert_eq!(summary.missing, 4);
+    assert!(summary.truncated);
+    let total_bytes: usize = summary.files.iter().map(|entry| entry.path.len()).sum();
+    assert!(
+        total_bytes <= 1024,
+        "in_use_files paths bytes={total_bytes}"
+    );
+    assert!(!summary.files.is_empty());
+}
+
+#[test]
+fn skipped_links_summary_uses_its_own_1024_byte_budget_without_starving_formats_or_in_use() {
+    use crate::{
+        in_use_files::InUseFiles,
+        skipped_links::{SkippedLinkKind, SkippedLinks},
+    };
+    let clear = SourceBoundaries::default();
+    let pdfs = omitted(r#"{"formats":[{"extension":"pdf","files":2,"paths":["a.pdf","b.pdf"]}]}"#);
+    let mut held = InUseFiles::default();
+    held.record("open.xlsx", true);
+    let mut links = SkippedLinks::default();
+    for idx in 0..8 {
+        links.record(
+            &format!("links/{}_{}", idx, "y".repeat(180)),
+            if idx % 2 == 0 {
+                SkippedLinkKind::Directory
+            } else {
+                SkippedLinkKind::File
+            },
+        );
+    }
+    let report = IndexOmissions::of(
+        &[ExaminedRoot {
+            alias: "",
+            boundaries: &clear,
+            omitted: &pdfs,
+            in_use: Some(&held),
+            skipped_links: Some(&links),
+        }],
+        0,
+    );
+    assert_eq!(report.formats[0].paths, vec!["a.pdf", "b.pdf"]);
+    assert_eq!(report.in_use_files.as_ref().unwrap().files.len(), 1);
+    let summary = report.skipped_links.expect("skipped_links present");
+    assert_eq!(summary.total, 8);
+    assert_eq!(summary.directories, 4);
+    assert_eq!(summary.files, 4);
+    assert!(summary.truncated);
+    let total_bytes: usize = summary.paths.iter().map(String::len).sum();
+    assert!(total_bytes <= 1024, "skipped_links bytes={total_bytes}");
+    assert!(!summary.paths.is_empty());
 }

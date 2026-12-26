@@ -5,14 +5,17 @@ use super::{ServiceRegistry, operations::index_record};
 use airk_core::{
     catalog_management::{CatalogOperation, CatalogRequest},
     catalog_policy::{PolicyImpact, PolicySnapshot, SourcePolicyApplyReport},
-    catalog_setup::{IndexSetupReceipt, setup_policy_configuration},
-    catalog_source_change::SourceChangeBusy,
+    catalog_setup::IndexSetupReceipt,
+    generated_files::KeptFolders,
     identity::{Incarnation, Sha256Digest},
-    index_catalog::{CatalogRevision, IndexId, MAX_SOURCE_ROOTS, encoded_size},
+    index_catalog::{
+        CatalogRevision, DenyId, IndexId, MAX_SOURCE_ROOTS, PathScope, ScopeAtom, SourceRootId,
+        encoded_size,
+    },
     scoped_reads::SourceDescriptor,
     service::{JobKind, JobOutcome, JobState, ProjectBinding, RequestKey},
     service_configuration::{ConfigurationWork, ProjectConfiguration},
-    source_policy::{MAX_POLICY_BYTES, PolicyChange, SourcePolicy, SourceRoot},
+    source_policy::{DenyRule, MAX_POLICY_BYTES, PolicyChange, SourcePolicy, SourceRoot},
 };
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -26,22 +29,21 @@ pub(super) fn impact(db: &Connection, request: &CatalogRequest) -> Result<Option
         return Ok(None);
     };
     let roots = source_roots(db, *id)?;
-    let selector = match change {
-        PolicyChange::Trim { selector, .. } => selector.clone(),
-        PolicyChange::Unblock { rule_id } => snapshot(db, *id)?
-            .context("unblock policy unavailable")?
-            .policy
-            .denies
-            .iter()
-            .find(|rule| rule.rule_id == *rule_id)
-            .context("unblock rule unavailable")?
-            .atom(),
-    };
-    let root = roots
+    let selectors = targets(db, *id, change)?;
+    let places = selectors
         .iter()
-        .find(|root| root.id == selector.source_root_id)
-        .context("policy selector root unavailable")?;
-    let target = std::path::Path::new(&root.canonical_path).join(&selector.path);
+        .map(|selector| {
+            let root = roots
+                .iter()
+                .find(|root| root.id == selector.source_root_id)
+                .context("policy selector root unavailable")?;
+            Ok((
+                root,
+                std::path::Path::new(&root.canonical_path).join(&selector.path),
+                selector.kind == airk_core::index_catalog::PathScope::Subtree,
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
     let mut projects=db.prepare("SELECT DISTINCT project_id FROM group_rules WHERE index_id=?1 ORDER BY project_id LIMIT 33")?;
     let projects = projects
         .query_map([id.to_string()], |row| row.get::<_, String>(0))?
@@ -71,10 +73,9 @@ pub(super) fn impact(db: &Connection, request: &CatalogRequest) -> Result<Option
         );
         let source = String::from_utf8(source)?;
         let source = std::path::Path::new(&source);
-        if target.starts_with(source)
-            || selector.kind == airk_core::index_catalog::PathScope::Subtree
-                && source.starts_with(&target)
-        {
+        if places.iter().any(|(_, target, subtree)| {
+            target.starts_with(source) || *subtree && source.starts_with(target)
+        }) {
             let index: String = row.get(0)?;
             covering.insert(index.parse()?);
             ensure!(
@@ -83,14 +84,115 @@ pub(super) fn impact(db: &Connection, request: &CatalogRequest) -> Result<Option
             );
         }
     }
+    let affected_source_root_ids = selectors
+        .iter()
+        .map(|selector| selector.source_root_id)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let canonical_root = places[0].0.canonical_path.clone();
+    let mut selectors = selectors.into_iter();
     Ok(Some(PolicyImpact {
-        target:selector.clone(),canonical_root:root.canonical_path.clone(),
+        target:selectors.next().context("policy change names no path")?,canonical_root,
+        other_targets:selectors.collect(),
         affected_artifacts:None,affected_vectors:None,affected_facts:None,affected_relationships:None,
         counts_basis:"Not observed: preview reads bounded catalog metadata only, without opening sources or querying the evidence corpus.".into(),
-        affected_source_root_ids:vec![selector.source_root_id],affected_project_ids,
+        affected_source_root_ids,affected_project_ids,
         other_covering_index_ids:covering.into_iter().collect(),
         overlap_basis:"Configured canonical root/path overlap candidates only. Other indexes are unchanged; their include/deny eligibility, filesystem aliases and current evidence coverage were not observed.".into(),
     }))
+}
+
+/// Every path that the change excludes or includes, in the order of the change.
+/// There is always at least one.
+fn targets(db: &Connection, id: IndexId, change: &PolicyChange) -> Result<Vec<ScopeAtom>> {
+    let saved = |rule_ids: &[DenyId]| -> Result<Vec<ScopeAtom>> {
+        let current = snapshot(db, id)?.context("unblock policy unavailable")?;
+        rule_ids
+            .iter()
+            .map(|rule_id| {
+                let rule = current
+                    .policy
+                    .denies
+                    .iter()
+                    .find(|rule| rule.rule_id == *rule_id);
+                Ok(rule.context("unblock rule unavailable")?.atom())
+            })
+            .collect()
+    };
+    change.validate()?;
+    Ok(match change {
+        PolicyChange::Trim { selector, .. } => vec![selector.clone()],
+        PolicyChange::Unblock { rule_id } => saved(&[*rule_id])?,
+        PolicyChange::LeaveOutForSize {
+            rules,
+            generated_files,
+        } => {
+            let mut targets = rules
+                .iter()
+                .map(|rule| subtree(rule.source_root_id, &rule.path))
+                .collect::<Vec<_>>();
+            if generated_files.is_some() {
+                targets.extend(whole_sources(db, id)?);
+            }
+            targets
+        }
+        PolicyChange::ReplaceSizeExclusions { removed, added } => added
+            .iter()
+            .map(|rule| Ok(rule.selector.clone()))
+            .chain(saved(removed)?.into_iter().map(Ok))
+            .collect::<Result<_>>()?,
+        PolicyChange::ChooseGeneratedFiles { choices } => {
+            let Some(current) = snapshot(db, id)? else {
+                return whole_sources(db, id);
+            };
+            let before = current.policy;
+            let old = before.generated_files.as_ref();
+            if old.is_none_or(|old| old.on != choices.on) {
+                return whole_sources(db, id);
+            }
+            let old = old.map_or(&[][..], |old| &old.kept);
+            let changed = old
+                .iter()
+                .filter(|kept| !choices.kept.contains(kept))
+                .chain(choices.kept.iter().filter(|kept| !old.contains(kept)))
+                .map(|kept| match kept {
+                    KeptFolders::Folder(kept) => subtree(kept.root, &kept.path),
+                    KeptFolders::Class(kept) => subtree(kept.root, &kept.parent),
+                });
+            let after = before
+                .preview_change(before.identity()?, change.clone())?
+                .after;
+            let taken_back = before
+                .denies
+                .iter()
+                .filter(|deny| !after.denies.contains(deny))
+                .map(DenyRule::atom);
+            let mut targets = Vec::new();
+            for target in changed.chain(taken_back) {
+                if !targets.contains(&target) {
+                    targets.push(target);
+                }
+            }
+            targets
+        }
+    })
+}
+
+fn subtree(source_root_id: SourceRootId, path: &str) -> ScopeAtom {
+    ScopeAtom {
+        source_root_id,
+        kind: PathScope::Subtree,
+        path: path.into(),
+    }
+}
+
+/// What turning the rule for generated files on or off can change.
+fn whole_sources(db: &Connection, id: IndexId) -> Result<Vec<ScopeAtom>> {
+    Ok(source_roots(db, id)?
+        .iter()
+        .map(|root| subtree(root.id, ""))
+        .collect())
 }
 
 pub(super) fn source_roots(db: &Connection, index: IndexId) -> Result<Vec<SourceRoot>> {
@@ -117,7 +219,10 @@ pub(super) fn source_roots(db: &Connection, index: IndexId) -> Result<Vec<Source
     }).collect()
 }
 
-pub(super) fn snapshot(db: &Connection, id: IndexId) -> Result<Option<PolicySnapshot>> {
+pub(in crate::service::registry) fn snapshot(
+    db: &Connection,
+    id: IndexId,
+) -> Result<Option<PolicySnapshot>> {
     let index = index_record(db, id)?;
     let Some(reference) = &index.policy else {
         return Ok(None);
@@ -196,7 +301,11 @@ pub(super) fn write_snapshot(db: &Connection, value: &PolicySnapshot) -> Result<
     Ok(())
 }
 
-pub(super) fn mutate(db: &Connection, request: &CatalogRequest) -> Result<()> {
+pub(super) fn mutate(
+    db: &Connection,
+    request: &CatalogRequest,
+    mode: super::super::background::audit::automatic::FolderChangeWorkMode,
+) -> Result<()> {
     let CatalogOperation::ChangeIndexPolicy {
         id,
         expected_source_revision,
@@ -223,16 +332,16 @@ pub(super) fn mutate(db: &Connection, request: &CatalogRequest) -> Result<()> {
     );
     let registered:bool = db.query_row("SELECT EXISTS(SELECT 1 FROM projects WHERE binding=?1 AND registered=1 AND cleanup_guard IS NULL)", [index.backing.binding.to_string()], |row| row.get(0))?;
     ensure!(registered, "source policy registration unavailable");
-    let (pending,running):(u32,u32)=db.query_row("SELECT coalesce(sum(state='pending'),0),coalesce(sum(state='running'),0) FROM service_jobs WHERE project=?1 AND state IN('pending','running')",[index.backing.binding.to_string()],|row|Ok((row.get(0)?,row.get(1)?)))?;
-    if pending != 0 || running != 0 {
-        return Err(SourceChangeBusy {
-            index_id: *id,
-            pending_jobs: pending,
-            running_jobs: running,
-        }
-        .into());
-    }
-    let after = if let Some(current) = snapshot(db, *id)? {
+    let current = snapshot(db, *id)?;
+    super::super::background::audit::automatic::check_or_yield_folder_change_jobs(
+        db,
+        *id,
+        index.backing.binding,
+        waiting_refresh(db, current.as_ref())?,
+        mode,
+        super::super::maintenance::clock_ms()?,
+    )?;
+    let after = if let Some(current) = current {
         if current.application.is_none() {
             // A terminal removal failure keeps its deny active. Only a newly
             // reviewed exact Unblock may supersede that failed operation; a new
@@ -251,15 +360,17 @@ pub(super) fn mutate(db: &Connection, request: &CatalogRequest) -> Result<()> {
                 "failed source policy operation authority unavailable"
             );
         }
+        ensure!(
+            !(current.size_adjustment_open
+                && matches!(change, PolicyChange::LeaveOutForSize { .. })),
+            "AIRK already left folders out once since the last complete scan"
+        );
         current
             .policy
             .preview_change(current.policy.identity()?, change.clone())?
             .after
     } else {
-        let PolicyChange::Trim { rule_id, selector } = change else {
-            anyhow::bail!("unblock requires an existing policy");
-        };
-        SourcePolicy::initial_trim(&index, source_roots(db, *id)?, *rule_id, selector.clone())?
+        SourcePolicy::initial(&index, source_roots(db, *id)?, change)?
     };
     let operation_id =
         airk_core::catalog_management::catalog_operation_id(request.caller, &request.key)?;
@@ -283,11 +394,94 @@ pub(super) fn mutate(db: &Connection, request: &CatalogRequest) -> Result<()> {
         (request.caller, &request.key),
         *expected_source_revision,
         *expected_policy_epoch,
+        matches!(change, PolicyChange::LeaveOutForSize { .. }),
     )?;
     super::super::watch::ensure_row(db, index.backing.binding)?;
     ensure!(db.execute("UPDATE service_watch SET configuration_epoch=configuration_epoch+1,roots_observed=0,native_roots=0,backend=CASE WHEN enabled=1 THEN 'periodic_fallback' ELSE 'disabled' END,failure='metadata_unavailable' WHERE project=?1 AND configuration_epoch<9223372036854775807",[index.backing.binding.to_string()])? == 1,
         "source policy watcher revision exhausted");
+    if change.refreshes() {
+        queue_refresh(db, index.backing.binding, operation_id, &request.key)?;
+    } else {
+        super::super::recovery::end_source_wait(db, index.backing.binding)?;
+    }
     Ok(())
+}
+
+/// A scan of the whole index completed with these exclusions. AIRK may then
+/// leave folders out again after a later failure for size.
+pub(in crate::service::registry) fn whole_scan_completed(
+    db: &Connection,
+    project: ProjectBinding,
+    scanned: Sha256Digest,
+) -> Result<()> {
+    let index: Option<String> = db
+        .query_row(
+            "SELECT id FROM index_definitions WHERE active_registration=?1 AND tombstone=0 AND policy_digest=?2",
+            params![project.to_string(), scanned.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(index) = index else {
+        return Ok(());
+    };
+    if let Some(mut current) = snapshot(db, index.parse()?)?
+        && current.size_adjustment_open
+    {
+        current.size_adjustment_open = false;
+        write_snapshot(db, &current)?;
+    }
+    Ok(())
+}
+
+/// Queue the refresh that belongs to a policy change, in the transaction of the
+/// change. `JOB_ELIGIBILITY` keeps it waiting until the change is applied. The
+/// refresh is a new start for the folder, so what an earlier failure left
+/// behind does not delay it.
+fn queue_refresh(
+    db: &Connection,
+    project: ProjectBinding,
+    operation_id: Incarnation,
+    key: &RequestKey,
+) -> Result<()> {
+    super::super::jobs::require_request_capacity(db)?;
+    let job =
+        super::super::jobs::insert_new_job(db, project, operation_id, key, JobKind::Index, None)?;
+    super::super::jobs::insert_request_receipt(db, operation_id, key, job)?;
+    db.execute(
+        "UPDATE service_watch SET attempts=0,next_ms=0,blocked_revision=NULL WHERE project=?1",
+        [project.to_string()],
+    )?;
+    db.execute(
+        "INSERT INTO service_job_source(job,revision) SELECT ?1,requested FROM service_watch WHERE project=?2",
+        params![job.to_string(), project.to_string()],
+    )?;
+    db.execute(
+        "DELETE FROM service_recovery_budget WHERE scope IN('source:'||?1,'work:'||?1,'scan:'||?1)",
+        [project.to_string()],
+    )?;
+    super::super::recovery::clear_source_backoff(db, project)
+}
+
+/// The refresh of a change that is not applied yet. It waits for that change, so
+/// it does not stand in the way of a retry of the change or of taking it back.
+fn waiting_refresh(
+    db: &Connection,
+    current: Option<&PolicySnapshot>,
+) -> Result<Option<Sha256Digest>> {
+    let Some(current) = current.filter(|current| current.application.is_none()) else {
+        return Ok(None);
+    };
+    let job: Option<String> = db
+        .query_row(
+            "SELECT j.id FROM service_requests r JOIN service_jobs j ON j.id=r.job WHERE r.caller=?1 AND j.project=?2 AND j.kind='index' AND j.state='pending'",
+            params![
+                current.operation_id.to_string(),
+                current.policy.owner_binding.to_string()
+            ],
+            |row| row.get(0),
+        )
+        .optional()?;
+    job.map(|job| job.parse()).transpose()
 }
 
 /// Store the accepted policy, its fence and its one job. An index job of this
@@ -298,6 +492,7 @@ fn admit(
     (caller, key): (Incarnation, &RequestKey),
     source_revision: CatalogRevision,
     previous_epoch: u64,
+    size_adjustment_open: bool,
 ) -> Result<Sha256Digest> {
     let ProjectConfiguration::ApplySourcePolicy {
         policy,
@@ -325,6 +520,7 @@ fn admit(
         application: None,
         application_job: None,
         last_error: None,
+        size_adjustment_open,
     };
     let digest = value.policy.identity()?;
     write_snapshot(db, &value)?;
@@ -334,13 +530,14 @@ fn admit(
     Ok(job)
 }
 
-/// The first policy of a folder that was added with exclusions. The caller's
-/// transaction also makes the folder ready, so there is no moment in which an
-/// index job could read an excluded file.
+/// The first policy of a folder that was added with exclusions, or of an index in
+/// its new storage. The caller's transaction also makes the folder ready, so there
+/// is no moment in which an index job could read an excluded file.
 pub(super) fn admit_setup(
     db: &Connection,
     receipt: &IndexSetupReceipt,
     work: Option<&ConfigurationWork>,
+    size_adjustment_open: bool,
 ) -> Result<()> {
     let admission = receipt
         .completion
@@ -352,13 +549,9 @@ pub(super) fn admit_setup(
         _ => anyhow::bail!("index setup exclusions lack their policy job"),
     };
     ensure!(
-        setup_policy_configuration(
-            &receipt.request,
-            &receipt.source_ids,
-            work.request.incarnation,
-            work.request.settings,
-        )?
-        .as_ref()
+        receipt
+            .policy_configuration(work.request.incarnation, work.request.settings)?
+            .as_ref()
             == Some(&work.request),
         "source policy job differs from the reviewed setup"
     );
@@ -368,6 +561,7 @@ pub(super) fn admit_setup(
         (receipt.request.caller, &receipt.request.key),
         receipt.source_revision,
         0,
+        size_adjustment_open,
     )?;
     ensure!(job == admission.job, "index setup names another policy job");
     Ok(())
@@ -405,23 +599,18 @@ pub(in crate::service::registry) fn require_claim(
     if let Some(receipt) = super::setup::completed(db, *operation_id)? {
         ensure!(
             receipt.index_id == policy.index_id
-                && setup_policy_configuration(
-                    &receipt.request,
-                    &receipt.source_ids,
-                    work.request.incarnation,
-                    work.request.settings,
-                )?
-                .as_ref()
+                && receipt
+                    .policy_configuration(work.request.incarnation, work.request.settings)?
+                    .as_ref()
                     == Some(&work.request),
             "source policy job differs from the setup that admitted it"
         );
         return Ok(true);
     }
-    let parent:Option<(String,Vec<u8>)> = db.query_row("SELECT stage,substr(payload,1,16385) FROM index_operation_receipts WHERE id=?1 AND kind='catalog_management_fenced'", [operation_id.to_string()], |row|Ok((row.get(0)?,row.get(1)?))).optional()?;
+    let parent:Option<(String,Vec<u8>)> = db.query_row(&format!("SELECT stage,{} FROM index_operation_receipts WHERE id=?1 AND kind='catalog_management_fenced'",super::receipt_body()), [operation_id.to_string()], |row|Ok((row.get(0)?,row.get(1)?))).optional()?;
     let (stage, bytes) = parent.context("source policy native fence unavailable")?;
     ensure!(
-        stage == "metadata_applied"
-            && bytes.len() <= airk_core::catalog_management::MAX_RECEIPT_BYTES,
+        stage == "metadata_applied" && bytes.len() <= airk_core::catalog_fences::MAX_FENCE_BYTES,
         "source policy native fence remains pending"
     );
     let receipt: airk_core::catalog_fences::FencedReceipt = serde_json::from_slice(&bytes)?;
@@ -605,6 +794,40 @@ impl ServiceRegistry {
         read.commit()?;
         Ok(value.map(project_snapshot))
     }
+    pub fn missing_exclusion_policy(
+        &self,
+        request: airk_core::missing_exclusions::MissingExclusionsRequest,
+    ) -> Result<Option<(airk_core::service::ProjectRegistration, SourcePolicy)>> {
+        let read = self.read_transaction()?;
+        let catalog = super::operations::ready(&read)?;
+        ensure!(
+            catalog.namespace == request.namespace
+                && catalog.revision == request.expected_catalog_revision,
+            airk_core::catalog_management::CatalogRevisionChanged
+        );
+        let index = index_record(&read, request.index_id)?;
+        if index.tombstone
+            || index.source_import != airk_core::index_catalog::SourceImportState::Complete
+        {
+            return Ok(None);
+        }
+        let active: bool = read.query_row(
+            "SELECT EXISTS(SELECT 1 FROM index_definitions i JOIN projects p ON p.binding=i.active_registration WHERE i.id=?1 AND p.binding=?2 AND p.registered=1)",
+            params![index.id.to_string(), index.backing.binding.to_string()],
+            |row| row.get(0),
+        )?;
+        if !active {
+            return Ok(None);
+        }
+        let Some(saved) = snapshot(&read, request.index_id)? else {
+            return Ok(None);
+        };
+        if !saved.policy.denies.is_empty() && source_roots(&read, index.id)? != saved.policy.roots {
+            return Ok(None);
+        }
+        Ok(Some((index.backing, saved.policy)))
+    }
+
     pub fn catalog_source_policy(&self, id: IndexId) -> Result<Option<SourcePolicy>> {
         Ok(self
             .catalog_policy_status(id)?
@@ -692,6 +915,60 @@ impl ServiceRegistry {
         tx.commit()?;
         Ok(project_snapshot(current))
     }
+
+    /// Record completed physical cleanup for an already applied policy
+    /// operation (for example from an automatic `Maintain` job after a previous
+    /// `Configure` pass left `physical_cleanup_pending = true`).
+    pub fn catalog_record_policy_cleanup(
+        &mut self,
+        lease: &crate::service::ProjectLease,
+        id: IndexId,
+        operation_id: Incarnation,
+        report: &SourcePolicyApplyReport,
+    ) -> Result<PolicySnapshot> {
+        report.validate()?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        super::super::jobs::worker_epoch(&tx, &self.root, lease)?;
+        super::validate_existing(&tx)?;
+        let mut current = snapshot(&tx, id)?.context("source policy unavailable")?;
+        ensure!(
+            current.operation_id == operation_id && current.policy.owner_binding == lease.binding,
+            "source policy cleanup target differs from worker lease"
+        );
+        if current
+            .application
+            .as_ref()
+            .is_some_and(|application| !application.physical_cleanup_pending)
+        {
+            return Ok(project_snapshot(current));
+        }
+        let previous = current
+            .application
+            .as_ref()
+            .context("source policy cleanup requires an applied policy receipt")?;
+        ensure!(
+            previous.policy_digest == report.policy_digest
+                && previous.operation_id == report.operation_id
+                && previous.removal_publication == report.removal_publication
+                && previous.no_index == report.no_index
+                && report.observed_unix_ms >= previous.observed_unix_ms
+                && previous.removed_artifacts == report.removed_artifacts
+                && previous.retired_components == report.retired_components
+                && report.reclaimed_files >= previous.reclaimed_files
+                && (previous.physical_cleanup_pending || !report.physical_cleanup_pending),
+            "policy cleanup receipt regressed or changed its removal publication"
+        );
+        if let (Some(before), Some(after)) = (previous.reclaimed_bytes, report.reclaimed_bytes) {
+            ensure!(after >= before, "policy reclamation byte counter regressed");
+        }
+        current.application = Some(report.clone());
+        current.last_error = None;
+        write_snapshot(&tx, &current)?;
+        tx.commit()?;
+        Ok(project_snapshot(current))
+    }
 }
 
 fn project_snapshot(mut snapshot: PolicySnapshot) -> PolicySnapshot {
@@ -701,7 +978,7 @@ fn project_snapshot(mut snapshot: PolicySnapshot) -> PolicySnapshot {
     snapshot
 }
 
-pub(super) fn resume_policy_job_in(
+pub(in crate::service::registry) fn resume_policy_job_in(
     db: &Connection,
     id: IndexId,
     operation_id: Incarnation,
@@ -760,11 +1037,14 @@ pub(super) fn resume_policy_job_in(
         require_claim(db, current.job)?,
         "source policy retry authority unavailable"
     );
-    let busy:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM service_jobs WHERE project=?1 AND state IN('pending','running'))",[previous.project.to_string()],|row|row.get(0))?;
-    ensure!(
-        !busy,
-        "source policy retry waits for accepted work to settle"
-    );
+    super::super::background::audit::automatic::check_or_yield_folder_change_jobs(
+        db,
+        id,
+        previous.project,
+        waiting_refresh(db, Some(&current))?,
+        super::super::background::audit::automatic::FolderChangeWorkMode::Apply,
+        super::super::maintenance::clock_ms()?,
+    )?;
     let work = super::super::configuration::work(db, current.job)?
         .context("accepted source policy configuration unavailable")?;
     ensure!(

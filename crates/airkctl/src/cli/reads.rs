@@ -407,6 +407,12 @@ pub(super) fn attempt(cx: &Context, tool: &str) -> Result<ReadAttemptBudget, Cli
     Attempts::new(cx.io.read_attempt.clone()).next(tool, None)
 }
 
+/// The attempt of a tool call that a review of a change makes. Like the review
+/// itself it is no part of a session's read, so only the ceiling of the tool holds.
+pub(super) fn own_attempt(tool: &str) -> Result<ReadAttemptBudget, CliFailure> {
+    Attempts::new(None).next(tool, None)
+}
+
 /// One page of `folder tree` over the scope a read would use. `command` is
 /// the one that asks for it.
 pub(super) fn tree_request(

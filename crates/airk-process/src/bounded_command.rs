@@ -51,7 +51,7 @@ pub struct CapturedOutput {
 }
 
 #[cfg(windows)]
-pub fn windows_tool(name: &str) -> Result<PathBuf> {
+pub(crate) fn windows_system_directory() -> io::Result<PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     let mut buffer = vec![0u16; 32768];
     // SAFETY: the native API receives a writable, correctly bounded UTF-16 buffer.
@@ -61,11 +61,17 @@ pub fn windows_tool(name: &str) -> Result<PathBuf> {
             buffer.len() as u32,
         )
     };
-    ensure!(
-        length > 0 && (length as usize) < buffer.len(),
-        "native system directory unavailable"
-    );
-    let path = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..length as usize])).join(name);
+    if length == 0 || length as usize >= buffer.len() {
+        return Err(io::Error::other("native system directory unavailable"));
+    }
+    Ok(PathBuf::from(std::ffi::OsString::from_wide(
+        &buffer[..length as usize],
+    )))
+}
+
+#[cfg(windows)]
+pub fn windows_tool(name: &str) -> Result<PathBuf> {
+    let path = windows_system_directory()?.join(name);
     ensure!(
         path.is_absolute() && path.is_file(),
         "native Windows lifecycle tool is unavailable"

@@ -6,11 +6,19 @@ The native setup role owns I4 operations, ownership, placement admission, recove
 
 All public wrappers accept exact `--silent`. This means no prompts or stdin reads; there is no certificate trust to consent to (local trust plan C: loopback is plain HTTP, and the Windows `/TRUST` switch, the shell wrappers' trust prompt and the operation's `trust` option are gone; setup only retires an HTTPS build's owned CA on upgrade). A required user-consent operation refuses with an actionable nonzero result. Existing platform silent aliases remain accepted. A failed post-placement setup or PATH update returns nonzero, even when the platform installer has placed files successfully. Windows reserves exit 11 for this finalization failure.
 
-Before native execution, wrappers create a fresh private persistent recovery directory outside installer temporary storage. The verified setup image, operation request and native diagnostic paths survive failure. An existing folder is never adopted or recursively deleted. Windows keeps its private recovery directory after success as well as failure. There is no automatic expiry or cleanup. Canonical I4 JSON uses UTF-8 without BOM, compact field order and one trailing LF; ordinary Unicode remains literal. Native Core remains the schema owner.
+Before native execution, wrappers create a fresh private persistent recovery directory outside installer temporary storage. The verified setup image, operation request and native diagnostic paths survive failure. An unfinished or failed run keeps its original recovery directory. After finishing its platform steps and giving the result to the caller, the wrapper asks native setup to delete proven finished copies. The wrapper never recursively deletes a discovered recovery folder. Canonical I4 JSON uses UTF-8 without BOM, compact field order and one trailing LF; ordinary Unicode remains literal. Native Core remains the schema owner.
 
 Windows uses Inno Setup GetCustomSetupExitCode for sticky post-install failure; PrepareToInstall failures retain its native nonzero exit. See the [official event contract](https://jrsoftware.org/ishelp/topic_scriptevents.htm) and [silent flags](https://jrsoftware.org/ishelp/topic_setupcmdline.htm). Wrapper fixtures exercise compiled Inno events with inert payloads and isolated AppIds; they do not qualify native installed journeys.
 
 After native completion and the PATH update, Windows invokes the native `--seal-inno` mode with the retained original operation request. Core's `airk-inno-handoff/1` binds the current I4 identities and both uninstaller EXE and DAT bytes; an EXE signature alone does not bind the compiled Pascal script. A seal failure is a finalization failure with exit 11. Inno 6.7.1 saves and closes its uninstall log before `ssPostInstall`; the compiled inert wrapper test compares both files at that event, `ssDone` and process exit. The native helper owns receipt validation and serialization; Pascal does not mirror its schema.
+
+## Cleaning up after a finished run
+
+On Windows, installation closes and verifies the Inno removal files before it writes the complete marker and publishes the result. Uninstall writes the marker when Inno reaches `usDone`. Inno creates a new restricted folder in local app data beside the recovery folders. It checks and holds the parent path, then copies the cleanup program into the new folder. Inno verifies the copy and uses that folder as the program's working folder. Inno pins the copy while the program runs, then removes the copy and the folder. If Inno stops first, the next finished Setup can remove the private staging folder after the copy is no longer in use. If Inno cannot prepare the folder or verify the copy, it keeps the recovery files and tells the user. The completed result stays successful. When Setup checks the command shortcut on Next, it shows the same waiting page as the location check and closes it before displaying a suggestion or error.
+
+Linux and macOS publish any requested result before retiring their own recovery folder. A wrapper running under the original wrapper's lease can retire just its own verified temporary image. After reading and delivering the result, the outer shell checks the other recovery folders and retires eligible removal records. A failed handed run clears its own throwaway copy if the original is elsewhere. The macOS packaging script and the native sweep share `macos/bundle-files.txt` for the app bundle inventory. airkctl uses the same cleanup after it confirms a successful native receipt and flushes the result.
+
+Windows shows the remaining paths in one **AIRK setup leftovers** window. The button opens a lasting report when available or the full temporary report while that window is open. Silent Windows runs log the same details. The launcher of a silent child removes its own verified relay image when the child exits. It keeps the log if the child fails. When that log is outside its recovery folder, the launcher also removes its own empty folder. Unix wrappers print them to the terminal. Setup writes a lasting `leftovers.txt` beside a retained request when deletion fails. Unfinished runs and unknown files are named and stay in their own folders. Cleanup leaves the success or failure of the installation or removal as it was. [Native cleanup rules](../crates/airk-service/src/setup_role/CONTRACT.md#retiring-finished-setup-files)
 
 ## Three packages for each target (1.10.0)
 
@@ -213,7 +221,32 @@ are removed. An existing replacement for an original folder blocks reuse.
 An absent purge receipt can be accepted under the settled private owner when
 the original state folder is absent or contains only the setup records. Before placement, Windows Setup rechecks the native plan under the wrapper
 lease and retires the old Installed apps entry if its program path and both
-uninstall commands point to the uninstaller named by the retained handoff.
+uninstall commands point to the uninstaller named by the retained handoff, or
+if the live HKCU entry is proven to be an orphaned AIRK entry (Decision 198:
+`DisplayName = AIRK Service`, `Publisher = Ioka LLC`, zero subkeys, stock
+`uninsNNN.exe` and `/SILENT` commands, and both the program folder and
+uninstaller are provably missing on a connected, listable drive parent —
+including empty openable drive roots — with no unsettled active setup,
+including any saved unfinished install or removal). Immediately after that
+pre-delete proof and before deleting `AppKey`, `PrepareToInstall` removes the
+single dead `<orphan>\bin` entry from `HKCU\Environment\Path` (leaving
+duplicate entries untouched) and retires any matching legacy `AIRK Admin.lnk`
+shortcut, including when the new installation uses the same folder;
+`AddOwnedUserPath` then adds the new entry by its normal route at
+`ssPostInstall`. On Linux and macOS, fresh install claims an existing
+`~/.local/bin/airk` symlink pointing to this installation's `airk` and
+atomically replaces (after re-reading the link and staging in a fresh
+`mktemp -d` directory so a failed `ln` or pre-existing sibling file is never
+disturbed) a dangling `~/.local/bin/airk` symlink whose target is not itself a
+symlink and is a provably missing AIRK client path on an accessible real
+parent, requiring an active mount point (`stat(mount).dev != stat(parent).dev`)
+for `/mnt/<vol>`, `/media/<user>/<vol>`, `/run/media/<user>/<vol>`, and
+`/Volumes/<vol>`, while leaving and naming unmounted-volume or foreign links
+and files. Setup recognizes unmounted volumes only under `/mnt`, `/media`,
+`/run/media`, and `/Volumes`; if an earlier AIRK installation lives on an
+unmounted volume mounted elsewhere, a fresh install may disable and delete its
+sign-in unit and replace `~/.local/bin/airk` and its `rk` launcher while
+leaving the volume's files untouched.
 Native setup removes the matching EXE and DAT and reports the cleanup.
 Unrecognized files and registrations still block reuse.
 
@@ -364,7 +397,12 @@ separate requirements; reuse grants neither.
 fixtures to disposable scenario roots. It starts setup and uninstall with
 silent switches on a private desktop and attaches the suspended process to a
 kill-on-close job before it can run. The job restricts USER handles, system
-parameters, global atoms, desktop changes and ExitWindows.
+parameters, global atoms, desktop changes and ExitWindows. The upgrade fixture
+consumes the ordinary admission file at native completion and finishes from the
+retained request. The report fixtures let the verified cleanup copy write to
+Inno’s private notice folder and exercise the actual leftovers window. After
+uninstall, Inno has already destroyed its progress form, so the report uses the
+desktop window to find a monitor.
 
 ## Windows compiler admission
 
@@ -465,3 +503,11 @@ receipt checks still apply.
 Windows installer and copy-only completion retire the exact obsolete VS Code
 AIRK wrapper and its user PATH entries. Copy-only setup adds no directory.
 [Shim ownership checks](../crates/airk-service/src/setup_role/CONTRACT.md#obsolete-vs-code-command-on-windows)
+
+## Missing uninstall registration during in-place repair or upgrade (1.10.3)
+
+On Windows, `PlacementRegistrationAllowed` in `installers/windows/airk-service.iss`
+allows an in-place `repair` or `upgrade` (`PlacementKind <> 'install'`) to
+proceed when HKCU `AppKey` is missing so Inno recreates the uninstall entry,
+while still refusing an existing `AppKey` whose `Inno Setup: App Path` points
+to a different program folder.

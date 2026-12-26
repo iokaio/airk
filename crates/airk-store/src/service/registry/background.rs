@@ -373,7 +373,6 @@ mod tests {
         for condition in [
             "enabled=0",
             "indexed=requested",
-            "attempts=3",
             "blocked_revision=requested",
             "next_ms=101",
         ] {
@@ -394,7 +393,28 @@ mod tests {
                 usize::from(condition == "next_ms=101")
             );
         }
-        for (failures, later) in [(3, 0), (1, 1)] {
+        // Decision 199: source_backoff:{project} delays until next_ms regardless of step count,
+        // using the exact production row written by `advance_source_backoff`.
+        for step in [1_u32, 3, 7] {
+            let (_root, mut registry, lease) = fixture()?;
+            let project = lease.identity().0;
+            registry.configure_watch(project, true)?;
+            let state =
+                serde_json::to_string(&crate::service::registry::recovery::SourceBackoff {
+                    kind: crate::service::registry::recovery::SourceBackoffKind::Failure,
+                    step,
+                    last_ms: 50,
+                })?;
+            registry.connection.execute(
+                "INSERT INTO service_recovery_budget VALUES(?1,?2,0,101,50,0)",
+                params![format!("source_backoff:{project}"), state],
+            )?;
+            assert!(registry.due_source_projects(None, 100, 1)?.is_empty());
+            assert_eq!(registry.due_source_projects(None, 101, 1)?.len(), 1);
+        }
+        // Legacy 1.10.2 `source:{project}` row alone still delays until next_ms (even with
+        // failures = 3, which no longer permanently stops automatic retries under Decision 199).
+        for failures in [1_u32, 3] {
             let (_root, mut registry, lease) = fixture()?;
             let project = lease.identity().0;
             registry.configure_watch(project, true)?;
@@ -403,7 +423,7 @@ mod tests {
                 params![format!("source:{project}"), failures],
             )?;
             assert!(registry.due_source_projects(None, 100, 1)?.is_empty());
-            assert_eq!(registry.due_source_projects(None, 101, 1)?.len(), later);
+            assert_eq!(registry.due_source_projects(None, 101, 1)?.len(), 1);
         }
         let (_root, mut registry, lease) = fixture()?;
         let project = lease.identity().0;

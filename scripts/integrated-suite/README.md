@@ -51,3 +51,51 @@ The release capture uses `resize-editor-window.ps1` to size the visible private 
 ## Receipts
 
 Retain the run-specific summaries, typed refusals, original raw read and service outputs, and cleanup observations in the private artifact root. A `-WhatIf` plan exercises argument selection only. An installed verdict requires execution with the reviewed artifact identities.
+
+### W0 recovery evidence
+
+Run `recovery-census.py` as the verified human from the checkout. It reads
+native LocalAppData and writes only to new paths in the private run records.
+Use the Windows ownership guard on the evidence parent and audit the resulting
+files. The script pins each opened directory, does not follow junctions,
+symlinks or other reparse points, and refuses outputs in the recovery or
+installation-pointer trees. It reports links by name. Copying refuses a link
+or special entry, rather than guessing what to back up.
+
+```powershell
+$local = [Environment]::GetFolderPath('LocalApplicationData')
+python -B scripts/integrated-suite/recovery-census.py --local $local list --dry-run $dryRunLog --out "$evidence/before.json"
+python -B scripts/integrated-suite/recovery-census.py --local $local copy --before "$evidence/before.json" --out "$evidence/small-files"
+```
+
+Use the full, read-only Rust census log for the forecast. The collector
+checks the names, folder sizes, and the settled active owner. It lists the
+files under `AIRK/install-pointer`, including history, removal operations,
+and the current pointer. The backup copies regular files up to 4 MiB and
+excludes `.exe`, `.dll`, and `.dat` regardless of case. It reads back each
+copy and records SHA-256. Skipped programs still have size and timestamps in
+the list. The backup directory must be new.
+
+Rerun `list` to a new file immediately before opening Setup, with the desktop
+checked for running installers. Cancel at review unless it offers Upgrade and
+the recorded locations. Record the action and five locations you observed.
+Record the exact Inno temporary helper path while the wrapper runs. After
+Setup exits, capture actual JSON and process exit codes from
+`airk doctor --json` and `airk service status --json`, then run:
+
+```powershell
+python -B scripts/integrated-suite/recovery-census.py --local $local list --after --dry-run $dryRunLog --out "$evidence/after.json"
+python -B scripts/integrated-suite/recovery-census.py --local $local compare --before "$evidence/before.json" --after "$evidence/after.json" --backup "$evidence/small-files/backup.json" --observations "$evidence/observations.json" --setup-log "$evidence/setup.log"
+```
+
+In `observations.json`, put `review_action` (the wizard's action in lower
+case), `review_locations` (the observed `program`, `data`, `state`,
+`cache`, and `logs` paths), integer `doctor_exit` and
+`service_status_exit`, and the `temporary_helper_paths` array of absolute
+`airk-setup.exe` paths observed during Setup. `compare` uses those paths
+and the actual log to check for an unexplained remaining current image. It
+also checks the forecast folder by folder, checks retained small files
+against backup digests, checks skipped file sizes and timestamps, and
+verifies history and removal operations. The exit status reports a stop
+condition. It launches no product binary. Temporary-folder tests are in
+`scripts/tests/test_recovery_census.py`.

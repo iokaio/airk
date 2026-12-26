@@ -41,16 +41,25 @@ test('the freshness line names the folder that limits the answer and never inven
 });
 
 test('an empty list says which kind of empty it is', () => {
-  const empty = (total, cut = false) => { const { title, text } = words.emptyText('match', total, { cut, searched: true }); return `${title}. ${text}`.trim(); };
-  const texts = [empty(exact(0)), empty(UNKNOWN), empty(least(512)), empty(exact(0), true)];
-  assert.deepEqual(texts, ['No matches.', 'No match is listed. AIRK does not know how many there are.', 'No match is listed. AIRK counted at least 512 matches but could list none here. Search fewer locations.',
-    'No match is listed so far. Some of it was not examined, so there may be more.']);
+  const empty = (total, cut = false, wholeWords = false) => { const { title, text } = words.emptyText('match', total, { cut, searched: true, wholeWords }); return `${title}. ${text}`.trim(); };
+  const texts = [empty(exact(0)), empty(exact(0), false, true), empty(UNKNOWN), empty(least(512)), empty(exact(0), true), empty(exact(0), true, true)];
+  assert.deepEqual(texts, ['No matches.', 'No matches. Search matches whole words. Try the full word.', 'No match is listed. AIRK does not know how many there are.', 'No match is listed. AIRK counted at least 512 matches but could list none here. Search fewer locations.',
+    'No match is listed so far. Some of it was not examined, so there may be more.', 'No match is listed so far. Some of it was not examined, so there may be more.']);
   assert.equal(words.emptyText('evidence', exact(0), { cut: false, searched: true }).text, 'This does not prove that nothing depends on it.');
   // No folder answered. So there is no list that could be empty.
   for (const total of [UNKNOWN, least(0), null]) assert.equal(words.emptyText('match', total, { cut: true, searched: false }).title, 'Nothing was searched');
   // Only a complete, exact zero may say that there is nothing.
   for (const total of [UNKNOWN, least(0), null, exact(3)]) for (const cut of [true, false]) assert.doesNotMatch(empty(total, cut), /^No matches/);
   assert.doesNotMatch(empty(exact(0), true), /^No matches/);
+  // Whole-word tip applies only to plain terms/exact Find searches that are not file-name searches.
+  const search = (match, kind = null) => ({ op: 'search', input: { query: 'orch', match, kind, filters: {}, order: 'best', limit: 8, detail: false } });
+  assert.equal(words.wholeWordTipApplies('find', 'plain', search('terms')), true);
+  assert.equal(words.wholeWordTipApplies('find', 'plain', search('exact')), true);
+  assert.equal(words.wholeWordTipApplies('find', 'plain', search('phrase')), false);
+  assert.equal(words.wholeWordTipApplies('find', 'plain', search('terms', 'file')), false);
+  assert.equal(words.wholeWordTipApplies('find', 'expression', search('terms')), false);
+  assert.equal(words.wholeWordTipApplies('find', 'expression', search('exact')), false);
+  assert.equal(words.wholeWordTipApplies('map', 'plain', search('terms')), false);
 });
 
 test('the end of a list says whether it is all, part, cut, open or old', () => {
@@ -90,9 +99,33 @@ test('every coverage gap of Rust has its own sentence, with the names that the r
   assert.equal(words.gapText(agent.coverage_gaps[1], agent, scopes), 'Part of the requested area is not available to this read.');
   const gap = value => words.gapText(value, status(), { ...NONE, folders: [{ id: IMPORTER, name: 'Importer', complete: true, roots: [] }] });
   assert.equal(gap({ reason: 'unsupported_format', index_id: SPECS }), 'Specs may hold files in formats that AIRK does not read.');
+  // What AIRK left out for its size is named, as far as this reader may know it.
+  const size = more => gap({ reason: 'left_out_for_size', index_id: SPECS, ...more });
+  assert.equal(size({ folders: 1, paths: ['old'] }), '1 folder in Specs was left out because the index was over a size limit: old.');
+  assert.equal(size({ folders: 5, paths: ['old', 'runs/a'] }), '5 folders in Specs were left out because the index was over a size limit: old, runs/a and 3 more.');
+  assert.equal(size({}), 'Some folders in Specs were left out because the index was over a size limit.');
+  const generated = more => gap({ reason: 'generated_files', index_id: SPECS, ...more });
+  assert.equal(generated({ files: 60 }), '60 files in Specs that a program wrote, such as logs or installed packages, are not in the index.');
+  assert.equal(generated({ files: 1 }), '1 file in Specs that a program wrote, such as logs or installed packages, is not in the index.');
+  assert.equal(generated({}), 'Files in Specs that a program wrote, such as logs or installed packages, are not in the index.');
   // A folder that did not answer is not among the members, so its name comes from the folder list.
   assert.equal(gap({ reason: 'member_unavailable', index_id: IMPORTER, cause: 'not_indexed' }), 'Importer has no index yet, so it was not searched.');
   assert.equal(gap({ reason: 'member_unavailable', index_id: 'idx_' + '9f'.repeat(16) }), 'A folder could not be read.');
+  assert.equal(gap({ reason: 'files_in_use', index_id: SPECS, files: 1, stale_files: 1 }), '1 file in Specs is in use by another program (kept earlier content may be out of date).');
+  assert.equal(gap({ reason: 'files_in_use', index_id: SPECS, files: 2, stale_files: 0 }), '2 files in Specs are in use by another program (not indexed yet).');
+  assert.equal(gap({ reason: 'files_in_use', index_id: SPECS, files: 3, stale_files: 1 }), '3 files in Specs are in use by another program (1 file with kept earlier content that may be out of date).');
+  assert.equal(gap({ reason: 'files_in_use', index_id: SPECS }), 'Specs has files in use by another program.');
+  assert.equal(gap({ reason: 'skipped_links', index_id: SPECS, links: 1, directories: 1 }), 'AIRK does not follow links. 1 link to a folder in Specs was skipped.');
+  assert.equal(gap({ reason: 'skipped_links', index_id: SPECS, links: 4, directories: 2 }), 'AIRK does not follow links. 4 links in Specs were skipped, 2 of them to folders.');
+  assert.equal(gap({ reason: 'skipped_links', index_id: SPECS, links: 3 }), 'AIRK does not follow links. 3 links in Specs were skipped.');
+  assert.equal(gap({ reason: 'skipped_links', index_id: SPECS }), 'AIRK does not follow links. Some links in Specs were skipped.');
+  assert.equal(gap({ reason: 'renamed_import', index_id: SPECS }), 'A file in Specs imports this name, or may import it, under another name. AIRK does not follow uses under that name.');
+  assert.equal(words.CHECKS.file_in_use, 'File in use; indexed content may be out of date');
+  assert.equal(words.checkText('file_in_use'), 'File in use; indexed content may be out of date');
+  assert.equal(words.checkText('unreadable', 'file_in_use'), 'File in use; indexed content may be out of date');
+  assert.equal(words.checkText('matched', 'file_in_use'), null);
+  assert.equal(words.checkText('mismatch', 'file_in_use'), 'Source changed since indexing');
+  assert.equal(words.verifiedText(['matched', 'file_in_use']), '1 of 2 sources verified');
   assert.equal(gap({ reason: 'a_later_reason' }), 'Part of the selected locations was not examined.');
 });
 
@@ -107,6 +140,7 @@ test('each failure gets a title, a plain sentence and one way on, without a code
     [refused('continuation_mismatch'), 'changed', 'This list of results expired', 'reload'],
     [refused('group_review_required'), 'where', 'This group needs review', 'groups'],
     [refused('scope_required'), 'where', 'Choose where to search', 'where'],
+    [refused('left_out_for_size'), 'where', 'A selected location was left out of the index', 'where'],
     [refused('invalid_arguments'), 'input', 'AIRK cannot read this question', null],
     [refused('index_unavailable'), 'failed', 'The index is not ready', 'diagnostics'],
     [refused('index_unavailable', { retryable: true }), 'failed', 'The index is not ready', 'retry'],
@@ -135,9 +169,10 @@ test('each failure gets a title, a plain sentence and one way on, without a code
 test('a position of Rust reads as a person would look it up', () => {
   const positions = contract('evidence').filter(entry => entry.type === 'citation').map(({ case: name, value }) => [name, locator.citationText(value)]);
   assert.deepEqual(Object.fromEntries(positions), {
-    'a code range': 'csv.rs:87–89', 'one worksheet cell': 'Payments.xlsx · Payouts!D18', 'a worksheet rectangle': 'Payments.xlsx · Payouts!B18:D18', 'the last worksheet cell': 'Payments.xlsx · Payouts!XFD1048576',
+    'a code range': 'src/csv.rs:87–89', 'one worksheet cell': 'Payments.xlsx · Payouts!D18', 'a worksheet rectangle': 'Payments.xlsx · Payouts!B18:D18', 'the last worksheet cell': 'Payments.xlsx · Payouts!XFD1048576',
     'a whole worksheet row': 'Payments.xlsx · Payouts, row 18', 'a document table row': 'Spec.docx · table 1, row 3', 'a script inside a page': 'index.html · code embedded in this file',
   });
+  assert.equal(locator.citationText(golden('evidence', 'citation', 'a code range'), false), 'csv.rs:87–89');
 });
 
 test('a preview asks for the place around the citation and stays inside the sheet', () => {
@@ -168,6 +203,37 @@ test('a folder root is an empty path in a reply and a dot in a request, and only
   assert.equal(locator.absolutePath(at('src/csv.rs'), windows), 'D:\\work\\exporter\\src\\csv.rs');
   assert.equal(locator.absolutePath(at('src/csv.rs'), posix), '/work/exporter/src/csv.rs');
   assert.equal(locator.absolutePath(at('src/csv.rs', 'src_absent'), posix), null);
+  // Windows extended-length paths lose \\?\ for display on drive and UNC roots while Volume GUID and POSIX paths stay whole.
+  const volume = '\\\\?\\Volume{01234567-89ab-cdef-0123-456789abcdef}\\exporter';
+  const verbatim = folders([
+    { id: ROOT, primary: true, alias: null, path: '\\\\?\\D:\\' },
+    { id: SECOND, primary: false, alias: 'net', path: '\\\\?\\unc\\files\\share\\docs' },
+    { id: 'src_vol', primary: false, alias: 'vol', path: volume },
+  ]);
+  assert.equal(locator.absolutePath(at('src/csv.rs'), verbatim), '\\\\?\\D:\\src\\csv.rs');
+  assert.equal(locator.displayAbsolutePath(at(''), verbatim), 'D:\\');
+  assert.equal(locator.displayAbsolutePath(at('src/csv.rs'), verbatim), 'D:\\src\\csv.rs');
+  assert.equal(locator.displayAbsolutePath(at('spec.md', SECOND), verbatim), '\\\\files\\share\\docs\\spec.md');
+  assert.equal(locator.displayAbsolutePath(at('a.rs', 'src_vol'), verbatim), `${volume}\\a.rs`);
+  assert.equal(locator.displayPath('\\\\?\\UNC\\srv\\share\\a'), '\\\\srv\\share\\a');
+  assert.equal(locator.displayPath('\\\\?\\C:\\work'), 'C:\\work');
+  assert.equal(locator.displayPath('\\\\?\\D:/Work/Trip/'), 'D:/Work/Trip/');
+  assert.equal(locator.displayPath(volume), volume);
+  assert.equal(locator.displayPath('/work/exporter'), '/work/exporter');
+  // Additional roots (aliased and unnamed) get distinct user-facing labels without exposing internal root IDs.
+  const multi = folders([
+    { id: ROOT, primary: true, alias: null, path: '/work/exporter' },
+    { id: SECOND, primary: false, alias: 'other', path: '/work/other' },
+    { id: 'src_unnamed_1', primary: false, alias: null, path: '/work/u1' },
+    { id: 'src_unnamed_2', primary: false, alias: null, path: '/work/u2' },
+  ]);
+  const citeOf = root => ({ at: at('src/price.py', root), location: { Lines: { start: 12, end: 12 } } });
+  assert.equal(locator.writtenCitationText(citeOf(ROOT), multi), 'src/price.py:12');
+  assert.equal(locator.writtenCitationText(citeOf(SECOND), multi), '@other/src/price.py:12');
+  const u1 = locator.writtenCitationText(citeOf('src_unnamed_1'), multi);
+  const u2 = locator.writtenCitationText(citeOf('src_unnamed_2'), multi);
+  assert.notEqual(u1, u2);
+  assert.doesNotMatch(u1 + u2, /src_unnamed/);
 });
 
 test('the claims of Rust are told as they are, with their conditions and doubts', () => {
@@ -191,6 +257,34 @@ test('missing evidence says why it is missing, and a relationship names its othe
   assert.equal(missing('budget', 'unique_definition', 'narrow_request'), 'The one definition was not settled. A limit ended the read first. Search fewer locations.');
   assert.equal(missing('outside_selection', 'consumer', 'widen_selection'), 'A consumer was not settled. It may be outside the selected locations. Search more locations.');
   assert.equal(missing('budget', 'coverage', 'folder_status'), 'Part of the selection was not settled. A limit ended the read first. See which folder gave no evidence.');
+  // Missing test and requirement advice never assumes a nonexistent test or requirement exists.
+  assert.equal(missing('no_supporting_evidence', 'test', 'test_assertion'), 'No test was found. Consider adding a test before you change this code.');
+  assert.equal(missing('no_supporting_evidence', 'requirement', 'requirement_review'), 'No requirement was found. Find the document that governs this code, or confirm there is none.');
+  assert.equal(missing('no_supporting_evidence', 'renamed_import', 'read_source'), 'A file imports this name, or may import it, under another name. AIRK does not follow uses under that name. Read the source.');
+  assert.equal(
+    words.missingText({ gap: 'no_supporting_evidence', evidence: 'renamed_import', check: 'read_source', renamed_import: { at: at('use1.py'), line: 1 } }),
+    'A file imports this name, or may import it, under another name. AIRK does not follow uses under that name. See use1.py, line 1.',
+  );
+  // C1: multi-folder status includes the folder name before the path.
+  assert.equal(
+    words.missingText({ gap: 'no_supporting_evidence', evidence: 'renamed_import', check: 'read_source', renamed_import: { at: at('use1.py', ROOT, SPECS), line: 1 } }, status()),
+    'A file imports this name, or may import it, under another name. AIRK does not follow uses under that name. See Specs:use1.py, line 1.',
+  );
+  // Line past the end of an admitted file reports its indexed line limit.
+  assert.equal(words.missingText({ gap: 'no_supporting_evidence', evidence: 'line_out_of_range', check: 'choose_valid_line', line_limit: { path: 'fees.rs', total_lines: 4 } }),
+    'The indexed copy of fees.rs has only 4 lines. Choose a line from 1 to 4, or refresh the index if the file changed.');
+  assert.equal(words.missingText({ gap: 'no_supporting_evidence', evidence: 'line_out_of_range', check: 'choose_valid_line', line_limit: { path: 'one.rs', total_lines: 1 } }),
+    'The indexed copy of one.rs has only 1 line. Choose line 1, or refresh the index if the file changed.');
+  assert.equal(words.missingText({ gap: 'no_supporting_evidence', evidence: 'line_out_of_range', check: 'choose_valid_line', line_limit: { path: 'empty.rs', total_lines: 0 } }),
+    'The indexed copy of empty.rs has no lines. Choose another file or target, or refresh the index if the file changed.');
+  assert.deepEqual(words.lineOutOfRangeEmpty([{ gap: 'no_supporting_evidence', evidence: 'line_out_of_range', check: 'choose_valid_line', line_limit: { path: 'fees.rs', total_lines: 4 } }]),
+    { title: 'The indexed copy of fees.rs has only 4 lines', text: 'Choose a line from 1 to 4, or refresh the index if the file changed.' });
+  assert.deepEqual(words.lineOutOfRangeEmpty([{ gap: 'no_supporting_evidence', evidence: 'line_out_of_range', check: 'choose_valid_line', line_limit: { path: 'empty.rs', total_lines: 0 } }]),
+    { title: 'The indexed copy of empty.rs has no lines', text: 'Choose another file or target, or refresh the index if the file changed.' });
+  // A path containing ". " is never split across title and body.
+  assert.deepEqual(words.lineOutOfRangeEmpty([{ gap: 'no_supporting_evidence', evidence: 'line_out_of_range', check: 'choose_valid_line', line_limit: { path: 'notes v1. draft/fees.rs', total_lines: 4 } }]),
+    { title: 'The indexed copy of notes v1. draft/fees.rs has only 4 lines', text: 'Choose a line from 1 to 4, or refresh the index if the file changed.' });
+  assert.equal(words.lineOutOfRangeEmpty([{ gap: 'no_supporting_evidence', evidence: 'test', check: 'test_assertion' }]), null);
   assert.equal(words.relationshipText(relationship()), 'x.py tests something outside the selected locations. Test not run.');
   const checks = [{ at: at('checks/x.py'), check: 'matched' }, { at: at('docs/spec.md'), check: 'mismatch' }], end = (path, line) => ({ at: at(path), revision: REVISION, content_hash: 'aa', location: { Lines: { start: line, end: line } } });
   const row = rows.mapRow(relationship({ citations: [end('checks/x.py', 3)], target_citations: [end('docs/spec.md', 9), end('src/far.rs', 1)] }), checks, status(), 0);
@@ -309,4 +403,153 @@ test('a document that may hold requirements is a place to look and never a requi
   assert.equal(words.claimText(lead('docs/Payments.xlsx')), 'May hold requirements. AIRK did not read it for this overview: docs/Payments.xlsx');
   assert.deepEqual([card([lead('docs/Payments.xlsx')]).title, card([lead('a.docx'), lead('b.docx')]).title], ['At least 1 document to look in', 'At least 2 documents to look in']);
   assert.equal(card([lead('docs/Payments.xlsx'), stated]).title, 'PAY-1047');
+});
+
+test('freshnessWords says Partial index when a never_indexed folder has scan_incomplete', () => {
+  const now = Date.UTC(2026, 2, 4, 12);
+  const folder = { index_id: 'idx_1', describes: 'folder', state: 'unknown', reason: 'never_indexed', checked_unix_ms: now };
+  const unpublished = { ...status('unknown', []), folders: [folder] };
+  assert.deepEqual(words.freshnessWords(unpublished, now).parts, ['Freshness unknown', 'Never indexed']);
+  const partial = { ...status('unknown', []), coverage: 'partial', coverage_gaps: [{ reason: 'scan_incomplete', index_id: 'idx_1' }], folders: [folder] };
+  assert.deepEqual(words.freshnessWords(partial, now).parts, ['Partly searched', 'Freshness unknown', 'Partial index']);
+});
+
+test('folderFreshnessText and refreshText show job activity, counts, elapsed time and no-progress duration', () => {
+  const now = Date.UTC(2026, 2, 4, 12);
+  const excl = words.folderFreshnessText({
+    index_id: 'idx_1', describes: 'folder', state: 'current', checked_unix_ms: now,
+    job: { job_id: '11'.repeat(32), kind: 'configure', phase: 'preparing', activity: 'applying_exclusion', processed: 120, total: 500, elapsed_ms: 80_000, unpaused_idle_ms: 45_000, stalled: false },
+  }, now);
+  assert.match(excl, /applying an exclusion/);
+  assert.match(excl, /120 of 500 excluded files processed/);
+  assert.match(excl, /running for 1m 20s/);
+  assert.match(excl, /no progress for 45s/);
+
+  const refresh = words.refreshText({
+    id: 'idx_1', job_id: '22'.repeat(32), state: 'running', phase: 'discovering',
+    processed: 250, total: null, paused: false, stalled: false, elapsedMs: 14_000, idleMs: 2_000,
+  });
+  assert.equal(refresh, 'Refreshing · looking for files · 250 files, total not known yet · running for 14s');
+  const stalled = words.refreshText({
+    id: 'idx_1', job_id: '22'.repeat(32), state: 'running', phase: 'publishing',
+    processed: 0, total: null, paused: false, stalled: true, elapsedMs: 615_000, idleMs: 605_000,
+  });
+  assert.equal(stalled, 'Refreshing · no progress for 10m 5s · saving the index · running for 10m 15s');
+
+  // Ruling 1 / S5: evidence replies with processed=0 & total=null omit bogus "0 files done",
+  // and unit drives the noun for status replies.
+  const evidenceNoCount = words.folderFreshnessText({
+    index_id: 'idx_1', describes: 'folder', state: 'refreshing', checked_unix_ms: now,
+    job: { job_id: '33'.repeat(32), processed: 0 },
+  }, now);
+  assert.doesNotMatch(evidenceNoCount, /0 files done/, `S5: evidence reply with no count must not say 0 files done: ${evidenceNoCount}`);
+
+  const objectsChecked = words.folderFreshnessText({
+    index_id: 'idx_1', describes: 'folder', state: 'current', checked_unix_ms: now,
+    job: { job_id: '44'.repeat(32), kind: 'inspect', work: 'checking', phase: 'verifying', unit: 'objects_checked', processed: 1, elapsed_ms: 3_000 },
+  }, now);
+  assert.match(objectsChecked, /1 object checked/);
+  assert.doesNotMatch(objectsChecked, /file checked/);
+
+  const preparingChanges = words.refreshText({
+    id: 'idx_1', job_id: '55'.repeat(32), state: 'running', phase: 'preparing', unit: 'changes_prepared',
+    processed: 20, total: null, paused: false, stalled: false, elapsedMs: 45_000, idleMs: 44_000,
+  });
+  assert.match(preparingChanges, /20 changes prepared/);
+  assert.doesNotMatch(preparingChanges, /20 files/);
+});
+
+test('recognized test files without a test project show as test files and never as tests that ran', () => {
+  const testFile = path => ({
+    section: 'tests',
+    subject: { kind: 'folder', at: at(''), name: 'Exporter' },
+    basis: 'inferred',
+    statement: { kind: 'property', property: 'test_file', value: path },
+    rule: { id: 'test-files', version: 1 },
+    citations: [{ at: at(path), revision: REVISION, content_hash: 'aa', location: { Lines: { start: 1, end: 8 } } }],
+  });
+  const testProject = {
+    section: 'tests',
+    subject: { kind: 'component', at: at('crates/api'), name: 'api' },
+    basis: 'inferred',
+    statement: { kind: 'property', property: 'test_command', value: 'cargo test -p {package}' },
+    rule: { id: 'tests-catalog', version: 1 },
+    citations: [{ at: at('crates/api/Cargo.toml'), revision: REVISION, content_hash: 'aa', location: { Lines: { start: 1, end: 2 } } }],
+  };
+  assert.equal(words.claimText(testFile('tests/test_main.py')), 'Test file: tests/test_main.py');
+  const card = (claims, total) => overviewView.summaryCards(
+    { schema: 'airk.profile/1', member_total: exact(1), claims, sections: [{ section: 'tests', shown: claims.length, total }] },
+    false,
+  ).find(entry => entry.focus === 'tests');
+  assert.deepEqual(
+    [card([testFile('tests/test_main.py')], exact(1)).title, card([testFile('tests/test_main.py')], exact(1)).text],
+    ['1 test file', 'No tests ran'],
+  );
+  assert.equal(card([testFile('tests/test_a.py'), testFile('tests/test_b.py')], exact(2)).title, '2 test files');
+  assert.equal(card([testFile('tests/test_a.py'), testFile('tests/test_b.py')], least(8)).title, 'At least 8 test facts');
+  assert.equal(card([testProject, testFile('scripts/test_extra.py')], exact(2)).title, '2 test facts');
+  assert.equal(card([testFile('tests/test_a.py')], least(1)).title, 'At least 1 test fact');
+  assert.equal(
+    card(Array.from({ length: 8 }, (_, n) => testFile(`tests/test_${n + 1}.py`)), exact(9)).title,
+    '9 test facts',
+  );
+
+  // When a folder's only recognized test files are left out in a fixture or
+  // examples folder, Tests is at_least(0) with complete coverage: Overview and
+  // the briefing say "Not settled" rather than "None found".
+  const fixtureOnlyReply = {
+    schema: 'airk.profile/1',
+    member_total: exact(1),
+    claims: [],
+    sections: [{ section: 'tests', shown: 0, total: least(0) }],
+  };
+  const fixtureCard = overviewView.summaryCards(fixtureOnlyReply, false).find(entry => entry.focus === 'tests');
+  assert.deepEqual([fixtureCard.title, fixtureCard.text], ['Not settled', 'No tests ran']);
+  assert.deepEqual(overviewView.emptySections(fixtureOnlyReply, false), ['Not settled: tests.']);
+  const fixtureBrief = markdown.briefingMarkdown({
+    status: status('current', []),
+    reply: fixtureOnlyReply,
+    more: false,
+    where: 'Exporter',
+    scopes: SOURCES,
+  });
+  assert.match(fixtureBrief, /\*\*Not settled\*\* tests\./);
+  assert.match(fixtureBrief, /No tests ran\./);
+  assert.doesNotMatch(fixtureBrief, /None found|Nothing found/);
+
+  const brief = markdown.briefingMarkdown({
+    status: status('current', []),
+    reply: {
+      schema: 'airk.profile/1',
+      member_total: exact(1),
+      claims: [
+        {
+          section: 'components',
+          subject: { kind: 'folder', at: at(''), name: 'Exporter' },
+          basis: 'inferred',
+          statement: { kind: 'property', property: 'entry_point', value: 'src/main.py' },
+          rule: { id: 'entry-names', version: 1 },
+          citations: [{ at: at('src/main.py'), revision: REVISION, content_hash: 'aa', location: { Lines: { start: 1, end: 6 } } }],
+        },
+        {
+          section: 'stack',
+          subject: { kind: 'folder', at: at(''), name: 'Exporter' },
+          basis: 'observed',
+          statement: { kind: 'property', property: 'language', value: 'python' },
+          rule: { id: 'stack-languages', version: 1 },
+          citations: [{ at: at('src/main.py'), revision: REVISION, content_hash: 'aa', location: { Lines: { start: 1, end: 6 } } }],
+        },
+        testFile('tests/test_main.py'),
+      ],
+      sections: [
+        { section: 'components', shown: 1, total: exact(1) },
+        { section: 'stack', shown: 1, total: exact(1) },
+        { section: 'tests', shown: 1, total: exact(1) },
+      ],
+    },
+    more: false,
+    where: 'Exporter',
+    scopes: SOURCES,
+  });
+  assert.match(brief, /\*\*Components\*\*[\s\S]*Entry point: src\/main\.py\. Inferred\. `src\/main\.py:1–6`[\s\S]*\*\*Stack\*\*[\s\S]*Language: python\. Observed\. `src\/main\.py:1–6`[\s\S]*\*\*Tests\*\*[\s\S]*Test file: tests\/test\\_main\.py\. Inferred\. `tests\/test_main\.py:1–8`[\s\S]*No tests ran\./);
 });

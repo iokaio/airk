@@ -440,6 +440,32 @@ fn session_wait(open: &[String], incomplete: Option<&str>, expired: bool) -> Ses
     }
 }
 
+/// Remove any earlier orphaned `airk-service-<32hex>` split-login entry whose
+/// exact command points to this installation's `airk` image or a provably
+/// deleted AIRK image on a connected, readable drive/parent. Used during fresh
+/// installs even when `login_startup` is off so leftover tasks/units from a
+/// manually deleted installation are cleaned up.
+pub(crate) fn clean_orphaned_split_logins(
+    host: Host,
+    state: &Path,
+    airk: &Path,
+    install_id: Incarnation,
+) -> Result<airk_installer::service_manager::OrphanLoginCleanup> {
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    if airk_ipc::portable_fixture::selected().is_some() {
+        return Ok(airk_installer::service_manager::OrphanLoginCleanup::default());
+    }
+    if host == Host::Macos {
+        return Ok(airk_installer::service_manager::OrphanLoginCleanup::default());
+    }
+    let manager = airk_installer::service_manager::ServiceManager::for_installation(
+        state,
+        airk,
+        &install_id.to_string(),
+    )?;
+    manager.clean_orphaned_split_logins()
+}
+
 /// Register login startup for the installation (`service-login` role).
 /// Returns the phase, outcome and detail; a failure is recorded, not raised.
 pub(crate) fn register_login(
@@ -659,7 +685,9 @@ pub(crate) fn start(airkctl: &Path) -> Result<String> {
     if let Some(result) = super::in_place_journey::start(airkctl) {
         return result;
     }
-    let output = automatic_start_command(std::process::Command::new(airkctl))
+    let mut command = std::process::Command::new(airkctl);
+    command.current_dir(airk_process::detached::service_working_directory()?);
+    let output = automatic_start_command(command)
         .output()
         .with_context(|| format!("service_start_failed: {}", airkctl.display()))?;
     read_start_reply(&output, &mut std::io::stderr().lock())

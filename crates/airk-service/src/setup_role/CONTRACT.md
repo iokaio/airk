@@ -294,6 +294,8 @@ and `airk service repair`. Wrappers copy it and never compose or change it.
 | `complete` | `--report-complete`, after the wrapper's last platform step | `action`, `locations`, `installed`, `summary` |
 | `failed` | Any refused or interrupted plan or placement of a managed installer, and `--report-failure` when a wrapper step fails | `code`, `message` |
 
+The private `--retire-finished-setup` step runs after result delivery. It checks the exact settled operation and writes no installer result. `--report-complete` still refuses removal.
+
 `installed` holds `version`, `program`, `service`, `cli` and `shortcut`, or
 null. `action` also has the value `resume` when Windows finds this package's
 own unfinished setup. When the wrapper itself fails between the native review
@@ -489,7 +491,19 @@ syncs the recovery directories deepest first, with the recovery root last. It
 opens and checks one private directory chain at a time so descriptor use scales
 with directory depth.
 
-### Which kept data Windows Setup uses
+### Retiring finished setup files
+
+The installer or uninstaller finishes all platform steps and gives its result to the caller before calling private `--retire-finished-setup`. Native setup checks the exact finished request under the installation lock and wrapper lease. Windows checks the wrapper's complete marker. Linux and macOS check that the native receipt is closed as Complete and has no failure. For a Unix CLI uninstall, airkctl confirms the receipt and writes and flushes its result before it calls the same mode using the verified recovery image. Cleanup writes no installer result, does not run steps from another operation and does not change the successful exit.
+
+The sweep opens only exact recovery folder names in the account's local app data on Windows or its home folder on Linux and macOS. A link, foreign owner, file with more than one name or item outside the known layouts keeps the folder. The check covers every entry before any is deleted. Windows may find the proved request in an operation folder or in the projection folder. Other admitted requests must be settled. Two older Windows forms also qualify. A headless relay log must name the relay in that exact folder and end with the successful close lines. A resumed-install folder with only the image and the exact complete marker is eligible if no unsettled owner matches its hash. Unix uses the native receipt as proof for older folders too.
+
+Setup deletes the image first and keeps its proof until the other files are gone. It then moves the remaining proof into the sibling name ending in `.removing`. The next finished run can clear that name if it is empty or holds only valid pieces of the same proof. It verifies the exact marker and canonical request, checks their hashes when both remain and keeps either if it identifies an unfinished setup. An empty folder with an ordinary recovery name stays. Other recovery readers continue to recognize only ordinary names.
+
+A failed deletion keeps the proof needed to retry, and the report names the path, size and reason. Purposefully kept objects and unclear recovery folders are reported without keeping another setup folder just for the report. On Windows, Inno starts the verified cleanup copy from a new restricted folder beside the recovery folders and uses that same working folder. Inno holds the copy in use until the helper exits, then retires the copy and its folder. Later Windows sweeps can remove exact `airk-setup-cleanup-<id>` folders if the folder is private and empty or holds only the verified regular `airk-setup.exe` entry. A copy that is in use is skipped silently. If staging fails, Inno reports the retained recovery files and keeps the completed result. Windows writes the report and summary as new files in Inno's private `airk-cleanup-notice` directory, separately from the cleanup program. Native setup opens that directory without following links and rejects a directory that overlaps an installation location or lies inside recovery or cleanup staging. **Open full report** uses the lasting report when one was written.
+
+The sweep protects the fallback inventory that an earlier Keep still needs. Only the final cleanup after **Remove everything** can delete setup records. A Unix inner shell retires just its own image folder. The outer shell retires other finished folders and the removal records, after the result is delivered. airkctl confirms the receipt and flushes the result before calling cleanup. The final pass checks known CLI removal folders, state receipts, prior inventories and setup history before deleting anything from these records. It leaves receipts that a retained Unix recovery folder may still need for these locations. A proved finished CLI removal can retire its verified program copy even if a retained receipt or an unclear record stops the rest of the cleanup. Earlier verified failure receipts and superseded receipts can go with the removed state folder. Verified history from an earlier Windows installer follows the same storage rule as current history. It uses the same storage grouping and order as the Setup review, so an older Keep superseded by adoption or purge cannot reappear when the installation ID changes. A separate Keep retains its own records and data. `active-setup.json` goes last, after all the records it supersedes. If there is doubt about those records they stay, and Setup explains why. The setup locks and unproven empty parents remain.
+
+## Which kept data Windows Setup uses
 
 The owner decided on 22 December 2026 that a new Windows installation uses the
 data of the last "Keep my indexes and settings" uninstall again. `kept::select`
@@ -704,14 +718,229 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   data `airk/service-data-*.owner.json`; logs `logs-*.owner.json` or
   `job-errors-*.owner.json`; cache `service-*`/`cache-*.owner.json`; program
   `payload-inventory.json` or `install-record.json`.
-- **Orphaned login entry** (`ServiceManager::replace_orphaned_split_login`,
-  Windows Task Scheduler and Linux systemd user). When no owned registration
-  exists but the OS has an entry with this installation's derived name, it is
-  removed and re-registered only when it has exactly one command: this
-  installation's `airk` image with arguments `__airk_role service-login
-  --install-id <32 lowercase hex>`. Otherwise registration refuses with
-  `login_startup_ownership_unproven` naming the difference. The outcome is
-  `replaced_orphaned`.
+- **Orphaned login entry** (`ServiceManager::replace_orphaned_split_login` and
+  `ServiceManager::clean_orphaned_split_logins`, Windows Task Scheduler and
+  Linux systemd user). When no owned registration exists but the OS has an
+  entry with this installation's derived name, it is removed and re-registered
+  only when it has exactly one command: this installation's `airk` image with
+  arguments `__airk_role service-login --install-id <32 lowercase hex>`, plus
+  on Windows principal and logon trigger both resolved to the installing user's
+  SID (and no non-logon triggers) and on Linux the whole unit file matching
+  AIRK's generated definition with no `<unit>.service.d` drop-in folder.
+  Otherwise registration refuses with `login_startup_ownership_unproven` naming
+  the difference. The outcome is `replaced_orphaned`. In addition, both
+  `register_login` and fresh installs with `login_startup = false` scan other
+  `airk-service-<32 lowercase hex>` entries and remove only those whose exact
+  single command runs either this installation's `airk` image or a provably
+  missing AIRK client image (`.../bin/airk.exe` on Windows, `.../bin/airk` on
+  Linux) on a connected, mounted, readable drive/parent
+  (`airk_installer::path_absence`, requiring `stat(mount).dev != stat(parent).dev`
+  for `/mnt/<vol>`, `/media/<user>/<vol>`, `/run/media/<user>/<vol>`, and
+  `/Volumes/<vol>`) with `__airk_role service-login --install-id <32 lowercase
+  hex>`, on Windows with principal and logon trigger SIDs verified both in the
+  scan and in a single-task recheck immediately before deletion, and on Linux
+  only when the whole unit file matches AIRK's generated definition with no
+  `<unit>.service.d` drop-in folder. Any modified unit, drop-in unit, or AIRK
+  split-login entry whose volume is unmounted/disconnected or parent unreadable
+  is left in place and named in setup leftovers; tasks belonging to another
+  account or live other installations are left untouched. Unmounted volumes are
+  recognized only under `/mnt`, `/media`, `/run/media`, and `/Volumes`; if an
+  AIRK installation lives on an unmounted volume mounted elsewhere (for example
+  an `fstab` `noauto` mount or automount outside those four prefixes), its empty
+  mount folder looks missing during a fresh install and Setup may disable and
+  delete its sign-in unit and replace `~/.local/bin/airk` and its `rk` launcher
+  while leaving the program and data on the volume untouched.
+- **Orphaned Windows uninstall registration** (`inno::registration`, Decision
+  198). During a fresh Windows Inno install with no unsettled active setup and
+  no settled removal owner, Setup inspects HKCU `AppKey`
+  (`{1A421FBD-1C33-47AD-9770-AE490F2737CF}_is1`) read-only without requiring
+  surviving setup records. If the entry is AIRK's own (`DisplayName = AIRK
+  Service`, `Publisher = Ioka LLC`, zero subkeys, stock `"<P>\uninsNNN.exe"`
+  and `"<P>\uninsNNN.exe" /SILENT` commands) and both `<P>` and
+  `<P>\uninsNNN.exe` are provably missing on a connected, listable drive parent
+  (`airk_installer::path_absence::probe_windows_path`: drive root present and
+  readable, nearest existing ancestor is a readable real directory without
+  reparse points, and Win32 reports `ERROR_FILE_NOT_FOUND` or
+  `ERROR_PATH_NOT_FOUND`), Setup discloses replacement in one sentence on the
+  review (without appending the generic absence line), omits `AppKey` from
+  `unproven_preserved`, and re-verifies the live entry and paths (including
+  parent listing via `FindFirst`/`FindClose` and `CreateFileW`
+  `FILE_LIST_DIRECTORY` fallback for empty drive roots) in Inno under the
+  wrapper lease immediately before removing the single dead PATH entry and
+  matching `AIRK Admin.lnk` shortcut and deleting `AppKey`. Otherwise Setup
+  refuses with `installation_drive_disconnected` (naming both reconnecting the
+  drive and removing `AppKey` when the drive no longer exists),
+  `installation_folder_unreadable` (naming the link, junction, or error and
+  offering the same `AppKey` removal step when the path can no longer be read),
+  or `uninstall_registration_unproven`. An unsettled `active-setup.json`
+  (removal or install) blocks `--plan` with its existing refusal
+  (`clean_break_removal_incomplete` or `installation_in_progress`) before Inno
+  can delete `AppKey`.
+- **Orphaned Unix CLI alias launcher** (`shortcuts::orphaned_unix_launcher_target`).
+  When `~/.local/bin/<alias>` exists without a receipt on Linux or macOS, Setup
+  treats it as replaceable only when it is a regular owner-private file (not a
+  symlink) whose bytes match AIRK's exact generated POSIX launcher template for
+  this target or for a provably missing `/bin/airk` or
+  `/AIRK.app/Contents/MacOS/airk` target checked through
+  `airk_installer::path_absence` (requiring an active mount point for
+  `/mnt/<vol>`, `/media/<user>/<vol>`, `/run/media/<user>/<vol>`, and
+  `/Volumes/<vol>`). Any modified or foreign file stays a collision, and any
+  exact AIRK launcher on an unmounted/unreadable volume is left in place and
+  named in leftovers or the collision refusal. As with sign-in units, Setup
+  recognizes unmounted volumes only under those four prefixes; a launcher
+  pointing into an unmounted volume mounted elsewhere may be replaced during a
+  fresh install while leaving the volume untouched.
+
+- **Partly deleted installations, orphaned install pointers, and unreadable indexes**
+  (Decision 198, F3 Part 2a).
+  - **Health and Inno custody (`reuse::verify_healthy`, `inno::require_custody_with`).**
+    `verify_healthy` requires `require_start_custody` (so a missing `uninsNNN.exe`,
+    `uninsNNN.dat`, or `wrapper-handoff.json` offers `repair` rather than `reuse`)
+    and requires both an existing owned `data` folder and zero missing, unreadable,
+    or older-format retained indexes. During `repair`, a missing `program` folder
+    or missing `wrapper-handoff.json` is allowed only when a settled placement for
+    that exact `InstallationImage` exists; any present modified `wrapper-handoff.json`
+    or uninstaller file still refuses with `inno_custody_unverified`.
+  - **Missing or partly deleted `<program>` folder (`transaction::read_placement_at_pointer`,
+    `in_place::verify_installation`).** When `current.json` points to a deleted
+    `<program>` or missing `install-record.json` on a connected readable parent,
+    Setup reconstructs the installation from a matching settled `ActiveSetup` in
+    `active-setup.json` or `setup-history/*.json` for in-place repair/upgrade.
+    If `<program>` is `DefinitelyMissing`, `Prepare` recreates private `<program>`.
+    If `<program>` exists with surviving files, Setup requires a verified prior
+    inventory (from `<program>/payload-inventory.json` or
+    `<state>/setup/prior-inventories/*.json`) whose SHA-256 equals the settled
+    inventory digest; without one it refuses with `in_place_payload_unverified`,
+    names `<program>`, and advises renaming it. Listed files whose bytes differ
+    and unlisted files colliding with any new package path refuse with
+    `in_place_payload_unverified`; other unlisted stray files stay untouched and
+    are named in the review and receipt. During `--plan`, Setup records a private
+    per-run program snapshot (`plan-program-review.json`: missing vs present,
+    native folder identity, whether `<program>` was recreated after AIRK was
+    installed, and sorted unlisted files). When `<program>` was recreated (even
+    empty), `plan.txt` discloses `"The program folder <folder> was created again
+    after AIRK was installed. Setup installs AIRK's files into it."` `Prepare`
+    compares live `<program>` against that snapshot before archiving or writing
+    anything, refusing with `setup_review_changed` on any mismatch or undisclosed
+    recreation. Disconnected or unreadable paths refuse with
+    `installation_drive_disconnected` or `installation_folder_unreadable`.
+    On macOS, `unix_replacement::place::install` runs `place_app` even when no
+    prior inventory survived; when `<program>/AIRK.app` is absent, Setup places
+    the verified staged bundle with no-replace `publish_new_to` (`RENAME_EXCL`)
+    so a concurrently appearing entry is never overwritten and a crash after
+    placement resumes idempotently, while an existing `AIRK.app` matching neither
+    package is still refused untouched (`check_swap_volume` also tolerates an
+    absent `AIRK.app` while still verifying swap support on the volume).
+  - **Orphaned `current.json` without setup history (Row 5, `in_place::inspect_orphaned_pointer`).**
+    When `current.json` exists, `<program>` is `DefinitelyMissing`, and no settled
+    `ActiveSetup` matches it, Setup probes `<base>/trim/<install_id>/state-3/{data/indexes,state/service}`
+    using the chosen/default bases (or bases inferred from `operation.locations`
+    when no explicit review base flags were supplied): disconnected or unreadable
+    paths refuse; readable `state` (with readable or missing `data`) keeps that
+    storage, preserves readable indexes byte-for-byte, and queues rebuilds for
+    missing/unreadable indexes (when `<data>` is missing, the disclosure says
+    saved service settings are kept and Setup will request a rebuild); `data` present with `state` missing refuses
+    (`installation_state_missing`) rather than installing empty storage over
+    `data`; when `program`, `data`, and `state` are all `DefinitelyMissing` in
+    the checked folders, Setup installs fresh and discloses pointer replacement,
+    the checked `<data>` and `<state>` folders, and that indexes in another
+    folder stay untouched and can be kept by choosing those folders in Setup.
+    `current.json` stays on disk until `Owner::admit` has durably saved and
+    synced `active-setup.json`; the reviewed leftover pointer is stored beside
+    the operation (`orphaned-pointer.json`) so a resumed run after admission
+    re-verifies exact pointer bytes and `DefinitelyMissing` before deleting
+    `current.json`.
+  - **Missing, damaged, or unreadable settings database (`in_place::recoverable_publications`,
+    `in_place::inspect_orphaned_pointer`, `in_place::kept_publications`).**
+    Setup does not automatically reset a missing or damaged `service-1.4.sqlite3`
+    in 1.10.3. Read-only review refusals (`--plan`, `--confirm-review`,
+    `reuse::verify_healthy`, `kept::select`) stop before making changes and say
+    `"Nothing was changed."` (or `"Nothing was replaced or deleted."`), while
+    checks after setup has started mutating or on a resumed run (`run_locked`,
+    `drain`, `kept::index_again`, `inspect_unsettled_keep_storage`) omit that
+    sentence. The sentence describes the review that prints it: an earlier
+    `Prepare` that was refused may already have moved the settled setup record to
+    `setup-history`. Each settings-database refusal names `<state>/service-1.4.sqlite3`
+    and `<state>`, preserves the underlying cause at the end (`Cause: ...`) so a
+    permission error is not disguised as corruption, and gives a working
+    action for its state. Setup gives separate guidance for contention.
+    - In-place repair or upgrade, kept data and orphaned state checks retry native
+      index and SQLite lock contention within one five-second observation, with
+      25 ms between attempts. An observation that runs out of time reports
+      `setup_index_busy` even on the first read. The message names the index
+      when known, otherwise the settings database. Close Setup, wait until
+      indexing has finished or stop AIRK with `airk service stop`, then start
+      Setup again. Only checks before changes say "Nothing was changed."
+      Removal review proceeds while indexes are in use.
+    - In-place repair/upgrade (`in_place_state_incompatible`, both when
+      `<program>` is present and when `<program>` was deleted while setup
+      records remain) names closing the holding program, restoring
+      `service-1.4.sqlite3` from backup, or stopping AIRK, moving
+      `service-1.4.sqlite3` (and any `-wal`, `-shm`, `service-1.4.owner.json`
+      and `index-catalog-genesis.json`) out of `<state>` while leaving
+      `<state>/setup` in place, moving `<data>` to another folder (when
+      present), and running Setup again. No uninstall is required.
+    - Orphaned install pointer without setup records (`in_place_state_incompatible`)
+      names closing the holding program, restoring `<state>` from backup, or
+      moving `<state>` (and `<data>` when present) to another folder before
+      running Setup again.
+    - Kept data after uninstall (`kept_data_format_unsupported`) names choosing
+      other data folders (`/DATA` and `/CACHE`) while preserving
+      `is_other_version` classification for unsupported schemas/contracts.
+    - Deleted `<state>` folder with saved installation records still present
+      (`setup_owner_refused`) names `<state>` and asks to restore it; without a
+      backup, neither repair nor uninstall works in 1.10.3.
+    - Guard against stripped state (`require_state_database_when_data_bound`):
+      when `service-1.4.sqlite3`, `service-1.4.owner.json`, and
+      `index-catalog-genesis.json` are all absent from `<state>` while
+      `<data>/service-data-1.4.owner.json` exists, `reuse::verify_healthy`,
+      in-place repair/upgrade, `inspect_orphaned_pointer`, and kept-data checks
+      refuse with the matching message rather than reporting no damage or
+      claiming indexes were kept. A fresh installation that never opened a
+      database has no `service-data-1.4.owner.json` and continues to pass.
+  - **Missing `<data>`, deleted `index.sqlite3` / active slot, and unreadable/corrupt indexes (`checkpoint::inspect_recoverable_publications`,
+    `kept::index_again`, `Kernel::rebuild_service_for`, `Replacement::commit_observed`).**
+    In-place repair/upgrade allows a missing `<data>` folder (recreating it privately
+    in `Prepare`), and fresh install over kept data (`in_place::kept_publications`)
+    reuses the same recoverable inspection so one damaged or missing kept index
+    rebuilds automatically while healthy siblings stay untouched (future index
+    schemas and damaged service registries still refuse with
+    `kept_data_format_unsupported`). When `index.sqlite3` is deleted while
+    `active.json` stays (with or without leftover `-wal`/`-shm`),
+    `capture_publication` classifies a finished index (`!project_setup_pending`)
+    as `UnavailableStorage` while an unbuilt index (`project_setup_pending`)
+    stays `Empty`. Only typed `CorruptIndex` errors raised directly while reading
+    an index's own files (`index.sqlite3` corruption/empty file, deleted active
+    `incarnations/<slot>` directory, interrupted FTS5
+    rebuild marker, or empty/truncated/invalid-JSON `active.json`) classify an
+    index as unreadable; valid-JSON unknown `active.json`, `SQLITE_SCHEMA`,
+    service registry errors, adoption receipt errors, future index schemas, OS
+    permission denials, active locks, symlinks/reparse points, disconnected
+    drives, and foreign ownership continue to refuse without queueing rebuilds.
+    Missing/unreadable/older indexes are named in `plan.txt` (up to `MAX_NAMED = 20`
+    plus `"and N more"`), while healthy sibling indexes keep their exact bytes.
+    Before `VerifyPlacement` queues `JobKind::Rebuild` (deterministic key
+    `airk/setup-kept-reindex/1`), saved receipts say only that the index is
+    missing or unreadable. The receipt records queue acceptance after the job
+    is accepted, and any refusal replaces the provisional notice. Setup reports
+    the accepted or refused request in the Windows and Unix completion summary.
+    When Setup requests a rebuild, its completion text says that saved service
+    settings and any healthy indexes were kept. `RecoveryField::KeepsIndexes`
+    reports `"reindex"` or `"reindex_refused"` (not `"true"`), and Windows Inno
+    re-reads `keeps-indexes` from the retained `operation-request.json` after
+    `CompleteSetup` for both `KeepsIndexes` and `IndexesAgain`. Native
+    completion consumes the ordinary `operation.json` name.
+    `Kernel::rebuild_service_for` and `Replacement::commit_observed` tolerate a
+    corrupt previous slot, deleted active incarnation slot, deleted
+    `index.sqlite3` (with or without `-wal`/`-shm`), or corrupt `active.json`
+    when rebuilding from scratch. In 1.10.3, a worker can stop before taking
+    that rebuild job if it cannot read which index copy to use or the copy is
+    missing. Setup asks the user to check the job in AIRK Management and gives
+    the steps to remove the folder and add it with a new name if it fails.
+  - **Missing Windows `AppKey` on in-place repair/upgrade (Row 10).**
+    `PlacementRegistrationAllowed` in `installers/windows/airk-service.iss` allows
+    a missing `AppKey` when `PlacementKind <> 'install'` (while still refusing an
+    `AppKey` pointing to a different program folder).
 
 Regressions: `a_failed_owner_of_another_operation_is_archived_and_released_under_takeover`,
 `an_expired_owner_without_a_readable_receipt_is_taken_over_only_after_expiry`,

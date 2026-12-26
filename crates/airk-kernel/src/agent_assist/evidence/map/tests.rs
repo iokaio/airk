@@ -328,12 +328,215 @@ fn a_path_is_one_admitted_file_and_a_line_its_definition() -> Result<()> {
         panic!("the file is indexed");
     };
     assert_eq!(line.items[0].citation.location, lines(7, 9));
-    assert!(matches!(
+    assert_eq!(
         ask.path("src/money.rs", Some(99))?,
-        PathMatch::Found(found) if found.items.is_empty() && found.complete
-    ));
+        PathMatch::LineOutOfRange {
+            path: "src/money.rs".into(),
+            total_lines: 9,
+        }
+    );
     assert_eq!(ask.path("src/none.rs", None)?, PathMatch::Absent);
     assert_eq!(ask.path("../src/money.rs", None)?, PathMatch::Absent);
+    Ok(())
+}
+
+/// Decision 195 (#9): a line past the end of one admitted line-based file
+/// reports its line count; a line inside the file without a definition keeps
+/// today's empty `Found`; duplicate copies report `Copies`; and a withheld or
+/// unselected file returns the exact same serialized reply byte-for-byte for
+/// a line inside and a line past its end.
+#[test]
+fn line_out_of_range_reports_limit_only_for_one_admitted_file() -> Result<()> {
+    use crate::change_map::Mapping;
+    use airk_core::{
+        change_map::{ChangeMapRequest, member::MAX_ASK_BYTES},
+        scoped_reads::MemberSelection,
+    };
+
+    let folder = indexed(&[
+        (
+            "fees.rs",
+            "// header comment\npub fn trail_pass_fee(days: u32) -> u32 {\n    days * 10\n}\n",
+        ),
+        ("empty.rs", ""),
+    ])?;
+    let ask = Ask::of(&folder);
+    // Line 1 is a comment (inside the 4-line file, no definition): stays Found(empty).
+    assert!(matches!(
+        ask.path("fees.rs", Some(1))?,
+        PathMatch::Found(found) if found.items.is_empty() && found.complete
+    ));
+    // Line 999 is past the 4-line file: reports LineOutOfRange with total_lines = 4.
+    assert_eq!(
+        ask.path("fees.rs", Some(999))?,
+        PathMatch::LineOutOfRange {
+            path: "fees.rs".into(),
+            total_lines: 4,
+        }
+    );
+    // Empty file has 0 lines.
+    assert_eq!(
+        ask.path("empty.rs", Some(1))?,
+        PathMatch::LineOutOfRange {
+            path: "empty.rs".into(),
+            total_lines: 0,
+        }
+    );
+
+    // Run full map_change + Mapping over the real index and serialize to JSON bytes.
+    let map_reply_bytes = |ask: &Ask<'_>, target: &str| -> Result<Vec<u8>> {
+        let request: ChangeMapRequest = serde_json::from_value(serde_json::json!({
+            "subject": {"kind": "target", "target": target}
+        }))?;
+        let roots = ask
+            .member
+            .roots
+            .iter()
+            .map(|root| root.source_root_id)
+            .collect::<Vec<_>>();
+        let mut mapping = Mapping::new(
+            &request,
+            [(
+                MemberSelection::whole(ask.member.index_id, roots),
+                MAX_ASK_BYTES,
+            )],
+        );
+        let read = ask.folder.kernel.current_reader()?;
+        let revision = crate::current::runtime::envelope(&read)?.token;
+        let answer = loop {
+            match mapping.step(false)? {
+                Ok(answer) => break answer,
+                Err(open) => {
+                    for asked in open {
+                        let answered = ask.run(asked.lookups.clone())?;
+                        mapping.answered(asked, revision, answered.map.answers)?;
+                    }
+                }
+            }
+        };
+        Ok(serde_json::to_vec(&answer.page(0, 4)?)?)
+    };
+
+    // Admitted file: fees.rs:999 reports line_out_of_range + line_limit, while
+    // fees.rs:0 and overflowing line numbers keep today's definition/qualify_target reply.
+    let past_end: serde_json::Value =
+        serde_json::from_slice(&map_reply_bytes(&ask, "fees.rs:999")?)?;
+    assert_eq!(
+        past_end["missing"],
+        serde_json::json!([{
+            "gap": "no_supporting_evidence",
+            "evidence": "line_out_of_range",
+            "check": "choose_valid_line",
+            "line_limit": {"path": "fees.rs", "total_lines": 4}
+        }])
+    );
+    for unchanged in ["fees.rs:0", "fees.rs:99999999999999999999999999999999"] {
+        let reply: serde_json::Value = serde_json::from_slice(&map_reply_bytes(&ask, unchanged)?)?;
+        assert_eq!(
+            reply["missing"],
+            serde_json::json!([{
+                "gap": "no_supporting_evidence",
+                "evidence": "definition",
+                "check": "qualify_target"
+            }]),
+            "{unchanged}"
+        );
+    }
+
+    // Security invariant (Decision 195): both an unselected (owner-excluded) and
+    // a withheld (agent-excluded) file give the EXACT same reply byte-for-byte
+    // for a line inside the file (line 2) and a line past its end (line 999).
+    let unselected_owner = Ask::of(&folder).excluding("fees.rs");
+    let owner_inside = map_reply_bytes(&unselected_owner, "fees.rs:2")?;
+    let owner_past_end = map_reply_bytes(&unselected_owner, "fees.rs:999")?;
+    assert_eq!(owner_inside, owner_past_end);
+    let owner_json: serde_json::Value = serde_json::from_slice(&owner_past_end)?;
+    assert_eq!(
+        owner_json["missing"],
+        serde_json::json!([{
+            "gap": "outside_selection",
+            "evidence": "definition",
+            "check": "widen_selection"
+        }])
+    );
+
+    let withheld_agent = Ask::of(&folder).excluding("fees.rs").agent();
+    let agent_inside = map_reply_bytes(&withheld_agent, "fees.rs:2")?;
+    let agent_past_end = map_reply_bytes(&withheld_agent, "fees.rs:999")?;
+    assert_eq!(agent_inside, agent_past_end);
+    let agent_json: serde_json::Value = serde_json::from_slice(&agent_past_end)?;
+    assert_eq!(
+        agent_json["missing"],
+        serde_json::json!([{
+            "gap": "no_supporting_evidence",
+            "evidence": "definition",
+            "check": "qualify_target"
+        }])
+    );
+
+    // Over-long path (> MAX_CLAIM_TEXT = 1,024 bytes): never falls through to
+    // MissingKind::Definition on an admitted file; reports PathMatch::Cut (and
+    // budget/unique_definition in Mapping), while excluded and withheld files
+    // stay byte-for-byte identical between line 2 and line 999.
+    let directories = "d/".repeat(508);
+    let at_limit = format!("{directories}fees0.rs");
+    let long_path = format!("{directories}feeslong.rs");
+    assert_eq!(at_limit.len(), 1_024);
+    assert_eq!(long_path.len(), 1_027);
+    // Publish both logical paths with the retained text of fees.rs. The map
+    // reads the index, so neither path needs to exist on the host filesystem.
+    let kernel = &folder.kernel;
+    let read = kernel.current_reader()?;
+    let mut projection = kernel.current_scan_projection(&read)?;
+    drop(read);
+    let fees = projection.artifacts["fees.rs"].clone();
+    for path in [&at_limit, &long_path] {
+        let mut artifact = fees.clone();
+        artifact.path.clone_from(path);
+        projection.artifacts.insert(path.to_string(), artifact);
+    }
+    {
+        let writer = kernel.store.lock()?;
+        kernel.publish_current_projection(
+            &writer,
+            &projection,
+            &kernel.publication_reservation()?,
+        )?;
+    }
+    let long_ask = Ask::of(&folder);
+    assert_eq!(
+        long_ask.path(&at_limit, Some(999))?,
+        PathMatch::LineOutOfRange {
+            path: at_limit,
+            total_lines: 4,
+        }
+    );
+    assert_eq!(long_ask.path(&long_path, Some(999))?, PathMatch::Cut);
+    let long_reply: serde_json::Value =
+        serde_json::from_slice(&map_reply_bytes(&long_ask, &format!("{long_path}:999"))?)?;
+    let missing = long_reply["missing"].as_array().expect("missing array");
+    assert!(
+        missing
+            .iter()
+            .any(|entry| entry["gap"] == "budget" && entry["evidence"] == "unique_definition"),
+        "expected budget/unique_definition for over-long path, got: {missing:?}"
+    );
+    assert!(
+        !missing
+            .iter()
+            .any(|entry| entry["evidence"] == "definition"),
+        "over-long admitted path must not report missing definition: {missing:?}"
+    );
+    let long_unselected = Ask::of(&folder).excluding(&long_path);
+    assert_eq!(
+        map_reply_bytes(&long_unselected, &format!("{long_path}:2"))?,
+        map_reply_bytes(&long_unselected, &format!("{long_path}:999"))?,
+    );
+    let long_withheld = Ask::of(&folder).excluding(&long_path).agent();
+    assert_eq!(
+        map_reply_bytes(&long_withheld, &format!("{long_path}:2"))?,
+        map_reply_bytes(&long_withheld, &format!("{long_path}:999"))?,
+    );
     Ok(())
 }
 

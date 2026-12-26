@@ -302,10 +302,40 @@ impl Kernel {
         rebuild()
     }
 
-    pub(crate) fn source_policy_digest(&self) -> Result<Option<Sha256Digest>> {
+    /// The digest of the exclusions that scans run with, if there are any.
+    pub fn source_policy_digest(&self) -> Result<Option<Sha256Digest>> {
         self.source_policy_for_work()?
             .map(|policy| policy.identity())
             .transpose()
+    }
+
+    pub(crate) fn expected_policy_full_scope(&self) -> bool {
+        let Ok(state) = self.source_policy.lock() else {
+            return false;
+        };
+        let Some(policy) = state.expected.clone() else {
+            return false;
+        };
+        drop(state);
+        self.policy_observation_has_full_scope(&policy)
+    }
+
+    /// The locally persisted source-policy application report for the active
+    /// capsule, even after `physical_cleanup_pending` has cleared (used to
+    /// reconcile a catalog write that failed after the local capsule saved).
+    pub fn applied_source_policy_report(&self) -> Result<Option<SourcePolicyApplyReport>> {
+        let state = self
+            .source_policy
+            .lock()
+            .map_err(|_| SourcePolicyReadUnavailable)?;
+        let matching = match &state.expected {
+            Some(expected) => state
+                .capsule
+                .as_ref()
+                .filter(|capsule| capsule.policy == **expected),
+            None => state.capsule.as_ref(),
+        };
+        Ok(matching.and_then(|capsule| capsule.application.clone()))
     }
 
     pub(crate) fn require_source_policy_scope(&self) -> Result<()> {
@@ -453,6 +483,16 @@ impl Kernel {
         Ok(Some(observation))
     }
 
+    /// The folders that AIRK left out because the index was over a size limit.
+    /// An index status holds them, which only a reader of the whole index gets.
+    pub(crate) fn left_out_for_size(
+        &self,
+    ) -> Result<Option<airk_core::source_policy::LeftOutForSize>> {
+        Ok(self
+            .source_policy_for_work()?
+            .and_then(|policy| airk_core::source_policy::LeftOutForSize::of(&policy)))
+    }
+
     /// Only an exact registry-admitted Configure job calls this operation. The
     /// caller has drained old workers and closed all ordinary read delivery.
     /// Persist the deny before publication, and never read or change source files.
@@ -463,6 +503,10 @@ impl Kernel {
     ) -> Result<SourcePolicyApplyReport> {
         self.require_unrestricted_read()?;
         self.validate_source_policy_binding(policy)?;
+        crate::service_execution::progress_activity(Some(
+            airk_core::service_progress::WorkActivity::ApplyingExclusion,
+        ));
+        crate::service_execution::progress_phase(airk_core::service_progress::WorkPhase::Preparing);
         crate::service_execution::checkpoint()?;
         let mut selected = self.clone();
         // The caller's selection, if there is one, remains an external
@@ -481,6 +525,16 @@ impl Kernel {
         };
         // Maintenance takes its own replacement and writer leases.
         selected.finish_source_policy_cleanup(capsule)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn on_test_removal_batch() {
+        tests::run_removal_batch_hook();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn on_test_payload_batch() {
+        tests::run_payload_batch_hook();
     }
 
     fn publish_source_policy(
@@ -623,7 +677,10 @@ impl Kernel {
                         );
                     }
                     let mut changes = Vec::new();
-                    for path in paths.paths {
+                    for (checked, path) in paths.paths.into_iter().enumerate() {
+                        if checked % 256 == 0 {
+                            crate::service_execution::checkpoint()?;
+                        }
                         let source = airk_store::roots::source_location(
                             &self.root_id(),
                             &state.configuration.roots,
@@ -639,6 +696,7 @@ impl Kernel {
                         }
                     }
                     removed_artifacts = changes.len() as u64;
+                    crate::service_execution::progress_total_files(Some(removed_artifacts));
                     let mut retired_components = Vec::new();
                     if read.resource_reference("analysis")?.is_some() {
                         retired_components.push("analysis".into());
@@ -683,6 +741,27 @@ impl Kernel {
                     }
                     drop(read);
                     let publish = || {
+                        let mut on_progress =
+                            |event: airk_store::index::BatchProgress| -> Result<()> {
+                                crate::service_execution::checkpoint()?;
+                                match event {
+                                    airk_store::index::BatchProgress::FilesRemoved(delta) => {
+                                        crate::service_execution::progress_prepared(delta);
+                                        #[cfg(test)]
+                                        Self::on_test_removal_batch();
+                                    }
+                                    airk_store::index::BatchProgress::PayloadsChecked(delta) => {
+                                        crate::service_execution::progress_phase(
+                                            airk_core::service_progress::WorkPhase::Retiring,
+                                        );
+                                        crate::service_execution::progress_verified(delta);
+                                        #[cfg(test)]
+                                        Self::on_test_payload_batch();
+                                    }
+                                }
+                                crate::service_execution::checkpoint()?;
+                                Ok(())
+                            };
                         crate::current::CurrentUpdater {
                             store: &self.store,
                             quota: &quota,
@@ -691,7 +770,11 @@ impl Kernel {
                             reservation: &reservation,
                             configuration: Some(&configuration),
                         }
-                        .apply_with_resources(&changes, resources)
+                        .apply_with_resources_progress(
+                            &changes,
+                            resources,
+                            &mut on_progress,
+                        )
                     };
                     let committed = if restricts || removed_artifacts > 0 {
                         self.store.with_current_reader_exclusion(writer, publish)?
@@ -737,6 +820,77 @@ impl Kernel {
         Ok(capsule)
     }
 
+    /// Record the outcome of an already-executed shared maintenance pass into a
+    /// pending source-policy receipt without running a second maintenance pass
+    /// (S9). Returns `None` when no local cleanup is pending.
+    pub fn record_pending_source_policy_cleanup(
+        &self,
+        removed_files: u64,
+        pending: bool,
+    ) -> Result<Option<SourcePolicyApplyReport>> {
+        let mut capsule = {
+            let state = self
+                .source_policy
+                .lock()
+                .map_err(|_| SourcePolicyReadUnavailable)?;
+            let Some(capsule) = state.capsule.as_ref().filter(|capsule| {
+                capsule
+                    .application
+                    .as_ref()
+                    .is_some_and(|report| report.physical_cleanup_pending)
+            }) else {
+                return Ok(None);
+            };
+            capsule.clone()
+        };
+        let report = capsule
+            .application
+            .as_mut()
+            .expect("saved policy removal receipt");
+        if removed_files > 0 {
+            crate::service_execution::progress_verified(removed_files);
+        }
+        report.reclaimed_files = report
+            .reclaimed_files
+            .checked_add(removed_files)
+            .context("policy reclaimed-file count overflow")?;
+        report.physical_cleanup_pending = pending;
+        report.cleanup_error = None;
+        let report = report.clone();
+        let mut state = self
+            .source_policy
+            .lock()
+            .map_err(|_| SourcePolicyReadUnavailable)?;
+        capsule.save(&state.directory)?;
+        state.capsule = Some(capsule);
+        Ok(Some(report))
+    }
+
+    /// Finish pending physical object cleanup left after a previous
+    /// `apply_source_policy` run (for example during an automatic `Maintain` job).
+    pub fn finish_pending_source_policy_cleanup(&self) -> Result<Option<SourcePolicyApplyReport>> {
+        let capsule = {
+            let state = self
+                .source_policy
+                .lock()
+                .map_err(|_| SourcePolicyReadUnavailable)?;
+            state
+                .capsule
+                .as_ref()
+                .filter(|capsule| {
+                    capsule
+                        .application
+                        .as_ref()
+                        .is_some_and(|report| report.physical_cleanup_pending)
+                })
+                .cloned()
+        };
+        let Some(capsule) = capsule else {
+            return Ok(None);
+        };
+        Ok(Some(self.finish_source_policy_cleanup(capsule)?))
+    }
+
     fn finish_source_policy_cleanup(
         &self,
         mut capsule: PolicyCapsule,
@@ -746,6 +900,9 @@ impl Kernel {
             .as_mut()
             .expect("saved policy removal receipt");
         if report.physical_cleanup_pending {
+            crate::service_execution::progress_phase(
+                airk_core::service_progress::WorkPhase::Retiring,
+            );
             let cleanup = if report.no_index {
                 if self.service_collection.is_some() {
                     self.retire_service_incarnations().map(|cleanup| {
@@ -773,6 +930,9 @@ impl Kernel {
             };
             match cleanup {
                 Ok((files, bytes, pending)) => {
+                    if files > 0 {
+                        crate::service_execution::progress_verified(files);
+                    }
                     report.reclaimed_files = report
                         .reclaimed_files
                         .checked_add(files)
@@ -910,7 +1070,9 @@ mod tests {
                 rule_id: DenyId::from_identity(Incarnation::from_bytes([1; 16])),
                 reason: DenyReason::Trim,
                 created_epoch: CatalogRevision::INITIAL,
+                size: None,
             }],
+            generated_files: None,
         };
         Ok((owner, kernel, policy))
     }
@@ -1428,6 +1590,509 @@ mod tests {
             bytes,
             "unknown policy must not lose its retained marker through reset preparation"
         );
+        Ok(())
+    }
+
+    thread_local! {
+        static REMOVAL_BATCH_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+            const { std::cell::RefCell::new(None) };
+        static PAYLOAD_BATCH_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn run_removal_batch_hook() {
+        if let Some(hook) = REMOVAL_BATCH_HOOK.with(|slot| slot.borrow_mut().take()) {
+            hook();
+        }
+    }
+
+    pub(super) fn run_payload_batch_hook() {
+        if let Some(hook) = PAYLOAD_BATCH_HOOK.with(|slot| slot.borrow_mut().take()) {
+            hook();
+        }
+    }
+
+    #[test]
+    fn canceled_exclusion_mid_removal_rolls_back_keeps_exclusion_recorded_hides_files_and_applies_on_retry()
+    -> Result<()> {
+        let (_owner, kernel, policy) = fixture(false)?;
+        // Create 40 files under `blocked/` (> REMOVE_PROGRESS_BATCH = 32) so
+        // on_removed fires mid-transaction inside SQLite before commit.
+        for ordinal in 0..40 {
+            std::fs::write(
+                kernel
+                    .root()
+                    .join(format!("blocked/secret_{ordinal:03}.rs")),
+                format!("pub fn secret_{ordinal}() -> u32 {{ {ordinal} }}\n"),
+            )?;
+        }
+        kernel.index()?;
+        let root = kernel.root.clone();
+        let data = kernel.data_root.clone();
+        let binding = airk_core::service::ProjectRegistration::new(
+            kernel.root_id(),
+            data.to_str().unwrap().into(),
+            kernel.collection.clone(),
+        )?
+        .binding;
+        let identity = airk_core::service::WorkerIdentity {
+            service: Incarnation::from_bytes([1; 16]),
+            worker: Incarnation::from_bytes([2; 16]),
+            project: binding,
+            fencing_generation: 1,
+        };
+        let grant = airk_core::service_resources::WorkAllowance {
+            id: Incarnation::from_bytes([3; 16]),
+            identity,
+            job: Sha256Digest::from_bytes([4; 32]),
+            extraction_threads: 1,
+            inference_threads: 1,
+            working_memory_bytes: 768 << 20,
+            background_io_bytes_per_second: 8 << 20,
+            ttl_ms: 300_000,
+        };
+        let scope = crate::service_execution::ExecutionScope::new();
+        scope.install(&data, identity)?;
+        let _bound = scope.bind_thread();
+        crate::service_execution::activate(&grant)?;
+
+        let op_id = Incarnation::from_bytes([77; 16]);
+        let drain_scope = scope.clone();
+        REMOVAL_BATCH_HOOK.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                // Mid-removal: prepared_changes rose while committed_changes is still 0.
+                let mid = crate::service_execution::progress().expect("progress active");
+                assert_eq!(
+                    mid.activity,
+                    Some(airk_core::service_progress::WorkActivity::ApplyingExclusion)
+                );
+                assert_eq!(mid.phase, airk_core::service_progress::WorkPhase::Preparing);
+                assert!(mid.prepared_changes >= 32, "{mid:?}");
+                assert_eq!(mid.committed_changes, 0, "{mid:?}");
+                assert_eq!(mid.total_files, Some(41));
+                drain_scope.drain();
+            }));
+        });
+
+        let aborted = crate::service_execution::run(grant.clone(), || {
+            kernel.apply_source_policy(&policy, op_id)
+        });
+        assert!(
+            aborted
+                .as_ref()
+                .is_err_and(|error| error.is::<crate::service_execution::Draining>()
+                    || error
+                        .chain()
+                        .any(|cause| cause.is::<crate::service_execution::Draining>())),
+            "expected Draining rollback mid-exclusion, got {aborted:?}"
+        );
+        // committed_changes never rose because the transaction rolled back.
+        let after_abort = crate::service_execution::progress().expect("progress active");
+        assert!(after_abort.prepared_changes >= 32);
+        assert_eq!(after_abort.committed_changes, 0);
+        drop(_bound);
+        drop(kernel);
+
+        // Reopen the store from disk: the exclusion stayed recorded, and every
+        // read refuses so excluded files stay completely hidden.
+        let reopened = Kernel::open(&root, Some(data.clone()))?;
+        assert!(reopened.list_files("", 100, 65_536).is_err());
+        let status = reopened.status_summary()?;
+        assert_eq!(status["index_state"], "unavailable");
+        assert_eq!(status["index_error"]["code"], "source_policy_unavailable");
+
+        // Applying the same recorded exclusion on retry succeeds cleanly and
+        // permanently removes every blocked file while keeping public.rs.
+        let applied = reopened.apply_source_policy(&policy, op_id)?;
+        assert_eq!(applied.removed_artifacts, 41);
+        drop(reopened);
+
+        let after = Kernel::open(&root, Some(data))?;
+        let remaining = after.list_files("", 100, 65_536)?.paths;
+        assert_eq!(remaining, vec!["public.rs".to_owned()]);
+        Ok(())
+    }
+
+    #[test]
+    fn canceled_exclusion_mid_payload_reclamation_rolls_back_and_does_not_recount_files()
+    -> Result<()> {
+        let (_owner, kernel, policy) = fixture(false)?;
+        for ordinal in 0..40 {
+            std::fs::write(
+                kernel
+                    .root()
+                    .join(format!("blocked/secret_{ordinal:03}.rs")),
+                format!("pub fn secret_payload_{ordinal}() -> u32 {{ {ordinal} }}\n"),
+            )?;
+        }
+        kernel.index()?;
+        let root = kernel.root.clone();
+        let data = kernel.data_root.clone();
+        let binding = airk_core::service::ProjectRegistration::new(
+            kernel.root_id(),
+            data.to_str().unwrap().into(),
+            kernel.collection.clone(),
+        )?
+        .binding;
+        let identity = airk_core::service::WorkerIdentity {
+            service: Incarnation::from_bytes([11; 16]),
+            worker: Incarnation::from_bytes([12; 16]),
+            project: binding,
+            fencing_generation: 1,
+        };
+        let grant = airk_core::service_resources::WorkAllowance {
+            id: Incarnation::from_bytes([13; 16]),
+            identity,
+            job: Sha256Digest::from_bytes([14; 32]),
+            extraction_threads: 1,
+            inference_threads: 1,
+            working_memory_bytes: 768 << 20,
+            background_io_bytes_per_second: 8 << 20,
+            ttl_ms: 300_000,
+        };
+        let scope = crate::service_execution::ExecutionScope::new();
+        scope.install(&data, identity)?;
+        let _bound = scope.bind_thread();
+        crate::service_execution::activate(&grant)?;
+
+        let op_id = Incarnation::from_bytes([78; 16]);
+        let drain_scope = scope.clone();
+        let saw_payload_hook = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let saw_flag = saw_payload_hook.clone();
+        PAYLOAD_BATCH_HOOK.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                saw_flag.store(true, Ordering::SeqCst);
+                let mid = crate::service_execution::progress().expect("progress active");
+                assert_eq!(
+                    mid.activity,
+                    Some(airk_core::service_progress::WorkActivity::ApplyingExclusion)
+                );
+                assert_eq!(mid.phase, airk_core::service_progress::WorkPhase::Retiring);
+                // Excluded file count must stay at 41 — never raised a second time by payload reclamation.
+                assert_eq!(mid.prepared_changes, 41, "{mid:?}");
+                assert_eq!(mid.committed_changes, 0, "{mid:?}");
+                assert!(mid.verified_objects >= 32, "{mid:?}");
+                drain_scope.drain();
+            }));
+        });
+
+        let aborted = crate::service_execution::run(grant.clone(), || {
+            kernel.apply_source_policy(&policy, op_id)
+        });
+        assert!(
+            saw_payload_hook.load(Ordering::SeqCst),
+            "expected payload reclamation callback to fire"
+        );
+        assert!(
+            aborted
+                .as_ref()
+                .is_err_and(|error| error.is::<crate::service_execution::Draining>()
+                    || error
+                        .chain()
+                        .any(|cause| cause.is::<crate::service_execution::Draining>())),
+            "expected Draining rollback mid-payload-reclamation, got {aborted:?}"
+        );
+        let after_abort = crate::service_execution::progress().expect("progress active");
+        assert_eq!(after_abort.prepared_changes, 41);
+        assert_eq!(after_abort.committed_changes, 0);
+        drop(_bound);
+        drop(kernel);
+
+        let reopened = Kernel::open(&root, Some(data.clone()))?;
+        assert!(reopened.list_files("", 100, 65_536).is_err());
+        let applied = reopened.apply_source_policy(&policy, op_id)?;
+        assert_eq!(applied.removed_artifacts, 41);
+        drop(reopened);
+
+        let after = Kernel::open(&root, Some(data))?;
+        assert_eq!(
+            after.list_files("", 100, 65_536)?.paths,
+            vec!["public.rs".to_owned()]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn b5_work_stalled_before_payload_checkpoint_rolls_back_and_retries_same_job_until_exhaustion()
+    -> Result<()> {
+        let (_owner, kernel, policy) = fixture(false)?;
+        for ordinal in 0..40 {
+            std::fs::write(
+                kernel.root().join(format!("blocked/stall_{ordinal:03}.rs")),
+                format!("pub fn stall_payload_{ordinal}() -> u32 {{ {ordinal} }}\n"),
+            )?;
+        }
+        kernel.index()?;
+        let root = kernel.root.clone();
+        let data = kernel.data_root.clone();
+        let binding = airk_core::service::ProjectRegistration::new(
+            kernel.root_id(),
+            data.to_str().unwrap().into(),
+            kernel.collection.clone(),
+        )?
+        .binding;
+        let identity = airk_core::service::WorkerIdentity {
+            service: Incarnation::from_bytes([111; 16]),
+            worker: Incarnation::from_bytes([112; 16]),
+            project: binding,
+            fencing_generation: 1,
+        };
+        let grant = airk_core::service_resources::WorkAllowance {
+            id: Incarnation::from_bytes([113; 16]),
+            identity,
+            job: Sha256Digest::from_bytes([114; 32]),
+            extraction_threads: 1,
+            inference_threads: 1,
+            working_memory_bytes: 768 << 20,
+            background_io_bytes_per_second: 8 << 20,
+            ttl_ms: 300_000,
+        };
+        let scope = crate::service_execution::ExecutionScope::new();
+        scope.install(&data, identity)?;
+        let _bound = scope.bind_thread();
+        crate::service_execution::activate(&grant)?;
+
+        let op_id = Incarnation::from_bytes([115; 16]);
+        let stall_scope = scope.clone();
+        let saw_payload_hook = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let saw_flag = saw_payload_hook.clone();
+        PAYLOAD_BATCH_HOOK.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                saw_flag.store(true, Ordering::SeqCst);
+                // Inject cooperative watchdog stall right before the payload checkpoint.
+                stall_scope.mark_stalled_for_test();
+            }));
+        });
+
+        let stalled = crate::service_execution::run(grant.clone(), || {
+            kernel.apply_source_policy(&policy, op_id)
+        });
+        assert!(saw_payload_hook.load(Ordering::SeqCst));
+        assert!(
+            stalled.as_ref().is_err_and(|error| error
+                .is::<crate::service_execution::WorkStalled>()
+                || error
+                    .chain()
+                    .any(|cause| cause.is::<crate::service_execution::WorkStalled>())),
+            "B5: expected WorkStalled at payload checkpoint, got {stalled:?}"
+        );
+        // Full rollback: blocked files remain in the index and no policy application was saved.
+        drop(_bound);
+        drop(kernel);
+        let reopened = Kernel::open(&root, Some(data.clone()))?;
+        assert!(reopened.list_files("", 100, 65_536).is_err());
+        assert!(reopened.applied_source_policy_report()?.is_none());
+        // Retry without stall succeeds cleanly and removes all 41 excluded files.
+        let applied = reopened.apply_source_policy(&policy, op_id)?;
+        assert_eq!(applied.removed_artifacts, 41);
+        drop(reopened);
+        let after = Kernel::open(&root, Some(data))?;
+        assert_eq!(
+            after.list_files("", 100, 65_536)?.paths,
+            vec!["public.rs".to_owned()]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn status_summary_reports_running_exclusion_job_while_reads_refused_and_paused_and_redacts_restricted()
+    -> Result<()> {
+        let (_owner, kernel, policy) = policy_fixture(false, true)?;
+        for ordinal in 0..40 {
+            std::fs::write(
+                kernel
+                    .root()
+                    .join(format!("blocked/secret_{ordinal:03}.rs")),
+                format!("pub fn secret_s3_{ordinal}() -> u32 {{ {ordinal} }}\n"),
+            )?;
+        }
+        kernel.index()?;
+        let data = kernel.data_root.clone();
+        let binding = airk_core::service::ProjectRegistration::new(
+            kernel.root_id(),
+            data.to_str().unwrap().into(),
+            kernel.collection.clone(),
+        )?
+        .binding;
+        let identity = airk_core::service::WorkerIdentity {
+            service: Incarnation::from_bytes([21; 16]),
+            worker: Incarnation::from_bytes([22; 16]),
+            project: binding,
+            fencing_generation: 1,
+        };
+        let mut kernel = kernel
+            .with_expected_source_policy(Some(policy.clone()))?
+            .with_service_freshness(identity, Arc::new(|| None))?;
+        kernel.freeze_service_freshness_clock(std::time::Instant::now());
+        let job_id = Sha256Digest::from_bytes([24; 32]);
+        let grant = airk_core::service_resources::WorkAllowance {
+            id: Incarnation::from_bytes([23; 16]),
+            identity,
+            job: job_id,
+            extraction_threads: 1,
+            inference_threads: 1,
+            working_memory_bytes: 768 << 20,
+            background_io_bytes_per_second: 8 << 20,
+            ttl_ms: 300_000,
+        };
+        let running_job = airk_core::index_freshness::RefreshJob {
+            job_id,
+            kind: Some(airk_core::service::JobKind::Configure),
+            work: Some(airk_core::service_progress::JobWork::ApplyingExclusion),
+            phase: Some(airk_core::service_progress::WorkPhase::Preparing),
+            activity: Some(airk_core::service_progress::WorkActivity::ApplyingExclusion),
+            unit: Some(airk_core::service_progress::ProgressUnit::ExcludedFilesRemoved),
+            can_stop: Some(false),
+            retry: Some(airk_core::service_progress::JobRetry::Automatic),
+            processed: 32,
+            total: Some(41),
+            elapsed_ms: Some(42_000),
+            unpaused_idle_ms: Some(1_500),
+            stalled: false,
+        };
+        let make_obs = move |paused: bool| airk_core::index_freshness::SourceObservation {
+            observed_unix_ms: 1_700_000_042_000,
+            watch: airk_core::index_freshness::WatchEvidence::Off,
+            configuration_epoch: 1,
+            reading: None,
+            pending: false,
+            paused,
+            active: Some(running_job),
+            attempt: None,
+        };
+        kernel.observe_service_freshness(identity, Some(make_obs(false)))?;
+
+        // Build a full-folder scoped reader and a path-restricted scoped reader sharing the
+        // exact same live source_policy and service_freshness state.
+        let policy_digest = policy.identity()?;
+        let mut authority = crate::scoped_reads::tests::fixture(&kernel.root_id());
+        authority.index_id = policy.index_id;
+        authority.backing = binding;
+        authority.policy_epoch = policy.epoch.get();
+        authority.policy_digest = Some(policy_digest);
+        authority.sources[0].source_root_id = policy.roots[0].id;
+        authority.arms[0].1.include.at.index_id = policy.index_id;
+        authority.arms[0].1.include.at.source_root_id = policy.roots[0].id;
+        let full_reader = kernel.with_selection_reads(authority.clone())?;
+        authority.arms[0].1.include.at.path = "public.rs".into();
+        let restricted_reader = kernel.with_selection_reads(authority)?;
+
+        let scope = crate::service_execution::ExecutionScope::new();
+        scope.install(&data, identity)?;
+        let _bound = scope.bind_thread();
+        crate::service_execution::activate(&grant)?;
+
+        let op_id = Incarnation::from_bytes([79; 16]);
+        let kernel_for_hook = kernel.clone();
+        let full_for_hook = full_reader.clone();
+        let restricted_for_hook = restricted_reader.clone();
+        let checked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let checked_flag = checked.clone();
+        let drain_scope = scope.clone();
+        REMOVAL_BATCH_HOOK.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                checked_flag.store(true, Ordering::SeqCst);
+                // Unpaused: full-folder status names the running exclusion job while reads stay refused.
+                let status = full_for_hook.status_summary().expect("full status");
+                assert_eq!(status["index_state"], "unavailable");
+                assert_eq!(status["index_error"]["code"], "source_policy_unavailable");
+                assert!(
+                    full_for_hook.list_files("", 100, 65_536).is_err(),
+                    "reads must stay refused while exclusion applies"
+                );
+                assert_eq!(
+                    status["freshness"]["job"]["job_id"],
+                    serde_json::json!(job_id),
+                    "S3: full-folder status must name running exclusion job: {status}"
+                );
+                assert_eq!(status["freshness"]["job"]["activity"], "applying_exclusion");
+                assert_eq!(status["freshness"]["job"]["elapsed_ms"], 42_000);
+
+                // Paused: full-folder status STILL names the running exclusion job.
+                kernel_for_hook
+                    .observe_service_freshness(identity, Some(make_obs(true)))
+                    .expect("observe paused");
+                let paused_status = full_for_hook.status_summary().expect("paused status");
+                assert_eq!(paused_status["index_state"], "unavailable");
+                assert_eq!(
+                    paused_status["freshness"]["job"]["job_id"],
+                    serde_json::json!(job_id),
+                    "S3: paused status must still name running exclusion job: {paused_status}"
+                );
+
+                // Restricted caller: job is redacted (no whole-folder leak) and reads stay refused.
+                let restricted_status = restricted_for_hook
+                    .status_summary()
+                    .expect("restricted status");
+                assert_eq!(restricted_status["index_state"], "unavailable");
+                assert_eq!(restricted_status["freshness"]["describes"], "selection");
+                assert!(
+                    restricted_status["freshness"].get("job").is_none()
+                        || restricted_status["freshness"]["job"].is_null(),
+                    "S3: restricted caller must not receive job details: {restricted_status}"
+                );
+                assert!(restricted_for_hook.list_files("", 100, 65_536).is_err());
+
+                drain_scope.drain();
+            }));
+        });
+
+        let _ = crate::service_execution::run(grant, || kernel.apply_source_policy(&policy, op_id));
+        assert!(checked.load(Ordering::SeqCst), "hook must have executed");
+        Ok(())
+    }
+
+    #[test]
+    fn shared_maintenance_pass_credits_policy_receipt_and_clean_local_report_persists() -> Result<()>
+    {
+        let (_owner, kernel, policy) = policy_fixture(true, true)?;
+        let op_id = Incarnation::from_bytes([80; 16]);
+        // Pin the first incarnation, then rebuild onto a new incarnation so a
+        // retired incarnation stays pinned when ApplySourcePolicy runs.
+        let held = kernel.refresh_service_snapshot()?;
+        kernel.rebuild_service(Sha256Digest::from_bytes([81; 32]))?;
+        let kernel = kernel.with_expected_source_policy(Some(policy.clone()))?;
+        let applied = kernel.apply_source_policy(&policy, op_id)?;
+        assert_eq!(applied.removed_artifacts, 1);
+        assert!(
+            applied.physical_cleanup_pending,
+            "pinned retired incarnation must keep physical cleanup pending"
+        );
+        let initial_reclaimed = applied.reclaimed_files;
+        drop(held);
+
+        // Single maintenance pass reclaims the released incarnation; credit it
+        // once to the policy receipt (S9) without running a second pass.
+        let report = kernel.maintain_service_collection()?;
+        assert!(
+            report.removed_files > 0,
+            "releasing pinned incarnation must reclaim files in the single maintenance pass"
+        );
+        let pending = report.pending > 0 || report.pending_objects;
+        let updated = kernel
+            .record_pending_source_policy_cleanup(u64::from(report.removed_files), pending)?
+            .expect("pending policy cleanup receipt");
+        assert_eq!(
+            updated.reclaimed_files,
+            initial_reclaimed + u64::from(report.removed_files)
+        );
+        assert_eq!(updated.physical_cleanup_pending, pending);
+        assert!(updated.cleanup_error.is_none());
+
+        // Subsequent call sees no pending local cleanup, while applied_source_policy_report
+        // retains the clean local receipt for catalog replay (S8).
+        if !pending {
+            assert!(
+                kernel
+                    .record_pending_source_policy_cleanup(0, false)?
+                    .is_none()
+            );
+            let saved = kernel
+                .applied_source_policy_report()?
+                .expect("clean local report available for catalog replay");
+            assert!(!saved.physical_cleanup_pending);
+            assert_eq!(saved.reclaimed_files, updated.reclaimed_files);
+        }
         Ok(())
     }
 }

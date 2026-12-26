@@ -106,12 +106,21 @@ main.fill { display: flex; overflow: hidden; }
 .cards > li.row > * { padding-inline: 0; }
 .cards > li > :where(.review, .card) { margin: 0 22px 14px; padding: 16px 18px; background: var(--canvas); }
 .cards > li > .notice { margin: 0 22px 14px; padding-inline: 14px; }
+.cards > li > .card-row + .notice { margin-top: 12px; }
 .card-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 16px; padding-block: 16px; }
 /* The text wraps beside its icon, also on a narrow page. */
 .card-head > .grow { flex: 1 1 0; min-width: min(200px, 100%); overflow-wrap: anywhere; }
 .card-more { border-top: 1px solid var(--edge); padding-block: 4px; }
 .card-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; min-height: 46px; }
-.card-more > .card-row + .card-row { border-top: 1px solid var(--edge); }
+.card-more > .card-row + .card-row, .card-more > .card-omissions, .card-more > .card-omissions + .card-row { border-top: 1px solid var(--edge); }
+.card-omissions { padding-block: 10px; }
+.card-omissions > * + * { margin-top: 6px; }
+.card-omissions > strong { display: block; }
+.card-omissions > * + strong { margin-top: 12px; }
+.card-omissions .plain { font-size: 13px; overflow-wrap: anywhere; }
+.card-omissions summary { padding-block: 4px; cursor: pointer; }
+.card-omissions summary .muted { margin-inline-start: 10px; }
+.card-omissions details[open] > * + * { margin-top: 6px; }
 .cards > li > .scroll + .card-row, article > footer.card-row { border-top: 1px solid var(--edge); padding-top: 10px; }
 .card-note { display: flex; align-items: center; gap: 10px; padding-block: 11px; border-top: 1px solid var(--edge); border-radius: 0 0 8px 8px; background: var(--canvas); color: var(--muted); }
 .tile { display: inline-grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 8px; background: var(--selected); color: var(--accent); }
@@ -120,7 +129,7 @@ main.fill { display: flex; overflow: hidden; }
 .facts { display: flex; flex-wrap: wrap; gap: 2px 18px; }
 .removed { margin-top: 26px; }
 .page > section > h2 + * { margin-top: 10px; }
-.health .pill { min-width: 76px; text-align: center; }
+.health .pill { width: 108px; justify-content: center; text-align: center; }
 .split { display: grid; grid-template-columns: minmax(270px, 2fr) 3fr; gap: 16px; align-items: start; }
 .halves { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 28px; }
 .choices li { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 7px; }
@@ -129,7 +138,15 @@ main.fill { display: flex; overflow: hidden; }
 .choice > span, .choice strong { display: block; min-width: 0; }
 .choice .path { display: block; }
 .lines > li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 44px; padding: 7px 0; }
+.lines.health > li { display: grid; grid-template-columns: 170px 108px 72px minmax(0, 1fr) auto; align-items: center; gap: 4px 14px; }
+.lines.health > li > .name, .lines.health > li > .revision { min-width: 0; }
+.lines.health > li > .grow { min-width: 0; overflow-wrap: anywhere; }
+.size-check legend { padding: 0; font-weight: 400; }
+.size-check fieldset + p { margin-top: 10px; }
 .lines > li + li { border-top: 1px solid var(--edge); }
+.lines.nested { flex-basis: 100%; padding-inline-start: 30px; }
+.effects .lines { padding-inline-start: 0; list-style: none; }
+.effects .lines > li + li { margin-top: 0; }
 .lines.card { padding: 4px 22px; }
 .lines .name, .card-row .name { flex: 0 0 170px; overflow-wrap: anywhere; }
 .lines .revision { flex: 0 0 72px; color: var(--muted); }
@@ -140,6 +157,9 @@ main.fill { display: flex; overflow: hidden; }
 .summary dt { color: var(--muted); font-weight: 600; }
 .summary dd { min-width: 0; overflow-wrap: anywhere; }
 .summary .line { display: block; }
+/* Health can arrive during a click. Keep the action row and the following card in place. */
+.storage-state { block-size: 2lh; overflow: auto; }
+.storage-actions > .button.link { min-inline-size: 16ch; justify-content: start; }
 .part { padding-top: 14px; border-top: 1px solid var(--edge); }
 .part > * + * { margin-top: 10px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px 10px; }
@@ -344,7 +364,10 @@ article footer .command { max-width: 420px; }
   .cards > li > :where(.review, .card, .notice) { margin-inline: 14px; }
   .summary { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .summary dd { margin-bottom: 8px; }
+  .storage-state { block-size: 3lh; }
   .lines .name, .card-row .name, .lines.log time { flex-basis: 100%; }
+  .lines.health > li { display: flex; flex-wrap: wrap; }
+  .health .pill { width: auto; min-width: 76px; }
   .help-head form { grid-template-columns: minmax(0, 1fr); }
   .well > .grow { display: none; }
   .questions a { display: grid; grid-template-columns: minmax(0, 1fr) auto; }

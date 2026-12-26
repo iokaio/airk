@@ -304,9 +304,12 @@ pub(super) async fn map(
         .map_err(|error| failed(&error))?;
     // A map that is not settled, or that holds back a part of its
     // relationships, is a part, also when its own bounds and no folder's cut
-    // it.
-    let whole = answer.stable && !matches!(output.total, ResultTotal::AtLeast { .. });
-    if !whole && gaps.iter().all(is_named) {
+    // it. A renamed import adds its own gap without hiding a size limit cut.
+    for &index_id in &answer.renamed_import_indexes {
+        gaps.insert(CoverageGap::RenamedImport { index_id });
+    }
+    let limited = !answer.stable || answer.limited;
+    if limited && gaps.iter().all(is_named) {
         gaps.insert(CoverageGap::SizeBudget {});
     }
     if resolved.resolution.restricted {

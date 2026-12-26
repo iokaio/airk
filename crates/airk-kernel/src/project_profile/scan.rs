@@ -18,8 +18,8 @@ use airk_core::{
     identity::RevisionToken,
     location_selection::Location,
     project_profile::{
-        Claim, ClaimBasis, ClaimGap, ProfileFocus, ProfileWork, Property, Relation, RelationTarget,
-        Statement, Subject, SubjectKind,
+        Claim, ClaimBasis, ClaimGap, MAX_CLAIM_TEXT, ProfileFocus, ProfileWork, Property, Relation,
+        RelationTarget, Statement, Subject, SubjectKind,
     },
 };
 use airk_ingest::{
@@ -43,6 +43,7 @@ const MAX_LANGUAGE_READS: usize = 128;
 const TRIES: usize = 4;
 const MAX_TEST_PROJECTS: usize = 2_048;
 const MAX_TEST_READS: usize = 128;
+const TEST_FILES_PER_OWNER: usize = 8;
 const MAX_ENTRY_READS: usize = 64;
 const ENTRIES_PER_OWNER: usize = 3;
 const MAX_GUIDANCE: usize = 128;
@@ -414,7 +415,11 @@ impl Work<'_> {
 }
 
 /// Run every rule over one member, within `budget`.
-pub(super) fn scan(member: &ProfileMember<'_>, budget: ProfileWork) -> Result<Scan> {
+pub(super) fn scan(
+    member: &ProfileMember<'_>,
+    budget: ProfileWork,
+    include_loose_tests: bool,
+) -> Result<Scan> {
     let bounded = |value: u64| usize::try_from(value).unwrap_or(usize::MAX);
     let mut scan = Scan {
         claims: bounded(budget.claims),
@@ -425,7 +430,7 @@ pub(super) fn scan(member: &ProfileMember<'_>, budget: ProfileWork) -> Result<Sc
         reads: budget.reads,
         bytes: bounded(budget.read_bytes),
     };
-    match run(member, &mut scan, &mut work) {
+    match run(member, include_loose_tests, &mut scan, &mut work) {
         Ok(()) => {}
         // What completed is kept; every section becomes a lower bound.
         Err(error) if interrupted(&error) => scan.interrupt(),
@@ -443,7 +448,12 @@ pub(super) fn scan(member: &ProfileMember<'_>, budget: ProfileWork) -> Result<Sc
     Ok(scan)
 }
 
-fn run(selected: &ProfileMember<'_>, scan: &mut Scan, work: &mut Work<'_>) -> Result<()> {
+fn run(
+    selected: &ProfileMember<'_>,
+    include_loose_tests: bool,
+    scan: &mut Scan,
+    work: &mut Work<'_>,
+) -> Result<()> {
     work.check()?;
     let id = selected.evidence.index_id();
     let admits = |at: &Location| {
@@ -481,11 +491,22 @@ fn run(selected: &ProfileMember<'_>, scan: &mut Scan, work: &mut Work<'_>) -> Re
     lockfile_claims(&member, &manifests, &owned, scan, work)?;
     let cite = Citer::new(&member);
     languages(&member, &owned, &cite, scan, work)?;
-    tests(&member, &manifests, &owned, &cite, scan, work)?;
+    let loose_tests = tests(&member, &manifests, &owned, &cite, scan, work)?;
     entries(&member, &owned, &cite, scan, work)?;
     guidance(&member, &owned, &cite, scan, work)?;
     requirements(&member, &owned, &cite, scan, work)?;
     office(&member, &owned, scan, work)?;
+    if include_loose_tests && let Some((covered_tests, test_reads)) = loose_tests {
+        loose_test_files(
+            &member,
+            &owned,
+            &cite,
+            &covered_tests,
+            test_reads,
+            scan,
+            work,
+        )?;
+    }
     layout(selected.admits, &member, &owned, scan, work)
 }
 
@@ -1318,6 +1339,10 @@ fn join_manifests(
                         continue;
                     };
                     if component.is_some() && admits(&at_path(at, &path)) {
+                        if path.len() > MAX_CLAIM_TEXT {
+                            sink.partial.insert(ProfileFocus::Components);
+                            continue;
+                        }
                         sink.push(found(observed(
                             ProfileFocus::Components,
                             property(Property::EntryPoint, path),
@@ -1699,14 +1724,14 @@ fn test_marker<'a>(manifest: &'a Manifest, markers: &[String]) -> Option<&'a Pro
 /// inferred from the project's declaration, the statement that marks it as a
 /// test project ([`test_marker`]) and the test file, and cites all of them, or
 /// it is not made.
-fn tests(
-    member: &Member<'_>,
+fn tests<'a>(
+    member: &'a Member<'_>,
     manifests: &[Manifest],
     owned: &BTreeMap<Location, Owner>,
     cite: &Citer,
     scan: &mut Scan,
     work: &mut Work<'_>,
-) -> Result<()> {
+) -> Result<Option<(BTreeSet<&'a Location>, usize)>> {
     let catalog = test_catalog::catalog();
     // One pass, in location order: the test files of each catalog entry, and
     // the first few that belong to each component.
@@ -1734,6 +1759,7 @@ fn tests(
         .collect();
     let mut projects = 0usize;
     let mut reads = 0usize;
+    let mut covered: BTreeSet<&Location> = BTreeSet::new();
     for file in &member.files {
         work.check()?;
         for entry in &catalog.entries {
@@ -1784,7 +1810,7 @@ fn tests(
             }
             if projects == MAX_TEST_PROJECTS {
                 scan.cut(&[ProfileFocus::Tests]);
-                return Ok(());
+                return Ok(None);
             }
             projects += 1;
             // The template is offered only when its arguments are known.
@@ -1884,7 +1910,112 @@ fn tests(
                     vec![],
                 ),
             });
+            // Mark every test file of this catalog entry that this test project
+            // covers so `test-files` reports only uncovered test files.
+            let listed = tests.get(id).map_or(&[][..], Vec::as_slice);
+            match component {
+                Some(component) => {
+                    let target = Owner::Component(component);
+                    for test in listed {
+                        let test_owner = owned[*test];
+                        if test_owner == target || scan.sharing(test_owner).contains(&target) {
+                            covered.insert(*test);
+                        }
+                    }
+                }
+                None => {
+                    let base = directory(&file.at.path);
+                    let prefix = if base.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{base}/")
+                    };
+                    let from = listed.partition_point(|test| {
+                        (test.source_root_id, test.path.as_str())
+                            < (file.at.source_root_id, prefix.as_str())
+                    });
+                    for test in listed[from..].iter().copied().take_while(|test| {
+                        test.source_root_id == file.at.source_root_id
+                            && test.path.starts_with(&prefix)
+                    }) {
+                        covered.insert(test);
+                    }
+                }
+            }
         }
+    }
+    Ok(Some((covered, reads)))
+}
+
+/// Uncovered test files, run after guidance and requirements so they never
+/// starve core profile reads and skipped when a focused request asks for
+/// another section.
+fn loose_test_files(
+    member: &Member<'_>,
+    owned: &BTreeMap<Location, Owner>,
+    cite: &Citer,
+    covered: &BTreeSet<&Location>,
+    mut reads: usize,
+    scan: &mut Scan,
+    work: &mut Work<'_>,
+) -> Result<()> {
+    let mut per_owner: BTreeMap<Owner, usize> = BTreeMap::new();
+    for file in &member.files {
+        work.check()?;
+        if test_catalog::role(&file.at.path, &file.language) != FileRole::Test
+            || covered.contains(&file.at)
+        {
+            continue;
+        }
+        if in_fixture(&file.at.path) {
+            scan.partial.insert(ProfileFocus::Tests);
+            continue;
+        }
+        if file.at.path.len() > MAX_CLAIM_TEXT {
+            scan.partial.insert(ProfileFocus::Tests);
+            continue;
+        }
+        let owner = owned[&file.at];
+        let shown = per_owner.entry(owner).or_default();
+        if *shown == TEST_FILES_PER_OWNER {
+            scan.partial.insert(ProfileFocus::Tests);
+            continue;
+        }
+        if reads == MAX_TEST_READS {
+            scan.cut(&[ProfileFocus::Tests]);
+            break;
+        }
+        reads += 1;
+        let saved = match work.read(member, &file.at, MAX_TEXT)? {
+            Read::Text(saved) => saved,
+            Read::Unreadable => {
+                scan.partial.insert(ProfileFocus::Tests);
+                continue;
+            }
+            Read::Budget => {
+                scan.cut(&[ProfileFocus::Tests]);
+                break;
+            }
+        };
+        let Some(citation) = cite.whole(&file.at, &saved) else {
+            scan.partial.insert(ProfileFocus::Tests);
+            continue;
+        };
+        *shown += 1;
+        let subject = scan.owner_subject(owner).clone();
+        scan.push(Found {
+            owner,
+            related: scan.sharing(owner),
+            claim: claim(
+                &rules::TEST_FILES,
+                ProfileFocus::Tests,
+                subject,
+                property(Property::TestFile, &file.at.path),
+                ClaimBasis::Inferred,
+                vec![citation],
+                vec![],
+            ),
+        });
     }
     Ok(())
 }
@@ -1927,6 +2058,10 @@ fn entries(
         work.check()?;
         let stem = test_catalog::stem_and_extension(&file.at.path).0;
         if !names.iter().any(|name| name == stem) {
+            continue;
+        }
+        if file.at.path.len() > MAX_CLAIM_TEXT {
+            scan.partial.insert(ProfileFocus::Components);
             continue;
         }
         let owner = owned[&file.at];

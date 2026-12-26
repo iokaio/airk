@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native code/document extraction and UTF-8 fallback, with explicit exclusions.
-use airk_core::{Artifact, Chunk, DocumentLocation, EXTRACTOR_VERSION, Snapshot};
+use airk_core::{
+    Artifact, Chunk, DocumentLocation, EXTRACTOR_VERSION, Snapshot, generated_files::JudgedFiles,
+};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 #[cfg(test)]
 use std::fs::File;
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+};
 
 mod actions;
 pub mod adapters;
@@ -21,8 +27,15 @@ mod detail;
 mod extraction_jobs;
 mod extraction_pool;
 pub mod file_checks;
+mod file_kind;
+pub use file_kind::of as kind_of_file;
+pub mod folder_size;
+pub mod generated_files;
 pub mod retention;
 pub use extraction_pool::ExtractionExecution;
+pub use source_read::SourceFileInUse;
+#[cfg(any(test, feature = "test-support"))]
+pub use source_read::{InUseFaultGuard, inject_in_use};
 mod control_capture;
 pub mod control_snapshot;
 pub mod header_context;
@@ -78,6 +91,40 @@ pub const MAX_EXTRACTED_CORPUS_BYTES: usize = 8 * 1024 * 1024 * 1024;
 pub const MAX_FILES: usize = 100_000;
 pub const MAX_DISCOVERY_ENTRIES: usize = 1_000_000;
 pub const MAX_SCAN_READ_BYTES: usize = 16 * 1024 * 1024 * 1024;
+
+type DiscoveryObserver = Box<dyn FnMut(u64)>;
+thread_local! {
+    static DISCOVERY_OBSERVER: std::cell::RefCell<Option<DiscoveryObserver>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Observe batches of discovered files during a directory walk on this thread.
+pub fn with_discovery_progress<T>(
+    observer: impl FnMut(u64) + 'static,
+    work: impl FnOnce() -> T,
+) -> T {
+    struct Reset(Option<DiscoveryObserver>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            let _ = DISCOVERY_OBSERVER.try_with(|slot| *slot.borrow_mut() = previous);
+        }
+    }
+    let previous = DISCOVERY_OBSERVER.with(|slot| slot.borrow_mut().replace(Box::new(observer)));
+    let _reset = Reset(previous);
+    work()
+}
+
+fn notify_discovered(count: u64) {
+    if count == 0 {
+        return;
+    }
+    let _ = DISCOVERY_OBSERVER.try_with(|slot| {
+        if let Some(observer) = slot.borrow_mut().as_mut() {
+            observer(count);
+        }
+    });
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -443,7 +490,7 @@ fn scan_streaming_profiled(
         full_reindex,
         ExtractionExecution::default(),
         None,
-        None,
+        None.into(),
         |request| {
             Ok(
                 lookup(request.path, request.source_hash, request.profile)?.map(|artifact| {
@@ -489,7 +536,7 @@ pub fn scan_observed_v2_with_budgets(
         full_reindex,
         ExtractionExecution::default(),
         None,
-        None,
+        None.into(),
         lookup,
         |profile, artifact, bytes, _| emit(profile, artifact, bytes),
     )
@@ -525,7 +572,7 @@ pub fn scan_payloads_with_budgets(
         full_reindex,
         ExtractionExecution::default(),
         None,
-        None,
+        None.into(),
         lookup,
         emit,
     )
@@ -605,7 +652,7 @@ pub fn scan_payloads_with_execution_paths(
 /// Canonical scanner with a separately admitted permanent native source policy.
 /// Filtering occurs before directory traversal, header capture or source hashing.
 #[allow(clippy::too_many_arguments)]
-pub fn scan_payloads_with_execution_source_policy(
+pub fn scan_payloads_with_execution_source_policy<'a>(
     root: &Path,
     data_dir: &Path,
     previous: &Snapshot,
@@ -615,7 +662,7 @@ pub fn scan_payloads_with_execution_source_policy(
     full_reindex: bool,
     execution: ExtractionExecution,
     paths: Option<&std::collections::BTreeSet<String>>,
-    source_policy: Option<&airk_core::source_policy::SourcePolicy>,
+    source_rules: impl Into<generated_files::SourceRules<'a>>,
     lookup: impl FnMut(observations::ReuseRequest<'_>) -> Result<Option<observations::VerifiedReuse>>,
     emit: impl FnMut(
         &airk_core::extraction::ExtractionProfile,
@@ -636,7 +683,7 @@ pub fn scan_payloads_with_execution_source_policy(
         full_reindex,
         execution,
         paths,
-        source_policy,
+        source_rules.into(),
         lookup,
         emit,
     )
@@ -645,7 +692,7 @@ pub fn scan_payloads_with_execution_source_policy(
 /// Native reviewed refresh only. All actual ignore inputs use protected capture;
 /// absent/unsupported policy/configuration refuses qualification before scanning.
 #[allow(clippy::too_many_arguments)]
-pub fn scan_payloads_with_optional_control_snapshot(
+pub fn scan_payloads_with_optional_control_snapshot<'a>(
     root: &Path,
     data_dir: &Path,
     previous: &Snapshot,
@@ -655,7 +702,7 @@ pub fn scan_payloads_with_optional_control_snapshot(
     full_reindex: bool,
     execution: ExtractionExecution,
     paths: Option<&std::collections::BTreeSet<String>>,
-    source_policy: Option<&airk_core::source_policy::SourcePolicy>,
+    source_rules: impl Into<generated_files::SourceRules<'a>>,
     controls: Option<std::sync::Arc<control_snapshot::ControlSnapshot>>,
     checks: Option<file_checks::FileChecks<'_>>,
     lookup: impl FnMut(observations::ReuseRequest<'_>) -> Result<Option<observations::VerifiedReuse>>,
@@ -682,7 +729,7 @@ pub fn scan_payloads_with_optional_control_snapshot(
         full_reindex,
         execution,
         paths,
-        source_policy,
+        source_rules.into(),
         controls,
         checks,
         lookup,
@@ -701,7 +748,7 @@ fn scan_observed_profiled(
     full_reindex: bool,
     execution: ExtractionExecution,
     paths: Option<&std::collections::BTreeSet<String>>,
-    source_policy: Option<&airk_core::source_policy::SourcePolicy>,
+    rules: generated_files::SourceRules<'_>,
     lookup: impl FnMut(observations::ReuseRequest<'_>) -> Result<Option<observations::VerifiedReuse>>,
     emit: impl FnMut(
         &airk_core::extraction::ExtractionProfile,
@@ -720,7 +767,7 @@ fn scan_observed_profiled(
         full_reindex,
         execution,
         paths,
-        source_policy,
+        rules,
         None,
         None,
         lookup,
@@ -742,7 +789,7 @@ fn scan_observed_profiled_controlled(
     full_reindex: bool,
     execution: ExtractionExecution,
     paths: Option<&std::collections::BTreeSet<String>>,
-    source_policy: Option<&airk_core::source_policy::SourcePolicy>,
+    rules: generated_files::SourceRules<'_>,
     controls: Option<std::sync::Arc<control_snapshot::ControlSnapshot>>,
     checks: Option<file_checks::FileChecks<'_>>,
     mut lookup: impl FnMut(
@@ -756,9 +803,15 @@ fn scan_observed_profiled_controlled(
     ) -> Result<Artifact>,
 ) -> Result<(Snapshot, IndexReport, observations::ScanObservation)> {
     let _counting = read_counts::start();
+    let source_policy = rules.policy;
     if let Some(source_policy) = source_policy {
         source_policy.validate()?;
     }
+    let setting = rules.setting();
+    ensure!(
+        paths.is_none() || !setting.is_on(),
+        "generated files are judged only over all files of the folder"
+    );
     use observations::DisappearanceCause;
     let mut observation = observations::ScanObservation::default();
     let registry = adapters::registry::AdapterRegistry::baseline();
@@ -809,7 +862,7 @@ fn scan_observed_profiled_controlled(
     )?;
     // Stored values count only under the same inputs. The check starts here,
     // with its clocks, before any walk.
-    let (mut values, mut stored, started, mut stamping) = match checks {
+    let (mut values, mut stored, held_refusals, started, mut stamping) = match checks {
         Some(checks) => {
             let inputs = file_checks::inputs_digest(policy, &registry, &captured_sources)?;
             observation.checked.inputs = Some(inputs);
@@ -821,11 +874,12 @@ fn scan_observed_profiled_controlled(
             (
                 Some(checks.values),
                 checks.stored.filter(|stored| stored.inputs == inputs),
+                checks.held_refusals.filter(|held| held.inputs == inputs),
                 Some(started),
                 Some(checks.environment),
             )
         }
-        None => (None, None, None, None),
+        None => (None, None, None, None, None),
     };
     let admit = || -> Result<Vec<_>> {
         let mut admitted = Vec::new();
@@ -858,17 +912,26 @@ fn scan_observed_profiled_controlled(
         })
     };
     let mut admitted = admit()?;
+    // Two kinds of scan walk every root before any document is read. Any other
+    // scan reads each document as the walk finds it.
+    //
+    // Generated files are judged over the whole list.
+    let judging = paths.is_none() && !setting.is_off();
     // A scan with file checks takes each file's stamp from the protected walker
     // that admitted it (`policy_ignore`). In a folder without permanent
-    // restrictions that walker must admit what the ordinary walk admits, so it
-    // walks every root before any document is read. If it withholds a branch
-    // or refuses, the walk is repeated as the ordinary one, which a refresh
-    // someone asked for also takes, and every file is read with no stamp kept.
+    // restrictions that walker must admit what the ordinary walk admits. If it
+    // withholds a branch or refuses, the walk is repeated as the ordinary one,
+    // which a refresh someone asked for also takes, and every file is read with
+    // no stamp kept.
     let restricted = controls.is_some() || source_policy.is_some_and(permanent_policy::restricts);
-    let mut collected = None;
+    let mut announced = 0u64;
     let mut walkers = Vec::new();
-    if let Some(environment) = stamping.as_ref().filter(|_| !restricted) {
+    let collected = loop {
+        if !judging && (restricted || stamping.is_none()) {
+            break None;
+        }
         let mut entries = Vec::new();
+        let mut files = 0u64;
         let mut repeat = false;
         'roots: for (index, (prefix, source, examiner)) in admitted.iter().enumerate() {
             let (walk, walker) = discovery_walk(
@@ -876,9 +939,9 @@ fn scan_observed_profiled_controlled(
                 &data_dir,
                 selected_in(prefix.as_str()),
                 source_policy.cloned(),
-                None,
+                controls.clone(),
                 Some(examiner.clone()),
-                Some(environment),
+                stamping.as_ref(),
             );
             walkers.push(walker);
             for entry in walk {
@@ -894,48 +957,93 @@ fn scan_observed_profiled_controlled(
                     "workspace discovery entry budget exhausted; previous generation retained"
                 );
                 let failed = entry.is_err();
+                if entry
+                    .as_ref()
+                    .is_ok_and(|item| item.file_type().is_some_and(|kind| kind.is_file()))
+                {
+                    files += 1;
+                    if files >= announced + 32 {
+                        notify_discovered(files - announced);
+                        announced = files;
+                    }
+                }
                 entries.push((index, entry));
+                // What was found before the failure is still read, so that an
+                // earlier failure there is the one that is reported.
                 if failed {
                     break 'roots;
                 }
             }
         }
-        if repeat {
-            observation.checked.walk_repeated = true;
-            stored = None;
-            stamping = None;
-            walkers.clear();
-            admitted = admit()?;
-        } else {
-            collected = Some(entries);
+        if !repeat {
+            notify_discovered(files.saturating_sub(announced));
+            break Some(entries);
+        }
+        walkers.clear();
+        observation.checked.walk_repeated = true;
+        stored = None;
+        stamping = None;
+        admitted = admit()?;
+    };
+    let mut judged = Vec::new();
+    let found = collected.as_deref().unwrap_or_default();
+    if paths.is_none() && found.last().is_none_or(|(_, entry)| entry.is_ok()) {
+        for (index, (prefix, source, _)) in admitted.iter().enumerate() {
+            let found = found
+                .iter()
+                .filter(|(root, _)| *root == index)
+                .filter_map(|(_, entry)| entry.as_ref().ok());
+            judged.push(generated_files::judge(
+                &setting,
+                source_policy,
+                source,
+                prefix.len(),
+                limits.file_bytes as u64,
+                found,
+            )?);
         }
     }
-    type Walked<'a> = (
-        &'a String,
-        &'a std::path::PathBuf,
-        Option<Walker>,
-        Result<ignore::DirEntry>,
-    );
-    let walker: Box<dyn Iterator<Item = Walked<'_>> + '_> = match collected {
-        Some(entries) => Box::new(entries.into_iter().map(|(index, entry)| {
-            let (prefix, source, _) = &admitted[index];
-            (*prefix, *source, walkers[index].clone(), entry)
-        })),
-        None => Box::new(admitted.iter().flat_map(|(prefix, source, examiner)| {
-            let (walk, walker) = discovery_walk(
-                source,
-                &data_dir,
-                selected_in(prefix.as_str()),
-                source_policy.cloned(),
-                controls.clone(),
-                Some(examiner.clone()),
-                stamping.as_ref(),
-            );
-            walk.map(move |entry| (*prefix, *source, walker.clone(), entry))
-        })),
+    let prewalked = collected.is_some();
+    type Walked = (usize, Option<Walker>, Result<ignore::DirEntry>);
+    let entries: Box<dyn Iterator<Item = Walked> + '_> = match collected {
+        Some(entries) => Box::new(
+            entries
+                .into_iter()
+                .map(|(index, entry)| (index, walkers[index].clone(), entry)),
+        ),
+        None => Box::new(admitted.iter().enumerate().flat_map(
+            |(index, (prefix, source, examiner))| {
+                let (walk, walker) = discovery_walk(
+                    source,
+                    &data_dir,
+                    selected_in(prefix.as_str()),
+                    source_policy.cloned(),
+                    controls.clone(),
+                    Some(examiner.clone()),
+                    stamping.as_ref(),
+                );
+                walk.map(move |entry| (index, walker.clone(), entry))
+            },
+        )),
     };
+    let mut seen_dirs: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut pending_link_targets: BTreeMap<String, Vec<(String, PathBuf)>> = BTreeMap::new();
+    if paths.is_none() {
+        for (prefix, _, _) in &admitted {
+            let alias = prefix.trim_start_matches('@').trim_end_matches('/');
+            seen_dirs
+                .entry(alias.to_owned())
+                .or_default()
+                .insert(String::new());
+        }
+    }
     let scanned = (|| -> Result<()> {
-        for (prefix, source, walker, entry) in walker {
+        // A repeated walk names only the files that nobody announced yet.
+        let mut files = 0u64;
+        for (index, walker, entry) in entries {
+            let (prefix, source, _) = &admitted[index];
+            let (prefix, source) = (*prefix, *source);
+            let left_out = judged.get(index).filter(|_| setting.is_on());
             ensure!(
                 observation.usage.charged_entries() < limits.discovery_entries,
                 "workspace discovery entry budget exhausted; previous generation retained"
@@ -947,15 +1055,76 @@ fn scan_observed_profiled_controlled(
                 continue;
             };
             if !kind.is_file() {
+                if entry.depth() > 0 {
+                    if let Some(link_kind) = repository_discovery::classify_link(&kind) {
+                        match entry
+                            .path()
+                            .strip_prefix(source)
+                            .ok()
+                            .and_then(|rel| rel.to_str())
+                        {
+                            Some(rel) => {
+                                let rel_norm = rel.replace('\\', "/");
+                                let full = format!("{prefix}{rel_norm}");
+                                if left_out
+                                    .is_some_and(|judged| judged.leaves_out_all_beside(&rel_norm))
+                                {
+                                    continue;
+                                }
+                                if paths.is_none_or(|selected| selected.contains(&full)) {
+                                    let named =
+                                        observation.record_skipped_link(prefix, &full, link_kind);
+                                    // Rule 1 (F7-B3-8): read only the link's own text via
+                                    // `read_link` (never opening the target), and only for
+                                    // links named in the list during a complete scan.
+                                    if named
+                                        && paths.is_none()
+                                        && let Ok(raw_target) = fs::read_link(entry.path())
+                                    {
+                                        let alias =
+                                            prefix.trim_start_matches('@').trim_end_matches('/');
+                                        pending_link_targets
+                                            .entry(alias.to_owned())
+                                            .or_default()
+                                            .push((rel_norm, raw_target));
+                                    }
+                                }
+                            }
+                            None => {
+                                if paths.is_none() {
+                                    observation.record_skipped_link_unnamed(prefix, link_kind);
+                                }
+                            }
+                        }
+                    } else if kind.is_dir()
+                        && paths.is_none()
+                        && let Some(rel) = entry
+                            .path()
+                            .strip_prefix(source)
+                            .ok()
+                            .and_then(|rel| rel.to_str())
+                    {
+                        let alias = prefix.trim_start_matches('@').trim_end_matches('/');
+                        seen_dirs
+                            .entry(alias.to_owned())
+                            .or_default()
+                            .insert(rel.replace('\\', "/"));
+                    }
+                }
                 continue;
             }
-            let path = entry
+            files += 1;
+            if !prewalked && files >= announced + 32 {
+                notify_discovered(files - announced);
+                announced = files;
+            }
+            let rel_path = entry
                 .path()
                 .strip_prefix(source)?
                 .to_str()
                 .context("non-UTF-8 source path is unsupported")?
                 .replace('\\', "/");
-            let path = format!("{prefix}{path}");
+            let path = format!("{prefix}{rel_path}");
             if paths.is_some_and(|selected| !selected.contains(&path)) {
                 continue;
             }
@@ -966,6 +1135,14 @@ fn scan_observed_profiled_controlled(
                     reason: "path exceeds 4096 bytes".into(),
                     code: Some("path_limit_exceeded".into()),
                 });
+                continue;
+            }
+            if left_out.is_some_and(|judged| judged.leaves_out(&rel_path)) {
+                if previous.artifacts.contains_key(&path) {
+                    observation
+                        .disappeared
+                        .insert(path, DisappearanceCause::ExcludedFromDiscovery);
+                }
                 continue;
             }
             if documents::is_pdf_input(&path) {
@@ -986,7 +1163,9 @@ fn scan_observed_profiled_controlled(
             }
             // Exclusions still consume discovery budget, but known oversized files
             // need no source read. Recheck identity/size inside the bounded reader.
-            let source_size = entry.path().symlink_metadata()?.len();
+            let source_meta = entry.path().symlink_metadata()?;
+            let source_size = source_meta.len();
+            let source_modified_ns = metadata_modified_ns(&source_meta);
             if source_size > limits.file_bytes as u64 {
                 if previous.artifacts.contains_key(&path) {
                     observation
@@ -1059,121 +1238,301 @@ fn scan_observed_profiled_controlled(
                 }
             }
             let remaining = limits.read_bytes.saturating_sub(read_bytes);
+            let min_needed = source_size.min(source_read::SCAN_PREFIX_BYTES as u64);
             ensure!(
-                captured_sources.contains_key(&path) || source_size <= remaining as u64,
+                captured_sources.contains_key(&path) || min_needed <= remaining as u64,
                 "workspace raw source read budget exhausted; previous generation retained"
             );
+            let select_profile_for = |prefix_bytes: &[u8]| -> Result<(
+                airk_core::extraction::ExtractionProfile,
+                Vec<String>,
+            )> {
+                let selection = {
+                    let _stage = airk_core::stage_timing::scope("scan.select");
+                    policy.select_in_root_captured(
+                        &registry,
+                        &path,
+                        path.strip_prefix(prefix.as_str()).unwrap_or(&path),
+                        prefix_bytes,
+                        &captured_context,
+                    )?
+                };
+                let mut profile = selection.profile;
+                match policy.legacy_detail() {
+                    airk_core::extraction::IndexDetail::Detailed => {
+                        profile.options.remove("index_detail");
+                    }
+                    detail => {
+                        profile
+                            .options
+                            .insert("index_detail".into(), detail.as_str().into());
+                    }
+                }
+                if let Some(target) = policy.retained_profile {
+                    profile = match retention::select_profile(&path, &profile, target)? {
+                        retention::Selection::Qualified { retained, .. }
+                        | retention::Selection::LegacyFallback { retained, .. } => retained,
+                    };
+                }
+                profile.identity()?;
+                Ok((profile, selection.ambiguity))
+            };
             // With file checks, `kept` holds the values to store for this file.
-            let (bytes, kept) = if let Some(bytes) = captured_sources.get(&path) {
-                (bytes.clone(), values.as_ref().map(|_| None))
+            let (outcome, kept) = if let Some(bytes) = captured_sources.get(&path) {
+                let bytes = bytes.clone();
+                if bytes.len() > limits.file_bytes {
+                    (source_read::ScanReadOutcome::Oversized, None)
+                } else {
+                    let selection = select_profile_for(&bytes)?;
+                    let bytes_read = bytes.len();
+                    (
+                        source_read::ScanReadOutcome::Complete {
+                            bytes,
+                            selection,
+                            bytes_read,
+                        },
+                        values.as_ref().map(|_| None),
+                    )
+                }
             } else {
                 let _stage = airk_core::stage_timing::scope("scan.read");
-                let (bytes, kept) = match (values.as_deref_mut(), started) {
-                    (Some(values), Some(started)) => {
-                        observation.checked.opened_files += 1;
-                        let (bytes, kept) = source_read::read_observed(
-                            source,
-                            entry.path(),
-                            MAX_FILE_BYTES,
-                            remaining,
-                            values,
-                            started.unix_ns,
-                        )?;
-                        let stamp = kept
+                let has_checks = values.is_some() && started.is_some();
+                if has_checks {
+                    observation.checked.opened_files += 1;
+                }
+                let read_result = source_read::read_scan_source(
+                    source,
+                    entry.path(),
+                    limits.file_bytes,
+                    remaining,
+                    values.as_deref_mut(),
+                    started.map(|s| s.unix_ns),
+                    |prefix_bytes| {
+                        let (profile, ambiguity) = select_profile_for(prefix_bytes)?;
+                        let is_office =
+                            matches!(profile.adapter_id.as_str(), "docx" | "xlsx" | "pptx");
+                        Ok(((profile, ambiguity), is_office))
+                    },
+                )
+                .map(|(outcome, settled)| {
+                    let kept = if has_checks {
+                        let stamp = settled
+                            .flatten()
                             .zip(controls)
                             .map(|(values, rules)| file_checks::FileStamp { values, rules });
-                        (bytes, Some(stamp))
+                        Some(stamp)
+                    } else {
+                        None
+                    };
+                    (outcome, kept)
+                });
+                match read_result {
+                    Ok((outcome, kept)) => {
+                        let bytes_read = match &outcome {
+                            source_read::ScanReadOutcome::Complete { bytes_read, .. }
+                            | source_read::ScanReadOutcome::OverTextLimit { bytes_read, .. }
+                            | source_read::ScanReadOutcome::NotText { bytes_read, .. } => {
+                                *bytes_read
+                            }
+                            source_read::ScanReadOutcome::Oversized => 0,
+                        };
+                        read_counts::read(read_counts::Kind::Document, bytes_read);
+                        read_bytes += bytes_read;
+                        (outcome, kept)
                     }
-                    _ => (
-                        read_source_with_budget(source, entry.path(), remaining)?,
-                        None,
-                    ),
-                };
-                read_counts::read(read_counts::Kind::Document, bytes.len());
-                read_bytes += bytes.len();
-                (bytes, kept)
+                    Err(error)
+                        if source_read::is_source_file_in_use(&error)
+                            && !is_control_or_config_path(&path, policy) =>
+                    {
+                        sink.drain(&mut pool, &mut report, &mut observation)?;
+                        let alias = prefix.trim_start_matches('@').trim_end_matches('/');
+                        let current_root = source.to_str().context("non-UTF-8 source root")?;
+                        let old_root = if alias.is_empty() {
+                            Some(previous.root.as_str())
+                        } else {
+                            previous.roots.get(alias).map(String::as_str)
+                        };
+                        let matching_prior = if old_root == Some(current_root) {
+                            previous.artifacts.get(&path)
+                        } else {
+                            None
+                        };
+                        // F7-B2-4 / F7-RB-1 / F7-RB-2: if a held file already has a stored
+                        // Format refusal from this root under the same inputs, keep that
+                        // refusal and count it as left out ONLY when the file's size and
+                        // modified time still match the stored values, OR its extension is
+                        // in KNOWN_BINARY_EXTENSIONS (so a locked database such as `.sqlite`
+                        // stays out of retries even while written). Otherwise report it as
+                        // in use and drop the old refusal.
+                        let stored_refusal = stored
+                            .as_ref()
+                            .and_then(|s| s.refused.get(&path))
+                            .or_else(|| held_refusals.as_ref().and_then(|h| h.refused.get(&path)));
+                        if matching_prior.is_none()
+                            && old_root == Some(current_root)
+                            && let Some(refusal) = stored_refusal.filter(|r| {
+                                r.cause == file_checks::RefusalCause::Format
+                                    && ((source_size == r.stamp.values.size
+                                        && source_modified_ns == Some(r.stamp.values.modified_ns))
+                                        || airk_core::omitted_files::is_known_binary_extension(
+                                            &airk_core::omitted_files::extension(&path),
+                                        ))
+                            })
+                        {
+                            observation.omit(prefix, &path);
+                            observation.checked.remember(path.clone(), refusal.clone());
+                            report.skip(SkippedFile {
+                                path,
+                                reason: refusal.reason.clone(),
+                                code: Some(refusal.cause.code().into()),
+                            });
+                            continue;
+                        }
+                        if let Some(prior) = matching_prior {
+                            sink.retain_in_use(&path, prior)?;
+                            observation.record_in_use(prefix, &path, true);
+                        } else {
+                            observation.record_in_use(prefix, &path, false);
+                        }
+                        // Clear any stored file check stamp so every later pass
+                        // tries to open this file again until it is readable.
+                        observation.checked.opened.insert(path.clone(), None);
+                        report.skip(SkippedFile {
+                            path,
+                            reason: "another program is using this file".into(),
+                            code: Some("file_in_use".into()),
+                        });
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                }
             };
             observation.usage.source_read_bytes = read_bytes;
-            report.extraction_coordinator_source_peak_bytes = report
-                .extraction_coordinator_source_peak_bytes
-                .max(bytes.len() as u64);
-            if bytes.len() > limits.file_bytes {
-                if previous.artifacts.contains_key(&path) {
-                    observation
-                        .disappeared
-                        .insert(path.clone(), DisappearanceCause::Oversized);
+            let record_ambiguity =
+                |report: &mut IndexReport, path: &str, adapter_id: &str, ambiguity: &[String]| {
+                    if ambiguity.is_empty() {
+                        return;
+                    }
+                    let mut reason = format!(
+                        "Ambiguous selection; selected adapter {adapter_id}: {}",
+                        ambiguity
+                            .iter()
+                            .take(8)
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    );
+                    let mut end = reason.len().min(4096);
+                    while !reason.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    reason.truncate(end);
+                    report.selection_warning(SkippedFile {
+                        path: path.to_owned(),
+                        reason,
+                        code: None,
+                    });
+                };
+            let (bytes, (profile, ambiguity)) = match outcome {
+                source_read::ScanReadOutcome::Oversized => {
+                    if previous.artifacts.contains_key(&path) {
+                        observation
+                            .disappeared
+                            .insert(path.clone(), DisappearanceCause::Oversized);
+                    }
+                    sink.drain(&mut pool, &mut report, &mut observation)?;
+                    report.skip(SkippedFile {
+                        path,
+                        reason: format!("file exceeds {} byte configured limit", limits.file_bytes),
+                        code: Some("file_limit_exceeded".into()),
+                    });
+                    continue;
                 }
-                sink.drain(&mut pool, &mut report, &mut observation)?;
-                report.skip(SkippedFile {
-                    path,
-                    reason: format!("file exceeds {} byte configured limit", limits.file_bytes),
-                    code: Some("file_limit_exceeded".into()),
-                });
-                continue;
-            }
+                source_read::ScanReadOutcome::OverTextLimit {
+                    selection: (profile, ambiguity),
+                    bytes_read,
+                } => {
+                    report.extraction_coordinator_source_peak_bytes = report
+                        .extraction_coordinator_source_peak_bytes
+                        .max(bytes_read as u64);
+                    record_ambiguity(&mut report, &path, &profile.adapter_id, &ambiguity);
+                    sink.drain(&mut pool, &mut report, &mut observation)?;
+                    if previous.artifacts.contains_key(&path) {
+                        observation
+                            .disappeared
+                            .insert(path.clone(), DisappearanceCause::ExtractionFailed);
+                    }
+                    report.skip(SkippedFile {
+                        path,
+                        reason: file_checks::bounded_reason("text exceeds 32 MiB extraction limit"),
+                        code: Some("extraction_budget_exceeded".into()),
+                    });
+                    continue;
+                }
+                source_read::ScanReadOutcome::NotText {
+                    selection: (profile, ambiguity),
+                    bytes_read,
+                } => {
+                    report.extraction_coordinator_source_peak_bytes = report
+                        .extraction_coordinator_source_peak_bytes
+                        .max(bytes_read as u64);
+                    // A file with selection diagnostics keeps no values, so that
+                    // every check opens it and reports them again (R3).
+                    let kept = if ambiguity.is_empty() {
+                        kept
+                    } else {
+                        kept.map(|_| None)
+                    };
+                    record_ambiguity(&mut report, &path, &profile.adapter_id, &ambiguity);
+                    sink.drain(&mut pool, &mut report, &mut observation)?;
+                    observation.omit(prefix, &path);
+                    if previous.artifacts.contains_key(&path) {
+                        observation
+                            .disappeared
+                            .insert(path.clone(), DisappearanceCause::Unsupported);
+                    }
+                    let reason = file_checks::bounded_reason(documents::NOT_TEXT_REASON);
+                    if let Some(Some(stamp)) = kept {
+                        observation.checked.remember(
+                            path.clone(),
+                            file_checks::Refusal {
+                                cause: file_checks::RefusalCause::Format,
+                                reason: reason.clone(),
+                                stamp,
+                            },
+                        );
+                    }
+                    report.skip(SkippedFile {
+                        path,
+                        reason,
+                        code: Some("extraction_failed".into()),
+                    });
+                    continue;
+                }
+                source_read::ScanReadOutcome::Complete {
+                    bytes,
+                    selection,
+                    bytes_read,
+                } => {
+                    report.extraction_coordinator_source_peak_bytes = report
+                        .extraction_coordinator_source_peak_bytes
+                        .max(bytes_read as u64);
+                    (bytes, selection)
+                }
+            };
             let content_hash = {
                 let _stage = airk_core::stage_timing::scope("scan.hash");
                 format!("{:x}", Sha256::digest(&bytes))
             };
             let hash = content_hash.parse::<airk_core::identity::Sha256Digest>()?;
-            let selection = {
-                let _stage = airk_core::stage_timing::scope("scan.select");
-                policy.select_in_root_captured(
-                    &registry,
-                    &path,
-                    path.strip_prefix(prefix.as_str()).unwrap_or(&path),
-                    &bytes,
-                    &captured_context,
-                )?
-            };
-            let mut profile = selection.profile;
-            match policy.legacy_detail() {
-                airk_core::extraction::IndexDetail::Detailed => {
-                    profile.options.remove("index_detail");
-                }
-                detail => {
-                    profile
-                        .options
-                        .insert("index_detail".into(), detail.as_str().into());
-                }
-            }
-            if let Some(target) = policy.retained_profile {
-                profile = match retention::select_profile(&path, &profile, target)? {
-                    retention::Selection::Qualified { retained, .. }
-                    | retention::Selection::LegacyFallback { retained, .. } => retained,
-                };
-            }
-            profile.identity()?;
             // A file with selection diagnostics keeps no values, so that every
             // check opens it and reports them again.
-            let kept = if selection.ambiguity.is_empty() {
+            let kept = if ambiguity.is_empty() {
                 kept
             } else {
                 kept.map(|_| None)
             };
-            if !selection.ambiguity.is_empty() {
-                let mut reason = format!(
-                    "Ambiguous selection; selected adapter {}: {}",
-                    profile.adapter_id,
-                    selection
-                        .ambiguity
-                        .iter()
-                        .take(8)
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                );
-                let mut end = reason.len().min(4096);
-                while !reason.is_char_boundary(end) {
-                    end -= 1;
-                }
-                reason.truncate(end);
-                report.selection_warning(SkippedFile {
-                    path: path.clone(),
-                    reason,
-                    code: None,
-                });
-            }
+            record_ambiguity(&mut report, &path, &profile.adapter_id, &ambiguity);
             let cached = if full_reindex {
                 None
             } else {
@@ -1248,6 +1607,9 @@ fn scan_observed_profiled_controlled(
                     )?;
                 }
             }
+        }
+        if !prewalked {
+            notify_discovered(files.saturating_sub(announced));
         }
         Ok(())
     })();
@@ -1347,7 +1709,15 @@ fn scan_observed_profiled_controlled(
     // Only a complete walk describes a root. A narrower one leaves no
     // examination, and the caller keeps the previous one.
     let mut omitted = std::mem::take(&mut observation.examined);
-    for (prefix, _, examiner) in &admitted {
+    let aliased_prefixes: Vec<&str> = admitted
+        .iter()
+        .filter(|(prefix, _, _)| !prefix.is_empty())
+        .map(|(prefix, _, _)| prefix.as_str())
+        .collect();
+    let setting = setting.digest()?;
+    let mut judged = judged.into_iter();
+    for (prefix, source, examiner) in &admitted {
+        let judged = judged.next();
         let mut examiner = repository_discovery::lock(examiner);
         let (withheld, unnamed) = examiner.take_withheld();
         for branch in withheld {
@@ -1363,7 +1733,39 @@ fn scan_observed_profiled_controlled(
         if observation.complete {
             let alias = prefix.trim_start_matches('@').trim_end_matches('/');
             let mut examination = omitted.remove(alias).unwrap_or_default();
+            if let Some(pending) = pending_link_targets.remove(alias)
+                && !pending.is_empty()
+            {
+                let root_dirs = seen_dirs.remove(alias).unwrap_or_default();
+                let root_indexed: BTreeSet<String> = if prefix.is_empty() {
+                    artifacts
+                        .keys()
+                        .filter(|key| !aliased_prefixes.iter().any(|other| key.starts_with(other)))
+                        .cloned()
+                        .collect()
+                } else {
+                    artifacts
+                        .keys()
+                        .filter_map(|key| key.strip_prefix(prefix.as_str()).map(str::to_owned))
+                        .collect()
+                };
+                for (link_rel, raw_target) in pending {
+                    if let Some(target_rel) = repository_discovery::resolve_indexed_link_target(
+                        source,
+                        &link_rel,
+                        &raw_target,
+                        &root_dirs,
+                        &root_indexed,
+                    ) {
+                        examination
+                            .skipped_links
+                            .set_indexed_target(&link_rel, target_rel);
+                    }
+                }
+            }
             examination.boundaries = examiner.take_boundaries();
+            examination.generated_files =
+                judged.and_then(|judged| JudgedFiles::of(setting, judged.into_folders()));
             observation.examined.insert(alias.into(), examination);
         }
     }
@@ -1397,20 +1799,83 @@ fn scan_observed_profiled_controlled(
     next.generation = report.generation;
     next.artifacts = artifacts;
     if !changed && let Some(manifest) = &previous.analysis {
-        if semantic::validate_build_inputs(&root, manifest).is_ok() {
-            next.analysis = previous.analysis.clone();
-            next.imported_facts = previous.imported_facts.clone();
-            next.imported_relationships = previous.imported_relationships.clone();
-        } else {
-            next.generation = next
-                .generation
-                .checked_add(1)
-                .context("generation overflow")?;
-            report.generation = next.generation;
+        match semantic::check_build_inputs(&root, manifest) {
+            semantic::BuildInputsCheck::Valid => {
+                next.analysis = previous.analysis.clone();
+                next.imported_facts = previous.imported_facts.clone();
+                next.imported_relationships = previous.imported_relationships.clone();
+            }
+            semantic::BuildInputsCheck::InUse(held_inputs) => {
+                next.analysis = previous.analysis.clone();
+                next.imported_facts = previous.imported_facts.clone();
+                next.imported_relationships = previous.imported_relationships.clone();
+                for input in held_inputs {
+                    if observation.complete {
+                        observation.record_in_use("", &input, true);
+                    } else {
+                        observation.in_use_paths.entry(input).or_insert(true);
+                    }
+                }
+            }
+            semantic::BuildInputsCheck::Changed => {
+                next.generation = next
+                    .generation
+                    .checked_add(1)
+                    .context("generation overflow")?;
+                report.generation = next.generation;
+            }
         }
     }
     report.source_bytes = total_bytes;
     Ok((next, report, observation))
+}
+
+/// Ignore/control files and declared configuration files must never be skipped
+/// as in-use: if they cannot be read, AIRK cannot trust ignore rules or
+/// declared configuration semantics, so the scan fails.
+fn is_control_or_config_path(path: &str, policy: &adapters::profile::ExtractionPolicy) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    matches!(
+        name,
+        ".gitignore" | ".airkignore" | ".ignore" | ".gitmodules"
+    ) || policy.declared_configurations().contains(&path)
+}
+
+/// Nanoseconds since the Unix epoch from `std::fs::Metadata`, matching
+/// `airk_process::file_values::FileValues::modified_ns` so held-file refusal
+/// checks compare the exact same timestamp representation.
+#[cfg(windows)]
+fn metadata_modified_ns(metadata: &std::fs::Metadata) -> Option<i64> {
+    use std::os::windows::fs::MetadataExt;
+    const UNIX_EPOCH_100NS: i64 = 116_444_736_000_000_000;
+    let raw = i64::try_from(metadata.last_write_time()).ok()?;
+    if raw == 0 {
+        return None;
+    }
+    raw.checked_sub(UNIX_EPOCH_100NS)?.checked_mul(100)
+}
+
+#[cfg(unix)]
+fn metadata_modified_ns(metadata: &std::fs::Metadata) -> Option<i64> {
+    use std::os::unix::fs::MetadataExt;
+    metadata
+        .mtime()
+        .checked_mul(1_000_000_000)?
+        .checked_add(metadata.mtime_nsec())
+}
+
+#[cfg(not(any(windows, unix)))]
+fn metadata_modified_ns(metadata: &std::fs::Metadata) -> Option<i64> {
+    match metadata
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+    {
+        Ok(after) => i64::try_from(after.as_nanos()).ok(),
+        Err(before) => i64::try_from(before.duration().as_nanos())
+            .ok()
+            .and_then(|ns| ns.checked_neg()),
+    }
 }
 
 /// What the stored values allow for one walked file.
@@ -1461,6 +1926,13 @@ fn unopened(
     };
     match previous.artifacts.get(path) {
         Some(artifact) => {
+            if artifact
+                .retained
+                .as_ref()
+                .is_some_and(|retained| retained.older_extractor)
+            {
+                return Unopened::Open;
+            }
             let Some(profile) = artifact
                 .retained
                 .as_ref()

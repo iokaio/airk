@@ -8,6 +8,31 @@ use airk_core::{
     service::{ProjectRegistration, RequestKey},
 };
 
+/// A junction on Windows and a symbolic link elsewhere. Neither needs a
+/// privilege.
+pub(crate) fn link_directory(link: &Path, target: &Path) -> Result<()> {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link)?;
+    #[cfg(windows)]
+    {
+        let plain = |path: &Path| {
+            let text = path.to_str().expect("UTF-8 fixture");
+            text.strip_prefix(r"\\?\").unwrap_or(text).to_owned()
+        };
+        let created = std::process::Command::new("cmd.exe")
+            .args(["/D", "/C", "mklink", "/J"])
+            .arg(plain(link))
+            .arg(plain(target))
+            .output()?;
+        ensure!(
+            created.status.success(),
+            "test junction creation failed: {}",
+            String::from_utf8_lossy(&created.stderr)
+        );
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 #[test]
 fn plain_directory_accepts_a_directory_and_refuses_its_junction_as_redirected() -> Result<()> {
@@ -17,16 +42,7 @@ fn plain_directory_accepts_a_directory_and_refuses_its_junction_as_redirected() 
     fs::create_dir(&plain)?;
     plain_directory(&fs::symlink_metadata(&plain)?)?;
 
-    let created = std::process::Command::new("cmd.exe")
-        .args(["/D", "/C", "mklink", "/J"])
-        .arg(&junction)
-        .arg(&plain)
-        .output()?;
-    ensure!(
-        created.status.success(),
-        "test junction creation failed: {}",
-        String::from_utf8_lossy(&created.stderr)
-    );
+    link_directory(&junction, &plain)?;
     let check = (|| -> Result<_> {
         assert_eq!(junction.canonicalize()?, plain.canonicalize()?);
         Ok(plain_directory(&fs::symlink_metadata(&junction)?))
@@ -76,6 +92,7 @@ fn fixture() -> Result<(tempfile::TempDir, PathBuf, IndexSetupRequest)> {
         setup_watch: false,
         exclusions: vec![],
         moves: None,
+        generated_files: None,
     };
     Ok((temp, base.join("control"), request))
 }
@@ -309,6 +326,16 @@ fn control_setup_draft_without(
     nonce: u8,
     exclusions: Vec<airk_core::catalog_setup::SetupExclusionSelection>,
 ) -> Result<airk_core::catalog_setup::IndexSetupDraft> {
+    control_setup_draft_choosing(registry, control, nonce, exclusions, None)
+}
+
+fn control_setup_draft_choosing(
+    registry: &mut ServiceRegistry,
+    control: &Path,
+    nonce: u8,
+    exclusions: Vec<airk_core::catalog_setup::SetupExclusionSelection>,
+    generated_files: Option<airk_core::catalog_setup::SetupGeneratedFilesSelection>,
+) -> Result<airk_core::catalog_setup::IndexSetupDraft> {
     use airk_core::{
         catalog_setup::IndexSetupSelection,
         service::{ControlMethod, ControlResponse},
@@ -330,6 +357,7 @@ fn control_setup_draft_without(
         additional_roots: vec![],
         setup_watch: false,
         exclusions,
+        generated_files,
     };
     let Some(ControlResponse::CatalogIndexSetupDraft { draft, .. }) =
         crate::catalog_index_setup_control::execute(
@@ -565,6 +593,118 @@ fn setup_apply_accepted_request_keeps_matching_receipt_when_review_fails() -> Re
         }) if code == "catalog_index_setup_outcome_unknown" && *receipt == reserved
     ));
     assert_eq!(fs::read(data.join("foreign.txt"))?, b"keep");
+    Ok(())
+}
+
+#[test]
+fn a_folder_starts_with_its_reviewed_choice_about_generated_files() -> Result<()> {
+    use crate::catalog_index_setup_control::execute;
+    use airk_core::{
+        catalog_setup::{SetupGeneratedFilesSelection, SetupKeptSelection},
+        generated_files::{FolderPlace, GeneratedFilesRefused},
+        service::{ControlMethod, ControlResponse},
+    };
+    let (_temp, control, mut registry) = control_setup_fixture()?;
+    let source = control.parent().unwrap().join("source");
+    fs::create_dir_all(source.join("Runs/1/logs"))?;
+    fs::write(source.join("notes.txt"), b"notes")?;
+    link_directory(&source.join("linked"), &source.join("Runs"))?;
+    let keep = |root: Option<&str>, place| SetupKeptSelection {
+        root: root.map(String::from),
+        place,
+    };
+    let choose = |on, kept| Some(SetupGeneratedFilesSelection { on, kept });
+    let folder = |path: &str| keep(None, FolderPlace::folder(path));
+    let class = |parent: &str, name: &str| keep(None, FolderPlace::class(parent, name));
+    let (invalid, many) = (
+        GeneratedFilesRefused::InvalidPlace,
+        GeneratedFilesRefused::TooManyPlaces,
+    );
+    let long = "x".repeat(200);
+    for (code, kept) in [
+        (invalid, vec![folder("")]),
+        (invalid, vec![folder("../source")]),
+        (invalid, vec![folder("notes.txt")]),
+        (invalid, vec![folder("runs/*")]),
+        (invalid, vec![class("Runs", "a/b")]),
+        (invalid, vec![class("Runs", "")]),
+        (invalid, vec![class("Runs", "lo*s")]),
+        (invalid, vec![class("notes.txt", "logs")]),
+        (invalid, vec![folder("linked")]),
+        (invalid, vec![folder("linked/1/logs")]),
+        (invalid, vec![class("linked", "logs")]),
+        (invalid, vec![folder("Runs/lo\ngs")]),
+        (invalid, vec![class("Runs", "lo\tgs")]),
+        (
+            invalid,
+            vec![keep(Some("unknown"), FolderPlace::folder("logs"))],
+        ),
+        (many, (0..65).map(|at| folder(&format!("d{at}"))).collect()),
+        (
+            many,
+            (0..60)
+                .map(|at| folder(&format!("{at:02}{long}")))
+                .collect(),
+        ),
+        // The whole selection has the budget of a receipt.
+        (
+            many,
+            (0..64)
+                .map(|at| folder(&format!("{at:02}{long}/{long}")))
+                .collect(),
+        ),
+    ] {
+        let chosen = choose(true, kept);
+        let error = control_setup_draft_choosing(&mut registry, &control, 30, vec![], chosen)
+            .expect_err("a place that the user must correct");
+        let refused = error.downcast_ref::<GeneratedFilesRefused>().copied();
+        assert_eq!(refused, Some(code), "{error:#}");
+    }
+
+    // Without a choice, and with the one that AIRK makes, the request is the same.
+    let plain = control_setup_draft_without(&mut registry, &control, 31, vec![])?;
+    let chosen = choose(true, vec![]);
+    let same = control_setup_draft_choosing(&mut registry, &control, 31, vec![], chosen)?;
+    assert_eq!(same, plain);
+
+    // Windows finds a folder in any spelling, and it is stored in its own.
+    let runs = if cfg!(windows) { "RUNS" } else { "Runs" };
+    let kept = vec![class(runs, "logs"), folder("docs/old"), folder("docs/old")];
+    let chosen = choose(true, kept);
+    let draft = control_setup_draft_choosing(&mut registry, &control, 32, vec![], chosen)?;
+    let root = draft.request.registration.root.clone();
+    assert_eq!(
+        serde_json::to_value(&draft.request.generated_files)?,
+        serde_json::json!({"rule": 1, "on": true, "kept": [
+            {"source": root, "place": {"path": "docs/old"}},
+            {"source": root, "place": {"parent": "Runs", "name": "logs"}},
+        ]})
+    );
+    // What the review showed as a missing folder is a file when it is approved.
+    fs::create_dir(source.join("docs"))?;
+    fs::write(source.join("docs/old"), b"file")?;
+    assert!(review(&control, &draft.request).is_err());
+    fs::remove_dir_all(source.join("docs"))?;
+
+    let apply = ControlMethod::CatalogIndexSetupApply { draft };
+    let Some(ControlResponse::CatalogIndexSetupApplied { receipt }) =
+        execute(&mut registry, &control, &apply)?
+    else {
+        anyhow::bail!("setup with a choice did not succeed");
+    };
+    let status = registry
+        .catalog_policy_status(receipt.index_id)?
+        .context("the folder has a policy")?;
+    let choices = status.policy.generated_files.context("the choice")?;
+    let id = receipt.source_ids[0];
+    assert!(choices.on);
+    assert_eq!(
+        choices.kept,
+        [
+            FolderPlace::folder("docs/old").in_root(id),
+            FolderPlace::class("Runs", "logs").in_root(id),
+        ]
+    );
     Ok(())
 }
 
@@ -812,5 +952,658 @@ fn an_index_moves_to_other_storage_after_a_review_and_only_once() -> Result<()> 
         Some(&IndexSetupRefused("index_move_busy")),
         "{error:#}"
     );
+    Ok(())
+}
+
+/// What an index says about generated files: `generated-files.json` in its
+/// storage, and the choices of its source policy.
+#[derive(Clone, Debug, PartialEq)]
+struct GeneratedFilesRule {
+    file: Option<Vec<u8>>,
+    choices: Option<airk_core::generated_files::GeneratedFilesChoices>,
+}
+
+fn generated_files_file(registration: &ProjectRegistration) -> Result<PathBuf> {
+    let collection = Collection::existing(
+        Path::new(&registration.data_root),
+        &registration.root,
+        &registration.collection,
+    )?;
+    let directory = collection.select()?.store.directory().to_path_buf();
+    Ok(directory.join("generated-files.json"))
+}
+
+/// Save an applied policy without exclusions, as after the user's own change.
+fn choose_generated_files(
+    control: &Path,
+    receipt: &airk_core::catalog_setup::IndexSetupReceipt,
+    choices: &airk_core::generated_files::GeneratedFilesChoices,
+) -> Result<()> {
+    save_applied_policy(control, receipt, choices, vec![], false)
+}
+
+/// `by_airk`: AIRK made this change for the size, and no complete scan followed.
+fn save_applied_policy(
+    control: &Path,
+    receipt: &airk_core::catalog_setup::IndexSetupReceipt,
+    choices: &airk_core::generated_files::GeneratedFilesChoices,
+    denies: Vec<airk_core::source_policy::DenyRule>,
+    by_airk: bool,
+) -> Result<()> {
+    use airk_core::{
+        catalog_policy::{PolicySnapshot, SourcePolicyApplyReport},
+        source_policy::{POLICY_SCHEMA, SourcePolicy, SourceRoot},
+    };
+    let registration = &receipt.request.registration;
+    let policy = SourcePolicy {
+        schema: POLICY_SCHEMA.into(),
+        index_id: receipt.index_id,
+        owner_binding: registration.binding,
+        namespace: "collections-1.4".into(),
+        collection: registration.collection.clone(),
+        epoch: CatalogRevision::INITIAL,
+        roots: vec![SourceRoot {
+            id: receipt.source_ids[0],
+            canonical_path: registration.root.clone(),
+            owner: true,
+            aliases: vec![],
+        }],
+        positive_includes: None,
+        denies,
+        generated_files: Some(choices.clone()),
+    };
+    let digest = policy.identity()?;
+    let snapshot = PolicySnapshot {
+        schema: 1,
+        operation_id: receipt.operation_id,
+        policy,
+        job: digest,
+        application: Some(SourcePolicyApplyReport {
+            observed_unix_ms: 1,
+            policy_digest: digest,
+            operation_id: receipt.operation_id,
+            removal_publication: None,
+            no_index: true,
+            removed_artifacts: 0,
+            retired_components: vec![],
+            physical_cleanup_pending: false,
+            reclaimed_files: 0,
+            reclaimed_bytes: None,
+            cleanup_error: None,
+        }),
+        application_job: Some(digest),
+        last_error: None,
+        size_adjustment_open: by_airk,
+    };
+    let registry = rusqlite::Connection::open(control.join("service-1.4.sqlite3"))?;
+    let index = receipt.index_id.to_string();
+    registry.execute(
+        "UPDATE index_catalog_meta SET policy_contract=1 WHERE id=1",
+        [],
+    )?;
+    registry.execute(
+        "INSERT INTO index_source_policies(index_id,payload,completion_reserve) VALUES(?1,?2,x'')
+         ON CONFLICT(index_id) DO UPDATE SET payload=excluded.payload",
+        rusqlite::params![index, serde_json::to_vec(&snapshot)?],
+    )?;
+    registry.execute(
+        "UPDATE index_definitions SET policy_epoch=?1,policy_digest=?2 WHERE id=?3",
+        rusqlite::params![
+            i64::try_from(CatalogRevision::INITIAL.get())?,
+            digest.to_string(),
+            index
+        ],
+    )?;
+    Ok(())
+}
+
+/// The review and the request of a move say nothing about it. The service takes
+/// it from the index, also if the move stops halfway.
+#[test]
+fn an_index_that_moves_keeps_its_rule_for_generated_files() -> Result<()> {
+    use crate::catalog_index_setup_control::execute;
+    use airk_core::{
+        catalog_setup::IndexMoveSelection,
+        generated_files::{GeneratedFilesChoices, KeptClass, KeptFolder, KeptFolders},
+        service::{ControlMethod, ControlResponse},
+    };
+
+    let on = br#"{"schema":1,"rule":1}"#.to_vec();
+    let kept = |source| GeneratedFilesChoices {
+        rule: 1,
+        on: true,
+        kept: vec![
+            KeptFolders::Folder(KeptFolder {
+                root: source,
+                path: "exports/runs".into(),
+            }),
+            KeptFolders::Class(KeptClass {
+                root: source,
+                parent: "sessions".into(),
+                name: "events".into(),
+            }),
+        ],
+    };
+    let off = |_| GeneratedFilesChoices {
+        rule: 1,
+        on: false,
+        kept: vec![],
+    };
+    type Choose = fn(airk_core::index_catalog::SourceRootId) -> GeneratedFilesChoices;
+    let cases: [(&str, bool, Option<Choose>); 5] = [
+        ("only suggested", false, None),
+        ("on by default", true, None),
+        ("on with kept folders", true, Some(kept)),
+        ("turned off", true, Some(off)),
+        ("turned off in an older index", false, Some(off)),
+    ];
+    for (case, default, choose) in cases {
+        for stops in [false, true] {
+            let (_temp, control, mut registry) = control_setup_fixture()?;
+            let base = control.parent().context("base")?.to_path_buf();
+            let draft = control_setup_draft(&mut registry, &control, 61)?;
+            let applied = |response| match response {
+                Some(ControlResponse::CatalogIndexSetupApplied { receipt }) => Ok(receipt),
+                other => anyhow::bail!("{case}: {}", serde_json::to_string(&other)?),
+            };
+            let setup = ControlMethod::CatalogIndexSetupApply { draft };
+            let first = applied(execute(&mut registry, &control, &setup)?)?;
+            // An ordinary new index still gets the rule.
+            assert_eq!(first.generated_files, None);
+            let before = generated_files_file(&first.request.registration)?;
+            assert_eq!(fs::read(&before)?, on);
+            if !default {
+                fs::remove_file(&before)?;
+            }
+
+            let (namespace, epoch) = registry.request_epoch()?;
+            let review = ControlMethod::CatalogIndexMoveDraft {
+                selection: IndexMoveSelection {
+                    key: RequestKey {
+                        namespace,
+                        epoch,
+                        nonce: Incarnation::from_bytes([62; 16]),
+                    },
+                    expected_catalog_revision: registry
+                        .catalog_state()?
+                        .context("catalog")?
+                        .revision,
+                    index_id: first.index_id,
+                    data_root: base.join("elsewhere").to_str().context("UTF-8")?.into(),
+                },
+            };
+            let Some(ControlResponse::CatalogIndexSetupDraft { draft, .. }) =
+                execute(&mut registry, &control, &review)?
+            else {
+                anyhow::bail!("{case}: no review");
+            };
+            assert!(!serde_json::to_string(&draft)?.contains("generated"));
+            // The choice is made after the review, so only the service knows it.
+            let choices = choose.map(|choose| choose(first.source_ids[0]));
+            if let Some(choices) = &choices {
+                choose_generated_files(&control, &first, choices)?;
+            }
+            if stops {
+                registry.reserve_index_setup(&draft.request)?;
+                drop(registry);
+                registry = ServiceRegistry::open(&control, namespace)?;
+            }
+            let apply = ControlMethod::CatalogIndexSetupApply { draft };
+            let moved = applied(execute(&mut registry, &control, &apply)?)?;
+            let expected = GeneratedFilesRule {
+                file: default.then(|| on.clone()),
+                choices,
+            };
+            assert_eq!(
+                moved.generated_files.is_some(),
+                expected.file.is_some() || expected.choices.is_some(),
+                "{case}"
+            );
+            let after = generated_files_file(&moved.request.registration)?;
+            assert_ne!(after, before);
+            let policy = registry.catalog_policy_status(moved.index_id)?;
+            assert_eq!(
+                GeneratedFilesRule {
+                    file: after.exists().then(|| fs::read(&after)).transpose()?,
+                    choices: policy
+                        .as_ref()
+                        .and_then(|policy| policy.policy.generated_files.clone()),
+                },
+                expected,
+                "{case}"
+            );
+            // The first job of the new storage applies exactly this policy.
+            if let Some(policy) = policy {
+                let binding = moved.request.registration.binding;
+                let mut lease = airk_store::service::ProjectLease::acquire(&control, binding)?;
+                registry.admit_worker(&mut lease)?;
+                let job = registry
+                    .claim_job(&lease)?
+                    .context("the policy job waits")?;
+                assert_eq!(job.id, policy.job, "{case}");
+            }
+            let Some(ControlResponse::CatalogIndexSetupApplied { receipt }) =
+                execute(&mut registry, &control, &apply)?
+            else {
+                anyhow::bail!("{case}: the same request gives another answer");
+            };
+            assert_eq!(receipt, moved);
+        }
+    }
+    Ok(())
+}
+
+/// AIRK leaves something out for the size once, until a complete scan. A move is
+/// no such scan, also if the service restarts in the middle of it. The change can
+/// be the rule for generated files alone, or name a folder too.
+#[test]
+fn a_moved_index_waits_for_a_complete_scan_before_airk_leaves_out_more() -> Result<()> {
+    use crate::{
+        catalog_index_setup_control::execute,
+        catalog_source_change_control::size_adjustment::{
+            MeasurementObsolete, draft_for_oversized,
+        },
+    };
+    use airk_core::{
+        catalog_policy::SourcePolicyApplyReport,
+        catalog_setup::IndexMoveSelection,
+        generated_files::GeneratedFilesChoices,
+        index_catalog::{DenyId, PathScope},
+        service::{ControlMethod, ControlResponse, JobKind, JobOutcome},
+        size_exclusions::{OversizedFolder, SizeExclusion, SizeLimit},
+        source_policy::{DenyReason, DenyRule, OversizedIndex},
+    };
+    let size = SizeExclusion {
+        limit: SizeLimit::Files,
+        allowed: 100,
+        measured: 180,
+        source_bytes: 0,
+        files: 90,
+        extracted_bytes: None,
+    };
+    for (by_airk, folder, stops) in [
+        (true, false, false),
+        (true, false, true),
+        (true, true, true),
+        // The last change was the user's, or a complete scan followed it.
+        (false, true, false),
+    ] {
+        let case = format!("by AIRK {by_airk}, a folder {folder}, a restart {stops}");
+        let (_temp, control, mut registry) = control_setup_fixture()?;
+        let base = control.parent().context("base")?.to_path_buf();
+        for name in ["runs", "exports"] {
+            fs::create_dir(base.join("source").join(name))?;
+        }
+        let applied = |response| match response {
+            Some(ControlResponse::CatalogIndexSetupApplied { receipt }) => Ok(receipt),
+            other => anyhow::bail!("{case}: {}", serde_json::to_string(&other)?),
+        };
+        let draft = control_setup_draft(&mut registry, &control, 91)?;
+        let setup = ControlMethod::CatalogIndexSetupApply { draft };
+        let first = applied(execute(&mut registry, &control, &setup)?)?;
+        let denies = folder.then(|| DenyRule {
+            source_root_id: first.source_ids[0],
+            kind: PathScope::Subtree,
+            path: "runs".into(),
+            rule_id: DenyId::from_identity(Incarnation::from_bytes([92; 16])),
+            reason: DenyReason::Size,
+            created_epoch: CatalogRevision::INITIAL,
+            size: Some(size),
+        });
+        let choices = GeneratedFilesChoices::turned_on();
+        let denies = denies.into_iter().collect();
+        save_applied_policy(&control, &first, &choices, denies, by_airk)?;
+
+        let key = |registry: &mut ServiceRegistry, nonce| -> Result<_> {
+            let (namespace, epoch) = registry.request_epoch()?;
+            let nonce = Incarnation::from_bytes([nonce; 16]);
+            Ok(RequestKey {
+                namespace,
+                epoch,
+                nonce,
+            })
+        };
+        let request = ControlMethod::CatalogIndexMoveDraft {
+            selection: IndexMoveSelection {
+                key: key(&mut registry, 93)?,
+                expected_catalog_revision: registry.catalog_state()?.context("catalog")?.revision,
+                index_id: first.index_id,
+                data_root: base.join("elsewhere").to_str().context("UTF-8")?.into(),
+            },
+        };
+        let Some(ControlResponse::CatalogIndexSetupDraft { draft, .. }) =
+            execute(&mut registry, &control, &request)?
+        else {
+            anyhow::bail!("{case}: no review");
+        };
+        if stops {
+            registry.reserve_index_setup(&draft.request)?;
+            drop(registry);
+            registry = ServiceRegistry::open(&control, Incarnation::from_bytes([1; 16]))?;
+        }
+        let apply = ControlMethod::CatalogIndexSetupApply { draft };
+        let moved = applied(execute(&mut registry, &control, &apply)?)?;
+        let project = moved.request.registration.binding;
+        assert_ne!(project, first.request.registration.binding);
+        let status = |registry: &ServiceRegistry| -> Result<_> {
+            let status = registry.catalog_policy_status(moved.index_id)?;
+            status.context("the policy goes along")
+        };
+        let policy = status(&registry)?;
+        assert_eq!(policy.size_adjustment_open, by_airk, "{case}");
+
+        // The worker of the new storage applies the policy.
+        let mut lease = airk_store::service::ProjectLease::acquire(&control, project)?;
+        registry.admit_worker(&mut lease)?;
+        registry
+            .claim_job_id(&lease, policy.job)?
+            .context("the policy job waits")?;
+        let digest = policy.policy.identity()?;
+        let report = SourcePolicyApplyReport {
+            observed_unix_ms: 1_500,
+            policy_digest: digest,
+            operation_id: policy.operation_id,
+            no_index: true,
+            removal_publication: None,
+            removed_artifacts: 0,
+            physical_cleanup_pending: false,
+            reclaimed_files: 0,
+            reclaimed_bytes: None,
+            cleanup_error: None,
+            retired_components: vec![],
+        };
+        registry.record_configuration_result(
+            &lease,
+            policy.job,
+            &serde_json::to_value(&report)?,
+        )?;
+        let done = || JobOutcome::Succeeded { revision: None };
+        registry.complete_job(&lease, policy.job, done())?;
+        registry.catalog_record_policy_job(moved.index_id, policy.operation_id)?;
+
+        // Every scan ends too large but for one in between.
+        let scan = |registry: &mut ServiceRegistry, nonce: u8, outcome| -> Result<_> {
+            let job = match registry.claim_job(&lease)? {
+                Some(job) => job,
+                None => {
+                    let nonce = Incarnation::from_bytes([nonce; 16]);
+                    let caller = Incarnation::from_bytes([1; 16]);
+                    registry.enqueue_internal(project, caller, JobKind::Index, nonce)?;
+                    registry.claim_job(&lease)?.context("a scan waits")?
+                }
+            };
+            registry.complete_scan_at(&lease, job.id, outcome, 1_000, false, None, Some(digest))?;
+            Ok(job.id)
+        };
+        let too_large = || JobOutcome::Failed {
+            code: "index_capture_source_file_limit_exceeded".into(),
+        };
+        let leave_out = |registry: &mut ServiceRegistry, job, nonce| -> Result<_> {
+            let index = registry
+                .catalog_index_for_binding(project)?
+                .context("index")?;
+            let measured = OversizedIndex {
+                job,
+                source_revision: index.source_revision,
+                policy: Some(digest),
+                generated_files: false,
+                folders: vec![OversizedFolder {
+                    source: moved.request.registration.root.clone(),
+                    path: "exports".into(),
+                    size,
+                }],
+            };
+            let key = key(registry, nonce)?;
+            draft_for_oversized(registry, &control, project, &measured, key, 2_000)
+        };
+        let job = scan(&mut registry, 94, too_large())?;
+        if by_airk {
+            let refused = leave_out(&mut registry, job, 95).unwrap_err();
+            assert_eq!(
+                refused.downcast_ref::<MeasurementObsolete>(),
+                Some(&MeasurementObsolete::AlreadyAdjusted),
+                "{case}: {refused:#}"
+            );
+            assert!(status(&registry)?.size_adjustment_open, "{case}");
+            scan(&mut registry, 96, done())?;
+            assert!(!status(&registry)?.size_adjustment_open, "{case}");
+            let job = scan(&mut registry, 97, too_large())?;
+            leave_out(&mut registry, job, 98)?;
+        } else {
+            leave_out(&mut registry, job, 95)?;
+        }
+    }
+    Ok(())
+}
+
+/// The longest list of kept places that a new index can have goes along when it
+/// moves to a longer storage path. A list that is too long for a move says so.
+#[test]
+fn an_index_moves_with_every_place_that_it_can_keep() -> Result<()> {
+    use crate::catalog_index_setup_control::execute;
+    use airk_core::{
+        catalog_setup::{
+            IndexMoveSelection, IndexSetupDraft, SetupGeneratedFilesSelection, SetupKeptSelection,
+            setup_policy, setup_source_ids,
+        },
+        generated_files::{FolderPlace, GeneratedFilesChoices, GeneratedFilesRefused},
+        service::{ControlMethod, ControlResponse},
+    };
+    let (_temp, control, mut registry) = control_setup_fixture()?;
+    let base = control.parent().context("base")?.to_path_buf();
+    // Few long paths, so that the receipt of a move has less room for them than
+    // the request of a new index.
+    let choose = |length: usize| {
+        let path = (0..length).map(|at| if at % 50 == 1 { '/' } else { 'n' });
+        let path = path.collect::<String>();
+        let kept = (0..4).map(|at| SetupKeptSelection {
+            root: None,
+            place: FolderPlace::folder(format!("{at}{path}n")),
+        });
+        SetupGeneratedFilesSelection {
+            on: true,
+            kept: kept.collect(),
+        }
+    };
+    let (mut fits, mut too_long) = (100_usize, 4000);
+    let mut largest: Option<IndexSetupDraft> = None;
+    while too_long - fits > 1 {
+        let length = fits.midpoint(too_long);
+        let chosen = Some(choose(length));
+        match control_setup_draft_choosing(&mut registry, &control, 81, vec![], chosen) {
+            Ok(draft) => (fits, largest) = (length, Some(draft)),
+            Err(error) => {
+                let refused = error.downcast_ref::<GeneratedFilesRefused>();
+                assert_eq!(
+                    refused,
+                    Some(&GeneratedFilesRefused::TooManyPlaces),
+                    "{error:#}"
+                );
+                too_long = length;
+            }
+        }
+    }
+    let largest = largest.context("some list fits")?.request;
+    let policy = setup_policy(&largest, &setup_source_ids(&largest)?, None)?;
+    let choices = policy.and_then(|policy| policy.generated_files);
+    let choices = choices.context("choices")?;
+
+    let draft = control_setup_draft(&mut registry, &control, 81)?;
+    let setup = ControlMethod::CatalogIndexSetupApply { draft };
+    let Some(ControlResponse::CatalogIndexSetupApplied { receipt: first }) =
+        execute(&mut registry, &control, &setup)?
+    else {
+        anyhow::bail!("setup did not succeed");
+    };
+    let too_many = (0..64).map(|at| {
+        FolderPlace::folder(format!("{at:02}{}", "n".repeat(170))).in_root(first.source_ids[0])
+    });
+    let too_many = GeneratedFilesChoices::new(true, too_many.collect());
+    let (namespace, epoch) = registry.request_epoch()?;
+    let review = ControlMethod::CatalogIndexMoveDraft {
+        selection: IndexMoveSelection {
+            key: RequestKey {
+                namespace,
+                epoch,
+                nonce: Incarnation::from_bytes([82; 16]),
+            },
+            expected_catalog_revision: registry.catalog_state()?.context("catalog")?.revision,
+            index_id: first.index_id,
+            data_root: base.join("m".repeat(200)).to_str().context("UTF-8")?.into(),
+        },
+    };
+    choose_generated_files(&control, &first, &too_many)?;
+    let error = execute(&mut registry, &control, &review)
+        .err()
+        .context("the receipt of the move cannot name them")?;
+    let refused = error.downcast_ref::<GeneratedFilesRefused>();
+    assert_eq!(
+        refused,
+        Some(&GeneratedFilesRefused::TooManyPlaces),
+        "{error:#}"
+    );
+
+    choose_generated_files(&control, &first, &choices)?;
+    let Some(ControlResponse::CatalogIndexSetupDraft { draft, .. }) =
+        execute(&mut registry, &control, &review)?
+    else {
+        anyhow::bail!("no review of the move");
+    };
+    let apply = ControlMethod::CatalogIndexSetupApply { draft };
+    let Some(ControlResponse::CatalogIndexSetupApplied { receipt }) =
+        execute(&mut registry, &control, &apply)?
+    else {
+        anyhow::bail!("the move did not succeed");
+    };
+    assert_eq!(receipt.generated_files_choices(), Some(&choices));
+    let policy = registry.catalog_policy_status(first.index_id)?;
+    let policy = policy.context("the policy goes along")?.policy;
+    assert_eq!(policy.generated_files, Some(choices));
+    Ok(())
+}
+
+/// A choice that is made while a move is under way is newer than what the move
+/// carries, so the move does not go on. A setting that nobody can read is no
+/// missing one.
+#[test]
+fn a_move_never_drops_a_newer_choice_about_generated_files_or_a_damaged_setting() -> Result<()> {
+    use crate::catalog_index_setup_control::execute;
+    use airk_core::{
+        catalog_setup::SetupMove,
+        generated_files::GeneratedFilesChoices,
+        service::{ControlMethod, ControlResponse},
+    };
+
+    let (_temp, control, mut registry) = control_setup_fixture()?;
+    let base = control.parent().context("base")?.to_path_buf();
+    let draft = control_setup_draft(&mut registry, &control, 71)?;
+    let setup = ControlMethod::CatalogIndexSetupApply { draft };
+    let Some(ControlResponse::CatalogIndexSetupApplied { receipt: first }) =
+        execute(&mut registry, &control, &setup)?
+    else {
+        anyhow::bail!("setup did not succeed");
+    };
+    let file = generated_files_file(&first.request.registration)?;
+    fs::write(&file, br#"{"schema":1,"rule":9}"#)?;
+    let refused = registry.movable_index(first.index_id).err();
+    let refused = format!("{:#}", refused.context("a damaged setting")?);
+    assert!(refused.contains("setting for generated files"), "{refused}");
+    fs::write(&file, br#"{"schema":1,"rule":1}"#)?;
+
+    let index = registry.movable_index(first.index_id)?;
+    let mut request = first.request.clone();
+    request.key.nonce = Incarnation::from_bytes([72; 16]);
+    request.expected_catalog_revision = registry.catalog_state()?.context("catalog")?.revision;
+    request.moves = Some(SetupMove {
+        index_id: first.index_id,
+        from: first.request.registration.binding,
+        definition_revision: index.definition_revision,
+        source_revision: index.source_revision,
+    });
+    let elsewhere = base.join("elsewhere");
+    request.registration = ProjectRegistration::new(
+        first.request.registration.root.clone(),
+        elsewhere.to_str().context("UTF-8")?.into(),
+        first.request.registration.collection.clone(),
+    )?;
+    let reserved = registry.reserve_index_setup(&request)?;
+    let choices = GeneratedFilesChoices {
+        on: false,
+        ..GeneratedFilesChoices::turned_on()
+    };
+    choose_generated_files(&control, &first, &choices)?;
+    let refused = super::prepare(&registry, &control, super::review(&control, &request)?)
+        .err()
+        .context("the move carries an older choice")?;
+    assert!(
+        format!("{refused:#}").contains("review is stale"),
+        "{refused:#}"
+    );
+    assert!(!elsewhere.exists());
+    assert_eq!(reserved.generated_files.context("default")?.choices, None);
+    let policy = registry.catalog_source_policy(first.index_id)?;
+    assert_eq!(policy.context("policy")?.generated_files, Some(choices));
+    Ok(())
+}
+
+#[test]
+fn only_a_current_review_of_the_caller_is_measured_and_nothing_is_reserved() -> Result<()> {
+    use airk_core::service::{ControlMethod, ControlResponse};
+
+    let (_temp, control, mut registry) = control_setup_fixture()?;
+    let draft = control_setup_draft(&mut registry, &control, 51)?;
+    let mut measure = |draft: &airk_core::catalog_setup::IndexSetupDraft| {
+        crate::catalog_index_setup_control::execute(
+            &mut registry,
+            &control,
+            &ControlMethod::CatalogIndexSetupMeasure {
+                draft: draft.clone(),
+            },
+        )
+    };
+    let Some(ControlResponse::CatalogIndexSetupMeasured { request_digest, .. }) = measure(&draft)?
+    else {
+        anyhow::bail!("expected an accepted measurement");
+    };
+    assert_eq!(request_digest, draft.request.identity()?);
+
+    let mut foreign = draft.clone();
+    foreign.request.caller = Incarnation::from_bytes([9; 16]);
+    let refused = measure(&foreign).err().context("a foreign caller")?;
+    assert_eq!(refused.to_string(), "foreign setup caller");
+    let mut moves = draft.clone();
+    moves.request.moves = Some(airk_core::catalog_setup::SetupMove {
+        index_id: airk_core::index_catalog::IndexId::from_identity(Incarnation::from_bytes(
+            [9; 16],
+        )),
+        from: ProjectRegistration::new("other".into(), "storage".into(), "other".into())?.binding,
+        definition_revision: draft.request.expected_catalog_revision,
+        source_revision: draft.request.expected_catalog_revision,
+    });
+    let refused = measure(&moves).err().context("an index that moves")?;
+    assert_eq!(refused.to_string(), "an index that moves keeps its folders");
+    let mut changed = draft.clone();
+    changed.review_digest = Sha256Digest::from_bytes([9; 32]);
+    assert!(measure(&changed).is_err());
+    // Another folder under the digest of this review.
+    let mut other = draft.clone();
+    let elsewhere = control.parent().unwrap().join("elsewhere");
+    fs::create_dir(&elsewhere)?;
+    let elsewhere = elsewhere.canonicalize()?.to_str().unwrap().to_owned();
+    other.request.sources[0].canonical_path = elsewhere.clone();
+    other.request.registration = ProjectRegistration::new(
+        elsewhere,
+        other.request.registration.data_root,
+        other.request.registration.collection,
+    )?;
+    assert!(measure(&other).is_err());
+
+    let request = &draft.request;
+    assert!(
+        registry
+            .index_setup_receipt(request.caller, &request.key)?
+            .is_none()
+    );
+    assert!(!Path::new(&request.registration.data_root).exists());
     Ok(())
 }

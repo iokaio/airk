@@ -175,11 +175,117 @@ pub fn gap_text(status: &ReadStatus, gap: &CoverageGap, style: Style) -> String 
             };
             format!("{files} in unsupported formats in {}", member(*index_id))
         }
+        CoverageGap::GeneratedFiles { index_id, files } => {
+            format!("{} in {}", generated_files(*files), member(*index_id))
+        }
+        CoverageGap::LeftOutForSize {
+            index_id,
+            folders,
+            paths,
+        } => {
+            let names: Vec<_> = paths.iter().map(|path| code(&literal(path))).collect();
+            format!(
+                "{} in {}",
+                left_out_for_size(*folders, &names),
+                member(*index_id)
+            )
+        }
+        CoverageGap::FilesInUse {
+            index_id,
+            files,
+            stale_files,
+        } => {
+            let detail = match (files, stale_files) {
+                (Some(1), Some(1)) => {
+                    "1 file in use by another program (kept earlier content may be out of date)"
+                        .into()
+                }
+                (Some(1), Some(0)) => "1 file in use by another program (not indexed yet)".into(),
+                (Some(n), Some(0)) => {
+                    format!("{n} files in use by another program (not indexed yet)")
+                }
+                (Some(n), Some(s)) if n == s => format!(
+                    "{n} files in use by another program (kept earlier content may be out of date)"
+                ),
+                (Some(n), Some(s)) => format!(
+                    "{n} files in use by another program ({s} with kept earlier content that may be out of date)"
+                ),
+                (Some(1), None) => "1 file in use by another program".into(),
+                (Some(n), None) => format!("{n} files in use by another program"),
+                (None, _) => "files in use by another program".into(),
+            };
+            format!("{detail} in {}", member(*index_id))
+        }
+        CoverageGap::SkippedLinks {
+            index_id,
+            links,
+            directories,
+        } => match (links, directories) {
+            (Some(1), Some(1)) => format!(
+                "AIRK does not follow links. 1 link to a folder in {} was skipped",
+                member(*index_id)
+            ),
+            (Some(1), Some(0) | None) => format!(
+                "AIRK does not follow links. 1 link in {} was skipped",
+                member(*index_id)
+            ),
+            (Some(n), Some(d)) if n == d => format!(
+                "AIRK does not follow links. {n} links to folders in {} were skipped",
+                member(*index_id)
+            ),
+            (Some(n), Some(1)) => format!(
+                "AIRK does not follow links. {n} links in {} were skipped, 1 of them to a folder",
+                member(*index_id)
+            ),
+            (Some(n), Some(d)) if *d > 0 => format!(
+                "AIRK does not follow links. {n} links in {} were skipped, {d} of them to folders",
+                member(*index_id)
+            ),
+            (Some(n), _) => format!(
+                "AIRK does not follow links. {n} links in {} were skipped",
+                member(*index_id)
+            ),
+            (None, _) => format!(
+                "AIRK does not follow links. Some links in {} were skipped",
+                member(*index_id)
+            ),
+        },
+        CoverageGap::RenamedImport { index_id } => format!(
+            "a file in {} imports this name, or may import it, under another name; AIRK does not follow uses under that name",
+            member(*index_id)
+        ),
         CoverageGap::TimeBudget {} => "time limit reached".into(),
         CoverageGap::SizeBudget {} => "size limit reached".into(),
         CoverageGap::DepthLimit {} => "more results than the deepest page".into(),
         CoverageGap::Restricted {} => "restricted".into(),
     }
+}
+
+/// The files that the last complete scan left out because a program wrote them.
+pub fn generated_files(files: Option<u64>) -> String {
+    let counted = match files {
+        Some(1) => "1 file".into(),
+        Some(files) => format!("{files} files"),
+        None => "files".into(),
+    };
+    format!("{counted} that a program wrote, such as logs or installed packages, left out")
+}
+
+/// The folders that AIRK left out because the index was over a size limit.
+/// `names` are the ones that the reply names, ready to print.
+pub fn left_out_for_size(folders: Option<u64>, names: &[String]) -> String {
+    let counted = match folders {
+        Some(1) => "1 folder".into(),
+        Some(folders) => format!("{folders} folders"),
+        None => "some folders".into(),
+    };
+    let more = folders.unwrap_or(0).saturating_sub(names.len() as u64);
+    let named = match (names, more) {
+        ([], _) => String::new(),
+        (names, 0) => format!(" ({})", names.join(", ")),
+        (names, more) => format!(" ({} and {more} more)", names.join(", ")),
+    };
+    format!("{counted} left out because of the size limit{named}")
 }
 
 /// The freshness line of every read: the least certain state and, when any
@@ -223,6 +329,74 @@ pub fn folder_freshness_text(folder: &FolderFreshness) -> String {
             let _ = write!(text, ", {files} changed files");
         }
         None => {}
+    }
+    if folder.reason == Some(airk_core::index_freshness::FreshnessReason::FilesInUse) {
+        text.push_str(", files in use by another program");
+    }
+    if let Some(job) = folder.job
+        && (job.work.is_some()
+            || job.kind.is_some()
+            || job.phase.is_some()
+            || job.elapsed_ms.is_some())
+    {
+        let label = match (job.work, job.kind, job.activity, job.phase) {
+            (Some(airk_core::service_progress::JobWork::ApplyingExclusion), _, _, _)
+            | (_, _, Some(airk_core::service_progress::WorkActivity::ApplyingExclusion), _) => {
+                "applying an exclusion"
+            }
+            (Some(airk_core::service_progress::JobWork::FolderSettings), _, _, _)
+            | (None, Some(airk_core::service::JobKind::Configure), _, _) => {
+                "updating folder settings"
+            }
+            (Some(airk_core::service_progress::JobWork::Checking), _, _, _)
+            | (
+                None,
+                Some(
+                    airk_core::service::JobKind::Verify
+                    | airk_core::service::JobKind::Inspect
+                    | airk_core::service::JobKind::PlanInspect,
+                ),
+                _,
+                _,
+            ) => "checking the index",
+            (Some(airk_core::service_progress::JobWork::CleaningUp), _, _, _)
+            | (None, Some(airk_core::service::JobKind::Maintain), _, _) => "cleaning up",
+            (Some(airk_core::service_progress::JobWork::Recovering), _, _, _)
+            | (None, Some(airk_core::service::JobKind::Recover), _, _) => "recovering the index",
+            (None, Some(airk_core::service::JobKind::Repair), _, _) => "repairing the index",
+            (_, _, _, Some(airk_core::service_progress::WorkPhase::Discovering)) => {
+                "looking for files"
+            }
+            (_, _, _, Some(airk_core::service_progress::WorkPhase::Extracting)) => "reading files",
+            (_, _, _, Some(airk_core::service_progress::WorkPhase::Preparing)) => {
+                "preparing the index"
+            }
+            (_, _, _, Some(airk_core::service_progress::WorkPhase::Publishing)) => {
+                "saving the index"
+            }
+            (_, _, _, Some(airk_core::service_progress::WorkPhase::Verifying)) => {
+                "checking the index"
+            }
+            (_, _, _, Some(airk_core::service_progress::WorkPhase::Retiring)) => "cleaning up",
+            _ => "indexing",
+        };
+        let _ = write!(text, ", {label}");
+        if let Some(elapsed_ms) = job.elapsed_ms {
+            let secs = elapsed_ms / 1_000;
+            if secs < 60 {
+                let _ = write!(text, " ({secs}s)");
+            } else {
+                let _ = write!(text, " ({}m {}s)", secs / 60, secs % 60);
+            }
+        }
+        if job.stalled || job.unpaused_idle_ms.is_some_and(|ms| ms >= 30_000) {
+            let idle = job.unpaused_idle_ms.unwrap_or(0) / 1_000;
+            if idle < 60 {
+                let _ = write!(text, ", no progress for {idle}s");
+            } else {
+                let _ = write!(text, ", no progress for {}m {}s", idle / 60, idle % 60);
+            }
+        }
     }
     if folder.describes == FreshnessCoverage::Selection {
         text.push_str(", for the selected part only");

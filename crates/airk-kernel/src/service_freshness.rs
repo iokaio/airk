@@ -156,11 +156,11 @@ mod tests {
             reading: Some(reading()),
             pending: false,
             paused: false,
-            active: Some(RefreshJob {
-                job_id: Sha256Digest::from_bytes([5; 32]),
-                processed: 1,
-                total: Some(2),
-            }),
+            active: Some(RefreshJob::simple(
+                Sha256Digest::from_bytes([5; 32]),
+                1,
+                Some(2),
+            )),
             attempt: None,
         }
     }

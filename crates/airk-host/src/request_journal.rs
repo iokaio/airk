@@ -306,15 +306,21 @@ pub fn saved(
     let (_, project, kind) = fields(&saved)?;
     Ok((control, saved.request, project, kind))
 }
-/// A job receipt must name the saved request's project and kind.
+/// A job receipt must name the saved request's project and kind, except that a
+/// saved `Index` or `Reconcile` request may return an `ApplySourcePolicy` retry
+/// job (`Configure` with native `work == applying_exclusion`) for the same
+/// project (Decision 197).
 pub fn check_receipt(
     response: &ControlResponse,
     project: ProjectBinding,
     kind: JobKind,
 ) -> Result<()> {
     if let ControlResponse::Job { job } = response {
+        let exclusion_retry = matches!(kind, JobKind::Index | JobKind::Reconcile)
+            && job.kind == JobKind::Configure
+            && job.work == Some(airk_core::service_progress::JobWork::ApplyingExclusion);
         ensure!(
-            job.project == project && job.kind == kind,
+            job.project == project && (job.kind == kind || exclusion_retry),
             "crossed native CLI job receipt"
         );
     }

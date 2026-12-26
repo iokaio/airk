@@ -85,8 +85,23 @@ impl Scheduler {
 
     /// Change a task behind AIRK's back, or create one it never registered.
     pub fn set(&self, id: &str, command: &str, arguments: &str) {
+        let user = crate::local_ipc::current_user().unwrap_or_default();
+        self.set_with_identities(id, command, arguments, &user, &user);
+    }
+
+    /// Create or replace a task with explicit principal and logon trigger user IDs.
+    pub fn set_with_identities(
+        &self,
+        id: &str,
+        command: &str,
+        arguments: &str,
+        principal_user: &str,
+        trigger_user: &str,
+    ) {
         let definition = format!(
-            "<Task><Command>{}</Command><Arguments>{}</Arguments></Task>",
+            "<Task><Triggers><LogonTrigger><UserId>{}</UserId></LogonTrigger></Triggers><Principals><Principal id=\"User\"><UserId>{}</UserId></Principal></Principals><Actions><Exec><Command>{}</Command><Arguments>{}</Arguments></Exec></Actions></Task>",
+            xml(trigger_user),
+            xml(principal_user),
             xml(command),
             xml(arguments)
         );
@@ -236,12 +251,69 @@ fn element(definition: &str, name: &str) -> String {
         .split_once(&format!("<{name}>"))
         .and_then(|(_, rest)| rest.split_once(&format!("</{name}>")))
         .map_or("", |(inner, _)| inner);
+    unescape_xml(inner)
+}
+
+fn unescape_xml(inner: &str) -> String {
     inner
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&apos;", "'")
         .replace("&amp;", "&")
+}
+
+fn section<'a>(definition: &'a str, name: &str) -> Option<&'a str> {
+    definition
+        .split_once(&format!("<{name}>"))
+        .and_then(|(_, rest)| rest.split_once(&format!("</{name}>")))
+        .map(|(inner, _)| inner)
+}
+
+fn task_identities(definition: &str) -> (Vec<String>, Vec<String>, usize) {
+    let principal_sids = section(definition, "Principals")
+        .map(|body| {
+            let mut sids = Vec::new();
+            let mut rest = body;
+            while let Some((_, after_open)) = rest.split_once("<Principal") {
+                let Some((_, after_gt)) = after_open.split_once('>') else {
+                    break;
+                };
+                let Some((inner, tail)) = after_gt.split_once("</Principal>") else {
+                    break;
+                };
+                sids.push(element(inner, "UserId"));
+                rest = tail;
+            }
+            sids
+        })
+        .unwrap_or_default();
+    let trigger_sids = section(definition, "Triggers")
+        .map(|body| {
+            let mut sids = Vec::new();
+            let mut rest = body;
+            while let Some((_, after_open)) = rest.split_once("<LogonTrigger") {
+                let Some((_, after_gt)) = after_open.split_once('>') else {
+                    break;
+                };
+                let Some((inner, tail)) = after_gt.split_once("</LogonTrigger>") else {
+                    break;
+                };
+                sids.push(element(inner, "UserId"));
+                rest = tail;
+            }
+            sids
+        })
+        .unwrap_or_default();
+    let other_triggers = section(definition, "Triggers")
+        .map(|body| {
+            body.matches("<TimeTrigger").count()
+                + body.matches("<BootTrigger").count()
+                + body.matches("<CalendarTrigger").count()
+                + body.matches("<IdleTrigger").count()
+        })
+        .unwrap_or(0);
+    (principal_sids, trigger_sids, other_triggers)
 }
 
 /// The platform this thread's stand-in models, if it is not this one.
@@ -351,7 +423,10 @@ fn systemctl(tasks: &mut Tasks, units: &Path, arguments: &[&str]) -> Result<Outp
             if units.exists() {
                 for entry in fs::read_dir(units)? {
                     let path = entry?.path();
-                    if let Some(id) = path.file_stem().and_then(|name| name.to_str()) {
+                    if path.is_file()
+                        && path.extension().and_then(|ext| ext.to_str()) == Some("service")
+                        && let Some(id) = path.file_stem().and_then(|name| name.to_str())
+                    {
                         tasks
                             .entries
                             .insert(id.to_owned(), fs::read_to_string(&path)?);
@@ -377,6 +452,32 @@ fn systemctl(tasks: &mut Tasks, units: &Path, arguments: &[&str]) -> Result<Outp
 }
 
 fn answer(tasks: &mut Tasks, invocation: &Invocation, arguments: &[&str]) -> Result<Output> {
+    if invocation.env.get("AIRK_SERVICE_SCAN").map(String::as_str) == Some("1") {
+        let entries: Vec<_> = tasks
+            .entries
+            .iter()
+            .filter(|(id, _)| {
+                id.strip_prefix("airk-service-").is_some_and(|rest| {
+                    rest.len() == 32 && rest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                })
+            })
+            .map(|(id, definition)| {
+                let (principal_sids, trigger_sids, other_triggers) = task_identities(definition);
+                serde_json::json!({
+                    "id": id,
+                    "exec": [{
+                        "path": element(definition, "Command"),
+                        "arguments": element(definition, "Arguments"),
+                    }],
+                    "other_actions": 0,
+                    "principal_sids": principal_sids,
+                    "trigger_sids": trigger_sids,
+                    "other_triggers": other_triggers,
+                })
+            })
+            .collect();
+        return output(true, serde_json::json!({ "entries": entries }).to_string());
+    }
     if let Some(id) = invocation.env.get("AIRK_SERVICE_ID") {
         let Some(definition) = tasks.entries.get(id) else {
             let absent =
@@ -385,6 +486,7 @@ fn answer(tasks: &mut Tasks, invocation: &Invocation, arguments: &[&str]) -> Res
         };
         let expected = invocation.input.as_deref().unwrap_or_default();
         let matches = (!expected.is_empty()).then(|| expected == definition.as_bytes());
+        let (principal_sids, trigger_sids, other_triggers) = task_identities(definition);
         let report = serde_json::json!({
             "loaded": true,
             "running": false,
@@ -394,6 +496,9 @@ fn answer(tasks: &mut Tasks, invocation: &Invocation, arguments: &[&str]) -> Res
                 "arguments": element(definition, "Arguments"),
             }],
             "other_actions": 0,
+            "principal_sids": principal_sids,
+            "trigger_sids": trigger_sids,
+            "other_triggers": other_triggers,
         });
         return output(true, report.to_string());
     }

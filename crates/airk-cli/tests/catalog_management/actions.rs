@@ -172,6 +172,25 @@ impl Catalog<'_> {
             "catalog.index_setup_draft",
             json!({"catalog_index_setup_draft":{"selection":selection}}),
         )?;
+        // Both walks of the real service: names, then the start of each file.
+        // Measuring names a review and leaves it open for the approval below.
+        std::fs::create_dir(duplicate_root.path().join("notes"))?;
+        std::fs::write(duplicate_root.path().join("notes/one.txt"), "ten bytes\n")?;
+        let measured = self.http_ok(
+            "catalog.index_setup_measure",
+            json!({"review":stale["review"],"method":{"catalog_index_setup_measure":{
+                "draft":stale["result"]["draft"]}}}),
+        )?;
+        let size = &measured["result"]["size_check"];
+        ensure!(
+            size["state"] == "fits"
+                && size["measured"] == json!({"source_bytes":10,"files":1})
+                && size["limits"]["files"] == 100_000
+                && size["limits"]["source_bytes"]
+                    .as_u64()
+                    .is_some_and(|bytes| bytes >= 1 << 28),
+            "size of a new folder: {measured}"
+        );
         let token = review["review"].as_str().context("setup review token")?;
         let (status, apply) = self.browser("catalog.index_setup_apply",&json!({"review":token,"method":{"catalog_index_setup_apply":{"draft":review["result"]["draft"]}}}))?;
         use common::catalog_receipts::{Review, poll, replies};
@@ -308,6 +327,67 @@ impl Catalog<'_> {
         Ok(None)
     }
 
+    /// The size of an index with an exclusion that nobody applied. The review
+    /// stays open, another digest is refused, and the exclusions stay.
+    fn a_reviewed_exclusion_is_measured(&mut self, service: &common::Service) -> Result<()> {
+        let id = service.reviewed_scope().index_id;
+        let sources = json!({"catalog_page":{"request":{"kind":"sources","index_id":id,"project_id":null,
+            "after":null,"expected_catalog_revision":self.revision()?,"limit":32,"max_bytes":49152}}});
+        let sources = self.compare_read("catalog.page", sources)?;
+        let root = (sources["page"]["items"].as_array().context("sources")?)
+            .iter()
+            .find(|row| row["value"]["owner"] == true)
+            .context("first source folder")?["value"]["id"]
+            .clone();
+        let policy = json!({"catalog_policy_status":{"index_id":id}});
+        let before = self.http_ok("catalog.policy_status", policy.clone())?;
+        let until = Instant::now() + Duration::from_secs(120);
+        let draft = loop {
+            ensure!(Instant::now() < until, "the exclusion was never reviewed");
+            wait_for_jobs(service)?;
+            let input = json!({"catalog_source_mutation_draft":{"selection":{
+                "expected_catalog_revision":self.revision()?,"index_id":id,"change":{
+                    "operation":"trim_path","source_root_id":root,"kind":"exact","path":"no such file"}}}});
+            if let Some(draft) =
+                self.source_step("catalog.source_draft", input, json!(id), None, until)?
+            {
+                break draft;
+            }
+        };
+        let reviewed = &draft["result"]["draft"];
+        let measure = |digest: &Value| {
+            json!({"review":draft["review"],"method":{"catalog_policy_measure":{
+                "request":reviewed["request"],"preview_digest":digest}}})
+        };
+        let (status, measured) = self.editor.call(
+            "catalog.policy_measure",
+            &measure(&reviewed["preview_digest"]),
+        )?;
+        let size = &measured["result"]["size_check"];
+        ensure!(
+            status == 200
+                && size["state"] == "fits"
+                && size["measured"]["files"]
+                    .as_u64()
+                    .is_some_and(|files| files > 0)
+                && measured["result"]["request_digest"] == reviewed["preview"]["request_digest"],
+            "size with a reviewed exclusion: {measured}"
+        );
+        let (status, refusal) = self
+            .editor
+            .call("catalog.policy_measure", &measure(&json!("9".repeat(64))))?;
+        ensure!(
+            status >= 400 && refusal["result"].is_null(),
+            "another review was measured: {refusal}"
+        );
+        let after = self.http_ok("catalog.policy_status", policy)?;
+        ensure!(
+            after["result"]["snapshot"] == before["result"]["snapshot"],
+            "measuring changed the exclusions: {after}"
+        );
+        Ok(())
+    }
+
     pub(super) fn source_changes(&mut self, service: &common::Service, extra: &Path) -> Result<()> {
         let id = service.reviewed_scope().index_id;
         // Prevent a scheduled folder watch from starting background indexing
@@ -419,6 +499,6 @@ impl Catalog<'_> {
             }
             old_page = Some(page_input);
         }
-        Ok(())
+        self.a_reviewed_exclusion_is_measured(service)
     }
 }

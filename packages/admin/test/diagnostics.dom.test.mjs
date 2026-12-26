@@ -2,6 +2,8 @@
 // Service and diagnostics: the controls of the service, the log, the storage
 // and the text for a report.
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
 import { browserSkip } from '../../ui/test/browserHarness.mjs';
 import { folder, payments } from './shellFixture.mjs';
@@ -75,6 +77,9 @@ test('the log opens on request, in words, and can be saved', options, async t =>
   await page.press('Save as a file');
   const [saved] = await page.user.see('window.saved.length && window.saved');
   assert.equal(JSON.parse(saved).page.records.length, 2);
+  // The file lands in the private profile and not among the files of the person.
+  await page.browser.download;
+  assert.equal(await readFile(join(page.browser.observation.downloads, 'airk-log.json'), 'utf8'), saved);
 });
 
 test('storage is measured on request, and only the cache and old logs can be deleted there', options, async t => {

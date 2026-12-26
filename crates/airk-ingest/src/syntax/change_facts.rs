@@ -123,6 +123,18 @@ pub struct WrittenUse {
     pub guards: WrittenGuards,
 }
 
+/// An import (or re-export / local export alias) that brings `original` into
+/// scope or exports it under a different name `alias`, with its resolved `tie`
+/// (`Tie::Module` for module imports/re-exports, or `SourceFacts::plain` for a
+/// local JS/TS `export { name as alias }` without a `from` source).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenamedImport {
+    pub line: usize,
+    pub tie: Tie,
+    pub original: String,
+    pub alias: String,
+}
+
 /// A field, a constant or a variable, by the lines of its declaration.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Declaration {
@@ -1147,6 +1159,161 @@ impl<'t> SourceFacts<'t> {
             .trim_start_matches(['"', '\'', '`'])
             .trim_end_matches(['"', '\'', '`', '#'])
             .to_owned()
+    }
+
+    /// Imports (and JS/TS re-exports and local export aliases) in this file
+    /// that name `name` under a different alias. Refuses only an individual
+    /// import or export statement that has a syntax error (`statement.has_error()`),
+    /// not an unrelated syntax error elsewhere in the file.
+    ///
+    /// Covers Python (`from mod import name as alias`), JS/TS/TSX
+    /// (`import { name as alias } from "..."`,
+    /// `export { name as alias } from "..."`, and local
+    /// `export { name as alias }`), and Rust (`use path::name as alias;` and
+    /// `use path::{name as alias};`). Module aliases (`import lib as l`),
+    /// normal imports, local renames, comments, and strings are ignored.
+    pub fn renamed_imports(&self, name: &str) -> Vec<RenamedImport> {
+        let mut found = Vec::new();
+        for node in self.names.get(name).into_iter().flatten() {
+            if let Some(item) = self.renamed_import(*node, name) {
+                found.push(item);
+            }
+        }
+        found.sort_by_key(|item| item.line);
+        found
+    }
+
+    fn renamed_import(&self, node: Node<'t>, name: &str) -> Option<RenamedImport> {
+        match self.lang {
+            Lang::Python => {
+                let statement = inside(node, &["import_from_statement"])?;
+                if statement.has_error() {
+                    return None;
+                }
+                let parent = node.parent()?;
+                if parent.kind() != "dotted_name" || parent.named_child_count() != 1 {
+                    return None;
+                }
+                let aliased = parent.parent()?;
+                if aliased.kind() != "aliased_import" || !has_field(aliased, "name", parent) {
+                    return None;
+                }
+                let alias = self.text(aliased.child_by_field_name("alias")?).trim();
+                if alias.is_empty() || alias == name {
+                    return None;
+                }
+                let from = self.text(statement.child_by_field_name("module_name")?);
+                let level = from.bytes().take_while(|byte| *byte == b'.').count();
+                Some(RenamedImport {
+                    line: line_of(node),
+                    tie: Tie::Module {
+                        origin: Origin::Python {
+                            level,
+                            module: from[level..]
+                                .split('.')
+                                .filter(|part| !part.is_empty())
+                                .map(|part| part.trim().to_owned())
+                                .collect(),
+                        },
+                        name: name.to_owned(),
+                    },
+                    original: name.to_owned(),
+                    alias: alias.to_owned(),
+                })
+            }
+            Lang::Script => {
+                let parent = node.parent()?;
+                let tie = match parent.kind() {
+                    "import_specifier" => {
+                        let statement = inside(parent, &["import_statement"])?;
+                        if statement.has_error() {
+                            return None;
+                        }
+                        Tie::Module {
+                            origin: Origin::Script(
+                                self.literal(statement.child_by_field_name("source")?),
+                            ),
+                            name: name.to_owned(),
+                        }
+                    }
+                    "export_specifier" => {
+                        let statement = inside(parent, &["export_statement"])?;
+                        if statement.has_error() {
+                            return None;
+                        }
+                        match statement.child_by_field_name("source") {
+                            Some(src) => Tie::Module {
+                                origin: Origin::Script(self.literal(src)),
+                                name: name.to_owned(),
+                            },
+                            None => self.plain(node, name),
+                        }
+                    }
+                    _ => return None,
+                };
+                if !has_field(parent, "name", node) {
+                    return None;
+                }
+                let alias = self.text(parent.child_by_field_name("alias")?).trim();
+                if alias.is_empty() || alias == name {
+                    return None;
+                }
+                Some(RenamedImport {
+                    line: line_of(node),
+                    tie,
+                    original: name.to_owned(),
+                    alias: alias.to_owned(),
+                })
+            }
+            Lang::Rust => {
+                let statement = inside(node, &["use_declaration"])?;
+                if statement.has_error() {
+                    return None;
+                }
+                let parent = node.parent()?;
+                let (as_clause, mut segments) =
+                    if parent.kind() == "use_as_clause" && has_field(parent, "path", node) {
+                        (parent, vec![self.text(node).to_owned()])
+                    } else if parent.kind() == "scoped_identifier"
+                        && has_field(parent, "name", node)
+                        && let Some(grand) = parent.parent()
+                        && grand.kind() == "use_as_clause"
+                        && has_field(grand, "path", parent)
+                    {
+                        (grand, self.segments(parent))
+                    } else {
+                        return None;
+                    };
+                let alias = self.text(as_clause.child_by_field_name("alias")?).trim();
+                if alias.is_empty() || alias == name || alias == "_" {
+                    return None;
+                }
+                for (_, holder) in up(as_clause) {
+                    if holder.kind() == "scoped_use_list"
+                        && let Some(path) = holder.child_by_field_name("path")
+                    {
+                        let mut outer = self.segments(path);
+                        outer.append(&mut segments);
+                        segments = outer;
+                    }
+                }
+                let original = segments.pop()?;
+                if original != name {
+                    return None;
+                }
+                let segments = self.path_from_top(segments, node.start_byte());
+                Some(RenamedImport {
+                    line: line_of(node),
+                    tie: Tie::Module {
+                        origin: Origin::Rust(segments),
+                        name: original.clone(),
+                    },
+                    original,
+                    alias: alias.to_owned(),
+                })
+            }
+            Lang::Go | Lang::Java | Lang::CSharp | Lang::Other => None,
+        }
     }
 
     /// The fields, constants and variables that declare `name`, in file order.

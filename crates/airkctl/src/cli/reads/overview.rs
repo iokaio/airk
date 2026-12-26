@@ -30,7 +30,7 @@
 use super::super::printed::{Shell, command, option, unrepeatable, with_member};
 use crate::contract::{
     literal::{Style, literal, printable, quoted},
-    markdown::freshness_text,
+    markdown::{freshness_text, generated_files, left_out_for_size},
     reads::{OverviewArgs, TypedOptions, location_selector},
 };
 use airk_core::{
@@ -479,6 +479,94 @@ impl<'a> View<'a> {
                     folder(index_id)
                 ),
             },
+            CoverageGap::GeneratedFiles { index_id, files } => {
+                format!("{} in {}", generated_files(*files), folder(index_id))
+            }
+            CoverageGap::LeftOutForSize {
+                index_id,
+                folders,
+                paths,
+            } => {
+                let names: Vec<_> = paths.iter().map(|path| self.code_text(path)).collect();
+                format!(
+                    "{} in {}",
+                    left_out_for_size(*folders, &names),
+                    folder(index_id)
+                )
+            }
+            CoverageGap::FilesInUse {
+                index_id,
+                files,
+                stale_files,
+            } => match (files, stale_files) {
+                (Some(1), Some(1)) => format!(
+                    "1 file in use by another program (kept earlier content may be out of date) in {}",
+                    folder(index_id)
+                ),
+                (Some(1), Some(0)) => format!(
+                    "1 file in use by another program (not indexed yet) in {}",
+                    folder(index_id)
+                ),
+                (Some(n), Some(0)) => format!(
+                    "{} in use by another program (not indexed yet) in {}",
+                    counted(*n),
+                    folder(index_id)
+                ),
+                (Some(n), Some(s)) if n == s => format!(
+                    "{} in use by another program (kept earlier content may be out of date) in {}",
+                    counted(*n),
+                    folder(index_id)
+                ),
+                (Some(n), Some(s)) => format!(
+                    "{} in use by another program ({s} with kept earlier content that may be out of date) in {}",
+                    counted(*n),
+                    folder(index_id)
+                ),
+                (Some(n), None) => format!(
+                    "{} in use by another program in {}",
+                    counted(*n),
+                    folder(index_id)
+                ),
+                (None, _) => format!("files in use by another program in {}", folder(index_id)),
+            },
+            CoverageGap::SkippedLinks {
+                index_id,
+                links,
+                directories,
+            } => match (links, directories) {
+                (Some(1), Some(1)) => format!(
+                    "AIRK does not follow links. 1 link to a folder in {} was skipped",
+                    folder(index_id)
+                ),
+                (Some(1), Some(0) | None) => format!(
+                    "AIRK does not follow links. 1 link in {} was skipped",
+                    folder(index_id)
+                ),
+                (Some(n), Some(d)) if n == d => format!(
+                    "AIRK does not follow links. {n} links to folders in {} were skipped",
+                    folder(index_id)
+                ),
+                (Some(n), Some(1)) => format!(
+                    "AIRK does not follow links. {n} links in {} were skipped, 1 of them to a folder",
+                    folder(index_id)
+                ),
+                (Some(n), Some(d)) if *d > 0 => format!(
+                    "AIRK does not follow links. {n} links in {} were skipped, {d} of them to folders",
+                    folder(index_id)
+                ),
+                (Some(n), _) => format!(
+                    "AIRK does not follow links. {n} links in {} were skipped",
+                    folder(index_id)
+                ),
+                (None, _) => format!(
+                    "AIRK does not follow links. Some links in {} were skipped",
+                    folder(index_id)
+                ),
+            },
+            CoverageGap::RenamedImport { index_id } => format!(
+                "a file in {} imports this name, or may import it, under another name; AIRK does not follow uses under that name",
+                folder(index_id)
+            ),
             CoverageGap::TimeBudget {} => "time limit reached".into(),
             CoverageGap::SizeBudget {} => "size limit reached".into(),
             CoverageGap::DepthLimit {} => "more results than the deepest page".into(),
@@ -1102,6 +1190,7 @@ fn property_name(property: Property) -> &'static str {
         Property::EntryPoint => "entry point",
         Property::BuildTarget => "build target",
         Property::TestCommand => "test command",
+        Property::TestFile => "test file",
         Property::Prerequisite => "prerequisite",
         Property::GuidanceStatus => "guidance status",
         Property::RequirementId => "requirement ID",
@@ -1152,6 +1241,9 @@ fn check_name(check: SourceCheckState) -> &'static str {
         SourceCheckState::Mismatch => "changed since indexing",
         SourceCheckState::Missing => "missing",
         SourceCheckState::Unreadable => "unreadable",
+        SourceCheckState::FileInUse => {
+            "another program is using this file; indexed content may be out of date"
+        }
         SourceCheckState::OutOfScope => "out of scope",
         SourceCheckState::ChangedDuringCheck => "changed during the check",
         SourceCheckState::BudgetExhausted => "not checked: budget exhausted",

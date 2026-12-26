@@ -162,6 +162,9 @@ pub enum ControlMethod {
     CatalogPolicyStatus {
         index_id: crate::index_catalog::IndexId,
     },
+    CatalogMissingExclusions {
+        request: crate::missing_exclusions::MissingExclusionsRequest,
+    },
     /// scripts/check-storage-lifecycle.py and reviewed-source-fixture.py compare the retirement receipt with the settled index.
     CatalogIndexRetirementEvidence {
         index_id: crate::index_catalog::IndexId,
@@ -174,8 +177,19 @@ pub enum ControlMethod {
     CatalogIndexMoveDraft {
         selection: crate::catalog_setup::IndexMoveSelection,
     },
+    /// Measures the folders of a reviewed draft against the size limits. It
+    /// changes nothing and can take much longer than the draft itself.
+    CatalogIndexSetupMeasure {
+        draft: crate::catalog_setup::IndexSetupDraft,
+    },
     CatalogIndexSetupApply {
         draft: crate::catalog_setup::IndexSetupDraft,
+    },
+    /// Measures an index as it would be with the reviewed change of its
+    /// exclusions. It changes nothing.
+    CatalogPolicyMeasure {
+        request: crate::catalog_management::CatalogRequest,
+        preview_digest: Sha256Digest,
     },
     CatalogIndexSetupReceipt {
         caller: Incarnation,
@@ -569,6 +583,7 @@ impl ControlMethod {
             | Self::AgentEndpoint {}
             | Self::WorkspaceScopeDefault(_)
             | Self::WorkspaceScopeDefaults {}
+            | Self::CatalogMissingExclusions { .. }
             | Self::AgentSettings { .. }
             | Self::AgentSettingsApply { .. }
             | Self::AgentSettingsApplyOwner { .. } => {
@@ -589,6 +604,8 @@ impl ControlMethod {
             | Self::CatalogIndexRetirementEvidence { .. }
             | Self::CatalogIndexSetupDraft { .. }
             | Self::CatalogIndexMoveDraft { .. }
+            | Self::CatalogIndexSetupMeasure { .. }
+            | Self::CatalogPolicyMeasure { .. }
             | Self::CatalogIndexSetupApply { .. }
             | Self::CatalogIndexSetupReceipt { .. }
             | Self::CatalogPreview { .. }
@@ -773,6 +790,7 @@ impl ControlMethod {
                 self,
                 Self::CatalogPreview { .. }
                     | Self::CatalogSourceMutationDraft { .. }
+                    | Self::CatalogPolicyMeasure { .. }
                     | Self::CatalogReceipt { .. }
                     | Self::Logs { .. }
             )
@@ -792,6 +810,7 @@ impl ControlMethod {
                 | Self::CatalogIndexRetirementEvidence { .. }
                 | Self::CatalogIndexSetupDraft { .. }
                 | Self::CatalogIndexMoveDraft { .. }
+                | Self::CatalogIndexSetupMeasure { .. }
                 | Self::CatalogIndexSetupReceipt { .. }
                 | Self::Job { .. }
                 | Self::RequestReceipt { .. }
@@ -984,6 +1003,12 @@ pub enum ControlResponse {
         index_id: crate::index_catalog::IndexId,
         evidence: Option<crate::catalog_fences::NativeIndexRetirementEvidence>,
     },
+    CatalogMissingExclusions {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        policy_digest: Option<Sha256Digest>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        missing_exclusions: Option<crate::missing_exclusions::MissingExclusions>,
+    },
     CatalogIndexSetupDraft {
         draft: crate::catalog_setup::IndexSetupDraft,
         request_digest: Sha256Digest,
@@ -992,6 +1017,24 @@ pub enum ControlResponse {
         /// on it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         likely_omitted: Option<crate::index_omissions::LikelyOmissions>,
+    },
+    CatalogIndexSetupMeasured {
+        /// The digest of the measured request, as its draft reported it.
+        request_digest: Sha256Digest,
+        size_check: crate::size_exclusions::SizeCheck,
+        /// What the same look found of generated files. Absent if it did not see
+        /// every name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generated_files: Option<crate::generated_files::GeneratedFilesStatus>,
+    },
+    CatalogPolicyMeasured {
+        /// The digest of the measured request, as its review reported it.
+        request_digest: Sha256Digest,
+        size_check: crate::size_exclusions::SizeCheck,
+        /// What the same look found of generated files. Absent if it did not see
+        /// every name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generated_files: Option<crate::generated_files::GeneratedFilesStatus>,
     },
     CatalogIndexSetupApplied {
         receipt: crate::catalog_setup::IndexSetupReceipt,

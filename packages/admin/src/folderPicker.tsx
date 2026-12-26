@@ -12,6 +12,7 @@ import { PageVisible } from './pageVisibility';
 import { currentSession, onSessionChange } from './session';
 import { call, type CallResult } from './api';
 import { body, CALLS } from './operations';
+import { displayPath } from '../../ui/src/displayPath';
 import { presentError } from '../../ui/src/errorCatalog';
 
 export type FolderEntry = {
@@ -97,8 +98,7 @@ export function folderLabels(folders: readonly string[]): Map<string, string> {
 }
 
 export function readableFolderPath(path: string): string {
-  if (path.toUpperCase().startsWith('\\\\?\\UNC\\')) return '\\\\' + path.slice(8);
-  return path.startsWith('\\\\?\\') ? path.slice(4) : path;
+  return displayPath(path);
 }
 
 /** `parent` + `name` with the parent's own separator. */
@@ -160,7 +160,7 @@ export function FolderPicker(props: {
   }
   const [starts, setStarts] = useState<FolderEntry[]>([]);
   const [listing, setListing] = useState<FolderListing | null>(null);
-  const [typed, setTyped] = useState(props.initial);
+  const [typed, setTyped] = useState(displayPath(props.initial));
   const [hidden, setHidden] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -240,7 +240,7 @@ export function FolderPicker(props: {
       setNewName('');
     }
     if (next.path === undefined) setStarts(next.entries);
-    setTyped(next.path ?? '');
+    setTyped(next.path ? displayPath(next.path) : '');
   };
 
   useEffect(() => {
@@ -303,7 +303,7 @@ export function FolderPicker(props: {
                 type="button"
                 class="small"
                 key={entry.path}
-                title={entry.path}
+                title={displayPath(entry.path)}
                 onClick={() => void open(entry.path)}
               >
                 {START_LABEL[entry.start ?? ''] ?? 'Folder'}: {entry.name}
@@ -353,12 +353,12 @@ export function FolderPicker(props: {
             {(listing?.entries ?? []).map((entry) => (
               <li key={entry.path}>
                 {entry.kind === 'link' ? (
-                  <span class="muted" title={entry.path}>
+                  <span class="muted" title={displayPath(entry.path)}>
                     <span aria-hidden="true">⤷ </span>
                     {entry.name} (link: not followed)
                   </span>
                 ) : (
-                  <button type="button" class="link" title={entry.path} disabled={busy} onClick={() => void open(entry.path)}>
+                  <button type="button" class="link" title={displayPath(entry.path)} disabled={busy} onClick={() => void open(entry.path)}>
                     <span aria-hidden="true">📁 </span>
                     {entry.name}
                   </button>

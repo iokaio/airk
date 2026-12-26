@@ -103,6 +103,13 @@ impl CurrentRead {
             .get()
             .is_some_and(|policy| policy.restricts)
     }
+    /// Whether that policy withholds something from a reader. A folder that AIRK
+    /// left out for the size of the index is missing for everyone and says so.
+    pub fn source_policy_withholds(&self) -> bool {
+        self.source_policy
+            .get()
+            .is_some_and(|policy| policy.withholds)
+    }
     /// Selected Project coverage of this exact publication, independently of
     /// permanent source-policy filtering. Read scope attachment computes this
     /// once from the published root/alias configuration; it grants no path access.

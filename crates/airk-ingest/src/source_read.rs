@@ -17,6 +17,113 @@ impl std::fmt::Display for PrivateArchive {
 }
 impl std::error::Error for PrivateArchive {}
 
+/// Another program held a regular source file (Windows sharing/lock violation
+/// or Unix mandatory lock `WouldBlock`). Never emitted for ancestor
+/// directories, links, missing files, permission errors, or private archives.
+#[derive(Debug)]
+pub struct SourceFileInUse;
+impl std::fmt::Display for SourceFileInUse {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("source file is in use by another program")
+    }
+}
+impl std::error::Error for SourceFileInUse {}
+
+pub fn is_source_file_in_use(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| cause.is::<SourceFileInUse>())
+}
+
+fn is_in_use_io_error(error: &std::io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        matches!(error.raw_os_error(), Some(32 | 33))
+    }
+    #[cfg(unix)]
+    {
+        error.kind() == std::io::ErrorKind::WouldBlock
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = error;
+        false
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+static IN_USE_FAULTS: std::sync::Mutex<std::collections::BTreeSet<std::path::PathBuf>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Cross-platform test seam: forces protected reads of `path` (regular leaf
+/// files only) to report [`SourceFileInUse`] until dropped.
+#[cfg(any(test, feature = "test-support"))]
+pub struct InUseFaultGuard(std::path::PathBuf);
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn inject_in_use(path: &Path) -> InUseFaultGuard {
+    let key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    IN_USE_FAULTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(key.clone());
+    InUseFaultGuard(key)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Drop for InUseFaultGuard {
+    fn drop(&mut self) {
+        IN_USE_FAULTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.0);
+    }
+}
+
+fn fault_injected_in_use(path: &Path) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        let guard = IN_USE_FAULTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.is_empty() {
+            return false;
+        }
+        if guard.contains(path) {
+            return true;
+        }
+        path.canonicalize()
+            .ok()
+            .is_some_and(|canonical| guard.contains(&canonical))
+    }
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+fn is_reparse_or_symlink(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    let reparse = {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0
+    };
+    #[cfg(not(windows))]
+    let reparse = false;
+    reparse || meta.file_type().is_symlink()
+}
+
+/// Confirm a leaf path is a regular non-link, non-archive file before
+/// classifying an OS sharing/lock failure as [`SourceFileInUse`].
+fn confirm_regular_leaf_in_use(path: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || is_reparse_or_symlink(&meta) {
+        return false;
+    }
+    require_nonarchive(path).is_ok()
+}
+
 /// Observe names only, never substitute a resolved spelling for authorized
 /// no-follow traversal. Repeat after opening/pinning directories, before bytes.
 fn require_nonarchive(path: &Path) -> Result<()> {
@@ -210,6 +317,13 @@ fn saved_source(
             let n = match held.file.read(&mut buffer[..count]) {
                 Ok(n) => n,
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) if is_in_use_io_error(&error) => {
+                    return Ok(SourceCheck::unchecked(
+                        State::FileInUse,
+                        bytes_read,
+                        "file_in_use",
+                    ));
+                }
                 Err(error) => return Err(error.into()),
             };
             if n == 0 {
@@ -240,6 +354,13 @@ fn saved_source(
                     ));
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) if is_in_use_io_error(&error) => {
+                    return Ok(SourceCheck::unchecked(
+                        State::FileInUse,
+                        bytes_read,
+                        "file_in_use",
+                    ));
+                }
                 Err(error) => return Err(error.into()),
             }
         }
@@ -264,6 +385,13 @@ fn saved_source(
         }
         let current = match open(root, relative) {
             Ok(current) => current,
+            Err(error) if is_source_file_in_use(&error) => {
+                return Ok(SourceCheck::unchecked(
+                    State::FileInUse,
+                    bytes_read,
+                    "file_in_use",
+                ));
+            }
             Err(_) => {
                 return Ok(SourceCheck::unchecked(
                     State::ChangedDuringCheck,
@@ -330,6 +458,9 @@ fn saved_source(
                 bytes_read,
                 "private_archive_excluded",
             );
+        }
+        if is_source_file_in_use(&error) {
+            return SourceCheck::unchecked(State::FileInUse, bytes_read, "file_in_use");
         }
         let state = error
             .chain()
@@ -443,31 +574,308 @@ pub(crate) fn read(root: &Path, path: &Path, limit: usize, remaining: usize) -> 
     read_with_alias_policy(root, path, limit, remaining, false)
 }
 
-/// Read a source and its values from the opened file, before and after its
-/// content. The values are those to keep (`crate::file_checks::settle`);
-/// `started_ns` is the wall clock at the start of the check.
-pub(crate) fn read_observed(
+/// Maximum prefix bytes read for adapter selection and the first incremental
+/// text-validation step during workspace scans.
+pub(crate) const SCAN_PREFIX_BYTES: usize = 4_096;
+/// Step size for incremental UTF-8/NUL validation after the initial prefix.
+pub(crate) const SCAN_STEP_BYTES: usize = 65_536;
+
+/// Outcome of a bounded, protected scan read (`read_scan_source`).
+pub(crate) enum ScanReadOutcome<S> {
+    /// Complete source bytes read within all budgets and verified unchanged.
+    Complete {
+        bytes: Vec<u8>,
+        selection: S,
+        bytes_read: usize,
+    },
+    /// Open-handle size exceeds the configured `file_bytes` limit; no bytes read.
+    Oversized,
+    /// Non-Office file exceeds the 32 MiB text extraction limit; stopped after
+    /// reading at most `SCAN_PREFIX_BYTES` for adapter selection. No partial
+    /// bytes or hash are exposed.
+    OverTextLimit { selection: S, bytes_read: usize },
+    /// Non-Office file up to 32 MiB hit a NUL byte, invalid UTF-8, or an
+    /// incomplete UTF-8 sequence at EOF. No partial bytes or hash are exposed.
+    NotText { selection: S, bytes_read: usize },
+}
+
+/// Incrementally validate UTF-8 and absence of NUL bytes over `bytes[*checked..]`.
+/// Returns `false` if a NUL byte or invalid UTF-8 is found; returns `true`
+/// otherwise, advancing `*checked` up to any incomplete trailing multi-byte
+/// UTF-8 sequence (1..=3 bytes) carried over to the next read step.
+fn check_utf8_step(bytes: &[u8], checked: &mut usize) -> bool {
+    match std::str::from_utf8(&bytes[*checked..]) {
+        Ok(valid) => {
+            if valid.as_bytes().contains(&0) {
+                return false;
+            }
+            *checked = bytes.len();
+            true
+        }
+        Err(error) => {
+            let valid_end = *checked + error.valid_up_to();
+            if bytes[*checked..valid_end].contains(&0) {
+                return false;
+            }
+            if error.error_len().is_some() {
+                return false;
+            }
+            *checked = valid_end;
+            true
+        }
+    }
+}
+
+/// Verify that an opened source file did not change or get replaced during a
+/// complete or early-stopped read, returning the settled `FileValues` when
+/// `values` and `started_ns` were supplied.
+fn finish_identity_check(
+    held: &Opened,
+    path: &Path,
+    before: &std::fs::Metadata,
+    first: Option<crate::file_checks::Observation>,
+    reopen: impl Fn() -> Result<Opened>,
+    mut values: Option<&mut (dyn crate::file_checks::ValueSource + '_)>,
+    started_ns: Option<i64>,
+) -> Result<Option<Option<crate::file_checks::FileValues>>> {
+    let after = held.file.metadata()?;
+    let second = values
+        .as_deref_mut()
+        .map(|values| values.file(&held.file, path));
+    if let (
+        Some(crate::file_checks::Observation::Reliable(first)),
+        Some(crate::file_checks::Observation::Reliable(second)),
+    ) = (first, second)
+    {
+        ensure!(
+            first == second,
+            "source changed during scan; retry indexing"
+        );
+    }
+    ensure!(
+        before.len() == after.len()
+            && before.modified()? == after.modified()?
+            && unchanged(before, &after),
+        "source changed during scan; retry indexing"
+    );
+    let current = reopen()?;
+    let full = match (
+        second,
+        values.map(|values| values.file(&current.file, path)),
+    ) {
+        (
+            Some(crate::file_checks::Observation::Reliable(read)),
+            Some(crate::file_checks::Observation::Reliable(now)),
+        ) => Some(read.identity == now.identity),
+        _ => None,
+    };
+    let same = match full {
+        Some(same) => same,
+        None => identity(&held.file)? == identity(&current.file)?,
+    };
+    ensure!(same, "source replaced during scan; retry indexing");
+    Ok(match (first.zip(second), started_ns) {
+        (Some((before_obs, after_obs)), Some(started_ns)) => Some(crate::file_checks::settle(
+            before_obs, after_obs, started_ns,
+        )),
+        _ => None,
+    })
+}
+
+/// Protected, budget-aware scan reader. Uses one no-follow handle, reads at
+/// most `SCAN_PREFIX_BYTES` first for adapter selection, reads full bytes for
+/// Office adapters (`is_office == true`), stops after the prefix for non-Office
+/// files over 32 MiB, and incrementally validates UTF-8/NUL in bounded steps
+/// for non-Office files up to 32 MiB. Always completes full before/after
+/// metadata, value, and reopen identity checks before returning.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn read_scan_source<S>(
     root: &Path,
     path: &Path,
-    limit: usize,
+    file_limit: usize,
     remaining: usize,
-    values: &mut dyn crate::file_checks::ValueSource,
-    started_ns: i64,
-) -> Result<(Vec<u8>, Option<crate::file_checks::FileValues>)> {
+    mut values: Option<&mut (dyn crate::file_checks::ValueSource + '_)>,
+    started_ns: Option<i64>,
+    select: impl FnOnce(&[u8]) -> Result<(S, bool)>,
+) -> Result<(
+    ScanReadOutcome<S>,
+    Option<Option<crate::file_checks::FileValues>>,
+)> {
     let relative = source_relative(root, path)?;
-    let (bytes, readings) = read_opened(
-        open(root, relative)?,
+    let mut held = open(root, relative)?;
+    require_nonarchive(path)?;
+    let before = held.file.metadata()?;
+    ensure!(before.is_file(), "source is not a regular file");
+    let first = values
+        .as_deref_mut()
+        .map(|values| values.file(&held.file, path));
+    let before_len = before.len();
+    if before_len > file_limit as u64 {
+        return Ok((ScanReadOutcome::Oversized, None));
+    }
+    let before_len_usize =
+        usize::try_from(before_len).context("source size exceeds addressable limit")?;
+    let target_prefix = before_len_usize.min(SCAN_PREFIX_BYTES);
+    ensure!(
+        target_prefix <= remaining,
+        "workspace raw source read budget exhausted; previous generation retained"
+    );
+
+    let mut bytes = Vec::with_capacity(target_prefix);
+    let mut step_buf = [0u8; SCAN_PREFIX_BYTES];
+    while bytes.len() < target_prefix {
+        let want = target_prefix - bytes.len();
+        let n = match held.file.read(&mut step_buf[..want]) {
+            Ok(n) => n,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) if is_in_use_io_error(&error) => {
+                return Err(anyhow::Error::new(SourceFileInUse));
+            }
+            Err(error) => return Err(error.into()),
+        };
+        ensure!(n > 0, "source changed during scan; retry indexing");
+        bytes.extend_from_slice(&step_buf[..n]);
+    }
+
+    let (selection, is_office) = select(&bytes)?;
+
+    if is_office {
+        ensure!(
+            before_len_usize <= remaining,
+            "workspace raw source read budget exhausted; previous generation retained"
+        );
+        let mut buf = vec![0u8; SCAN_STEP_BYTES];
+        while bytes.len() < before_len_usize {
+            let want = (before_len_usize - bytes.len()).min(SCAN_STEP_BYTES);
+            let n = match held.file.read(&mut buf[..want]) {
+                Ok(n) => n,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) if is_in_use_io_error(&error) => {
+                    return Err(anyhow::Error::new(SourceFileInUse));
+                }
+                Err(error) => return Err(error.into()),
+            };
+            ensure!(n > 0, "source changed during scan; retry indexing");
+            bytes.extend_from_slice(&buf[..n]);
+        }
+        let bytes_read = bytes.len();
+        let settled = finish_identity_check(
+            &held,
+            path,
+            &before,
+            first,
+            || open(root, relative),
+            values,
+            started_ns,
+        )?;
+        return Ok((
+            ScanReadOutcome::Complete {
+                bytes,
+                selection,
+                bytes_read,
+            },
+            settled,
+        ));
+    }
+
+    if before_len_usize > crate::documents::MAX_EXTRACTED {
+        let bytes_read = bytes.len();
+        let settled = finish_identity_check(
+            &held,
+            path,
+            &before,
+            first,
+            || open(root, relative),
+            values,
+            started_ns,
+        )?;
+        return Ok((
+            ScanReadOutcome::OverTextLimit {
+                selection,
+                bytes_read,
+            },
+            settled,
+        ));
+    }
+
+    let mut checked = 0usize;
+    let mut is_text = check_utf8_step(&bytes, &mut checked);
+    if is_text && bytes.len() < before_len_usize {
+        let mut buf = vec![0u8; SCAN_STEP_BYTES];
+        while is_text && bytes.len() < before_len_usize {
+            let budget_left = remaining.saturating_sub(bytes.len());
+            ensure!(
+                budget_left > 0,
+                "workspace raw source read budget exhausted; previous generation retained"
+            );
+            let want = (before_len_usize - bytes.len())
+                .min(SCAN_STEP_BYTES)
+                .min(budget_left);
+            let n = match held.file.read(&mut buf[..want]) {
+                Ok(n) => n,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) if is_in_use_io_error(&error) => {
+                    return Err(anyhow::Error::new(SourceFileInUse));
+                }
+                Err(error) => return Err(error.into()),
+            };
+            ensure!(n > 0, "source changed during scan; retry indexing");
+            bytes.extend_from_slice(&buf[..n]);
+            is_text = check_utf8_step(&bytes, &mut checked);
+        }
+    }
+    // Incomplete trailing UTF-8 sequence at true EOF is not valid text (R8).
+    if is_text && bytes.len() == before_len_usize && checked < bytes.len() {
+        is_text = false;
+    }
+
+    let bytes_read = bytes.len();
+    let settled = finish_identity_check(
+        &held,
         path,
-        limit,
-        remaining,
-        false,
+        &before,
+        first,
         || open(root, relative),
-        Some(values),
+        values,
+        started_ns,
     )?;
-    Ok((
-        bytes,
-        readings.and_then(|(before, after)| crate::file_checks::settle(before, after, started_ns)),
-    ))
+    if is_text {
+        Ok((
+            ScanReadOutcome::Complete {
+                bytes,
+                selection,
+                bytes_read,
+            },
+            settled,
+        ))
+    } else {
+        Ok((
+            ScanReadOutcome::NotText {
+                selection,
+                bytes_read,
+            },
+            settled,
+        ))
+    }
+}
+
+/// Whether a source starts as text, judged from at most `limit` bytes of it.
+/// The file is opened through the same protected traversal as a read. A longer
+/// file can still turn out not to be text, which only a complete read shows.
+pub(crate) fn starts_as_text(root: &Path, path: &Path, limit: usize) -> Result<bool> {
+    ensure!(
+        !airk_core::source_policy::retained_agent_edit_path(&path.to_string_lossy()),
+        PrivateArchive
+    );
+    let held = open(root, source_relative(root, path)?)?;
+    let length = held.file.metadata()?.len();
+    let mut bytes = Vec::with_capacity(limit.min(usize::try_from(length).unwrap_or(limit)));
+    (&held.file).take(limit as u64).read_to_end(&mut bytes)?;
+    Ok(if length > bytes.len() as u64 {
+        crate::documents::starts_as_text(&bytes)
+    } else {
+        crate::documents::source_text(&bytes).is_ok()
+    })
 }
 
 /// The values of a source now, without its content: the file is opened
@@ -508,27 +916,18 @@ fn read_with_alias_policy(
     require_single_link: bool,
 ) -> Result<Vec<u8>> {
     let relative = source_relative(root, path)?;
-    Ok(read_opened(
+    read_opened(
         open(root, relative)?,
         path,
         limit,
         remaining,
         require_single_link,
         || open(root, relative),
-        None,
-    )?
-    .0)
+    )
 }
 
-type Readings = (
-    crate::file_checks::Observation,
-    crate::file_checks::Observation,
-);
-
-/// Read a held source. With `values`, also read its values from the open file
-/// before and after the content, and from the reopened path. Two reliable
-/// readings that differ, or a reliable reopened identity that differs, are a
-/// change during the read.
+/// Read a held source and verify before/after metadata and reopen identity via
+/// `finish_identity_check`.
 fn read_opened(
     mut held: Opened,
     path: &Path,
@@ -536,67 +935,31 @@ fn read_opened(
     remaining: usize,
     require_single_link: bool,
     reopen: impl Fn() -> Result<Opened>,
-    mut values: Option<&mut dyn crate::file_checks::ValueSource>,
-) -> Result<(Vec<u8>, Option<Readings>)> {
+) -> Result<Vec<u8>> {
     require_nonarchive(path)?;
     let before = held.file.metadata()?;
     ensure!(before.is_file(), "source is not a regular file");
     if require_single_link {
         require_unaliased(&held.file)?;
     }
-    let first = values
-        .as_deref_mut()
-        .map(|values| values.file(&held.file, path));
     let mut bytes = Vec::new();
-    held.file
+    if let Err(error) = held
+        .file
         .by_ref()
         .take(limit.saturating_add(1).min(remaining) as u64)
-        .read_to_end(&mut bytes)?;
-    let after = held.file.metadata()?;
-    let second = values
-        .as_deref_mut()
-        .map(|values| values.file(&held.file, path));
-    if let (
-        Some(crate::file_checks::Observation::Reliable(first)),
-        Some(crate::file_checks::Observation::Reliable(second)),
-    ) = (first, second)
+        .read_to_end(&mut bytes)
     {
-        ensure!(
-            first == second,
-            "source changed during scan; retry indexing"
-        );
+        if is_in_use_io_error(&error) {
+            return Err(anyhow::Error::new(SourceFileInUse));
+        }
+        return Err(error.into());
     }
-    ensure!(
-        before.len() == after.len()
-            && before.modified()? == after.modified()?
-            && unchanged(&before, &after),
-        "source changed during scan; retry indexing"
-    );
-    // Check the pathname still names the held file, using the same protected
-    // traversal. The full native identity decides where the file system
-    // supplies it reliably; the older identity query is the fallback, so its
-    // failure never blocks the full comparison.
-    let current = reopen()?;
-    let full = match (
-        second,
-        values.map(|values| values.file(&current.file, path)),
-    ) {
-        (
-            Some(crate::file_checks::Observation::Reliable(read)),
-            Some(crate::file_checks::Observation::Reliable(now)),
-        ) => Some(read.identity == now.identity),
-        _ => None,
-    };
-    let same = match full {
-        Some(same) => same,
-        None => identity(&held.file)? == identity(&current.file)?,
-    };
-    ensure!(same, "source replaced during scan; retry indexing");
+    finish_identity_check(&held, path, &before, None, reopen, None, None)?;
     ensure!(
         bytes.len() as u64 == before.len() || bytes.len() > limit,
         "workspace raw source read budget exhausted; previous generation retained"
     );
-    Ok((bytes, first.zip(second)))
+    Ok(bytes)
 }
 
 /// Only the fixed control owner supplies this already-validated directory FD.
@@ -609,16 +972,14 @@ pub(crate) fn read_control_at(
     limit: usize,
     remaining: usize,
 ) -> Result<Vec<u8>> {
-    Ok(read_opened(
+    read_opened(
         open_control_at(directory, relative)?,
         original,
         limit,
         remaining,
         false,
         || open_control_at(directory, relative),
-        None,
-    )?
-    .0)
+    )
 }
 #[cfg(target_os = "macos")]
 fn open_control_at(directory: &File, relative: &Path) -> Result<Opened> {
@@ -740,6 +1101,9 @@ fn traverse(root: &Path, relative: &Path, to_directory: bool) -> Result<Opened> 
         let name = CString::new(name.as_bytes())?;
         let last = index + 1 == components.len();
         let directory = !last || to_directory;
+        if !directory && fault_injected_in_use(&joined) && confirm_regular_leaf_in_use(&joined) {
+            return Err(anyhow::Error::new(SourceFileInUse));
+        }
         let flags = libc::O_RDONLY
             | libc::O_NOFOLLOW
             | libc::O_CLOEXEC
@@ -754,8 +1118,11 @@ fn traverse(root: &Path, relative: &Path, to_directory: bool) -> Result<Opened> 
             )
         };
         if fd < 0 {
-            return Err(std::io::Error::last_os_error())
-                .context("open source without following links");
+            let err = std::io::Error::last_os_error();
+            if !directory && is_in_use_io_error(&err) && confirm_regular_leaf_in_use(&joined) {
+                return Err(anyhow::Error::new(SourceFileInUse));
+            }
+            return Err(err).context("open source without following links");
         }
         let file = unsafe { File::from_raw_fd(fd) };
         if !last {
@@ -793,7 +1160,10 @@ fn traverse(root: &Path, relative: &Path, to_directory: bool) -> Result<Opened> 
         }
         let last = index + 1 == parts.len();
         let directory = !last || to_directory;
-        let file = std::fs::OpenOptions::new()
+        if !directory && fault_injected_in_use(&current) && confirm_regular_leaf_in_use(&current) {
+            return Err(anyhow::Error::new(SourceFileInUse));
+        }
+        let file = match std::fs::OpenOptions::new()
             .read(true)
             .share_mode(FILE_SHARE_READ | if directory { FILE_SHARE_WRITE } else { 0 })
             .custom_flags(
@@ -805,7 +1175,15 @@ fn traverse(root: &Path, relative: &Path, to_directory: bool) -> Result<Opened> 
                     },
             )
             .open(&current)
-            .context("open source through pinned directories")?;
+        {
+            Ok(file) => file,
+            Err(err) => {
+                if !directory && is_in_use_io_error(&err) && confirm_regular_leaf_in_use(&current) {
+                    return Err(anyhow::Error::new(SourceFileInUse));
+                }
+                return Err(err).context("open source through pinned directories");
+            }
+        };
         let metadata = file.metadata()?;
         ensure!(
             metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
@@ -1298,7 +1676,7 @@ mod tests {
         );
         assert_eq!(
             check.state,
-            airk_core::verification::SourceCheckState::Unreadable
+            airk_core::verification::SourceCheckState::FileInUse
         );
         assert_eq!(check.bytes_read, 0);
         drop(writer);
@@ -1385,6 +1763,144 @@ mod tests {
             "a path outside the root is not probed"
         );
         assert_eq!(values.0, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn injected_in_use_classifies_regular_file_and_saved_source_check() -> Result<()> {
+        use airk_core::identity::Sha256Digest;
+        use sha2::{Digest, Sha256};
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let file = root.join("budget.txt");
+        let bytes = b"quarterly total 42\n";
+        std::fs::write(&file, bytes)?;
+        let expected = Sha256Digest::from_bytes(Sha256::digest(bytes).into());
+
+        let _guard = inject_in_use(&file);
+        let err = read(&root, &file, 1024, 1024).unwrap_err();
+        assert!(
+            is_source_file_in_use(&err),
+            "expected SourceFileInUse: {err:#}"
+        );
+
+        let check = verify_saved_source(
+            &root,
+            Path::new("budget.txt"),
+            expected,
+            1024,
+            std::time::Instant::now() + std::time::Duration::from_secs(5),
+            &|| false,
+        );
+        assert_eq!(
+            check.state,
+            airk_core::verification::SourceCheckState::FileInUse
+        );
+        assert_eq!(check.reason.as_deref(), Some("file_in_use"));
+
+        // Missing file must NOT be classified as SourceFileInUse.
+        let missing = read(&root, &root.join("missing.txt"), 1024, 1024).unwrap_err();
+        assert!(
+            !is_source_file_in_use(&missing),
+            "missing file misclassified: {missing:#}"
+        );
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_real_locks_classify_as_source_file_in_use() -> Result<()> {
+        use airk_core::identity::Sha256Digest;
+        use sha2::{Digest, Sha256};
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_SHARE_READ, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
+        };
+
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let bytes = b"locked spreadsheet text\n";
+        let expected = Sha256Digest::from_bytes(Sha256::digest(bytes).into());
+
+        // 1. No sharing (share_mode(0)) -> ERROR_SHARING_VIOLATION (32)
+        let f1 = root.join("no_share.txt");
+        std::fs::write(&f1, bytes)?;
+        let _hold1 = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(&f1)?;
+        let err1 = read(&root, &f1, 1024, 1024).unwrap_err();
+        assert!(is_source_file_in_use(&err1), "share_mode(0): {err1:#}");
+        let chk1 = verify_saved_source(
+            &root,
+            Path::new("no_share.txt"),
+            expected,
+            1024,
+            std::time::Instant::now() + std::time::Duration::from_secs(5),
+            &|| false,
+        );
+        assert_eq!(
+            chk1.state,
+            airk_core::verification::SourceCheckState::FileInUse
+        );
+        assert_eq!(chk1.reason.as_deref(), Some("file_in_use"));
+
+        // 2. Open writer sharing only FILE_SHARE_READ -> ERROR_SHARING_VIOLATION (32)
+        // because source_read opens without FILE_SHARE_WRITE.
+        let f2 = root.join("writer_share_read.txt");
+        std::fs::write(&f2, bytes)?;
+        let _hold2 = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&f2)?;
+        let err2 = read(&root, &f2, 1024, 1024).unwrap_err();
+        assert!(
+            is_source_file_in_use(&err2),
+            "writer with FILE_SHARE_READ: {err2:#}"
+        );
+
+        // 3. Shared read/write open + exclusive byte-range lock -> ERROR_LOCK_VIOLATION (33)
+        let f3 = root.join("byte_locked.txt");
+        std::fs::write(&f3, bytes)?;
+        let hold3 = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(FILE_SHARE_READ | windows_sys::Win32::Storage::FileSystem::FILE_SHARE_WRITE)
+            .open(&f3)?;
+        let mut overlapped: windows_sys::Win32::System::IO::OVERLAPPED =
+            unsafe { std::mem::zeroed() };
+        let locked = unsafe {
+            LockFileEx(
+                hold3.as_raw_handle() as _,
+                LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+                0,
+                bytes.len() as u32,
+                0,
+                &mut overlapped,
+            )
+        };
+        assert_ne!(locked, 0, "LockFileEx failed");
+        let err3 = read(&root, &f3, 1024, 1024).unwrap_err();
+        assert!(
+            is_source_file_in_use(&err3),
+            "LockFileEx byte range: {err3:#}"
+        );
+        let chk3 = verify_saved_source(
+            &root,
+            Path::new("byte_locked.txt"),
+            expected,
+            1024,
+            std::time::Instant::now() + std::time::Duration::from_secs(5),
+            &|| false,
+        );
+        assert_eq!(
+            chk3.state,
+            airk_core::verification::SourceCheckState::FileInUse
+        );
+        assert_eq!(chk3.reason.as_deref(), Some("file_in_use"));
         Ok(())
     }
 }

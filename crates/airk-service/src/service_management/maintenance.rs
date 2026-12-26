@@ -2,7 +2,11 @@
 //! The entire mutable registry and catalog travel together for one maintenance turn.
 //! The request actor can open a saved observation but cannot mutate these owners
 //! until the worker returns them.
-use super::{CatalogRuntime, MissingWork};
+use super::{
+    CatalogRuntime, MissingWork,
+    oversized::{Attempt, OversizedWork, Unadjusted},
+};
+use airk_core::identity::Incarnation;
 use airk_store::service::{ServiceLease, registry::ServiceRegistry};
 use anyhow::Result;
 use std::{
@@ -33,6 +37,7 @@ enum Step {
     Plans,
     Catalog,
     MissingSource,
+    Oversized,
     CleanBreak,
 }
 
@@ -41,6 +46,9 @@ pub(super) struct RegistryOwner {
     pub catalog: Option<CatalogRuntime>,
     pub next_tick: Instant,
     pub missing_work: VecDeque<MissingWork>,
+    pub oversized_work: VecDeque<OversizedWork>,
+    unadjusted: Unadjusted,
+    service: Incarnation,
     running_plans: Option<bool>,
     step: Step,
     next_catalog_resume: Instant,
@@ -49,13 +57,20 @@ pub(super) struct RegistryOwner {
 }
 
 impl RegistryOwner {
-    pub(super) fn new(registry: Result<ServiceRegistry>, catalog: Option<CatalogRuntime>) -> Self {
+    pub(super) fn new(
+        registry: Result<ServiceRegistry>,
+        catalog: Option<CatalogRuntime>,
+        service: Incarnation,
+    ) -> Self {
         let now = Instant::now();
         Self {
             registry,
             catalog,
             next_tick: now,
             missing_work: VecDeque::new(),
+            oversized_work: VecDeque::new(),
+            unadjusted: Unadjusted::new(now),
+            service,
             running_plans: Some(true),
             step: Step::Plans,
             next_catalog_resume: now,
@@ -104,6 +119,10 @@ impl RegistryOwner {
             }
             Step::MissingSource => {
                 self.advance_missing(ctx, now, lock_deadline);
+                Step::Oversized
+            }
+            Step::Oversized => {
+                self.advance_oversized(ctx, now, lock_deadline);
                 Step::CleanBreak
             }
             Step::CleanBreak => {
@@ -192,6 +211,43 @@ impl RegistryOwner {
             // Keep the charge and key of the accepted intent while waiting for retry.
             work.next_attempt = Instant::now() + Duration::from_secs(1);
             self.missing_work.push_back(work);
+        }
+    }
+
+    /// Leave out what a failed scan measured, one folder in a turn.
+    fn advance_oversized(&mut self, ctx: &Context, now: Instant, deadline: Instant) {
+        if let (Ok(registry), Some(_)) = (&mut self.registry, &self.catalog) {
+            // A folder that cannot be looked at now is looked at in the next turn.
+            let _ = registry.with_busy_deadline(deadline, |registry| {
+                self.unadjusted.advance(registry, self.service, now)
+            });
+        }
+        let Some(mut work) = self.oversized_work.pop_front() else {
+            return;
+        };
+        if now < work.next_attempt {
+            self.oversized_work.push_back(work);
+            return;
+        }
+        let outcome = match (self.registry.as_mut(), self.catalog.as_mut()) {
+            (Ok(registry), Some(native)) => registry.with_busy_deadline(deadline, |registry| {
+                work.advance(registry, &ctx.root, native)
+            }),
+            _ => Err(anyhow::anyhow!("registry of the folder unavailable")),
+        };
+        match work.judge(&outcome, Instant::now()) {
+            Attempt::Wait(_) => self.oversized_work.push_back(work),
+            Attempt::LeftOut | Attempt::Obsolete => ctx.source.changed(),
+            Attempt::GivenUp => {
+                if let Err(error) = &outcome {
+                    let _ = airk_host::service_logs::record_service_error(
+                        &ctx.root,
+                        "oversized_folder",
+                        "oversized_folder_not_adjusted",
+                        error,
+                    );
+                }
+            }
         }
     }
 

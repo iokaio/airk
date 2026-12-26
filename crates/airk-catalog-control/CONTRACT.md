@@ -37,3 +37,40 @@ receipt and its request identity.
 On Windows the native setup pins directory ancestors without following
 reparse points. A symbolic link, junction or folder mount that redirects the
 path uses the existing `index_setup_path_redirected` refusal.
+
+## A change that stops a worker
+
+A change may stop the worker of its index before it commits. That worker is asked
+once. Before every commit, `CatalogCoordinator` saves which workers have left, also
+when an earlier attempt could not save it because the registry was busy. The next
+attempt therefore finishes the change, and no later change waits behind it.
+
+## A change that could not be saved
+
+`CatalogCoordinator` closes the admission before it saves the change that it is
+about to make. Until the admission opens again, no folder can be read. Something
+can fail in between, for example because the registry is busy, or because a watcher
+or a worker does not answer. Then the owner of the registry ends the close by
+itself, whoever asked for the change:
+
+| What failed | What ends the close | Answer to a client |
+| --- | --- | --- |
+| The write transaction did not start | The same turn | `registry_busy`. The same request may come again |
+| The watcher or the workers before it | The same turn | Unknown outcome. The same request may come again |
+| Something after the transaction started, or its commit | The next turn, at most a second after the registry can be read | Unknown outcome. The same request may come again |
+| The read that shows that nothing was saved | The same | Unknown outcome. The same request may come again |
+| The release of the watcher | The admission is open already. Each turn asks the watcher again | As for the failure before |
+
+- Only a read that shows that nothing was saved opens the admission. Only the owner
+  of the registry saves such a change, so what it reads after the attempt is final.
+- Once a receipt has told a client that nothing was saved, the same request is
+  refused, so that a late copy of it changes nothing.
+- AIRK keeps nothing about its own refused changes
+  (`CatalogCoordinator::apply_own_fenced`). They would use up the room for the
+  requests of clients.
+- Each write of a fenced change waits up to 500 ms for a busy registry, also when
+  the work before it has used up the turn.
+
+Tests: `catalog_coordinator::tests::busy_registry`,
+`every_write_of_a_fenced_change_waits_after_the_turn_is_over` in `airk-store` and
+`service_management::oversized::tests` in `airk-service`.

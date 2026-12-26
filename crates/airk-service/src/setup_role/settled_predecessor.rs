@@ -36,6 +36,15 @@ fn unverified(error: Refusal) -> anyhow::Error {
     )
 }
 
+pub(super) fn validate_legacy_bytes(active: &ActiveSetup, bytes: &[u8]) -> Result<(), Refusal> {
+    active.validate_inno_predecessor()?;
+    if canonical(active) == bytes {
+        Ok(())
+    } else {
+        Err(Refusal::NonCanonical)
+    }
+}
+
 pub(super) fn inspect(pointer: &Path) -> Result<Option<Predecessor>> {
     let active_path = pointer.with_file_name(transaction::ACTIVE_FILE);
     let active = transaction::optional(&active_path, MAX_RECOVERY_BYTES)?;
@@ -46,15 +55,10 @@ pub(super) fn inspect(pointer: &Path) -> Result<Option<Predecessor>> {
         match active.validate() {
             Ok(()) => return Ok(None),
             Err(Refusal::UnknownSchema) => {
-                active.validate_inno_predecessor().map_err(unverified)?;
+                validate_legacy_bytes(&active, &bytes).map_err(unverified)?;
             }
             Err(error) => return Err(unverified(error)),
         }
-        ensure!(
-            canonical(&active) == bytes,
-            "{}",
-            unverified(Refusal::NonCanonical)
-        );
         let authority = OpenedDirectory::open(pointer.parent().context("install pointer parent")?)?;
         airk_ipc::endpoint::require_private_directory_handle(authority.as_file())?;
         ensure!(
@@ -109,7 +113,9 @@ pub(super) fn inspect(pointer: &Path) -> Result<Option<Predecessor>> {
         });
     }
 
-    if let Some(installed) = files::read_installation_at_pointer(pointer, true)? {
+    if let transaction::PlacementRead::Installed(installed) =
+        transaction::read_placement_at_pointer(pointer)?
+    {
         if installed.record.schema == RECORD_SCHEMA {
             ensure!(
                 settled.is_none(),

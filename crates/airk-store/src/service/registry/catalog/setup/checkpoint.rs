@@ -27,7 +27,8 @@ pub(crate) fn uninitialized_legacy_adoption(
         bytes.len() <= MAX_RECEIPT_BYTES,
         "checkpoint adoption preparation exceeds bound"
     );
-    let receipt: IndexSetupReceipt = serde_json::from_slice(bytes)?;
+    let receipt: IndexSetupReceipt = serde_json::from_slice(bytes)
+        .context("cannot read adoption receipt from service registry")?;
     receipt.validate()?;
     if receipt.legacy_adoption.is_none() {
         return Ok(false);

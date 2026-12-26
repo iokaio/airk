@@ -18,6 +18,37 @@ pub const MAX_OMITTED_PATHS: usize = 64;
 pub const MAX_OMITTED_PATH_BYTES: usize = 256 * 1024;
 const MAX_EXTENSION_BYTES: usize = 16;
 
+/// Binary document formats that no adapter reads (judged by name in setup preview).
+pub const OMITTED_DOCUMENT_EXTENSIONS: &[&str] = &[
+    "doc", "docm", "dot", "dotm", "dotx", "epub", "odp", "ods", "odt", "pdf", "pot", "potm",
+    "potx", "pps", "ppsm", "ppsx", "ppt", "pptm", "xls", "xlsb", "xlsm", "xlt", "xltm", "xltx",
+];
+
+/// Formats that are never plain text (binary documents, images, audio, video,
+/// archives, programs/libraries/databases, and fonts). Every other omitted file
+/// may be non-UTF-8 text, so status surfaces advise saving it as UTF-8 if it is
+/// a text file. Sorted lowercase ASCII; kept equal to `KNOWN_BINARY_EXTENSIONS`
+/// in `packages/admin/src/omissions.ts`.
+pub const KNOWN_BINARY_EXTENSIONS: &[&str] = &[
+    "7z", "a", "aac", "aif", "aiff", "apk", "app", "avi", "avif", "bmp", "bz2", "cab", "class",
+    "cur", "deb", "dll", "dmg", "doc", "docm", "docx", "dot", "dotm", "dotx", "dylib", "ear",
+    "eot", "epub", "exe", "flac", "flv", "gif", "gz", "heic", "heif", "ico", "iso", "jar", "jpeg",
+    "jpg", "jxl", "lib", "lz4", "m4a", "m4v", "mid", "midi", "mkv", "mov", "mp3", "mp4", "mpeg",
+    "mpg", "msi", "o", "odp", "ods", "odt", "oga", "ogg", "opus", "otf", "pdb", "pdf", "png",
+    "pot", "potm", "potx", "pps", "ppsm", "ppsx", "ppt", "pptm", "pptx", "psd", "pyc", "pyo",
+    "rar", "rpm", "so", "sqlite", "sqlite3", "tar", "tgz", "tif", "tiff", "ttc", "ttf", "vsix",
+    "war", "wasm", "wav", "webm", "webp", "whl", "wma", "wmv", "woff", "woff2", "xls", "xlsb",
+    "xlsm", "xlsx", "xlt", "xltm", "xltx", "xz", "zip", "zst",
+];
+
+/// Whether `extension` (without leading dot) is a known non-text binary format.
+pub fn is_known_binary_extension(extension: &str) -> bool {
+    !extension.is_empty()
+        && KNOWN_BINARY_EXTENSIONS
+            .binary_search(&extension.to_ascii_lowercase().as_str())
+            .is_ok()
+}
+
 /// `extension` is lowercase and has no dot. `""` means no usable extension, or
 /// one beyond [`MAX_OMITTED_FORMATS`]. `paths` are relative to the source root.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -284,5 +315,25 @@ mod tests {
         ] {
             assert!(decode(refused).is_err(), "{refused}");
         }
+    }
+
+    #[test]
+    fn known_binary_extensions_are_sorted_unique_and_cover_omitted_documents() {
+        assert!(
+            KNOWN_BINARY_EXTENSIONS
+                .windows(2)
+                .all(|pair| pair[0] < pair[1]),
+            "KNOWN_BINARY_EXTENSIONS must be strictly sorted"
+        );
+        for extension in OMITTED_DOCUMENT_EXTENSIONS {
+            assert!(
+                is_known_binary_extension(extension),
+                "omitted document .{extension} must be in KNOWN_BINARY_EXTENSIONS"
+            );
+        }
+        assert!(is_known_binary_extension("PDF"));
+        assert!(!is_known_binary_extension(""));
+        assert!(!is_known_binary_extension("csv"));
+        assert!(!is_known_binary_extension("reg"));
     }
 }

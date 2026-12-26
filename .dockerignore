@@ -11,6 +11,10 @@ crates/**
 docs/**
 !fixtures/
 fixtures/**
+!installers/
+installers/**
+!installers/macos/
+installers/macos/**
 !packages/
 packages/**
 !scripts/
@@ -155,6 +159,7 @@ packages/vscode/src/test/fixtures/**
 !fixtures/split/i3/native_outcomes.json
 !fixtures/split/i4/i4_cases.json
 !fixtures/split/i4/inno_handoff.json
+!installers/macos/bundle-files.txt
 !fixtures/split/i4/interruptions.json
 !fixtures/split/i4/portable_cases.json
 !fixtures/split/i4/role_admission.json
@@ -197,8 +202,12 @@ packages/vscode/src/test/fixtures/**
 !packages/admin/src/manage/Diagnostics.tsx
 !packages/admin/src/manage/Exclusions.tsx
 !packages/admin/src/manage/Folders.tsx
+!packages/admin/src/manage/Generated.tsx
 !packages/admin/src/manage/Groups.tsx
+!packages/admin/src/manage/LeftOut.tsx
+!packages/admin/src/manage/MissingExclusions.tsx
 !packages/admin/src/manage/Sharing.tsx
+!packages/admin/src/manage/SizeReview.tsx
 !packages/admin/src/manage/Storage.tsx
 !packages/admin/src/manage/Usage.tsx
 !packages/admin/src/manage/UsageFolderPicker.tsx
@@ -206,7 +215,9 @@ packages/vscode/src/test/fixtures/**
 !packages/admin/src/manage/actions.ts
 !packages/admin/src/manage/catalog.ts
 !packages/admin/src/manage/change.ts
+!packages/admin/src/manage/generatedFiles.ts
 !packages/admin/src/manage/health.ts
+!packages/admin/src/manage/sizeCheck.ts
 !packages/admin/src/manage/native.ts
 !packages/admin/src/manage/parts.tsx
 !packages/admin/src/manage/paths.tsx
@@ -266,6 +277,7 @@ packages/vscode/src/test/fixtures/**
 !packages/contracts-gen/i3.ts
 !packages/ui/generated/help-manifest.json
 !packages/ui/src/apiPort.ts
+!packages/ui/src/displayPath.ts
 !packages/ui/src/helpMarkdown.ts
 !packages/ui/src/helpSchema.ts
 !packages/ui/src/helpSearch.ts

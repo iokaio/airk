@@ -32,6 +32,23 @@ mod macos;
 #[cfg(all(windows, any(test, feature = "test-support")))]
 pub mod task_fixture;
 
+/// An earlier AIRK split-login entry left in place because its executable path
+/// could not be confirmed deleted (for example on an unmounted/disconnected
+/// volume or unreadable parent folder).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptOrphanLogin {
+    pub entry: String,
+    pub executable: String,
+    pub reason: String,
+}
+
+/// Outcome of scanning for leftover `airk-service-<32hex>` split-login entries.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OrphanLoginCleanup {
+    pub removed: Vec<String>,
+    pub kept: Vec<KeptOrphanLogin>,
+}
+
 /// Identity prefix of a split installation's login registration (Phase 7).
 const SPLIT_LOGIN_PREFIX: &str = "airk-service-";
 
@@ -375,17 +392,7 @@ impl ServiceManager {
     fn plan_for_execution(&self, executable: &Path, arguments: &[String]) -> Result<ServicePlan> {
         let executable_text = executable.to_str().context("non-UTF-8 executable")?;
         let definition = match self.platform {
-            Platform::Linux => {
-                let command = std::iter::once(executable_text)
-                    .chain(arguments.iter().map(String::as_str))
-                    .map(systemd_argument)
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                format!(
-                    "# AIRK managed per-user scheduler {}\n[Unit]\nDescription=AIRK native indexing scheduler\n\n[Service]\nType=simple\nExecStart=:{command}\nRestart=on-failure\nRestartSec=10\nTimeoutStopSec=30\nNoNewPrivileges=yes\nUMask=0077\n\n[Install]\nWantedBy=default.target\n",
-                    self.id
-                )
-            }
+            Platform::Linux => render_systemd_unit(&self.id, executable_text, arguments),
             Platform::Macos => {
                 let args = std::iter::once(executable_text)
                     .chain(arguments.iter().map(String::as_str))
@@ -886,15 +893,12 @@ impl ServiceManager {
     }
 
     /// Split login only: remove an orphaned OS login entry with this
-    /// installation's derived name before `register`. The entry is replaced
-    /// only when no owned registration exists and the OS entry is provably
-    /// AIRK's own split login entry for this installation's program image:
-    /// exactly one command, this manager's `airk` executable, and exactly
-    /// `__airk_role service-login --install-id <32 lowercase hex>` (any install
-    /// id). Returns the replaced entry's install id; `None` when nothing was
-    /// registered, an owned registration exists, or the platform (macOS) uses
-    /// another adapter. A same-named foreign entry is refused, naming what
-    /// differed.
+    /// installation's derived name before `register`, plus any earlier
+    /// `airk-service-<32hex>` split-login entry whose exact command targets
+    /// this installation's `airk` image or a provably deleted `airk` image on
+    /// a connected, readable drive/parent. A same-named foreign entry is
+    /// refused, naming what differed; unrelated or non-matching other entries
+    /// are left untouched.
     pub fn replace_orphaned_split_login(&self) -> Result<Option<String>> {
         if !self.is_split_login() || self.platform == Platform::Macos || self.check_owned()? {
             return Ok(None);
@@ -909,41 +913,284 @@ impl ServiceManager {
                 self.id
             )
         };
-        match self.platform {
+        let replaced = match self.platform {
             Platform::Windows => {
                 // A leftover local definition is not an orphan of this rule;
                 // registration keeps refusing it unchanged.
                 if self.definition.try_exists()? {
-                    return Ok(None);
+                    None
+                } else {
+                    let output = execute(&self.query(false)?)?;
+                    match self.observed_state(&output).0 {
+                        Some(false) => None,
+                        Some(true) => {
+                            let old = windows_observed_entry(&output.text)
+                                .and_then(|observed| {
+                                    orphaned_split_login(
+                                        expected,
+                                        Some(&self.principal),
+                                        &observed,
+                                        true,
+                                    )
+                                })
+                                .with_context(refusal)?;
+                            checked(&self.schtasks(&["/Delete", "/TN", &self.id, "/F"])?)?;
+                            Some(old)
+                        }
+                        None => bail!("service manager status is unavailable: {}", output.text),
+                    }
                 }
-                let output = execute(&self.query(false)?)?;
-                match self.observed_state(&output).0 {
-                    Some(false) => return Ok(None),
-                    Some(true) => (),
-                    None => bail!("service manager status is unavailable: {}", output.text),
-                }
-                let old = windows_observed_entry(&output.text)
-                    .and_then(|observed| orphaned_split_login(expected, &observed, true))
-                    .with_context(refusal)?;
-                checked(&self.schtasks(&["/Delete", "/TN", &self.id, "/F"])?)?;
-                Ok(Some(old))
             }
             Platform::Linux => {
-                let Some(unit) = read_config(&self.definition)? else {
-                    return Ok(None);
-                };
-                let old = String::from_utf8(unit)
-                    .context("unit file is not UTF-8")
-                    .and_then(|unit| systemd_observed_entry(&unit))
-                    .and_then(|observed| orphaned_split_login(expected, &observed, false))
-                    .with_context(refusal)?;
-                checked(&self.systemctl(&["disable", &self.unit()]))?;
-                fs::remove_file(&self.definition)?;
-                self.reload_user_manager()?;
-                Ok(Some(old))
+                if let Some(unit) = read_config(&self.definition)? {
+                    let units_dir = self
+                        .definition
+                        .parent()
+                        .context("systemd unit has no parent directory")?;
+                    let unit_text = String::from_utf8(unit)
+                        .context("unit file is not UTF-8")
+                        .with_context(refusal)?;
+                    let old = systemd_observed_entry(&unit_text)
+                        .and_then(|observed| {
+                            ensure!(
+                                !systemd_drop_in_exists(units_dir, &self.unit()),
+                                "unit has a systemd drop-in folder ({}.d)",
+                                self.unit()
+                            );
+                            let id = orphaned_split_login(expected, None, &observed, false)?;
+                            let (exec, _) = &observed.exec[0];
+                            ensure!(
+                                systemd_unit_matches_generated(&self.id, exec, &id, &unit_text),
+                                "unit file was modified from the AIRK-generated definition"
+                            );
+                            Ok(id)
+                        })
+                        .with_context(refusal)?;
+                    checked(&self.systemctl(&["disable", &self.unit()]))?;
+                    fs::remove_file(&self.definition)?;
+                    self.reload_user_manager()?;
+                    Some(old)
+                } else {
+                    None
+                }
             }
-            Platform::Macos => Ok(None),
+            Platform::Macos => None,
+        };
+        Ok(replaced)
+    }
+
+    /// Split login only: scan other `airk-service-<32hex>` entries (distinct
+    /// from `self.id`) and remove ONLY those that are provably orphaned AIRK
+    /// split-login entries — single exec action, exact `__airk_role
+    /// service-login --install-id <32hex>` arguments, and an executable that
+    /// either matches `self.executable` or is a provably missing AIRK client
+    /// path (`.../bin/airk.exe` on Windows, `.../bin/airk` on Linux) on a
+    /// connected, mounted, readable parent. Never removes entries with altered
+    /// arguments, extra actions, live executables at other paths, or
+    /// unmounted/disconnected/unreadable locations; unverified AIRK split-login
+    /// entries on disconnected or unreadable locations are returned in `kept`
+    /// so Setup leaves them in place and names them.
+    pub fn clean_orphaned_split_logins(&self) -> Result<OrphanLoginCleanup> {
+        if !self.is_split_login() || self.platform == Platform::Macos {
+            return Ok(OrphanLoginCleanup::default());
         }
+        let expected = self
+            .executable
+            .to_str()
+            .context("service executable must be UTF-8")?;
+        let mut cleanup = OrphanLoginCleanup::default();
+        match self.platform {
+            Platform::Windows => {
+                let mut invocation = self.query(false)?;
+                invocation.env.remove("AIRK_SERVICE_ID");
+                invocation
+                    .env
+                    .insert("AIRK_SERVICE_SCAN".into(), "1".into());
+                let output = execute(&invocation)?;
+                ensure!(
+                    output.success,
+                    "service manager scan is unavailable: {}",
+                    output.text
+                );
+                let value: serde_json::Value = serde_json::from_str(&output.text)
+                    .context("Task Scheduler scan report is unreadable")?;
+                let entries = value
+                    .get("entries")
+                    .and_then(serde_json::Value::as_array)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                for entry in entries {
+                    let Some(id) = entry.get("id").and_then(serde_json::Value::as_str) else {
+                        continue;
+                    };
+                    if id == self.id || !is_split_login_entry_name(id) {
+                        continue;
+                    }
+                    let Ok(observed) = windows_observed_entry(&entry.to_string()) else {
+                        continue;
+                    };
+                    match classify_orphaned_split_login(
+                        expected,
+                        Some(&self.principal),
+                        &observed,
+                        true,
+                    ) {
+                        OrphanLoginDecision::Remove(old_id) => {
+                            // Recheck the single task by name immediately before deleting
+                            // so principal, trigger SID and command cannot have changed.
+                            let mut recheck = self.query(false)?;
+                            recheck.env.insert("AIRK_SERVICE_ID".into(), id.to_owned());
+                            let recheck_out = execute(&recheck)?;
+                            if self.observed_state(&recheck_out).0 != Some(true) {
+                                continue;
+                            }
+                            let Ok(rechecked) = windows_observed_entry(&recheck_out.text) else {
+                                continue;
+                            };
+                            if matches!(
+                                classify_orphaned_split_login(
+                                    expected,
+                                    Some(&self.principal),
+                                    &rechecked,
+                                    true,
+                                ),
+                                OrphanLoginDecision::Remove(ref confirmed_id) if confirmed_id == &old_id
+                            ) {
+                                checked(&self.schtasks(&["/Delete", "/TN", id, "/F"])?)?;
+                                cleanup.removed.push(old_id);
+                            }
+                        }
+                        OrphanLoginDecision::KeepUnproven { executable, reason } => {
+                            cleanup.kept.push(KeptOrphanLogin {
+                                entry: id.to_owned(),
+                                executable,
+                                reason,
+                            });
+                        }
+                        OrphanLoginDecision::Ignore => {}
+                    }
+                }
+            }
+            Platform::Linux => {
+                let Some(units_dir) = self.definition.parent() else {
+                    return Ok(OrphanLoginCleanup::default());
+                };
+                let Ok(dir_entries) = fs::read_dir(units_dir) else {
+                    return Ok(OrphanLoginCleanup::default());
+                };
+                let mut changed = false;
+                for entry in dir_entries.take(256) {
+                    let Ok(entry) = entry else {
+                        continue;
+                    };
+                    let file_name = entry.file_name();
+                    let Some(file_name) = file_name.to_str() else {
+                        continue;
+                    };
+                    let Some(id) = file_name.strip_suffix(".service") else {
+                        continue;
+                    };
+                    if id == self.id || !is_split_login_entry_name(id) {
+                        continue;
+                    }
+                    let path = entry.path();
+                    let Ok(Some(unit_bytes)) = read_config(&path) else {
+                        continue;
+                    };
+                    let Ok(unit) = String::from_utf8(unit_bytes) else {
+                        cleanup.kept.push(KeptOrphanLogin {
+                            entry: id.to_owned(),
+                            executable: path.display().to_string(),
+                            reason: "unit file is not valid UTF-8".into(),
+                        });
+                        continue;
+                    };
+                    let Ok(observed) = systemd_observed_entry(&unit) else {
+                        cleanup.kept.push(KeptOrphanLogin {
+                            entry: id.to_owned(),
+                            executable: path.display().to_string(),
+                            reason: "unit file was modified from the AIRK-generated definition"
+                                .into(),
+                        });
+                        continue;
+                    };
+                    match classify_orphaned_split_login(expected, None, &observed, false) {
+                        OrphanLoginDecision::Remove(old_id) => {
+                            let exec = observed.exec[0].0.clone();
+                            if systemd_drop_in_exists(units_dir, file_name) {
+                                cleanup.kept.push(KeptOrphanLogin {
+                                    entry: id.to_owned(),
+                                    executable: exec,
+                                    reason: format!(
+                                        "unit has a systemd drop-in folder ({file_name}.d)"
+                                    ),
+                                });
+                                continue;
+                            }
+                            if !systemd_unit_matches_generated(id, &exec, &old_id, &unit) {
+                                cleanup.kept.push(KeptOrphanLogin {
+                                    entry: id.to_owned(),
+                                    executable: exec,
+                                    reason:
+                                        "unit file was modified from the AIRK-generated definition"
+                                            .into(),
+                                });
+                                continue;
+                            }
+                            checked(&self.systemctl(&["disable", file_name]))?;
+                            fs::remove_file(&path)?;
+                            cleanup.removed.push(old_id);
+                            changed = true;
+                        }
+                        OrphanLoginDecision::KeepUnproven { executable, reason } => {
+                            cleanup.kept.push(KeptOrphanLogin {
+                                entry: id.to_owned(),
+                                executable,
+                                reason,
+                            });
+                        }
+                        OrphanLoginDecision::Ignore => {
+                            // Keep an unmodified live AIRK installation silently; keep and name
+                            // any edited unit or unit with a systemd drop-in folder, even when
+                            // its executable still exists.
+                            let live_id = (observed.other_actions == 0 && observed.exec.len() == 1)
+                                .then(|| split_login_install_id(&observed.exec[0].1).ok())
+                                .flatten();
+                            let has_drop_in = systemd_drop_in_exists(units_dir, file_name);
+                            let is_unmodified_other_live_airk = !has_drop_in
+                                && live_id.as_deref().is_some_and(|other_id| {
+                                    let exec = &observed.exec[0].0;
+                                    crate::path_absence::probe_path(Path::new(exec))
+                                        == crate::path_absence::PathProbe::Present
+                                        && systemd_unit_matches_generated(id, exec, other_id, &unit)
+                                });
+                            if !is_unmodified_other_live_airk {
+                                let reason = if has_drop_in {
+                                    format!("unit has a systemd drop-in folder ({file_name}.d)")
+                                } else {
+                                    "unit file was modified from the AIRK-generated definition"
+                                        .into()
+                                };
+                                cleanup.kept.push(KeptOrphanLogin {
+                                    entry: id.to_owned(),
+                                    executable: observed
+                                        .exec
+                                        .first()
+                                        .map(|(exec, _)| exec.clone())
+                                        .unwrap_or_else(|| path.display().to_string()),
+                                    reason,
+                                });
+                            }
+                        }
+                    }
+                }
+                if changed {
+                    self.reload_user_manager()?;
+                }
+            }
+            Platform::Macos => {}
+        }
+        Ok(cleanup)
     }
 
     fn require_registration_adapter(&self) -> Result<()> {
@@ -1432,6 +1679,49 @@ fn checked(invocation: &Invocation) -> Result<()> {
     Ok(())
 }
 
+fn render_systemd_unit(id: &str, executable: &str, arguments: &[String]) -> String {
+    let command = std::iter::once(executable)
+        .chain(arguments.iter().map(String::as_str))
+        .map(systemd_argument)
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        "# AIRK managed per-user scheduler {id}\n[Unit]\nDescription=AIRK native indexing scheduler\n\n[Service]\nType=simple\nExecStart=:{command}\nRestart=on-failure\nRestartSec=10\nTimeoutStopSec=30\nNoNewPrivileges=yes\nUMask=0077\n\n[Install]\nWantedBy=default.target\n"
+    )
+}
+
+fn systemd_unit_matches_generated(
+    unit_id: &str,
+    executable: &str,
+    install_id: &str,
+    observed_unit: &str,
+) -> bool {
+    let args = vec![
+        "__airk_role".to_owned(),
+        "service-login".to_owned(),
+        "--install-id".to_owned(),
+        install_id.to_owned(),
+    ];
+    observed_unit == render_systemd_unit(unit_id, executable, &args)
+}
+
+fn systemd_drop_in_exists(units_dir: &Path, unit_file_name: &str) -> bool {
+    let drop_in = units_dir.join(format!("{unit_file_name}.d"));
+    match fs::symlink_metadata(&drop_in) {
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => true,
+    }
+}
+
+/// Resolved Windows Task Scheduler principal and logon trigger identities.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WindowsTaskIdentity {
+    principal_sids: Vec<String>,
+    trigger_sids: Vec<String>,
+    other_triggers: usize,
+}
+
 /// The commands an existing OS startup entry runs, as the OS reports them.
 #[derive(Debug)]
 struct ObservedEntry {
@@ -1440,16 +1730,88 @@ struct ObservedEntry {
     /// Actions that are not commands (Task Scheduler e-mail/message/COM
     /// handlers; systemd `Exec*` hooks other than `ExecStart`).
     other_actions: usize,
+    /// Windows Task Scheduler principal and trigger SIDs, when reported.
+    windows_identity: Option<WindowsTaskIdentity>,
+}
+
+fn windows_identity_matches(observed: &ObservedEntry, expected_principal: &str) -> Result<()> {
+    let identity = observed
+        .windows_identity
+        .as_ref()
+        .context("Task Scheduler did not report principal and trigger identities")?;
+    ensure!(
+        identity.other_triggers == 0,
+        "it has {} non-logon trigger(s)",
+        identity.other_triggers
+    );
+    ensure!(
+        !expected_principal.is_empty(),
+        "current user SID is unavailable"
+    );
+    let [principal_sid] = identity.principal_sids.as_slice() else {
+        bail!(
+            "it has {} principal(s), not exactly one",
+            identity.principal_sids.len()
+        );
+    };
+    ensure!(
+        principal_sid.eq_ignore_ascii_case(expected_principal),
+        "its principal SID `{principal_sid}` does not match installing user `{expected_principal}`"
+    );
+    let [trigger_sid] = identity.trigger_sids.as_slice() else {
+        bail!(
+            "it has {} logon trigger(s), not exactly one",
+            identity.trigger_sids.len()
+        );
+    };
+    ensure!(
+        trigger_sid.eq_ignore_ascii_case(expected_principal),
+        "its logon trigger SID `{trigger_sid}` does not match installing user `{expected_principal}`"
+    );
+    Ok(())
+}
+
+fn is_split_login_entry_name(name: &str) -> bool {
+    name.strip_prefix(SPLIT_LOGIN_PREFIX).is_some_and(|rest| {
+        rest.len() == 32
+            && rest
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+fn split_login_install_id(arguments: &[String]) -> Result<String> {
+    match arguments {
+        [role, name, flag, id]
+            if role == "__airk_role"
+                && name == "service-login"
+                && flag == "--install-id"
+                && id.len() == 32
+                && id
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) =>
+        {
+            Ok(id.clone())
+        }
+        _ => bail!(
+            "its arguments {arguments:?} are not `__airk_role service-login --install-id <32 lowercase hex>`"
+        ),
+    }
 }
 
 /// Split login orphan proof: the install id named by an entry that runs this
 /// installation's `airk` image as exactly `__airk_role service-login
-/// --install-id <id>`. Any difference is an error naming it.
+/// --install-id <id>` (and on Windows, with principal and logon trigger both
+/// resolved to the installing user's SID). Any difference is an error naming it.
 fn orphaned_split_login(
     expected_executable: &str,
+    expected_principal: Option<&str>,
     observed: &ObservedEntry,
     case_insensitive: bool,
 ) -> Result<String> {
+    if let Some(principal) = expected_principal {
+        windows_identity_matches(observed, principal)?;
+    }
     ensure!(
         observed.other_actions == 0,
         "it has {} non-command action(s)",
@@ -1473,21 +1835,108 @@ fn orphaned_split_login(
         },
         "it runs `{executable}`, not this installation's `{expected_executable}`"
     );
-    match arguments.as_slice() {
-        [role, name, flag, id]
-            if role == "__airk_role"
-                && name == "service-login"
-                && flag == "--install-id"
-                && id.len() == 32
-                && id
-                    .bytes()
-                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) =>
-        {
-            Ok(id.clone())
+    split_login_install_id(arguments)
+}
+
+/// Orphan proof for scanning OTHER `airk-service-<32hex>` entries: accepts
+/// either this installation's executable OR an AIRK client executable path
+/// (`.../bin/airk.exe` on Windows, `.../bin/airk` on Linux) that is provably
+/// missing on a connected, mounted, readable drive/parent. On Windows, both
+/// principal and logon trigger must resolve to `expected_principal`. Unmounted
+/// or unreadable AIRK split-login entries are returned as `KeepUnproven` so
+/// Setup leaves them in place and names them.
+enum OrphanLoginDecision {
+    Remove(String),
+    KeepUnproven { executable: String, reason: String },
+    Ignore,
+}
+
+fn classify_orphaned_split_login(
+    expected_executable: &str,
+    expected_principal: Option<&str>,
+    observed: &ObservedEntry,
+    windows_paths: bool,
+) -> OrphanLoginDecision {
+    if windows_paths {
+        let Some(principal) = expected_principal else {
+            return OrphanLoginDecision::Ignore;
+        };
+        if windows_identity_matches(observed, principal).is_err() {
+            return OrphanLoginDecision::Ignore;
         }
-        _ => bail!(
-            "its arguments {arguments:?} are not `__airk_role service-login --install-id <32 lowercase hex>`"
-        ),
+    }
+    if observed.other_actions != 0 {
+        return OrphanLoginDecision::Ignore;
+    }
+    let [(executable, arguments)] = observed.exec.as_slice() else {
+        return OrphanLoginDecision::Ignore;
+    };
+    let Ok(id) = split_login_install_id(arguments) else {
+        return OrphanLoginDecision::Ignore;
+    };
+    let (found, expected) = (
+        comparable_executable(executable),
+        comparable_executable(expected_executable),
+    );
+    let same_image = if windows_paths {
+        found.eq_ignore_ascii_case(&expected)
+    } else {
+        found == expected
+    };
+    if same_image {
+        return OrphanLoginDecision::Remove(id);
+    }
+    let unquoted = executable
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .unwrap_or(executable);
+    let candidate = Path::new(unquoted);
+    let expected_name = if windows_paths { "airk.exe" } else { "airk" };
+    let is_absolute = if windows_paths {
+        candidate.is_absolute()
+    } else {
+        unquoted.starts_with('/') || candidate.is_absolute()
+    };
+    let airk_layout = is_absolute
+        && candidate
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                if windows_paths {
+                    name.eq_ignore_ascii_case(expected_name)
+                } else {
+                    name == expected_name
+                }
+            })
+        && candidate
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                if windows_paths {
+                    name.eq_ignore_ascii_case("bin")
+                } else {
+                    name == "bin"
+                }
+            });
+    if !airk_layout {
+        return OrphanLoginDecision::Ignore;
+    }
+    match crate::path_absence::probe_path(candidate) {
+        crate::path_absence::PathProbe::DefinitelyMissing => OrphanLoginDecision::Remove(id),
+        crate::path_absence::PathProbe::Present => OrphanLoginDecision::Ignore,
+        crate::path_absence::PathProbe::DriveDisconnected { drive } => {
+            OrphanLoginDecision::KeepUnproven {
+                executable: unquoted.to_owned(),
+                reason: format!("volume or drive {drive} is not mounted or connected"),
+            }
+        }
+        crate::path_absence::PathProbe::Unreadable { detail } => {
+            OrphanLoginDecision::KeepUnproven {
+                executable: unquoted.to_owned(),
+                reason: detail,
+            }
+        }
     }
 }
 
@@ -1505,7 +1954,22 @@ fn comparable_executable(path: &str) -> String {
     }
 }
 
-/// The Task Scheduler adapter's report of a loaded task's actions.
+fn parse_sid_list(value: &serde_json::Value, key: &str) -> Result<Vec<String>> {
+    match value.get(key) {
+        Some(serde_json::Value::Array(items)) => items
+            .iter()
+            .map(|item| {
+                item.as_str()
+                    .map(str::to_owned)
+                    .with_context(|| format!("Task Scheduler {key} entry is not text"))
+            })
+            .collect(),
+        Some(serde_json::Value::String(single)) => Ok(vec![single.clone()]),
+        _ => bail!("Task Scheduler did not report {key}"),
+    }
+}
+
+/// The Task Scheduler adapter's report of a loaded task's actions and identities.
 fn windows_observed_entry(report: &str) -> Result<ObservedEntry> {
     let value: serde_json::Value =
         serde_json::from_str(report).context("Task Scheduler report is unreadable")?;
@@ -1535,9 +1999,20 @@ fn windows_observed_entry(report: &str) -> Result<ObservedEntry> {
             Ok((path.to_owned(), arguments))
         })
         .collect::<Result<Vec<_>>>()?;
+    let principal_sids = parse_sid_list(&value, "principal_sids")?;
+    let trigger_sids = parse_sid_list(&value, "trigger_sids")?;
+    let other_triggers = value
+        .get("other_triggers")
+        .and_then(serde_json::Value::as_u64)
+        .context("Task Scheduler did not report the task's triggers")?;
     Ok(ObservedEntry {
         exec,
         other_actions: usize::try_from(other_actions)?,
+        windows_identity: Some(WindowsTaskIdentity {
+            principal_sids,
+            trigger_sids,
+            other_triggers: usize::try_from(other_triggers)?,
+        }),
     })
 }
 
@@ -1604,6 +2079,7 @@ fn systemd_observed_entry(unit: &str) -> Result<ObservedEntry> {
     Ok(ObservedEntry {
         exec,
         other_actions,
+        windows_identity: None,
     })
 }
 
@@ -2657,11 +3133,62 @@ $airkFixtureScheduler | Add-Member ScriptMethod NewTask { param($flags) return $
             assert_eq!(result["loaded"], true);
             assert_eq!(result["running"], serde_json::to_value(running)?);
             assert_eq!(result["definition_matches"], matches);
-            // The same report carries the registered commands as data.
+            // The same report carries the registered commands and resolved SIDs as data.
             let observed = windows_observed_entry(&output.text)?;
             assert_eq!(observed.other_actions, 0);
             assert!(!observed.exec.is_empty());
+            assert!(observed.windows_identity.is_some());
         }
+        // Also exercise AIRK_SERVICE_SCAN=1 through real PowerShell XML + SID translation.
+        let scan_fixture = r#"
+$airkFixtureNative = New-Object -ComObject 'Schedule.Service'
+$airkFixtureDef = $airkFixtureNative.NewTask(0)
+$airkFixtureDef.XmlText = $env:AIRK_FIXTURE_XML.Replace('__AIRK_CURRENT_ACCOUNT__', [System.Security.Principal.WindowsIdentity]::GetCurrent().Name)
+$airkFixtureItem = [pscustomobject]@{ Name = 'airk-service-11111111111111111111111111111111'; Definition = $airkFixtureDef }
+$airkFixtureFolder = [pscustomobject]@{}
+$airkFixtureFolder | Add-Member ScriptMethod GetTasks { param($flags) return @($script:airkFixtureItem) }
+$airkFixtureScheduler = [pscustomobject]@{}
+$airkFixtureScheduler | Add-Member ScriptMethod Connect {}
+$airkFixtureScheduler | Add-Member ScriptMethod GetFolder { param($path) return $script:airkFixtureFolder }
+"#;
+        let scan_adapter = include_str!("service_manager_windows.ps1").replace(
+            "New-Object -ComObject 'Schedule.Service'",
+            "$airkFixtureScheduler",
+        );
+        let account_xml = expected.replacen(
+            &format!("<UserId>{}</UserId>", service.principal),
+            "<UserId>__AIRK_CURRENT_ACCOUNT__</UserId>",
+            1,
+        );
+        let mut scan_inv = Invocation::new(
+            windows_tool("WindowsPowerShell/v1.0/powershell.exe")?,
+            &[
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &format!("{scan_fixture}\n{scan_adapter}"),
+            ],
+        );
+        scan_inv.env.insert("AIRK_SERVICE_SCAN".into(), "1".into());
+        scan_inv.env.insert("AIRK_FIXTURE_XML".into(), account_xml);
+        scan_inv.input = Some(Vec::new());
+        let scan_out = execute(&scan_inv)?;
+        ensure!(
+            scan_out.success,
+            "Windows scan adapter failed: {}",
+            scan_out.text
+        );
+        let scan_json: serde_json::Value = serde_json::from_str(&scan_out.text)?;
+        let entries = scan_json["entries"]
+            .as_array()
+            .context("scan entries array")?;
+        assert_eq!(entries.len(), 1);
+        let scanned = windows_observed_entry(&entries[0].to_string())?;
+        let identity = scanned.windows_identity.as_ref().unwrap();
+        assert_eq!(identity.principal_sids, vec![service.principal.clone()]);
+        assert_eq!(identity.trigger_sids, vec![service.principal.clone()]);
+        assert_eq!(identity.other_triggers, 0);
         Ok(())
     }
 
@@ -2677,6 +3204,7 @@ $airkFixtureScheduler | Add-Member ScriptMethod NewTask { param($flags) return $
                     .collect(),
             )],
             other_actions: 0,
+            windows_identity: None,
         }
     }
 
@@ -2685,13 +3213,14 @@ $airkFixtureScheduler | Add-Member ScriptMethod NewTask { param($flags) return $
         let image = r"C:\Users\fixture\AIRK Service\program\service\airk.exe";
         let exact = ["__airk_role", "service-login", "--install-id", ORPHAN_ID];
         assert_eq!(
-            orphaned_split_login(image, &login_entry(image, &exact), true)?,
+            orphaned_split_login(image, None, &login_entry(image, &exact), true)?,
             ORPHAN_ID
         );
         let other_id = "0123456789abcdef0123456789abcdef";
         assert_eq!(
             orphaned_split_login(
                 image,
+                None,
                 &login_entry(
                     &image.to_uppercase(),
                     &["__airk_role", "service-login", "--install-id", other_id]
@@ -2701,13 +3230,23 @@ $airkFixtureScheduler | Add-Member ScriptMethod NewTask { param($flags) return $
             other_id
         );
         assert_eq!(
-            orphaned_split_login(image, &login_entry(&format!("\"{image}\""), &exact), true)?,
+            orphaned_split_login(
+                image,
+                None,
+                &login_entry(&format!("\"{image}\""), &exact),
+                true
+            )?,
             ORPHAN_ID
         );
         // Case differs only where the platform compares case-insensitively.
         assert!(
-            orphaned_split_login(image, &login_entry(&image.to_uppercase(), &exact), false)
-                .is_err()
+            orphaned_split_login(
+                image,
+                None,
+                &login_entry(&image.to_uppercase(), &exact),
+                false
+            )
+            .is_err()
         );
         let refusals: [(ObservedEntry, &str); 9] = [
             (
@@ -2781,6 +3320,7 @@ $airkFixtureScheduler | Add-Member ScriptMethod NewTask { param($flags) return $
                         (image.into(), Vec::new()),
                     ],
                     other_actions: 0,
+                    windows_identity: None,
                 },
                 "2 command actions",
             ),
@@ -2793,7 +3333,7 @@ $airkFixtureScheduler | Add-Member ScriptMethod NewTask { param($flags) return $
             ),
         ];
         for (observed, reason) in refusals {
-            let error = orphaned_split_login(image, &observed, true)
+            let error = orphaned_split_login(image, None, &observed, true)
                 .expect_err("a different entry must be refused")
                 .to_string();
             assert!(error.contains(reason), "{error}");
@@ -2801,9 +3341,11 @@ $airkFixtureScheduler | Add-Member ScriptMethod NewTask { param($flags) return $
         assert!(
             orphaned_split_login(
                 image,
+                None,
                 &ObservedEntry {
                     exec: Vec::new(),
-                    other_actions: 0
+                    other_actions: 0,
+                    windows_identity: None,
                 },
                 true
             )
@@ -2833,7 +3375,7 @@ $airkFixtureScheduler | Add-Member ScriptMethod NewTask { param($flags) return $
             assert!(windows_command_arguments(refused).is_err(), "{refused}");
         }
         let report = format!(
-            r#"{{"exec":[{{"arguments":"\"__airk_role\" \"service-login\" \"--install-id\" \"{ORPHAN_ID}\"","path":"C:\\AIRK\\airk.exe"}}],"loaded":true,"running":false,"definition_matches":false,"other_actions":0}}"#
+            r#"{{"exec":[{{"arguments":"\"__airk_role\" \"service-login\" \"--install-id\" \"{ORPHAN_ID}\"","path":"C:\\AIRK\\airk.exe"}}],"loaded":true,"running":false,"definition_matches":false,"other_actions":0,"principal_sids":["S-1-5-21-1"],"trigger_sids":["S-1-5-21-1"],"other_triggers":0}}"#
         );
         let observed = windows_observed_entry(&report)?;
         assert_eq!(observed.other_actions, 0);
@@ -2850,14 +3392,20 @@ $airkFixtureScheduler | Add-Member ScriptMethod NewTask { param($flags) return $
             )]
         );
         let single = windows_observed_entry(
-            r#"{"exec":{"arguments":null,"path":"a.exe"},"other_actions":2}"#,
+            r#"{"exec":{"arguments":null,"path":"a.exe"},"other_actions":2,"principal_sids":"S-1-5-21-1","trigger_sids":"S-1-5-21-1","other_triggers":0}"#,
         )?;
         assert_eq!(single.exec, [("a.exe".to_owned(), Vec::new())]);
         assert_eq!(single.other_actions, 2);
-        // A report without actions (an adapter that predates them) proves nothing.
+        // A report without actions or identities proves nothing.
         assert!(
             windows_observed_entry(r#"{"loaded":true,"running":false,"definition_matches":false}"#)
                 .is_err()
+        );
+        assert!(
+            windows_observed_entry(
+                r#"{"exec":[{"arguments":"","path":"a.exe"}],"other_actions":0}"#
+            )
+            .is_err()
         );
         Ok(())
     }
@@ -2882,7 +3430,12 @@ $airkFixtureScheduler | Add-Member ScriptMethod NewTask { param($flags) return $
             )]
         );
         assert_eq!(
-            orphaned_split_login("/home/fixture/AIRK Service/100%/airk", &observed, false)?,
+            orphaned_split_login(
+                "/home/fixture/AIRK Service/100%/airk",
+                None,
+                &observed,
+                false
+            )?,
             ORPHAN_ID
         );
         assert_eq!(
@@ -2918,5 +3471,537 @@ $airkFixtureScheduler | Add-Member ScriptMethod NewTask { param($flags) return $
         assert_eq!(systemd_command(":/usr/bin/airk $HOME")?.1, ["$HOME"]);
         assert!(systemd_observed_entry("[Service]\nExecStart=/a \\\n  b\n").is_err());
         Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn replace_orphaned_split_login_cleans_earlier_windows_install_id_and_preserves_foreign()
+    -> Result<()> {
+        let temp = airk_host::test_support::tempdir()?;
+        let state = temp.path().join("state");
+        let program = temp.path().join("program");
+        let airk = program.join("bin").join("airk.exe");
+        let deleted_airk = temp
+            .path()
+            .join("deleted-program")
+            .join("bin")
+            .join("airk.exe");
+        let other_live = temp.path().join("other-live").join("bin").join("airk.exe");
+        fs::create_dir_all(&state)?;
+        fs::create_dir_all(airk.parent().unwrap())?;
+        fs::write(&airk, b"stub")?;
+        fs::create_dir_all(other_live.parent().unwrap())?;
+        fs::write(&other_live, b"other")?;
+
+        let scheduler = task_fixture::Scheduler::new();
+        let old_same_id = "11111111111111111111111111111111";
+        let old_deleted_id = "22222222222222222222222222222222";
+        let foreign_id = "33333333333333333333333333333333";
+        let other_live_id = "44444444444444444444444444444444";
+        let new_id = "55555555555555555555555555555555";
+
+        scheduler.set(
+            &format!("airk-service-{old_same_id}"),
+            airk.to_str().unwrap(),
+            &format!("\"__airk_role\" \"service-login\" \"--install-id\" \"{old_same_id}\""),
+        );
+        scheduler.set(
+            &format!("airk-service-{old_deleted_id}"),
+            deleted_airk.to_str().unwrap(),
+            &format!("\"__airk_role\" \"service-login\" \"--install-id\" \"{old_deleted_id}\""),
+        );
+        scheduler.set(
+            &format!("airk-service-{foreign_id}"),
+            airk.to_str().unwrap(),
+            &format!(
+                "\"__airk_role\" \"service-login\" \"--install-id\" \"{foreign_id}\" \"--extra\""
+            ),
+        );
+        scheduler.set(
+            &format!("airk-service-{other_live_id}"),
+            other_live.to_str().unwrap(),
+            &format!("\"__airk_role\" \"service-login\" \"--install-id\" \"{other_live_id}\""),
+        );
+        scheduler.set(
+            "unrelated-task",
+            r"C:\Windows\System32\cmd.exe",
+            "/c echo hi",
+        );
+
+        let manager = ServiceManager::for_installation(&state, &airk, new_id)?;
+        let cleanup = manager.clean_orphaned_split_logins()?;
+        assert_eq!(
+            cleanup.removed.len(),
+            2,
+            "expected both orphaned earlier install-id login tasks to be cleaned: {cleanup:?}"
+        );
+        assert!(cleanup.kept.is_empty(), "{cleanup:?}");
+        let remaining = scheduler.entries();
+        assert!(!remaining.contains_key(&format!("airk-service-{old_same_id}")));
+        assert!(!remaining.contains_key(&format!("airk-service-{old_deleted_id}")));
+        assert!(remaining.contains_key(&format!("airk-service-{foreign_id}")));
+        assert!(remaining.contains_key(&format!("airk-service-{other_live_id}")));
+        assert!(remaining.contains_key("unrelated-task"));
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn replace_orphaned_split_login_cleans_earlier_systemd_install_id_and_preserves_foreign()
+    -> Result<()> {
+        let temp = airk_host::test_support::tempdir()?;
+        let config = temp.path().join("config");
+        let units = config.join("systemd").join("user");
+        let state = temp.path().join("state");
+        let program = temp.path().join("program");
+        let airk = program.join("bin").join("airk");
+        let deleted_airk = temp.path().join("deleted-program").join("bin").join("airk");
+        let other_live = temp.path().join("other-live").join("bin").join("airk");
+        fs::create_dir_all(&units)?;
+        fs::create_dir_all(&state)?;
+        fs::create_dir_all(airk.parent().unwrap())?;
+        fs::write(&airk, b"stub")?;
+        fs::create_dir_all(other_live.parent().unwrap())?;
+        fs::write(&other_live, b"other")?;
+
+        let scheduler = task_fixture::Scheduler::systemd(&config);
+        let old_same_id = "11111111111111111111111111111111";
+        let old_deleted_id = "22222222222222222222222222222222";
+        let foreign_id = "33333333333333333333333333333333";
+        let other_live_id = "44444444444444444444444444444444";
+        let unmounted_mnt_id = "66666666666666666666666666666666";
+        let unmounted_media_id = "77777777777777777777777777777777";
+        let unmounted_run_media_id = "88888888888888888888888888888888";
+        let new_id = "55555555555555555555555555555555";
+
+        let write_unit = |name: &str, exec: &str, id: &str, extra: &str| -> Result<()> {
+            let args = vec![
+                "__airk_role".to_owned(),
+                "service-login".to_owned(),
+                "--install-id".to_owned(),
+                id.to_owned(),
+            ];
+            let mut body = render_systemd_unit(name, exec, &args);
+            if !extra.is_empty() {
+                body = body.replace(
+                    "Restart=on-failure\n",
+                    &format!("{extra}\nRestart=on-failure\n"),
+                );
+            }
+            fs::write(units.join(format!("{name}.service")), body)?;
+            scheduler.set_enabled(name, true);
+            Ok(())
+        };
+        write_unit(
+            &format!("airk-service-{old_same_id}"),
+            airk.to_str().unwrap(),
+            old_same_id,
+            "",
+        )?;
+        write_unit(
+            &format!("airk-service-{old_deleted_id}"),
+            deleted_airk.to_str().unwrap(),
+            old_deleted_id,
+            "",
+        )?;
+        write_unit(
+            &format!("airk-service-{foreign_id}"),
+            airk.to_str().unwrap(),
+            foreign_id,
+            "ExecStartPre=/bin/true",
+        )?;
+        write_unit(
+            &format!("airk-service-{other_live_id}"),
+            other_live.to_str().unwrap(),
+            other_live_id,
+            "",
+        )?;
+        write_unit(
+            &format!("airk-service-{unmounted_mnt_id}"),
+            "/mnt/unplugged-usb/airk/bin/airk",
+            unmounted_mnt_id,
+            "",
+        )?;
+        write_unit(
+            &format!("airk-service-{unmounted_media_id}"),
+            "/media/alice/unplugged-usb/airk/bin/airk",
+            unmounted_media_id,
+            "",
+        )?;
+        write_unit(
+            &format!("airk-service-{unmounted_run_media_id}"),
+            "/run/media/alice/unplugged-usb/airk/bin/airk",
+            unmounted_run_media_id,
+            "",
+        )?;
+
+        let manager = ServiceManager::for_installation(&state, &airk, new_id)?;
+        let cleanup = manager.clean_orphaned_split_logins()?;
+        assert_eq!(
+            cleanup.removed.len(),
+            2,
+            "expected both orphaned earlier systemd login units to be cleaned: {cleanup:?}"
+        );
+        assert_eq!(
+            cleanup.kept.len(),
+            4,
+            "expected three unplugged-volume units and the modified foreign unit to be left and named: {cleanup:?}"
+        );
+        for unmounted_id in [unmounted_mnt_id, unmounted_media_id, unmounted_run_media_id] {
+            let entry_name = format!("airk-service-{unmounted_id}");
+            assert!(
+                units.join(format!("{entry_name}.service")).exists(),
+                "{entry_name} must remain in place"
+            );
+            assert!(scheduler.enabled().contains(&entry_name));
+            assert!(
+                cleanup.kept.iter().any(|k| k.entry == entry_name),
+                "{entry_name} must be named in kept: {:?}",
+                cleanup.kept
+            );
+        }
+        assert!(
+            !units
+                .join(format!("airk-service-{old_same_id}.service"))
+                .exists()
+        );
+        assert!(
+            !units
+                .join(format!("airk-service-{old_deleted_id}.service"))
+                .exists()
+        );
+        assert!(
+            units
+                .join(format!("airk-service-{foreign_id}.service"))
+                .exists()
+        );
+        assert!(
+            units
+                .join(format!("airk-service-{other_live_id}.service"))
+                .exists()
+        );
+        assert!(
+            !scheduler
+                .enabled()
+                .contains(&format!("airk-service-{old_same_id}"))
+        );
+        assert!(
+            !scheduler
+                .enabled()
+                .contains(&format!("airk-service-{old_deleted_id}"))
+        );
+        assert!(
+            scheduler
+                .enabled()
+                .contains(&format!("airk-service-{foreign_id}"))
+        );
+        assert!(
+            scheduler
+                .enabled()
+                .contains(&format!("airk-service-{other_live_id}"))
+        );
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_orphan_scan_never_deletes_task_of_different_principal_or_trigger_user() -> Result<()>
+    {
+        let temp = airk_host::test_support::tempdir()?;
+        let state = temp.path().join("state");
+        let program = temp.path().join("program");
+        let airk = program.join("bin").join("airk.exe");
+        fs::create_dir_all(&state)?;
+        fs::create_dir_all(airk.parent().unwrap())?;
+        fs::write(&airk, b"stub")?;
+
+        let scheduler = task_fixture::Scheduler::new();
+        let current_sid = crate::local_ipc::current_user()?;
+        let other_sid = if current_sid == "S-1-5-18" {
+            "S-1-5-19"
+        } else {
+            "S-1-5-18"
+        };
+        let other_principal_id = "12121212121212121212121212121212";
+        let other_trigger_id = "34343434343434343434343434343434";
+        let new_id = "56565656565656565656565656565656";
+
+        scheduler.set_with_identities(
+            &format!("airk-service-{other_principal_id}"),
+            airk.to_str().unwrap(),
+            &format!("\"__airk_role\" \"service-login\" \"--install-id\" \"{other_principal_id}\""),
+            other_sid,
+            &current_sid,
+        );
+        scheduler.set_with_identities(
+            &format!("airk-service-{other_trigger_id}"),
+            airk.to_str().unwrap(),
+            &format!("\"__airk_role\" \"service-login\" \"--install-id\" \"{other_trigger_id}\""),
+            &current_sid,
+            other_sid,
+        );
+
+        let manager = ServiceManager::for_installation(&state, &airk, new_id)?;
+        let cleanup = manager.clean_orphaned_split_logins()?;
+        assert!(
+            cleanup.removed.is_empty(),
+            "tasks belonging to another principal or trigger user must never be removed: {cleanup:?}"
+        );
+        assert!(
+            scheduler.changes().is_empty(),
+            "no /Delete may be issued for another account's task: {:?}",
+            scheduler.changes()
+        );
+        let remaining = scheduler.entries();
+        assert!(remaining.contains_key(&format!("airk-service-{other_principal_id}")));
+        assert!(remaining.contains_key(&format!("airk-service-{other_trigger_id}")));
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn linux_orphan_scan_preserves_edited_unit_and_drop_in_folder() -> Result<()> {
+        let temp = airk_host::test_support::tempdir()?;
+        let config = temp.path().join("config");
+        let units = config.join("systemd").join("user");
+        let state = temp.path().join("state");
+        let program = temp.path().join("program");
+        let airk = program.join("bin").join("airk");
+        fs::create_dir_all(&units)?;
+        fs::create_dir_all(&state)?;
+        fs::create_dir_all(airk.parent().unwrap())?;
+        fs::write(&airk, b"stub")?;
+
+        let scheduler = task_fixture::Scheduler::systemd(&config);
+        let edited_id = "abababababababababababababababab";
+        let dropin_id = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
+        let new_id = "efefefefefefefefefefefefefefefef";
+
+        let exe = systemd_argument(airk.to_str().unwrap());
+        let edited_name = format!("airk-service-{edited_id}");
+        let edited_body = format!(
+            "# AIRK managed per-user scheduler {edited_name}\n[Unit]\nDescription=AIRK native indexing scheduler\n\n[Service]\nType=simple\nEnvironment=AIRK_USER_CUSTOM=1\nExecStart=:{exe} \"__airk_role\" \"service-login\" \"--install-id\" \"{edited_id}\"\nRestart=on-failure\nRestartSec=10\nTimeoutStopSec=30\nNoNewPrivileges=yes\nUMask=0077\n\n[Install]\nWantedBy=default.target\n"
+        );
+        let edited_path = units.join(format!("{edited_name}.service"));
+        fs::write(&edited_path, &edited_body)?;
+        scheduler.set_enabled(&edited_name, true);
+
+        let dropin_name = format!("airk-service-{dropin_id}");
+        let dropin_body = format!(
+            "# AIRK managed per-user scheduler {dropin_name}\n[Unit]\nDescription=AIRK native indexing scheduler\n\n[Service]\nType=simple\nExecStart=:{exe} \"__airk_role\" \"service-login\" \"--install-id\" \"{dropin_id}\"\nRestart=on-failure\nRestartSec=10\nTimeoutStopSec=30\nNoNewPrivileges=yes\nUMask=0077\n\n[Install]\nWantedBy=default.target\n"
+        );
+        let dropin_path = units.join(format!("{dropin_name}.service"));
+        fs::write(&dropin_path, &dropin_body)?;
+        let dropin_dir = units.join(format!("{dropin_name}.service.d"));
+        fs::create_dir_all(&dropin_dir)?;
+        fs::write(
+            dropin_dir.join("override.conf"),
+            "[Service]\nEnvironment=DROPIN=1\n",
+        )?;
+        scheduler.set_enabled(&dropin_name, true);
+
+        let manager = ServiceManager::for_installation(&state, &airk, new_id)?;
+        let cleanup = manager.clean_orphaned_split_logins()?;
+        assert!(
+            cleanup.removed.is_empty(),
+            "edited unit and drop-in unit must not be removed: {cleanup:?}"
+        );
+        assert_eq!(
+            cleanup.kept.len(),
+            2,
+            "both edited and drop-in units must be named in kept: {cleanup:?}"
+        );
+        assert!(cleanup.kept.iter().any(|k| k.entry == edited_name));
+        assert!(cleanup.kept.iter().any(|k| k.entry == dropin_name));
+        assert_eq!(fs::read_to_string(&edited_path)?, edited_body);
+        assert_eq!(fs::read_to_string(&dropin_path)?, dropin_body);
+        assert!(scheduler.enabled().contains(&edited_name));
+        assert!(scheduler.enabled().contains(&dropin_name));
+        assert!(
+            !scheduler.changes().iter().any(|c| c == "disable"),
+            "no disable may be sent for edited or drop-in units: {:?}",
+            scheduler.changes()
+        );
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn linux_orphan_scan_names_edited_and_drop_in_units_even_when_second_program_exists()
+    -> Result<()> {
+        let temp = airk_host::test_support::tempdir()?;
+        let config = temp.path().join("config");
+        let units = config.join("systemd").join("user");
+        let state = temp.path().join("state");
+        let program = temp.path().join("program");
+        let airk = program.join("bin").join("airk");
+        let second_live = temp.path().join("second-live").join("bin").join("airk");
+        fs::create_dir_all(&units)?;
+        fs::create_dir_all(&state)?;
+        fs::create_dir_all(airk.parent().unwrap())?;
+        fs::write(&airk, b"stub")?;
+        fs::create_dir_all(second_live.parent().unwrap())?;
+        fs::write(&second_live, b"second-live")?;
+
+        let scheduler = task_fixture::Scheduler::systemd(&config);
+        let unmodified_id = "10101010101010101010101010101010";
+        let edited_live_id = "20202020202020202020202020202020";
+        let dropin_live_id = "30303030303030303030303030303030";
+        let new_id = "40404040404040404040404040404040";
+
+        let make_unit = |name: &str, id: &str| {
+            let args = vec![
+                "__airk_role".to_owned(),
+                "service-login".to_owned(),
+                "--install-id".to_owned(),
+                id.to_owned(),
+            ];
+            render_systemd_unit(name, second_live.to_str().unwrap(), &args)
+        };
+
+        let unmodified_name = format!("airk-service-{unmodified_id}");
+        let unmodified_body = make_unit(&unmodified_name, unmodified_id);
+        fs::write(
+            units.join(format!("{unmodified_name}.service")),
+            &unmodified_body,
+        )?;
+        scheduler.set_enabled(&unmodified_name, true);
+
+        let edited_name = format!("airk-service-{edited_live_id}");
+        let edited_body = make_unit(&edited_name, edited_live_id).replace(
+            "Type=simple\n",
+            "Type=simple\nEnvironment=SECOND_CUSTOM=1\n",
+        );
+        fs::write(units.join(format!("{edited_name}.service")), &edited_body)?;
+        scheduler.set_enabled(&edited_name, true);
+
+        let dropin_name = format!("airk-service-{dropin_live_id}");
+        let dropin_body = make_unit(&dropin_name, dropin_live_id);
+        fs::write(units.join(format!("{dropin_name}.service")), &dropin_body)?;
+        let dropin_dir = units.join(format!("{dropin_name}.service.d"));
+        fs::create_dir_all(&dropin_dir)?;
+        fs::write(
+            dropin_dir.join("override.conf"),
+            "[Service]\nEnvironment=DROPIN=1\n",
+        )?;
+        scheduler.set_enabled(&dropin_name, true);
+
+        let manager = ServiceManager::for_installation(&state, &airk, new_id)?;
+        let cleanup = manager.clean_orphaned_split_logins()?;
+        assert!(cleanup.removed.is_empty(), "{cleanup:?}");
+        assert!(
+            !cleanup.kept.iter().any(|k| k.entry == unmodified_name),
+            "unmodified second live AIRK unit should stay silent: {cleanup:?}"
+        );
+        assert!(
+            cleanup.kept.iter().any(|k| k.entry == edited_name),
+            "edited unit pointing to a live program must be named: {cleanup:?}"
+        );
+        assert!(
+            cleanup.kept.iter().any(|k| k.entry == dropin_name),
+            "drop-in unit pointing to a live program must be named: {cleanup:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(units.join(format!("{edited_name}.service")))?,
+            edited_body
+        );
+        assert_eq!(
+            fs::read_to_string(units.join(format!("{dropin_name}.service")))?,
+            dropin_body
+        );
+        assert!(scheduler.changes().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn systemd_unit_exact_match_rejects_extra_environment_line_and_drop_in_folder() -> Result<()> {
+        let temp = airk_host::test_support::tempdir()?;
+        let id = "airk-service-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let install_id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let exe = "/home/alice/.local/lib/airk-service/bin/airk";
+        let args = vec![
+            "__airk_role".to_owned(),
+            "service-login".to_owned(),
+            "--install-id".to_owned(),
+            install_id.to_owned(),
+        ];
+        let exact = render_systemd_unit(id, exe, &args);
+        assert!(systemd_unit_matches_generated(id, exe, install_id, &exact));
+        let edited = exact.replace(
+            "Type=simple\n",
+            "Type=simple\nEnvironment=AIRK_USER_CUSTOM=1\n",
+        );
+        assert!(!systemd_unit_matches_generated(
+            id, exe, install_id, &edited
+        ));
+        let unit_file = format!("{id}.service");
+        assert!(!systemd_drop_in_exists(temp.path(), &unit_file));
+        fs::create_dir(temp.path().join(format!("{unit_file}.d")))?;
+        assert!(systemd_drop_in_exists(temp.path(), &unit_file));
+        Ok(())
+    }
+
+    #[test]
+    fn windows_identity_matches_rejects_foreign_principal_or_trigger_sid() -> Result<()> {
+        let exe = r"C:\Users\alice\AppData\Local\AIRK Service\program\bin\airk.exe";
+        let id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let make = |principal: &str, trigger: &str, other_triggers: usize| ObservedEntry {
+            windows_identity: Some(WindowsTaskIdentity {
+                principal_sids: vec![principal.into()],
+                trigger_sids: vec![trigger.into()],
+                other_triggers,
+            }),
+            ..login_entry(exe, &["__airk_role", "service-login", "--install-id", id])
+        };
+        let user_sid = "S-1-5-21-1000";
+        let other_sid = "S-1-5-21-2000";
+        assert!(matches!(
+            classify_orphaned_split_login(
+                exe,
+                Some(user_sid),
+                &make(user_sid, user_sid, 0),
+                true
+            ),
+            OrphanLoginDecision::Remove(found) if found == id
+        ));
+        assert!(matches!(
+            classify_orphaned_split_login(exe, Some(user_sid), &make(other_sid, user_sid, 0), true),
+            OrphanLoginDecision::Ignore
+        ));
+        assert!(matches!(
+            classify_orphaned_split_login(exe, Some(user_sid), &make(user_sid, other_sid, 0), true),
+            OrphanLoginDecision::Ignore
+        ));
+        assert!(matches!(
+            classify_orphaned_split_login(exe, Some(user_sid), &make(user_sid, user_sid, 1), true),
+            OrphanLoginDecision::Ignore
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn classify_orphaned_split_login_preserves_unmounted_linux_removable_volumes() {
+        let current = "/home/alice/.local/lib/airk-service/bin/airk";
+        let id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        for (exe, expected_mount) in [
+            ("/mnt/usb-unmounted/airk/bin/airk", "/mnt/usb-unmounted"),
+            (
+                "/media/alice/usb-unmounted/airk/bin/airk",
+                "/media/alice/usb-unmounted",
+            ),
+            (
+                "/run/media/alice/usb-unmounted/airk/bin/airk",
+                "/run/media/alice/usb-unmounted",
+            ),
+        ] {
+            let observed = login_entry(exe, &["__airk_role", "service-login", "--install-id", id]);
+            match classify_orphaned_split_login(current, None, &observed, false) {
+                OrphanLoginDecision::KeepUnproven { executable, reason } => {
+                    assert_eq!(executable, exe);
+                    assert!(reason.contains(expected_mount), "{reason}");
+                }
+                _ => panic!("expected KeepUnproven for {exe}"),
+            }
+        }
     }
 }

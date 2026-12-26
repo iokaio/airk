@@ -439,6 +439,16 @@ fn a_read_sends_its_folder_path_and_selectors_apart() {
         stderr,
         "airk: Nothing is published there in this selection.\nTry: airk folder tree --in <folder>\n"
     );
+    // The file exists, but AIRK left its folder out. The status names the folder.
+    let left_out = refused(json!({
+        "code": "left_out_for_size", "retryable": false,
+        "message": "AIRK left this folder out of the index because the index was over a size limit"}));
+    let (code, _, stderr) = ask(&mut scripted([left_out]), &["read", "old/a.md"]);
+    assert_eq!(code, 1);
+    assert_eq!(
+        stderr,
+        "airk: AIRK left this folder out of the index because the index was over a size limit.\nTry: airk index status --in <folder>\n"
+    );
     let sent = serde_json::to_value(&service.sent[0]).unwrap();
     assert_eq!(
         sent["base"],
@@ -588,7 +598,7 @@ fn an_empty_result_is_a_success_and_says_when_filters_hid_every_match() {
     let mut filtered = empty.clone();
     filtered["reply"]["result"]["output"]["filtered"] = json!({"hid_every_match": true});
     let (code, stdout, stderr) = ask(
-        &mut scripted([empty]),
+        &mut scripted([empty.clone()]),
         &["search", "x", "--strict", "--json"],
     );
     assert_eq!((code, stderr.as_str()), (0, ""), "empty and complete");
@@ -598,6 +608,60 @@ fn an_empty_result_is_a_success_and_says_when_filters_hid_every_match() {
     assert_eq!(
         stdout,
         "folder:Payments   1 folder   Index current   Coverage complete\n\nNo results.\n\nTotal 0\n\nNote  Every match was hidden by this search's filters.\n"
+    );
+    // Issue #7: an exact-zero complete search adds the whole-word tip only for
+    // plain terms and exact match modes, and omits it for phrase, expressions,
+    // file-name search and filter-empty states.
+    let (code, stdout, _) = ask(&mut scripted([empty.clone()]), &["search", "orch"]);
+    assert_eq!(code, 0);
+    assert!(
+        stdout.contains("Note  Search matches whole words. Try the full word.\n"),
+        "expected whole-word tip, got:\n{stdout}"
+    );
+    let (code, stdout, _) = ask(
+        &mut scripted([empty.clone()]),
+        &["search", "orch", "--match", "exact"],
+    );
+    assert_eq!(code, 0);
+    assert!(
+        stdout.contains("Note  Search matches whole words. Try the full word.\n"),
+        "expected whole-word tip for exact match, got:\n{stdout}"
+    );
+    let (code, stdout, _) = ask(
+        &mut scripted([empty.clone()]),
+        &["search", "orch", "--match", "phrase"],
+    );
+    assert_eq!(code, 0);
+    assert!(
+        !stdout.contains("whole words"),
+        "phrase search should not show whole-word tip, got:\n{stdout}"
+    );
+    let (code, stdout, _) = ask(
+        &mut scripted([empty.clone()]),
+        &["search", "--expr", "orch"],
+    );
+    assert_eq!(code, 0);
+    assert!(
+        !stdout.contains("whole words"),
+        "expression search should not show whole-word tip, got:\n{stdout}"
+    );
+    let (code, stdout, _) = ask(
+        &mut scripted([empty.clone()]),
+        &["search", "orch", "--kind", "file"],
+    );
+    assert_eq!(code, 0);
+    assert!(
+        !stdout.contains("whole words"),
+        "file-name search should not show whole-word tip, got:\n{stdout}"
+    );
+    let (code, stdout, _) = ask(
+        &mut scripted([empty]),
+        &["search", "--expr", "orch kind:file"],
+    );
+    assert_eq!(code, 0);
+    assert!(
+        !stdout.contains("whole words"),
+        "expression file-name search should not show whole-word tip, got:\n{stdout}"
     );
 }
 
@@ -1146,7 +1210,7 @@ fn refusals_keep_the_native_code_and_name_the_next_step() {
                     {"id": format!("rule_{}", "2".repeat(32)), "review": "location_missing"}]}}),
             1,
             json!({"code": "group_review_required", "retryable": false, "message": format!(
-                "Review the group before using it. To review: rule_{} (the folder was deleted, moved or replaced, or cannot be reached), rule_{} (the directory no longer exists).",
+                "Review the group before using it. To review: rule_{} (the folder was deleted, moved or replaced, or cannot be reached), rule_{} (the directory was missing when checked).",
                 "1".repeat(32), "2".repeat(32)), "hint": "airk group show <group>"}),
         ),
         (

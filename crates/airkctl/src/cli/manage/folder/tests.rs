@@ -134,8 +134,28 @@ fn an_edit_makes_one_valid_change() {
         change(&["--mcp", "on", "--mcp-exclude", "a", "--mcp-exclude", "b/", "--mcp-remove-exclusion", "c"]),
         Ok(FolderEdit::Mcp { enabled: Some(true), add, remove }) if add == ["a", "b/"] && remove == ["c"]
     ));
+    assert!(matches!(
+        change(&["--replace-size-exclusion", "testdata/", "--exclude", "a", "--exclude", "b/"]),
+        Ok(FolderEdit::Replace { removed, added }) if removed == ["testdata/"] && added == ["a", "b/"]
+    ));
     for (arguments, code) in [
         (&[][..], "invalid_argument"),
+        (&["--exclude", "a", "--exclude", "b"], "invalid_argument"),
+        (
+            &["--replace-size-exclusion", "../x", "--exclude", "a"],
+            "invalid_location",
+        ),
+        (
+            &[
+                "--replace-size-exclusion",
+                "x",
+                "--exclude",
+                "a",
+                "--rename",
+                "B",
+            ],
+            "invalid_argument",
+        ),
         (&["--rename", "A", "--watch", "on"], "invalid_argument"),
         (&["--exclude", "a", "--mcp", "off"], "invalid_argument"),
         (&["--storage", "new", "--exclude", "a"], "invalid_argument"),
@@ -230,6 +250,7 @@ fn move_docs(native: &Library, step: Step, input: &str) -> (Outcome, String) {
             definition_revision: docs.definition_revision,
             source_revision: docs.source_revision,
         }),
+        generated_files: None,
     };
     native.push(
         "catalog_index_move_draft",
@@ -402,6 +423,255 @@ fn an_edit_becomes_one_native_operation() {
     assert_eq!(
         refusal_of(edited(&["--mcp-remove-exclusion", "private"])),
         (ExitClass::Refused, "location_not_found".into())
+    );
+}
+
+/// The user names what AIRK left out by its folder, or by a folder above
+/// several of them. Exclusions of the user are never taken back this way.
+#[test]
+fn a_replacement_names_the_rules_that_it_takes_back() {
+    let native = Library::new().left_out_for_size(&[
+        (DOCS_ROOT, "testdata/a/logs", 3),
+        (DOCS_ROOT, "testdata/b/logs", 2),
+        (DOCS_ROOT, "media", 1),
+        (SHARED_ROOT, "testdata", 1),
+    ]);
+    let own = {
+        let mut policy = native.policy.borrow_mut();
+        let policy = policy.as_mut().unwrap();
+        let mut own = policy.denies[0].clone();
+        own.path = "testdata/own".into();
+        own.rule_id = "deny_7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f".parse().unwrap();
+        own.reason = airk_core::source_policy::DenyReason::Trim;
+        own.size = None;
+        policy.denies.push(own.clone());
+        policy.validate().unwrap();
+        own.rule_id.to_string()
+    };
+    let library = Catalog::read(&native).unwrap();
+    let replaced = |arguments: &[&str]| match folder_edit(
+        &native,
+        &library,
+        "Docs",
+        change(arguments).unwrap(),
+    ) {
+        Ok(Edit::Source(index, change)) => {
+            assert_eq!(index.to_string(), DOCS);
+            serde_json::to_value(change).unwrap()
+        }
+        Ok(Edit::Operation(_)) => panic!("{arguments:?}: a source change"),
+        Err(failure) => panic!("{arguments:?}: {}", failure.error.message),
+    };
+    let id = |byte: &str| format!("deny_{}", byte.repeat(16));
+    let atom = |root: &str, kind: &str, path: &str| json!({"source_root_id": root, "kind": kind, "path": path});
+    assert_eq!(
+        replaced(&[
+            "--replace-size-exclusion",
+            "testdata/a/logs/",
+            "--exclude",
+            "testdata/a/logs/large.bin",
+        ]),
+        json!({"operation": "replace_size_exclusions", "removed": [id("60")],
+            "added": [atom(DOCS_ROOT, "exact", "testdata/a/logs/large.bin")]})
+    );
+    assert_eq!(
+        replaced(&[
+            "--replace-size-exclusion",
+            "testdata/a/logs",
+            "--replace-size-exclusion",
+            "testdata/",
+            "--replace-size-exclusion",
+            "@shared/testdata/",
+            "--exclude",
+            "testdata/a/",
+            "--exclude",
+            "@shared/testdata/old/",
+            "--exclude",
+            "testdata/a/",
+        ]),
+        json!({"operation": "replace_size_exclusions", "removed": [id("60"), id("61"), id("63")],
+            "added": [
+                atom(DOCS_ROOT, "subtree", "testdata/a"),
+                atom(SHARED_ROOT, "subtree", "testdata/old")]})
+    );
+    assert!(
+        !replaced(&["--replace-size-exclusion", ".", "--exclude", "a"])
+            .to_string()
+            .contains(&own)
+    );
+    for unknown in [
+        "testdata/own",
+        "test",
+        "testdata/a/logs/2026",
+        "@shared/media",
+    ] {
+        let edit = change(&["--replace-size-exclusion", unknown, "--exclude", "a"]).unwrap();
+        assert_eq!(
+            refusal_of(folder_edit(&native, &library, "Docs", edit)),
+            (ExitClass::Refused, "location_not_found".into()),
+            "{unknown}"
+        );
+    }
+}
+
+/// The command names one thing, and the service gets the whole choice. Without a
+/// choice, the index says whether it leaves generated files out.
+#[test]
+fn a_choice_about_generated_files_starts_from_the_present_one() {
+    let (class, one) = (
+        json!({"root": DOCS_ROOT, "parent": "runs", "name": "logs"}),
+        json!({"root": SHARED_ROOT, "path": "old/logs"}),
+    );
+    let with = |generated: Value| {
+        let native = Library::new().left_out_for_size(&[(DOCS_ROOT, "media", 1)]);
+        let mut policy = native.policy.borrow_mut();
+        policy.as_mut().unwrap().generated_files = serde_json::from_value(generated).unwrap();
+        drop(policy);
+        native
+    };
+    let edited = |native: &Library, arguments: &[&str]| {
+        let library = Catalog::read(native).unwrap();
+        let edit = folder_edit(native, &library, "Docs", change(arguments).unwrap());
+        edit.map(|edit| match edit {
+            Edit::Source(index, change) => {
+                assert_eq!(index.to_string(), DOCS);
+                serde_json::to_value(change).unwrap()
+            }
+            Edit::Operation(_) => panic!("{arguments:?}: a source change"),
+        })
+        .map_err(|failure| failure.error)
+    };
+    let choice = |on: bool, kept: &[&Value]| {
+        Ok(json!({"operation": "choose_generated_files", "on": on, "kept": kept}))
+    };
+    let kept = with(json!({"rule": 1, "on": true, "kept": [one, class]}));
+    for (arguments, expected) in [
+        (
+            &["--leave-out-generated", "off"][..],
+            choice(false, &[&one, &class]),
+        ),
+        (
+            &["--stop-keeping-generated", "runs/*/logs/"],
+            choice(true, &[&one]),
+        ),
+        (
+            &[
+                "--keep-generated",
+                "calls/",
+                "--stop-keeping-generated",
+                "@shared/old/logs",
+            ],
+            choice(
+                true,
+                &[&json!({"root": DOCS_ROOT, "path": "calls"}), &class],
+            ),
+        ),
+        (
+            &[
+                "--keep-generated",
+                "@shared/*/logs/",
+                "--leave-out-generated",
+                "off",
+            ],
+            choice(
+                false,
+                &[
+                    &one,
+                    &class,
+                    &json!({"root": SHARED_ROOT, "parent": "", "name": "logs"}),
+                ],
+            ),
+        ),
+    ] {
+        assert_eq!(edited(&kept, arguments), expected, "{arguments:?}");
+    }
+    for (arguments, code) in [
+        (
+            ["--keep-generated", "@shared/old/logs/"],
+            "generated_files_unchanged",
+        ),
+        (["--leave-out-generated", "on"], "generated_files_unchanged"),
+        (
+            ["--stop-keeping-generated", "runs/1/logs"],
+            "location_not_found",
+        ),
+    ] {
+        let failure = edited(&kept, &arguments).unwrap_err();
+        assert_eq!(failure.code, code, "{arguments:?}");
+    }
+
+    // An index of an earlier version leaves nothing out, so nothing can be kept.
+    let says = |generated: Value| {
+        let document = json!({"content": [], "structuredContent": {"generated_files": generated}});
+        with(Value::Null).script(
+            "index_status",
+            [Ok(ControlResponse::ToolResult { result: document })],
+        )
+    };
+    let calls = json!({"root": DOCS_ROOT, "path": "calls"});
+    let keep = ["--keep-generated", "calls"];
+    let new = says(json!({"rule": 1, "state": "on"}));
+    assert_eq!(edited(&new, &keep), choice(true, &[&calls]));
+    // It already leaves them out without a saved choice.
+    let new = says(json!({"rule": 1, "state": "on"}));
+    let on = ["--leave-out-generated", "on"];
+    assert_eq!(
+        edited(&new, &on).unwrap_err().code,
+        "generated_files_unchanged"
+    );
+    let suggested = says(json!({"rule": 1, "state": "suggested"}));
+    assert_eq!(edited(&suggested, &on), choice(true, &[]));
+    for older in [
+        Value::Null,
+        json!({"rule": 1, "state": "suggested", "pending": true}),
+    ] {
+        let older = says(older);
+        assert_eq!(
+            edited(&older, &keep).unwrap_err().code,
+            "generated_files_not_left_out"
+        );
+        let both = ["--keep-generated", "calls", "--leave-out-generated", "on"];
+        assert_eq!(edited(&older, &both), choice(true, &[&calls]));
+        // The answer to the suggestion does not depend on what the index says.
+        assert_eq!(
+            edited(&older, &["--leave-out-generated", "off"]),
+            choice(false, &[])
+        );
+    }
+}
+
+/// A new folder starts with the choice that was typed, or with none.
+#[test]
+fn a_new_folder_takes_a_choice_about_generated_files() {
+    let chosen = |arguments: &[&str]| {
+        let command = [&["add", "work", "--name", "Work"], arguments].concat();
+        let FolderCommand::Add(add) = parsed(&command) else {
+            panic!("an add")
+        };
+        let chosen = add.generated.setup();
+        chosen.map(|chosen| serde_json::to_value(chosen).unwrap())
+    };
+    let is = |arguments: &[&str], expected: Value| {
+        let chosen = chosen(arguments).map_err(|failure| failure.error);
+        assert_eq!(chosen, Ok(expected), "{arguments:?}");
+    };
+    is(&[], Value::Null);
+    is(&["--leave-out-generated", "off"], json!({"on": false}));
+    is(
+        &[
+            "--keep-generated",
+            "runs/*/logs/",
+            "--keep-generated",
+            "a/logs/",
+        ],
+        json!({"on": true, "kept": [
+            {"root": null, "place": {"parent": "runs", "name": "logs"}},
+            {"root": null, "place": {"path": "a/logs"}},
+        ]}),
+    );
+    assert_eq!(
+        refusal_of(chosen(&["--keep-generated", "*"])),
+        (ExitClass::Usage, "invalid_location".into())
     );
 }
 

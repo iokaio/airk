@@ -304,6 +304,7 @@ fn entry(source: &Source, sequence: u64) -> Result<(FileEntry, Written)> {
         extracted_bytes: full.extracted_bytes(),
         facts: full.facts.len(),
         profile: Some(profile.clone()),
+        older_extractor: false,
     });
     compact.chunks.clear();
     compact.facts.clear();
@@ -385,6 +386,7 @@ fn state(roots: BTreeMap<String, String>) -> super::collection::CollectionState 
         configuration: super::collection::CollectionConfiguration {
             retained_profile: None,
             source_policy_digest: None,
+            generated_files_digest: None,
             roots,
             extractor_version: "plain-test/1".into(),
             extraction_policy_digest: Sha256Digest::from_bytes([4; 32]),
@@ -1448,6 +1450,7 @@ fn a_reconciliation_record_names_exactly_one_publication() -> Result<()> {
         refresh: None,
         started_unix_ms,
         completed_unix_ms: started_unix_ms + 50,
+        in_use_files: 0,
     };
     let dated = || -> Result<Option<(u64, u64)>> {
         Ok(store
@@ -1513,6 +1516,7 @@ fn complete_scan(completed_unix_ms: u64) -> ReconciledScan {
         refresh: None,
         started_unix_ms: 1,
         completed_unix_ms,
+        in_use_files: 0,
     }
 }
 
@@ -2012,6 +2016,9 @@ fn a_complete_scan_writes_only_what_differs_and_deletes_what_is_gone() -> Result
             Examined {
                 boundaries,
                 omitted: &omitted,
+                in_use: None,
+                skipped_links: None,
+                generated_files: None,
             },
         )])
     };
@@ -2209,6 +2216,248 @@ fn published_aliases_freeze_into_the_reader_sources() -> Result<()> {
                 .read()?
                 .lexical_search(&query("alpha", 10))
                 .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn in_use_files_examination_round_trips_and_ignores_stale_entries_after_1_10_2_return() -> Result<()>
+{
+    use super::plain_writer::{PlainPublication, PlainResource};
+    use super::source_examination::{Examined, changes};
+    use airk_core::{
+        in_use_files::InUseFiles, index_catalog::SourceRootId, omitted_files::OmittedFiles,
+        repository_boundaries::SourceBoundaries,
+    };
+    let directory = tempfile::tempdir()?;
+    let store = FileStore::new(directory.path().join("collections-1.2").join(COLLECTION));
+    let scope = CurrentScope {
+        root: ROOT.into(),
+        collection: COLLECTION.into(),
+        incarnation: Incarnation::from_bytes([9; 16]),
+    };
+    initialize(&store, &scope)?;
+    let lock = store.lock()?;
+    let mut writer = store.plain_writer(&lock)?;
+    let configuration = state(BTreeMap::new()).configuration;
+    let root = SourceRootId::from_identity(Incarnation::from_bytes([0x0b; 16]));
+    let boundaries = SourceBoundaries::default();
+    let omitted = OmittedFiles::default();
+    let mut held = InUseFiles::default();
+    held.record("budget.xlsx", true);
+    held.record("new.docx", false);
+
+    let examined = BTreeMap::from([(
+        root,
+        Examined {
+            boundaries: &boundaries,
+            omitted: &omitted,
+            in_use: Some(&held),
+            skipped_links: None,
+            generated_files: None,
+        },
+    )]);
+    let initial_changes = changes(&BTreeMap::new(), &examined)?;
+    assert!(initial_changes.contains_key("in-use-files/src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"));
+    let resources: Vec<PlainResource> = initial_changes
+        .iter()
+        .map(|(key, body)| PlainResource {
+            key: key.clone(),
+            body: body.clone(),
+        })
+        .collect();
+    let scan_held = ReconciledScan {
+        sources: configuration.source_identity(),
+        in_use_files: 2,
+        ..complete_scan(1_000)
+    };
+    writer.publish_final(
+        PlainPublication {
+            changes: vec![],
+            resources,
+            configuration: None,
+            recount: false,
+        },
+        Some(scan_held),
+        &Default::default(),
+    )?;
+    let read = store.current_read(&scope)?;
+    assert_eq!(read.in_use_files_in(root)?, Some(held.clone()));
+    assert!(!read.has_file_stat("budget.xlsx")?);
+
+    // Repeating with the exact same held files produces no examination changes.
+    let stored = store.plain_read()?.stored_examinations()?;
+    assert!(changes(&stored, &examined)?.is_empty());
+
+    // Simulate a 1.10.2 return: Reconciliation has in_use_files == 0 while the
+    // old in-use-files/ resource was left untouched in SQLite. 1.10.3 must
+    // ignore the stale resource.
+    let scan_clean = ReconciledScan {
+        sources: configuration.source_identity(),
+        in_use_files: 0,
+        ..complete_scan(2_000)
+    };
+    writer.record_reconciliation(scan_clean, &Default::default())?;
+    let read_after = store.current_read(&scope)?;
+    assert!(read_after.in_use_files()?.is_empty());
+    assert_eq!(read_after.in_use_files_in(root)?, None);
+
+    // Clearing held files in 1.10.3 deletes the in-use-files/ resource.
+    let empty_held = InUseFiles::default();
+    let cleared = BTreeMap::from([(
+        root,
+        Examined {
+            boundaries: &boundaries,
+            omitted: &omitted,
+            in_use: Some(&empty_held),
+            skipped_links: None,
+            generated_files: None,
+        },
+    )]);
+    let delete_changes = changes(&stored, &cleared)?;
+    assert_eq!(
+        delete_changes.get("in-use-files/src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"),
+        Some(&None)
+    );
+    Ok(())
+}
+
+/// Only a failure that is not about the bytes leaves open whether an index still
+/// has the content of a file. SQLite's code 11 is a damaged database and 26 is
+/// no database.
+#[test]
+fn a_failed_read_leaves_content_unknown_only_without_a_sign_of_damage() {
+    use super::{PrivateIntegrityFailure, plain_writer::leaves_content_unknown};
+    use rusqlite::ffi;
+    let sqlite = |code| {
+        let error = rusqlite::Error::SqliteFailure(ffi::Error::new(code), None);
+        anyhow::Error::new(error).context("read the file")
+    };
+    for code in [
+        ffi::SQLITE_BUSY,
+        ffi::SQLITE_LOCKED,
+        ffi::SQLITE_IOERR,
+        ffi::SQLITE_PERM,
+        ffi::SQLITE_CANTOPEN,
+        ffi::SQLITE_NOMEM,
+    ] {
+        assert!(leaves_content_unknown(&sqlite(code)), "{code}");
+    }
+    let refused = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    assert!(leaves_content_unknown(&anyhow::Error::new(refused)));
+
+    for damaged in [
+        sqlite(ffi::SQLITE_CORRUPT),
+        sqlite(ffi::SQLITE_NOTADB),
+        anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::InvalidData))
+            .context(PrivateIntegrityFailure),
+        serde_json::from_slice::<u8>(b"{").unwrap_err().into(),
+        anyhow::anyhow!("noncanonical plain index file record"),
+    ] {
+        assert!(!leaves_content_unknown(&damaged), "{damaged:#}");
+    }
+}
+
+#[test]
+fn the_result_for_generated_files_is_written_kept_and_removed_with_its_scan() -> Result<()> {
+    use super::source_examination::{Examined, changes};
+    use airk_core::{
+        generated_files::{FolderReason, JudgedFiles, JudgedFolder},
+        index_catalog::SourceRootId,
+        omitted_files::OmittedFiles,
+        repository_boundaries::SourceBoundaries,
+    };
+    const KEY: &str = "generated-files/src_0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a";
+    const SUGGESTION: &str = concat!(
+        r#"{"rule":1,"total_folders":1,"files":60,"source_bytes":600,"folders":["#,
+        r#"{"path":"runs/log","reason":"generated_files","files":60,"source_bytes":600}]}"#
+    );
+    let root = SourceRootId::from_identity(Incarnation::from_bytes([0x0a; 16]));
+    let judged = |left_out_by| {
+        let folder = JudgedFolder {
+            path: "runs/log".into(),
+            reason: FolderReason::GeneratedFiles,
+            files: 60,
+            source_bytes: 600,
+        };
+        JudgedFiles::of(left_out_by, vec![folder]).unwrap()
+    };
+    let (boundaries, omitted) = (SourceBoundaries::default(), OmittedFiles::default());
+    let examined = |generated_files| {
+        BTreeMap::from([(
+            root,
+            Examined {
+                boundaries: &boundaries,
+                omitted: &omitted,
+                in_use: None,
+                skipped_links: None,
+                generated_files,
+            },
+        )])
+    };
+    let suggestion = judged(None);
+    let first = changes(&BTreeMap::new(), &examined(Some(&suggestion)))?;
+    assert_eq!(first[KEY], Some(SUGGESTION.as_bytes().to_vec()));
+    let stored = first
+        .into_iter()
+        .map(|(key, body)| (key, body.unwrap()))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(
+        changes(&stored, &examined(Some(&suggestion)))?,
+        BTreeMap::new()
+    );
+    // The same files left out are another result than the suggestion.
+    let left_out = judged(Some(Sha256Digest::from_bytes([7; 32])));
+    assert_eq!(changes(&stored, &examined(Some(&left_out)))?.len(), 1);
+    assert_eq!(
+        changes(&stored, &examined(None))?,
+        BTreeMap::from([(KEY.to_owned(), None)])
+    );
+    // The source folder left the index.
+    assert_eq!(changes(&stored, &BTreeMap::new())?.get(KEY), Some(&None));
+
+    let mut fixture = Fixture::new()?;
+    let mut store = |body: &str| {
+        fixture.writer.apply(Batch {
+            resources: vec![ResourceChange {
+                key: KEY.into(),
+                body: Some(body.as_bytes().to_vec()),
+            }],
+            ..Default::default()
+        })?;
+        fixture.read()
+    };
+    assert_eq!(
+        store(SUGGESTION)?.generated_files()?,
+        BTreeMap::from([(root, suggestion)])
+    );
+    for damaged in [
+        "{}",
+        &SUGGESTION.replace("\"rule\":1", "\"rule\":2"),
+        &SUGGESTION.replacen("\"files\":60", "\"files\":61", 1),
+    ] {
+        let read = store(damaged);
+        assert!(read.and_then(|read| read.generated_files()).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_configuration_names_the_setting_for_generated_files_only_if_somebody_chose() -> Result<()> {
+    let mut state = state(BTreeMap::new());
+    let older = state.plain_bytes()?;
+    assert!(!String::from_utf8(older.clone())?.contains("generated"));
+    let digest = Sha256Digest::from_bytes([7; 32]);
+    state.configuration.generated_files_digest = Some(digest);
+    let named = state.plain_bytes()?;
+    assert_ne!(named, older);
+    let read = super::collection::CollectionState::decode_plain(&named)?;
+    assert_eq!(read.configuration.generated_files_digest, Some(digest));
+    assert!(
+        super::collection::CollectionState::decode_plain(&older)?
+            .configuration
+            .generated_files_digest
+            .is_none()
     );
     Ok(())
 }

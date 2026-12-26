@@ -24,8 +24,12 @@ If administrative admission determines that the requested binding has no
 current service registration, the first native read returns
 `scoped_read_unavailable`. The registry owner makes that determination before
 requesting a worker grant. A client treats this scoped refusal as final for
-the request. Recoverable admission and channel failures still use
-`native_administrative_connection_rebind`.
+the request. Recoverable admission and channel failures use
+`native_administrative_connection_rebind`. The wait for a resident place
+uses at most half of the control reply budget, leaving time to attach to
+the worker, read and answer. Closing the control pipe during setup ends the
+wait and releases the request for a place. A read already sent to a worker
+settles through the normal delivery path.
 
 ## Exact set selection
 
@@ -361,9 +365,12 @@ A successful `catalog.index_setup_draft` reply gains `likely_omitted` after the
 catalog has produced the draft, in `setup_preview::attach`. Only a caller who may
 create the draft receives it. It counts the files of the draft's own folders that
 indexing will probably leave out, judged from their names with the scan's own
-admission rules, so that nothing the folders' rules exclude is walked, counted or
-named. It holds counts per extension, no path, most files first and then by
-extension. `review_digest` does not cover it.
+admission rules, as well as the symbolic links and Windows junctions that
+indexing will skip without following (`skipped_links`), so that nothing the
+folders' rules exclude is walked, counted or named. The exclusions of the draft and
+its choice about generated files apply too, as they will in the first scan. It holds counts per
+extension, no path, most files first and then by extension, and omits
+`skipped_links` when zero. `review_digest` does not cover it.
 
 Each folder is walked only under the canonical path that the draft reviewed
 (`repository_discovery::preview_exact`). A path that now resolves elsewhere,
@@ -374,13 +381,176 @@ contributes nothing: the count is `partial` if another folder contributed and
 
 The walk never fails or delays the draft beyond its limits: an entry-loop budget
 of 2.5 seconds for all folders together, counted from the start of the first,
-100,000 entries per folder, and a wait of at most 3 seconds for the reply, which
+100,000 entries per folder, 8 MiB of names per folder that only the end of the walk
+decides (files that could be generated, and what lies in a `site-packages`), and a wait of at most 3 seconds for the reply, which
 bounds the walk, folder resolution included. At most two walks run at once; a
 third draft reports `unavailable` at once. A walk that nobody waits for any
-longer stops at its next entry. A limit gives `partial`, and a walk that cannot
-run gives `unavailable`.
+longer stops at its next entry or name. A limit gives `partial`, which counts only
+files that no judgment of generated files can leave out, so the folders hold at
+least as many. A walk that cannot run gives `unavailable`.
 The value is optional and additive. Every other reply is unchanged. Tests:
 `service_runtime::setup_preview::tests` and `airk_kernel::setup_preview::tests`.
+
+## The size of a folder under review
+
+`catalog.index_setup_measure` (`CatalogIndexSetupMeasure`) takes the draft of a
+setup review and answers `catalog_index_setup_measured` with the draft's
+`request_digest`, a `size_check` (`airk_core::size_exclusions::SizeCheck`) and
+[`generated_files`](#generated-files-in-a-review-and-a-status-decision-201). It
+stores nothing, changes no digest and does not use the review up. The catalog
+accepts it only from the caller of the draft, at the current catalog revision and
+key epoch, for a draft that a setup could still apply. It refuses the draft of a
+move. A portable service also applies its rule for storage folders.
+
+`setup_preview::measure` then walks the draft's own folders
+(`airk_ingest::folder_size`) with the admission rules of a scan, under the same
+identity checks as the counts above. It reads file names and sizes first. It opens
+files, at most their first 64 KiB, only while the sizes are over a limit, to find
+those that a scan would not index. The limits are the automatic source size of
+this machine and the automatic number of files, never more than
+`airk_ingest::MAX_FILES`.
+
+| `state` | Meaning |
+|---|---|
+| `fits` | `measured` is the most that the folder can hold, and it is within `limits` |
+| `over` | `measured` is over a limit after every candidate file was opened. A file that stops being text after its start still counts. `suggested` names subfolders, at any level and none in another, without which the rest is within `limits` (Decision 194). It is empty, and `fits_after` is false, when no choice is enough within the 64 paths that a setup can exclude, less those that the draft already excludes |
+| `incomplete` | The time ended. `measured` and `largest` are upper bounds, and absent if not every name was read. Nothing is suggested |
+| `unavailable` | The folder could not be measured, or two measurements already run |
+
+`largest` holds at most eight first-level subfolders. No state covers the limit on
+extracted text. Measuring has 25 seconds and the reply waits at most 27. The walk
+ends when its caller goes away, also when a browser closes the request. Closing a
+review in VS Code does not end it, so it ends at its own limit. Tests:
+`service_runtime::setup_preview::tests`, `airk_kernel::setup_preview::tests`,
+`airk_ingest::folder_size::tests` and `airk_core::size_exclusions::tests`.
+
+`catalog.policy_measure` (`CatalogPolicyMeasure`) does the same for a reviewed
+change of the exclusions of an index. It takes the `request` and the
+`preview_digest` of a source draft and answers `catalog_policy_measured` with the
+request digest, a `size_check` and `generated_files`. The registry first repeats the review, and
+refuses another digest, another caller and every operation other than
+`change_index_policy`. The index is then measured with the exclusions and the choice about generated files that the
+change would leave, under the limits that this index has. A change stands also
+when its measurement is refused or `unavailable`. Tests:
+`a_change_is_measured_only_after_the_registry_accepted_it`,
+`airk_kernel::oversized::tests` and, with a real service,
+`a_reviewed_exclusion_is_measured` in `airk-cli`.
+
+## Generated files in a review and a status (Decision 201)
+
+`airk_core::generated_files::GeneratedFilesStatus` is the one form in which an owner
+sees them, in the index status and in both measurements:
+
+| Field | Meaning |
+|---|---|
+| `rule`, `state` | Number of the rule, and `on`, `off` or `suggested` |
+| `left_out` | With `on`: what the last complete scan left out, or what the measurement found that the first scan will leave out |
+| `suggested` | With `suggested`: what the rule would leave out |
+| `kept` | The places that the user keeps: `root`, `alias` if the source folder has one, and `place` |
+| `pending` | In the status only: no complete scan has run with the present choice |
+
+`left_out` and `suggested` have the totals `files`, `source_bytes` and
+`total_folders`, and at most 16 `places`, those with most files first. A place is a
+folder `{path}` or a class `{parent, name}` with its own numbers, in the form in
+which it can be kept. `truncated` says that the list does not name every folder, so
+the numbers of a place can be too low. The totals are always complete.
+
+A measurement has `generated_files` only if it looked through every folder of the
+draft. Without the field nothing is known, which is not the same as none. Files in
+`left_out` are not in `size_check`, and files in `suggested` are.
+
+The client sends a choice in two places:
+
+- `generated_files` `{on, kept}` in the selection of `catalog.index_setup_draft`.
+  Without it a new index has the rule on. A draft of a move never has it.
+- `choose_generated_files` `{on, kept}` as a mutation of `catalog.source_draft`. It
+  is the whole choice, not a difference. The registry stores it with a refresh
+  ([stored form](../../../airk-store/src/service/registry/CONTRACT.md#folders-that-airk-leaves-out-for-their-size-decision-194)).
+
+More than 64 places, and a list that does not fit the stored form, are refused with
+`generated_files_too_many_places`. So is a list with a new place that would leave
+the receipt of a later move too small for a storage path of 1,024 more bytes
+(`kept_places_can_move`), unless the exclusions alone already do that. A move that
+does not fit names the places as the cause if it fits without them, and otherwise
+the exclusions. A place that is no path inside its source folder
+is refused with `generated_files_place_invalid`. Nothing is ever stored in part.
+
+Tests: `service_runtime::setup_preview::tests`, `airk_kernel::setup_preview::tests`,
+`airk_core::generated_files::tests` and, in `airk-catalog-control`,
+`catalog_index_setup::tests` and `catalog_source_change_control`.
+
+## A folder over a size limit (Decision 194)
+
+When a scan fails because the index is over its limit on source size, extracted
+text or files, the worker of that job measures the index and chooses what to
+leave out (`Kernel::folders_over_size_limits`). It reports the choice with the
+failed job, the source revision and the policy digest that it saw. The owner of
+the registry then leaves the folders out in one step with the refresh
+([stored form](../../../airk-store/src/service/registry/CONTRACT.md#folders-that-airk-leaves-out-for-their-size-decision-194)).
+
+- **Nothing changes** if the folder fits by now, no choice is enough, the choice
+  does not fit the stored form, or the sizes are not complete. The job reports
+  `source_limit_exceeded` as before.
+- **Generated files go first** (Decision 201). For an index that only has the
+  suggestion, the sizes are counted as if the rule were on. The change then turns
+  the rule on and excludes the folders that are still needed, or none. If the index
+  fits by now with its generated files, nothing changes. For the limit on extracted
+  text they count with three times their size, which is the most that they can
+  have. A rule that the user turned off stays off.
+- **What the user keeps** is never excluded for its size, and neither is a folder
+  in it or around it.
+- **A change by the user wins.** Another policy, other source folders, a newer
+  scan, a removed index or an open adjustment makes the measurement obsolete.
+- **Accepted work goes first.** While other work of the index is accepted, the
+  service tries again. Another error, such as a busy registry, is tried again each
+  second and ends the attempt after ten minutes. The next failed scan measures again.
+- **A measurement is lost when the service ends.** After each start the service
+  looks once at every folder that is not paused. It scans a folder again if its last
+  scan failed because of a size limit and AIRK has not adjusted it since, also while
+  the next scan of a watched folder is put off for hours. That scan
+  fails too and measures the folder. If no choice helps, this costs one failed scan
+  for each start.
+- **The measurement belongs to the job.** A pause, a cancellation and the end of
+  the service stop it, and it advances the watchdog of the job only while it gets
+  on. For extracted text it extracts every file once and keeps only sizes.
+- **It counts what the scan counts.** A file that is not text and a link count
+  nothing. For the limits on source size and files, a file that another program
+  holds counts by its present size, unless its name says that it is never text.
+  For the limit on extracted text it counts with what the index still has of it,
+  and with nothing if it was never indexed. For source size and files, only the
+  first 64 KiB of a file are judged, so the result can be too high.
+- **The choice** is a pure function (`size_exclusions::choose`), so equal sizes
+  give equal choices. Its weights and their reasons are at the top of
+  `size_exclusions/choice.rs`.
+
+Index status has the optional field `left_out_for_size` `{total, truncated,
+folders}`, the largest first and at most 16. It follows the rules of `omissions`:
+only a caller who may read the whole folder gets it. An evidence read has the
+coverage gap `left_out_for_size` where such a folder lies in or around the
+selection, so coverage is never `complete`. It counts the folders and names up to
+four. An agent from which something in the index is withheld gets the gap without
+number and names. An agent that only narrows its own request gets them for that
+request. A reply that is too long loses the names first, then the number, then
+the gap. A request for a place in such a folder is refused with
+`left_out_for_size`. An agent from which something is withheld, and one that asks
+for a place outside of its selection, get the refusal of a place that is not
+there. For the first, a withheld place, a left-out one and a missing one have the
+same reply.
+
+The coverage gap `generated_files` `{index_id, files}` stands for files that the last
+complete scan left out as generated, inside or around the selection. A suggestion
+gives no gap, because its files are in the index. The rule judges whole folders and
+its list can be cut, so what it says of a readable part also depends on files that
+an agent may not read. For an agent from which something in the index is withheld,
+or that may not read every selected source folder completely, the list is therefore
+not opened. It gets the gap without a number whenever the rule is on, and no gap
+while the rule is off or only suggested. Such a file is not in the index,
+so reading it answers as for any other path that is not there. The status field
+`generated_files` follows the rules of `omissions`.
+
+Tests: `service_management::oversized::tests` (real supervisor and worker),
+`airk_kernel::oversized::tests`, `evidence_member` in `airk-kernel` and
+`service_runtime::evidence_read::tests`.
 
 ## Focused checks
 
@@ -616,6 +786,17 @@ membership revision and source root. An Open lease with scoped members binds
 the contributing project IDs and directly named index IDs along with the
 resolved index IDs and catalog revision. Set-bound and direct reads of the
 same index therefore have separate lease identities and continuations.
+
+## Reads of groups larger than the resident limit
+
+Each member read releases its worker connection before starting the next
+member. The group keeps its catalog scope until the reply is delivered.
+A worker with only an installed scope may leave under foreground resident
+demand. If a later member call revisits that folder, it installs the live
+scope on the new generation and obtains a fresh grant under the same read
+deadline. Owner, Admin, Workbench and agent reads use this admission path.
+The terminal resident-cap refusal keeps its retry delay and the common
+capacity guidance in evidence and status replies.
 
 ## One evidence read (`EvidenceRead`, T07)
 
@@ -930,8 +1111,9 @@ bounds and when it abstains.
   `scoped_read_unavailable`.
 - `sequence_state` is the one place that says which versions a token binds. A
   token is issued and judged against it: for an overview the version of every
-  rule (`rule_versions()`), so a changed rule ends old pages with
-  `stale_continuation`, also when the caller's context still holds.
+  rule and the compact briefing selection (`rule_versions()`), so a changed
+  rule or briefing selection ends old pages with `stale_continuation`, also
+  when the caller's context still holds.
 - Files that indexing left out are reported as for a search, by the same
   function (row 16, `unsupported_format`). Such a gap makes the Requirements
   total a lower bound, also when it is of a member that the active path does not
@@ -1005,6 +1187,12 @@ bounds and when it abstains.
 - A page resumed over a section that is cut on this read shows no claim and
   issues no token, because positions in it are not stable. A position past the
   end of a complete section refuses with `continuation_invalid`.
+- A `Tests` section whose total is a lower bound (including one left incomplete
+  by the 8-per-owner loose test file cap or by excluded fixture, testdata,
+  example or sample folders under Decision 195) is not settled and issues no
+  continuation token. Narrowing by component or folder helps when several
+  components or folders share the section, not when one owner already has more
+  than 8 loose test files.
 - While a folder is silent, nobody can compare the state of a resumed page. A
   detail page then shows no claim, candidate or token, whatever its position is
   and whatever the request centers on, and its totals are lower bounds. A briefing
@@ -1045,7 +1233,7 @@ byte limit and delivery. The shapes, the reference token and the rules are in
 - A selected location that cannot be proved makes the map incomplete before
   anything is called unique, exact or continued.
 - A page token binds the version of every rule that ran and
-  `airk.map.evidence/1`. A map whose order is not settled issues none.
+  `airk.map.evidence/3`. A map whose order is not settled issues none.
 - After the page is cut, each folder looks at the live files that the page
   cites. `verification` holds the result beside the relationships, as it does
   for `search` and `overview`. The page is cut under the longest check, so its
@@ -1122,6 +1310,38 @@ same executor with `ReadAudience::Owner`. No other loopback route reaches it.
 `indexes.status` resolves the whole folder for its owner in the same way
 (`tools_call::owner_folder`). It does not follow the folder's sharing with
 agents, so a folder that agents may not read still shows its state in Admin.
+
+### Missing exclusions
+
+`CatalogMissingExclusions` is a separate owner read. The request names the
+index ID, catalog namespace and expected revision. The result includes the
+checked policy digest and can carry `missing_exclusions` for saved user and
+size exclusions. The read proves all enabled source roots against the last
+complete scan in the current index incarnation and registration. It checks
+only the named components, without following links or reading file contents.
+A definite miss needs a readable parent and the policy's native case rules.
+The live names must still reach the same root and parent. A changed catalog
+revision or policy discards the observation. A folder lookup has at most
+500 ms. The initial policy read, the index proof and the disk look share
+the first 400 ms. The last 100 ms are reserved for rechecking the policy.
+A completed lookup returns right away. The ordinary index and policy
+replies stay independent of the check.
+
+A first membership page filtered to one group can carry the same report.
+Its required lookup settles first. The optional check uses the reviewed root
+and the spelling from that lookup, then proves the miss or changed spelling
+under the same root. It has one allowance of at most 100 ms across the
+reply. A group without exclusions waits for no optional lookup, including
+when its first page has a continuation.
+
+Both checks share a separate pool of four probes, two on a drive and one on
+each source folder. A native call that hangs holds its own slot until the
+system returns. The probe starts no further calls after its deadline. The
+report gives `total`, `truncated` and up to 128 paths, each with folder and
+source root IDs. It fits the existing reply bounds. An uncertain or incomplete
+observation never counts as missing, and a shortened report gives a lower
+bound. With no confirmed miss the field is absent. The check writes no state.
+Search, refresh, group admission and MCP replies keep their existing rules.
 
 ### Personal skills for the browser
 

@@ -50,6 +50,16 @@ pub struct Recorded {
     pub refusals: Vec<(String, Option<Refusal>)>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BatchProgress {
+    /// Bounded group of existing files removed inside the open transaction.
+    FilesRemoved(u64),
+    /// Bounded group of deduplicated retired payloads checked inside the open
+    /// transaction (whether or not each payload was unreferenced and deleted).
+    /// Never double-counts removed files.
+    PayloadsChecked(u64),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Commit {
     pub sequence: u64,
@@ -418,6 +428,18 @@ impl IndexWriter {
 
     /// Publish one batch. Either all of it is visible to the next reader or none.
     pub fn apply(&mut self, batch: Batch) -> Result<Commit> {
+        self.apply_with_progress(batch, |_| Ok(()))
+    }
+
+    /// Publish one batch, calling `on_progress` after each bounded group of
+    /// removed files and reclaimed payloads inside the open transaction.
+    /// Returning an error rolls the transaction back cleanly without advancing
+    /// the publication sequence.
+    pub fn apply_with_progress(
+        &mut self,
+        batch: Batch,
+        mut on_progress: impl FnMut(BatchProgress) -> Result<()>,
+    ) -> Result<Commit> {
         validate_batch(&batch)?;
         let publishes =
             !batch.files.is_empty() || !batch.resources.is_empty() || !batch.meta.is_empty();
@@ -425,7 +447,7 @@ impl IndexWriter {
         let next = sequence(&transaction)?
             .checked_add(u64::from(publishes))
             .context("index sequence overflow")?;
-        let commit = write_batch(&transaction, &batch, next)?;
+        let commit = write_batch(&transaction, &batch, next, &mut on_progress)?;
         if publishes {
             schema::set_meta(&transaction, "sequence", i64::try_from(next)?)?;
         }
@@ -462,63 +484,139 @@ impl IndexWriter {
     }
 
     /// Check the selected publication under the caller's writer lock.
+    #[cfg(test)]
     pub(crate) fn verify_snapshot(directory: &Path, expected_sequence: u64) -> Result<u64> {
+        Self::verify_snapshot_with_stop(directory, expected_sequence, || false)
+    }
+
+    /// Check the selected publication under the caller's writer lock, polling
+    /// `should_stop` via SQLite's progress handler so long integrity checks
+    /// interrupt promptly at a safe point.
+    pub(crate) fn verify_snapshot_with_stop<F>(
+        directory: &Path,
+        expected_sequence: u64,
+        should_stop: F,
+    ) -> Result<u64>
+    where
+        F: FnMut() -> bool + Send + 'static,
+    {
         let mut connection = schema::open_writer(&directory.join(DATABASE_FILE))?;
-        let transaction = connection.transaction()?;
-        ensure!(
-            sequence(&transaction)? == expected_sequence,
-            "index publication changed during Verify"
-        );
-        let format: Option<String> = transaction
-            .query_row(
-                "SELECT CAST(value AS TEXT) FROM meta WHERE key='format'",
+        connection.progress_handler(1024, Some(should_stop))?;
+        let outcome = (|| -> Result<u64> {
+            let transaction = connection.transaction()?;
+            ensure!(
+                sequence(&transaction)? == expected_sequence,
+                "index publication changed during Verify"
+            );
+            let format: Option<String> = transaction
+                .query_row(
+                    "SELECT CAST(value AS TEXT) FROM meta WHERE key='format'",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if format.as_deref() != Some(FORMAT) {
+                return Err(crate::current::PrivateIntegrityFailure)
+                    .context("plain index format marker is missing or invalid");
+            }
+            verify_database(&transaction)?;
+            let missing_payload: bool = transaction.query_row(
+                "SELECT EXISTS (SELECT 1 FROM files f WHERE NOT EXISTS (
+                    SELECT 1 FROM payloads p WHERE p.digest=f.payload))",
                 [],
                 |row| row.get(0),
-            )
-            .optional()?;
-        if format.as_deref() != Some(FORMAT) {
-            return Err(crate::current::PrivateIntegrityFailure)
-                .context("plain index format marker is missing or invalid");
-        }
-        verify_database(&transaction)?;
-        let missing_payload: bool = transaction.query_row(
-            "SELECT EXISTS (SELECT 1 FROM files f WHERE NOT EXISTS (
-                SELECT 1 FROM payloads p WHERE p.digest=f.payload))",
-            [],
-            |row| row.get(0),
-        )?;
-        if missing_payload {
-            return Err(crate::current::PrivateIntegrityFailure)
-                .context("index payload row is missing");
-        }
-        let consistent: bool = transaction.query_row(
-            "SELECT NOT EXISTS (
-                SELECT 1 FROM chunks c WHERE NOT EXISTS (
-                    SELECT 1 FROM files f WHERE f.id=c.file_id)
-                UNION ALL
-                SELECT 1 FROM selectors s WHERE NOT EXISTS (
-                    SELECT 1 FROM files f WHERE f.id=s.file_id)
-                UNION ALL
-                SELECT 1 FROM handles h WHERE NOT EXISTS (
-                    SELECT 1 FROM files f WHERE f.id=h.file_id)
-            )
-            AND (SELECT count(*) FROM fts)=(SELECT count(*) FROM chunks)
-            AND (SELECT count(*) FROM fts JOIN chunks c ON c.id=fts.rowid)
-                =(SELECT count(*) FROM chunks)",
-            [],
-            |row| row.get(0),
-        )?;
-        if !consistent {
-            return Err(crate::current::PrivateIntegrityFailure)
-                .context("plain index contains missing or unbound rows");
-        }
+            )?;
+            if missing_payload {
+                return Err(crate::current::PrivateIntegrityFailure)
+                    .context("index payload row is missing");
+            }
+            let consistent: bool = transaction.query_row(
+                "SELECT NOT EXISTS (
+                    SELECT 1 FROM chunks c WHERE NOT EXISTS (
+                        SELECT 1 FROM files f WHERE f.id=c.file_id)
+                    UNION ALL
+                    SELECT 1 FROM selectors s WHERE NOT EXISTS (
+                        SELECT 1 FROM files f WHERE f.id=s.file_id)
+                    UNION ALL
+                    SELECT 1 FROM handles h WHERE NOT EXISTS (
+                        SELECT 1 FROM files f WHERE f.id=h.file_id)
+                )
+                AND (SELECT count(*) FROM fts)=(SELECT count(*) FROM chunks)
+                AND (SELECT count(*) FROM fts JOIN chunks c ON c.id=fts.rowid)
+                    =(SELECT count(*) FROM chunks)",
+                [],
+                |row| row.get(0),
+            )?;
+            if !consistent {
+                return Err(crate::current::PrivateIntegrityFailure)
+                    .context("plain index contains missing or unbound rows");
+            }
 
-        transaction.rollback()?;
-        Ok(0)
+            transaction.rollback()?;
+            Ok(0)
+        })();
+        let _ = connection.progress_handler(0, None::<fn() -> bool>);
+        outcome
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub type VerifySqlHook = std::sync::Arc<dyn Fn(&Connection) -> Result<()> + Send + Sync>;
+
+#[cfg(any(test, feature = "test-support"))]
+static VERIFY_SQL_HOOK: std::sync::Mutex<Option<VerifySqlHook>> = std::sync::Mutex::new(None);
+
+/// Test-only seam: run a SQL step on the live `verify_snapshot` connection
+/// while its SQLite `progress_handler` is active (e.g. to hold a check inside
+/// the SQLite integrity step until cancellation interrupts it).
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_verify_snapshot_sql_hook(hook: Option<VerifySqlHook>) {
+    if let Ok(mut slot) = VERIFY_SQL_HOOK.lock() {
+        *slot = hook;
+    }
+}
+
+#[cfg(all(debug_assertions, feature = "test-support"))]
+fn verify_snapshot_test_rendezvous(connection: &Connection) -> Result<()> {
+    use std::{
+        io::{Read, Write},
+        net::{Ipv4Addr, SocketAddrV4, TcpStream},
+        time::Duration,
+    };
+
+    let Some(port) = std::env::var("AIRK_TEST_VERIFY_RENDEZVOUS_PORT")
+        .ok()
+        .and_then(|value| value.parse().ok())
+    else {
+        return Ok(());
+    };
+    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
+    let limit = Duration::from_secs(10);
+    if let Ok(mut stream) = TcpStream::connect_timeout(&address.into(), limit)
+        && stream.set_read_timeout(Some(limit)).is_ok()
+        && stream.set_write_timeout(Some(limit)).is_ok()
+        && stream.write_all(b"v").is_ok()
+    {
+        let mut command = [0u8; 1];
+        if stream.read_exact(&mut command).is_ok() && command[0] == b'h' {
+            // Hold inside SQLite so only the active progress_handler can interrupt it.
+            let _count: i64 = connection.query_row(
+                "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 500000000) SELECT count(*) FROM cnt",
+                [],
+                |row| row.get(0),
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn verify_database(connection: &Connection) -> Result<()> {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(hook) = VERIFY_SQL_HOOK.lock().ok().and_then(|slot| slot.clone()) {
+        hook(connection)?;
+    }
+    #[cfg(all(debug_assertions, feature = "test-support"))]
+    verify_snapshot_test_rendezvous(connection)?;
     let result: String = connection.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
     if result != "ok" {
         return Err(crate::current::PrivateIntegrityFailure)
@@ -579,7 +677,7 @@ impl IndexStage {
         ensure!(self.intact, "staged index publication already failed");
         validate_batch(batch)?;
         self.intact = false;
-        let commit = write_batch(self.reader.connection(), batch, self.next)?;
+        let commit = write_batch(self.reader.connection(), batch, self.next, &mut |_| Ok(()))?;
         self.intact = true;
         Ok(commit)
     }
@@ -650,6 +748,30 @@ fn validate_observed(
     Ok(())
 }
 
+pub(super) const SQL_UPDATE_FILE_STATS: &str = "UPDATE files SET stat_size=?2, stat_modified_ns=?3, stat_changed_ns=?4, stat_file_id=?5, stat_rules=?6
+         WHERE path=?1 AND (stat_size IS NOT ?2 OR stat_modified_ns IS NOT ?3
+           OR stat_changed_ns IS NOT ?4 OR stat_file_id IS NOT ?5 OR stat_rules IS NOT ?6)";
+pub(super) const SQL_DELETE_REFUSAL: &str = "DELETE FROM refusals WHERE path=?1";
+pub(super) const SQL_UPSERT_REFUSAL: &str = "INSERT INTO refusals(path,cause,reason,stat_size,stat_modified_ns,stat_changed_ns,stat_file_id,stat_rules)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
+         ON CONFLICT(path) DO UPDATE SET cause=excluded.cause, reason=excluded.reason,
+           stat_size=excluded.stat_size, stat_modified_ns=excluded.stat_modified_ns,
+           stat_changed_ns=excluded.stat_changed_ns, stat_file_id=excluded.stat_file_id,
+           stat_rules=excluded.stat_rules
+         WHERE cause IS NOT excluded.cause OR reason IS NOT excluded.reason
+           OR stat_size IS NOT excluded.stat_size OR stat_modified_ns IS NOT excluded.stat_modified_ns
+           OR stat_changed_ns IS NOT excluded.stat_changed_ns OR stat_file_id IS NOT excluded.stat_file_id
+           OR stat_rules IS NOT excluded.stat_rules";
+pub(super) const SQL_DELETE_UNREFERENCED_PAYLOAD: &str =
+    "DELETE FROM payloads WHERE digest=?1 AND NOT EXISTS (SELECT 1 FROM files WHERE payload=?1)";
+pub(super) const SQL_FIND_FILE_FOR_REMOVAL: &str = "SELECT id,payload FROM files WHERE path=?1";
+pub(super) const SQL_SELECT_FILE_CHUNK_IDS: &str = "SELECT id FROM chunks WHERE file_id=?1";
+pub(super) const SQL_DELETE_FTS_BY_ROWID: &str = "DELETE FROM fts WHERE rowid=?1";
+pub(super) const SQL_DELETE_CHUNKS_BY_FILE: &str = "DELETE FROM chunks WHERE file_id=?1";
+pub(super) const SQL_DELETE_SELECTORS_BY_FILE: &str = "DELETE FROM selectors WHERE file_id=?1";
+pub(super) const SQL_DELETE_HANDLES_BY_FILE: &str = "DELETE FROM handles WHERE file_id=?1";
+pub(super) const SQL_DELETE_FILE_BY_ID: &str = "DELETE FROM files WHERE id=?1";
+
 /// Observed values update stored files, then refusals are written or
 /// forgotten. A row whose values are already stored is left untouched, so
 /// the transaction writes only what changed.
@@ -658,11 +780,7 @@ fn write_observed(
     stats: &[(String, Option<FileStat>)],
     refusals: &[(String, Option<Refusal>)],
 ) -> Result<()> {
-    let mut update = transaction.prepare_cached(
-        "UPDATE files SET stat_size=?2, stat_modified_ns=?3, stat_changed_ns=?4, stat_file_id=?5, stat_rules=?6
-         WHERE path=?1 AND (stat_size IS NOT ?2 OR stat_modified_ns IS NOT ?3
-           OR stat_changed_ns IS NOT ?4 OR stat_file_id IS NOT ?5 OR stat_rules IS NOT ?6)",
-    )?;
+    let mut update = transaction.prepare_cached(SQL_UPDATE_FILE_STATS)?;
     for (path, stat) in stats {
         update.execute(params![
             path,
@@ -678,19 +796,8 @@ fn write_observed(
     if refusals.is_empty() {
         return Ok(());
     }
-    let mut forget = transaction.prepare_cached("DELETE FROM refusals WHERE path=?1")?;
-    let mut remember = transaction.prepare_cached(
-        "INSERT INTO refusals(path,cause,reason,stat_size,stat_modified_ns,stat_changed_ns,stat_file_id,stat_rules)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
-         ON CONFLICT(path) DO UPDATE SET cause=excluded.cause, reason=excluded.reason,
-           stat_size=excluded.stat_size, stat_modified_ns=excluded.stat_modified_ns,
-           stat_changed_ns=excluded.stat_changed_ns, stat_file_id=excluded.stat_file_id,
-           stat_rules=excluded.stat_rules
-         WHERE cause IS NOT excluded.cause OR reason IS NOT excluded.reason
-           OR stat_size IS NOT excluded.stat_size OR stat_modified_ns IS NOT excluded.stat_modified_ns
-           OR stat_changed_ns IS NOT excluded.stat_changed_ns OR stat_file_id IS NOT excluded.stat_file_id
-           OR stat_rules IS NOT excluded.stat_rules",
-    )?;
+    let mut forget = transaction.prepare_cached(SQL_DELETE_REFUSAL)?;
+    let mut remember = transaction.prepare_cached(SQL_UPSERT_REFUSAL)?;
     for (path, refusal) in refusals {
         match refusal {
             None => {
@@ -720,7 +827,13 @@ fn write_observed(
 }
 
 /// Write one validated batch inside the caller's transaction.
-fn write_batch(transaction: &Connection, batch: &Batch, next: u64) -> Result<Commit> {
+fn write_batch(
+    transaction: &Connection,
+    batch: &Batch,
+    next: u64,
+    on_progress: &mut dyn FnMut(BatchProgress) -> Result<()>,
+) -> Result<Commit> {
+    const REMOVE_PROGRESS_BATCH: u64 = 32;
     let mut commit = Commit {
         sequence: next,
         files_changed: batch.files.len(),
@@ -730,8 +843,22 @@ fn write_batch(transaction: &Connection, batch: &Batch, next: u64) -> Result<Com
     // Remove every changed file first: a moved handle or payload may pass
     // from a later path to an earlier one within the same batch.
     let mut retired = Vec::new();
+    let mut retired_seen = std::collections::HashSet::new();
+    let mut removed_since_report = 0u64;
     for change in &batch.files {
-        retired.extend(remove_file(transaction, change.path())?);
+        if let Some(digest) = remove_file(transaction, change.path())? {
+            if retired_seen.insert(digest) {
+                retired.push(digest);
+            }
+            removed_since_report += 1;
+            if removed_since_report >= REMOVE_PROGRESS_BATCH {
+                on_progress(BatchProgress::FilesRemoved(removed_since_report))?;
+                removed_since_report = 0;
+            }
+        }
+    }
+    if removed_since_report > 0 {
+        on_progress(BatchProgress::FilesRemoved(removed_since_report))?;
     }
     for change in &batch.files {
         if let FileChange::Upsert(entry) = change {
@@ -740,11 +867,21 @@ fn write_batch(transaction: &Connection, batch: &Batch, next: u64) -> Result<Com
             commit.payloads_written += usize::from(written);
         }
     }
-    for digest in retired {
-        transaction.execute(
-            "DELETE FROM payloads WHERE digest=?1 AND NOT EXISTS (SELECT 1 FROM files WHERE payload=?1)",
-            [digest_bytes(&digest)],
-        )?;
+    if !retired.is_empty() {
+        const PAYLOAD_PROGRESS_BATCH: u64 = 32;
+        let mut delete_payload = transaction.prepare_cached(SQL_DELETE_UNREFERENCED_PAYLOAD)?;
+        let mut checked_since_report = 0u64;
+        for digest in retired {
+            delete_payload.execute([digest_bytes(&digest)])?;
+            checked_since_report += 1;
+            if checked_since_report >= PAYLOAD_PROGRESS_BATCH {
+                on_progress(BatchProgress::PayloadsChecked(checked_since_report))?;
+                checked_since_report = 0;
+            }
+        }
+        if checked_since_report > 0 {
+            on_progress(BatchProgress::PayloadsChecked(checked_since_report))?;
+        }
     }
     write_observed(transaction, &batch.stats, &batch.refusals)?;
     for resource in &batch.resources {
@@ -758,24 +895,45 @@ fn write_batch(transaction: &Connection, batch: &Batch, next: u64) -> Result<Com
 
 /// Delete a file's rows; return its old payload digest for reclamation.
 fn remove_file(transaction: &Connection, path: &str) -> Result<Option<Sha256Digest>> {
-    let row: Option<(i64, Vec<u8>)> = transaction
-        .query_row(
-            "SELECT id,payload FROM files WHERE path=?1",
-            [path],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
+    let mut find_file = transaction.prepare_cached(SQL_FIND_FILE_FOR_REMOVAL)?;
+    let row: Option<(i64, Vec<u8>)> = find_file
+        .query_row([path], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?;
     let Some((id, payload)) = row else {
         return Ok(None);
     };
-    transaction.execute(
-        "DELETE FROM fts WHERE rowid IN (SELECT id FROM chunks WHERE file_id=?1)",
-        [id],
-    )?;
-    for table in ["chunks", "selectors", "handles"] {
-        transaction.execute(&format!("DELETE FROM {table} WHERE file_id=?1"), [id])?;
+    // Look up each chunk rowid through the covering `chunks(file_id, ordinal)`
+    // index and delete from FTS5 by exact `rowid=?1`. `DELETE FROM fts WHERE
+    // rowid IN (subquery)` is a multi-row virtual-table write, so SQLite opens
+    // a statement savepoint (`usesStmtJournal=1`) and flushes FTS5 to disk for
+    // every removed file; single-row `WHERE rowid=?1` keeps FTS5 buffered until
+    // commit.
+    let mut chunk_ids = Vec::new();
+    {
+        let mut select_chunks = transaction.prepare_cached(SQL_SELECT_FILE_CHUNK_IDS)?;
+        let mut rows = select_chunks.query([id])?;
+        while let Some(row) = rows.next()? {
+            chunk_ids.push(row.get::<_, i64>(0)?);
+        }
     }
-    transaction.execute("DELETE FROM files WHERE id=?1", [id])?;
+    if !chunk_ids.is_empty() {
+        let mut delete_fts = transaction.prepare_cached(SQL_DELETE_FTS_BY_ROWID)?;
+        for chunk_id in chunk_ids {
+            delete_fts.execute([chunk_id])?;
+        }
+    }
+    transaction
+        .prepare_cached(SQL_DELETE_CHUNKS_BY_FILE)?
+        .execute([id])?;
+    transaction
+        .prepare_cached(SQL_DELETE_SELECTORS_BY_FILE)?
+        .execute([id])?;
+    transaction
+        .prepare_cached(SQL_DELETE_HANDLES_BY_FILE)?
+        .execute([id])?;
+    transaction
+        .prepare_cached(SQL_DELETE_FILE_BY_ID)?
+        .execute([id])?;
     Ok(Some(digest_from(payload)?))
 }
 

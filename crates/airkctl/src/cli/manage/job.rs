@@ -241,6 +241,11 @@ fn settled(job: JobRecord) -> Result<JobRecord, CliFailure> {
     let (code, message) = match (&job.state, &job.outcome) {
         (JobState::Succeeded, _) => return Ok(job),
         (JobState::Canceled, _) => ("job_canceled", "The job was canceled.".to_owned()),
+        (_, Some(JobOutcome::Failed { code })) if code == "source_file_in_use" => (
+            "job_failed",
+            "Another program is using a file that AIRK needs. Close the program, then try again."
+                .to_owned(),
+        ),
         (_, Some(JobOutcome::Failed { code })) => {
             ("job_failed", format!("The job failed: {code}."))
         }

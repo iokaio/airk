@@ -312,6 +312,7 @@ fn every_refusal_has_its_written_code_and_agent_form() {
         ("scope_name_ambiguous", "scoped_read_unavailable", false),
         ("location_folder_required", "scoped_read_unavailable", false),
         ("location_not_found", "scoped_read_unavailable", false),
+        ("left_out_for_size", "left_out_for_size", false),
         ("repository_not_found", "scoped_read_unavailable", false),
         ("repository_unresolved", "scoped_read_unavailable", false),
         ("selection_empty", "scoped_read_unavailable", false),
@@ -614,6 +615,86 @@ fn fitted_gaps_keep_the_reason_for_an_unknown_summary() -> anyhow::Result<()> {
         assert!(serde_json::from_value::<crate::evidence_report::ReadStatus>(claimed).is_err());
     }
     Ok(())
+}
+
+/// One reply can name everything that is missing from a folder. Each kind
+/// keeps its own word and its own counts, and none replaces another.
+#[test]
+fn one_reply_names_every_kind_of_content_that_is_missing() -> anyhow::Result<()> {
+    use crate::index_freshness::IndexFreshness::{Current, Unknown};
+    let folder = IndexId::from_identity(crate::identity::Incarnation::from_bytes([1; 16]));
+    let gaps = [
+        CoverageGap::Restricted {},
+        CoverageGap::RenamedImport { index_id: folder },
+        CoverageGap::SkippedLinks {
+            index_id: folder,
+            links: Some(3),
+            directories: Some(2),
+        },
+        CoverageGap::FilesInUse {
+            index_id: folder,
+            files: Some(5),
+            stale_files: Some(0),
+        },
+        CoverageGap::LeftOutForSize {
+            index_id: folder,
+            folders: Some(4),
+            paths: vec!["runs".into()],
+        },
+        CoverageGap::GeneratedFiles {
+            index_id: folder,
+            files: Some(6),
+        },
+    ];
+    let mut status = read_status(vec![freshness(1, Current)], Some(Unknown), true)?;
+    status.index_freshness = Some(Current);
+    status.coverage_gaps = CoverageGap::fitted(gaps.into(), u64::MAX);
+    let sent = serde_json::to_value(&status)?;
+    assert_eq!(
+        sent["coverage_gaps"],
+        serde_json::json!([
+            {"reason": "left_out_for_size", "index_id": folder, "folders": 4, "paths": ["runs"]},
+            {"reason": "files_in_use", "index_id": folder, "files": 5, "stale_files": 0},
+            {"reason": "skipped_links", "index_id": folder, "links": 3, "directories": 2},
+            {"reason": "generated_files", "index_id": folder, "files": 6},
+            {"reason": "renamed_import", "index_id": folder},
+            {"reason": "restricted"},
+        ])
+    );
+    let read: crate::evidence_report::ReadStatus = serde_json::from_value(sent)?;
+    assert_eq!(read, status);
+    Ok(())
+}
+
+/// The names of the folders that were left out go first, then their number,
+/// and only then the gap itself.
+#[test]
+fn a_gap_for_the_size_loses_its_names_before_its_number() {
+    let folder = IndexId::from_identity(crate::identity::Incarnation::from_bytes([1; 16]));
+    let gap = |folders, paths: &[&str]| CoverageGap::LeftOutForSize {
+        index_id: folder,
+        folders,
+        paths: paths.iter().map(|path| (*path).to_owned()).collect(),
+    };
+    let forms = [
+        gap(Some(28), &["testdata/runs", "logs"]),
+        gap(Some(28), &[]),
+        gap(None, &[]),
+    ];
+    let held = |form: &CoverageGap| serde_json::to_vec(form).unwrap().len() as u64 + 1;
+    let fitted = |bytes| {
+        let all = [forms[0].clone(), CoverageGap::Restricted {}].into();
+        CoverageGap::fitted(all, bytes)
+    };
+    for (place, form) in forms.iter().enumerate() {
+        let whole = [form.clone(), CoverageGap::Restricted {}];
+        assert_eq!(fitted(held(form)), whole);
+        let shorter = match forms.get(place + 1) {
+            Some(next) => [next.clone(), CoverageGap::Restricted {}],
+            None => [CoverageGap::SizeBudget {}, CoverageGap::Restricted {}],
+        };
+        assert_eq!(fitted(held(form) - 1), shorter);
+    }
 }
 
 /// Row 17: the literal order of the keys of a status.
@@ -1466,11 +1547,13 @@ fn a_refresh_is_refused_except_on_the_first_search_page_of_a_whole_base() -> any
 }
 
 const OVERVIEW_TOKEN: &str =
-    "p_019c403eccb5330b3a5fb8d5a8f462736b25daf331786cf696f10676962015aaa700000001";
+    "p_019c403eccb5330b3a5fb8d5a8f462736b6a9d60ec27271af2a3d5390451cb538400000001";
 const OVERVIEW_REQUEST: &str = "9c403eccb5330b3a5fb8d5a8f462736b5c98ef826832dac3caedf1a5a4195153";
-const OVERVIEW_STATE: &str = "25daf331786cf696f10676962015aaa768e0ab57599ab21664178ddce1b89ff1";
-/// The versions of every profile rule and of the reply's shape, sorted.
-const PROFILE_VERSIONS: [&str; 16] = [
+const OVERVIEW_STATE: &str = "6a9d60ec27271af2a3d5390451cb5384b5f1ff63f9f7dfe6cac1121b750bb04a";
+/// The versions of every profile rule, the briefing selection and the reply's
+/// shape, sorted.
+const PROFILE_VERSIONS: [&str; 18] = [
+    "airk.profile.brief/2",
     "airk.profile.cargo-manifest/1",
     "airk.profile.composer-manifest/1",
     "airk.profile.dotnet-project/1",
@@ -1485,6 +1568,7 @@ const PROFILE_VERSIONS: [&str; 16] = [
     "airk.profile.python-pyproject/1",
     "airk.profile.requirement-ids/1",
     "airk.profile.stack-languages/1",
+    "airk.profile.test-files/1",
     "airk.profile.tests-catalog/1",
     "airk.profile/1",
 ];
@@ -1601,7 +1685,7 @@ fn overview_frames_keep_their_written_bytes() -> anyhow::Result<()> {
     assert_eq!(page.continuation.as_deref(), Some(OVERVIEW_TOKEN));
     // A search's versions, or one rule at another version, is another state.
     let mut changed = PROFILE_VERSIONS;
-    changed[0] = "airk.profile.cargo-manifest/2";
+    changed[0] = "airk.profile.brief/3";
     for versions in [SEARCH_VERSIONS, &changed] {
         assert_eq!(
             read_continuation::resume(

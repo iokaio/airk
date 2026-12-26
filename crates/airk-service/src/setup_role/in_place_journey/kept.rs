@@ -7,7 +7,7 @@ use rusqlite::Connection;
 use std::collections::BTreeMap;
 
 const REUSE: &str = "Setup will use the kept indexes and settings";
-const REINDEX: &str = "will be indexed again";
+const REINDEX: &str = "Setup will request a rebuild for these indexes.";
 const ADD_AGAIN: &str = "Add your folders again";
 const OTHER_FORMAT: &str = "in a format this version does";
 const NEW_STORAGE: &str = "This setup starts with new, empty storage";
@@ -527,7 +527,7 @@ async fn default_folders_reuse_the_last_kept_data() -> Result<()> {
     assert_ne!(adopted.record.install_id, original.record.install_id);
     let done = summary(&result)?;
     assert!(
-        done.contains("uses the kept indexes and settings"),
+        done.contains("uses the kept indexes and saved service settings"),
         "{done}"
     );
     assert!(done.contains(&keep.locations.data), "{done}");
@@ -887,7 +887,10 @@ async fn a_refused_rebuild_is_not_called_indexed_again() -> Result<()> {
     let done = summary(&result)?;
     assert!(done.contains("\"My notes\""), "{done}");
     assert!(!done.contains("indexed again"), "{done}");
-    assert!(done.contains("Rebuild them in AIRK Management"), "{done}");
+    assert!(
+        done.contains("Try Rebuild index in AIRK Management"),
+        "{done}"
+    );
     Ok(())
 }
 
@@ -927,17 +930,29 @@ async fn a_resumed_setup_reports_an_index_as_it_is_now() -> Result<()> {
         let (_, result) = kept.complete(&review).await?;
         assert!(rebuilds(&keep.locations.state)?.is_empty());
         let done = summary(&result)?;
-        assert!(done.contains("\"My notes\""), "{done}");
-        assert_eq!(done.contains("indexed again"), available, "{done}");
-        assert_eq!(
-            done.contains("Rebuild them in AIRK Management"),
-            !available,
-            "{done}"
-        );
-        assert_eq!(
-            field(request, RecoveryField::KeepsIndexes)?,
-            ["reindex_refused", "reindex"][usize::from(available)]
-        );
+        if available {
+            // The index is already current by the time Complete runs, so this
+            // call enqueued nothing and must not claim a rebuild.
+            assert!(
+                done.contains("Nothing is indexed again.")
+                    && !done.contains("queued it for rebuilding")
+                    && !done.contains("queued these indexes for rebuilding")
+                    && !done.contains("Try Rebuild index in AIRK Management"),
+                "current index on resume must not claim a rebuild: {done}"
+            );
+            assert_eq!(field(request, RecoveryField::KeepsIndexes)?, "true");
+        } else {
+            assert!(
+                done.contains("\"My notes\"")
+                    && !done.contains("indexed again")
+                    && done.contains("Try Rebuild index in AIRK Management"),
+                "vanished index on resume must report refusal: {done}"
+            );
+            assert_eq!(
+                field(request, RecoveryField::KeepsIndexes)?,
+                "reindex_refused"
+            );
+        }
     }
     Ok(())
 }
@@ -998,11 +1013,80 @@ async fn damaged_kept_data_stops_setup_without_a_change() -> Result<()> {
         unchanged(&before, &snapshot(&keep.locations)?)?;
     }
     fs::write(&registry, &healthy)?;
-    fs::write(&index, b"no database at all")?;
+    // An index written by a later schema version is still refused as unsupported.
+    Connection::open(&index)?.pragma_update(None, "user_version", 32767)?;
     let error = kept.refused(4, untouched()).await?;
     assert!(error.contains("kept_data_format_unsupported"), "{error}");
     let separate = kept.review(5, all(&kept.elsewhere("separate"))).await?;
     assert_eq!(separate.storage, "new");
+    Ok(())
+}
+
+#[tokio::test]
+async fn damaged_kept_index_keeps_settings_and_healthy_sibling_and_rebuilds() -> Result<()> {
+    let (mut kept, retained) = KeptJourney::installed().await?;
+    drop(retained);
+    kept.approve_index("My notes")?;
+    let keep = kept.keep(2).await?;
+    // Locate "My notes" database before adding the healthy sibling so we corrupt "My notes" only.
+    let damaged_db = index_database(&keep.locations)?;
+    // Seed a second healthy sibling index in the same kept storage.
+    let sibling_src = kept
+        .journey
+        .fixture
+        .pointer
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("kept-healthy-src");
+    let (_, healthy_db) = super::register_real_indexed_folder(
+        Path::new(&keep.locations.state),
+        Path::new(&keep.locations.data),
+        &sibling_src,
+        "kept-healthy",
+        "ok.txt",
+        b"healthy kept sibling\n",
+    )?;
+    let healthy_before = fs::read(&healthy_db)?;
+    // Corrupt "My notes" index database while leaving the registry and healthy sibling intact.
+    fs::write(&damaged_db, b"no database at all")?;
+
+    let review = kept.review(3, untouched()).await?;
+    assert_eq!(review.storage, "kept_reindex");
+    assert!(
+        review.text.contains("\"My notes\"")
+            && review.text.contains(REINDEX)
+            && !review
+                .text
+                .contains("Setup will use the kept indexes and settings"),
+        "kept review with damaged index must disclose rebuild truthfully: {}",
+        review.text
+    );
+    assert_eq!(fs::read(&healthy_db)?, healthy_before);
+
+    kept.prepare(&review).await?;
+    assert_eq!(
+        field(kept.journey.request.clone(), RecoveryField::KeepsIndexes)?,
+        "reindex"
+    );
+    kept.place(&review.operation)?;
+    let request = kept.journey.request.clone();
+    let (_, result) = kept.complete(&review).await?;
+    assert_eq!(field(request, RecoveryField::KeepsIndexes)?, "reindex");
+    let queued = rebuilds(&keep.locations.state)?;
+    assert_eq!(queued.len(), 1, "{queued:?}");
+    assert_eq!(queued[0].1, "pending");
+    assert_eq!(fs::read(&healthy_db)?, healthy_before);
+    let done = summary(&result)?;
+    assert!(
+        done.contains("saved service settings and any healthy indexes")
+            && done.contains("AIRK queued these indexes for rebuilding.")
+            && done.contains("Use Add folder with a new name")
+            && !done.contains("uses the kept indexes and saved service settings")
+            && done.contains("My notes"),
+        "kept completion summary must be truthful when an index is rebuilt: {done}"
+    );
     Ok(())
 }
 
@@ -1062,7 +1146,10 @@ async fn an_old_index_format_keeps_the_settings_and_is_indexed_again_once() -> R
     assert_eq!(catalog_rows(&keep.locations.state)?, catalog);
     let done = summary(&result)?;
     assert!(done.contains("\"My notes\""), "{done}");
-    assert!(done.contains("indexed again"), "{done}");
+    assert!(
+        done.contains("AIRK queued these indexes for rebuilding."),
+        "{done}"
+    );
     Ok(())
 }
 
@@ -1202,7 +1289,7 @@ async fn an_interrupted_reuse_continues_the_original_request() -> Result<()> {
         let (installed, result) = kept.complete(&review).await?;
         assert_eq!(installed.record.locations, keep.locations);
         assert!(
-            summary(&result)?.contains("uses the kept indexes and settings"),
+            summary(&result)?.contains("uses the kept indexes and saved service settings"),
             "{boundary}: {result}"
         );
         retained.assert_preserved()?;

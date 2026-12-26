@@ -4088,7 +4088,9 @@ fn permanent_policy_survives_owned_purge_and_corruption_never_authorizes_deletio
                 rule_id: DenyId::from_identity(Incarnation::from_bytes([72; 16])),
                 reason: DenyReason::Trim,
                 created_epoch: CatalogRevision::INITIAL,
+                size: None,
             }],
+            generated_files: None,
         },
     };
     let owner_path = collection.directory.join("service-owner.json");
@@ -4376,5 +4378,74 @@ fn a_replaced_file_in_a_held_slot_survives_the_removal_and_leaves_it_pending() -
     fs::rename(&away, slot.join("index.sqlite3"))?;
     while !Collection::purge_removed_turn(&registration, &lease)? {}
     assert!(!collection.directory.try_exists()?);
+    Ok(())
+}
+
+/// The mark of a damaged index keeps the cause below it, so the failure code
+/// still names what was found.
+#[test]
+fn a_damaged_index_keeps_the_code_of_its_cause() -> Result<()> {
+    use crate::{
+        diagnostics::failure_code,
+        index::{DATABASE_FILE, is_corrupt_index_error},
+    };
+    type Damage = fn(&Collection, &Path) -> Result<()>;
+    let cases: [(&str, Damage); 8] = [
+        ("metadata_incomplete", |collection, _| {
+            Ok(fs::write(collection.directory.join("active.json"), b"")?)
+        }),
+        ("metadata_incomplete", |collection, _| {
+            let manifest = collection.directory.join("active.json");
+            Ok(fs::write(manifest, b"{\"version\":140")?)
+        }),
+        ("metadata_json_invalid", |collection, _| {
+            let manifest = collection.directory.join("active.json");
+            Ok(fs::write(manifest, b"not json")?)
+        }),
+        // Windows and Unix both number a missing file 2.
+        ("filesystem_error_2", |_, slot| {
+            Ok(fs::remove_dir_all(slot)?)
+        }),
+        ("sqlite_error_26", |_, slot| {
+            Ok(fs::write(slot.join(DATABASE_FILE), [7; 4096])?)
+        }),
+        ("metadata_incomplete", |_, slot| {
+            set_meta(slot, "scope", b"")
+        }),
+        ("metadata_incomplete", |_, slot| {
+            set_meta(slot, "collection_state", b"{")
+        }),
+        ("metadata_json_invalid", |_, slot| {
+            set_meta(slot, "scope", b"{]")
+        }),
+    ];
+    fn set_meta(slot: &Path, key: &str, value: &[u8]) -> Result<()> {
+        let database = rusqlite::Connection::open(slot.join(DATABASE_FILE))?;
+        let sql = "UPDATE meta SET value=?1 WHERE key=?2";
+        ensure!(database.execute(sql, rusqlite::params![value, key])? == 1);
+        Ok(())
+    }
+    for (number, (code, damage)) in cases.into_iter().enumerate() {
+        let data = tempfile::tempdir()?;
+        let slot = Incarnation::from_bytes([1; 16]);
+        let collection = Collection::initialize(data.path(), "/root", "fixture", slot)?;
+        let store = collection.selected_store()?;
+        initialize(&store, "/root", slot)?;
+        let read = || -> Result<()> {
+            collection.manifest()?;
+            let scope = store.current_scope("/root", "fixture")?.context("scope")?;
+            store.current_read(&scope)?.token()?;
+            Ok(())
+        };
+        read()?;
+        damage(&collection, store.directory())?;
+        let error = read().unwrap_err();
+        assert!(is_corrupt_index_error(&error), "{number}: {error:#}");
+        assert_eq!(
+            failure_code(&error).as_deref(),
+            Some(code),
+            "{number}: {error:#}"
+        );
+    }
     Ok(())
 }

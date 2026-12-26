@@ -1110,7 +1110,9 @@ fn removing_the_marker_of_a_withheld_branch_waits_for_the_periodic_walk() -> Res
             rule_id: DenyId::from_identity(Incarnation::from_bytes([3; 16])),
             reason: DenyReason::Trim,
             created_epoch: CatalogRevision::INITIAL,
+            size: None,
         }],
+        generated_files: None,
     };
     // Before the first walk, so that nothing was registered without it.
     bench.watcher.install(Binding {

@@ -338,9 +338,7 @@ impl CatalogRequest {
                         && (*expected_policy_epoch == 0) == expected_policy_digest.is_none(),
                     "invalid reviewed source policy identity"
                 );
-                if let crate::source_policy::PolicyChange::Trim { selector, .. } = change {
-                    selector.validate()?;
-                }
+                change.validate()?;
                 configuration.validate()?;
                 ensure!(
                     !configuration.prepare,
@@ -637,4 +635,6 @@ pub struct CatalogPage {
     pub revision: CatalogRevision,
     pub items: Vec<CatalogItem>,
     pub continuation: Option<CatalogCursor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing_exclusions: Option<crate::missing_exclusions::MissingExclusions>,
 }

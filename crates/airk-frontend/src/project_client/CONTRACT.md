@@ -87,6 +87,14 @@ automatic restart budget is unchanged. Test:
 `a_restart_backoff_after_a_failed_start_is_final_like_the_failed_start`;
 integration: `combined_reads` `deleted_source_recovery`.
 
+A native selection setup owns its resident demand across fresh-grant retries.
+When setup ends, its demand ends even if the caller sent no separate cancel
+message. An earlier waiting folder can reserve one free place for up to
+500 ms after its last admission attempt. Other free places remain available.
+A single-folder status call caps setup retry sleeps at 300 ms
+within its existing three-second call deadline. That deadline includes the
+owner leaving, admission of a replacement and the status read.
+
 A terminal scoped connection setup failure writes a `connection_failed` service
 log record. Its code identifies the setup class and includes the numeric OS or
 SQLite code when available. Project and job fields are empty. The original

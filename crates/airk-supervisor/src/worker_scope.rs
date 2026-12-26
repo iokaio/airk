@@ -35,6 +35,7 @@ impl Residency {
 pub(crate) struct WorkerScope {
     pub(crate) execution: ExecutionScope,
     pub(crate) connector: ConnectorScope,
+    pub(crate) idle: Arc<crate::resident_idle::ResidentIdle>,
     /// The owner's project lease. Its thread releases it only after every
     /// thread and runtime of that owner returned, as a process exit would; an
     /// early return from the owner's body never releases it under a native

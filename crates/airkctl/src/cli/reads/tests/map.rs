@@ -315,6 +315,145 @@ Note  An empty map does not show that a change is safe.
     assert_eq!(stdout, expected);
 }
 
+#[test]
+fn a_line_past_the_end_names_the_file_and_line_limit() {
+    for (path, total_lines, expected_note) in [
+        (
+            "fees.rs",
+            4,
+            "Note  Open: The indexed copy of fees.rs has only 4 lines. Choose a line from 1 to 4, or refresh the index if the file changed.",
+        ),
+        (
+            "one.rs",
+            1,
+            "Note  Open: The indexed copy of one.rs has only 1 line. Choose line 1, or refresh the index if the file changed.",
+        ),
+        (
+            "empty.rs",
+            0,
+            "Note  Open: The indexed copy of empty.rs has no lines. Choose another file or target, or refresh the index if the file changed.",
+        ),
+        (
+            "odd\nname.rs",
+            3,
+            "Note  Open: The indexed copy of \"odd\\u{a}name.rs\" has only 3 lines. Choose a line from 1 to 3, or refresh the index if the file changed.",
+        ),
+    ] {
+        let mut output = payments();
+        for list in ["targets", "relationships", "verification"] {
+            output[list] = json!([]);
+        }
+        output["total"] = json!({"kind": "unknown"});
+        output["missing"] = json!([{
+            "gap": "no_supporting_evidence",
+            "evidence": "line_out_of_range",
+            "check": "choose_valid_line",
+            "line_limit": {"path": path, "total_lines": total_lines}
+        }]);
+        output["filtered"] = json!({"hidden": 0, "roles": []});
+        let (code, stdout, stderr) = map(output, &[]);
+        assert_eq!((code, stderr.as_str()), (0, ""));
+        assert!(
+            stdout.lines().any(|line| line == expected_note),
+            "expected `{expected_note}` in:\n{stdout}"
+        );
+    }
+}
+
+#[test]
+fn missing_test_and_requirement_give_honest_advice_while_unverified_test_says_read_the_test() {
+    let mut output = payments();
+    output["missing"] = json!([
+        {"gap": "no_supporting_evidence", "evidence": "test", "check": "test_assertion"},
+        {"gap": "no_supporting_evidence", "evidence": "requirement", "check": "requirement_review"}
+    ]);
+    let (code, stdout, stderr) = map(output, &[]);
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    for expected_note in [
+        "Note  Open: no test names the target. To settle it, consider adding a test before you change this code.",
+        "Note  Open: no document defines or names the target. To settle it, find the document that governs this code, or confirm there is none.",
+    ] {
+        assert!(
+            stdout.lines().any(|line| line == expected_note),
+            "expected `{expected_note}` in:\n{stdout}"
+        );
+    }
+
+    // When a test row exists without a checked assertion, the CLI keeps "read the test".
+    let mut with_test = payments();
+    with_test["missing"] = json!([
+        {"gap": "no_supporting_evidence", "evidence": "assertion", "check": "read_test"}
+    ]);
+    let (code, stdout, stderr) = map(with_test, &[]);
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    let expected_read_test = "Note  Open: no assertion bound to the target was read. To settle it, read the test to see what it checks.";
+    assert!(
+        stdout.lines().any(|line| line == expected_read_test),
+        "expected `{expected_read_test}` in:\n{stdout}"
+    );
+}
+
+#[test]
+fn renamed_import_missing_note_and_coverage_gaps_render_plain_text() {
+    let mut output = payments();
+    let count = output["relationships"].as_array().unwrap().len();
+    output["total"] = json!({"kind": "at_least", "count": count});
+    output["missing"] = json!([
+        {
+            "gap": "no_supporting_evidence",
+            "evidence": "renamed_import",
+            "check": "read_source",
+            "renamed_import": { "at": at("use1.py"), "line": 1 }
+        }
+    ]);
+    let (code, stdout, stderr) = map(output.clone(), &[]);
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    let expected_with_site = "Note  Open: A file imports this name, or may import it, under another name. AIRK does not follow uses under that name. See use1.py, line 1.";
+    assert!(
+        stdout.lines().any(|line| line == expected_with_site),
+        "expected `{expected_with_site}` in:\n{stdout}"
+    );
+
+    // C1: When a map spans multiple folders, the note names the folder too.
+    let mut multi = answered("map", output.clone());
+    multi["reply"]["status"]["members"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "index_id": "idx_22222222222222222222222222222222",
+            "name": "Importer",
+            "revision": REVISION
+        }));
+    multi["reply"]["status"]["folders"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "index_id": "idx_22222222222222222222222222222222",
+            "describes": "folder",
+            "state": "current",
+            "checked_unix_ms": 1000
+        }));
+    let (code, stdout, stderr) = ask(&mut scripted([multi]), &["map", "settlement_date"]);
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    let expected_multi = "Note  Open: A file imports this name, or may import it, under another name. AIRK does not follow uses under that name. See Payments:use1.py, line 1.";
+    assert!(
+        stdout.lines().any(|line| line == expected_multi),
+        "expected `{expected_multi}` in:\n{stdout}"
+    );
+
+    // Old reply without renamed_import site still renders cleanly.
+    output["missing"] = json!([
+        {"gap": "no_supporting_evidence", "evidence": "renamed_import", "check": "read_source"}
+    ]);
+    let (code, stdout, stderr) = map(output, &[]);
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    let expected_legacy = "Note  Open: A file imports this name, or may import it, under another name. AIRK does not follow uses under that name. To settle it, read the cited source.";
+    assert!(
+        stdout.lines().any(|line| line == expected_legacy),
+        "expected `{expected_legacy}` in:\n{stdout}"
+    );
+}
+
 /// The five outcomes of one reference to a workbook cell.
 fn judged(outcome: &str, extra: Value) -> Value {
     with(

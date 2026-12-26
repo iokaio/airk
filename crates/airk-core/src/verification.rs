@@ -576,6 +576,7 @@ pub enum SourceCheckState {
     Mismatch,
     Missing,
     Unreadable,
+    FileInUse,
     OutOfScope,
     ChangedDuringCheck,
     BudgetExhausted,

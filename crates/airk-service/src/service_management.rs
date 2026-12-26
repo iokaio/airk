@@ -8,12 +8,13 @@ mod mailbox;
 mod mailbox_tests;
 mod maintenance;
 mod observation;
+mod oversized;
 
 use airk_catalog_control::registry_console::{console_page, console_page_role};
 use airk_core::{
     catalog_management::CatalogRevisionChanged,
     identity::Incarnation,
-    service::{ControlMethod, ControlResponse, JobError, ProjectBinding},
+    service::{CatalogClock, ControlMethod, ControlResponse, JobError, ProjectBinding},
 };
 use airk_store::service::registry::{
     ServiceRegistry,
@@ -47,6 +48,66 @@ impl std::error::Error for UnregisteredAdministrativeBinding {}
 /// The time of one connection, with the look before it.
 const CONNECTION_BUDGET: Duration = Duration::from_secs(15);
 
+/// How long a folder change waits for a running automatic check to yield
+/// at a safe point before refusing with a timeout message.
+const AUTOMATIC_CHECK_STOP_WAIT: Duration = Duration::from_secs(5);
+const AUTOMATIC_CHECK_STOP_POLL: Duration = Duration::from_millis(25);
+
+#[cfg(test)]
+static BEFORE_STOP_WAIT_POLL_HOOK: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(test)]
+type StopWaitPollResultHook = Box<
+    dyn Fn(&anyhow::Result<airk_store::service::registry::YieldAuditObservation>) + Send + Sync,
+>;
+
+#[cfg(test)]
+static STOP_WAIT_POLL_RESULT_HOOK: std::sync::Mutex<Option<StopWaitPollResultHook>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(test)]
+fn notify_before_stop_wait_poll() {
+    if let Some(hook) = BEFORE_STOP_WAIT_POLL_HOOK
+        .lock()
+        .expect("stop-wait hook lock")
+        .take()
+    {
+        hook();
+    }
+}
+
+#[cfg(test)]
+fn notify_stop_wait_poll_result(
+    result: &anyhow::Result<airk_store::service::registry::YieldAuditObservation>,
+) {
+    if let Some(hook) = STOP_WAIT_POLL_RESULT_HOOK
+        .lock()
+        .expect("stop-wait result hook lock")
+        .as_ref()
+    {
+        hook(result);
+    }
+}
+
+fn unix_ms_now() -> Result<u64> {
+    Ok(std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis()
+        .try_into()?)
+}
+
+enum PreemptStep {
+    SavedReplay,
+    Ready {
+        project: Option<ProjectBinding>,
+    },
+    Stopping {
+        project: ProjectBinding,
+        job: airk_core::identity::Sha256Digest,
+    },
+}
+
 enum ManagementReply {
     Control(oneshot::Sender<ControlResponse>),
 }
@@ -64,8 +125,14 @@ enum Envelope {
         Option<airk_https::admin_plane::NativeDispatchCheck>,
     ),
     Missing(airk_catalog_control::catalog_source_change_control::NativeMissingSourceEvent),
+    /// A folder that is over a size limit, with what to leave out.
+    Oversized(
+        ProjectBinding,
+        Box<airk_core::source_policy::OversizedIndex>,
+    ),
     AdministrativeRead(
         ProjectBinding,
+        airk_supervisor::project_supervisor::ResidentDemand,
         oneshot::Sender<Result<airk_supervisor::project_supervisor::NativeAdministrativeRead>>,
     ),
     /// A review or a change that lets agents read a folder, with the look that
@@ -81,8 +148,24 @@ enum Envelope {
     Open(
         Box<airk_catalog_control::catalog_authority::OpenConnectRequest>,
         Look,
+        airk_supervisor::project_supervisor::ResidentDemand,
         oneshot::Sender<Result<airk_supervisor::project_supervisor::ScopedConnectionDelivery>>,
     ),
+    PreemptAutomaticAudit {
+        index_id: airk_core::index_catalog::IndexId,
+        caller: Incarnation,
+        key: airk_core::service::RequestKey,
+        expected_catalog_revision: Option<airk_core::index_catalog::CatalogRevision>,
+        now_ms: u64,
+        suspend_ms: u64,
+        reply: oneshot::Sender<Result<PreemptStep>>,
+    },
+    ClearAutomaticAuditSuspension {
+        project: ProjectBinding,
+        now_ms: u64,
+        deadline: Instant,
+        reply: oneshot::Sender<Result<()>>,
+    },
 }
 
 /// Receive under a freeze already observed by the metadata actor. The native
@@ -109,7 +192,7 @@ fn receive_checkpoint_frozen(
                         code: "runtime_upgrade_in_progress".into(),
                     });
                 }
-                Envelope::AdministrativeRead(_, reply) => {
+                Envelope::AdministrativeRead(_, _, reply) => {
                     active.fetch_sub(1, Ordering::AcqRel);
                     let _ = reply.send(Err(anyhow::anyhow!("runtime_upgrade_in_progress")));
                 }
@@ -117,13 +200,25 @@ fn receive_checkpoint_frozen(
                     active.fetch_sub(1, Ordering::AcqRel);
                     let _ = reply.send(Err(anyhow::anyhow!("runtime_upgrade_in_progress")));
                 }
-                Envelope::Open(_, _, reply) => {
+                Envelope::Open(_, _, _, reply) => {
+                    active.fetch_sub(1, Ordering::AcqRel);
+                    let _ = reply.send(Err(anyhow::anyhow!("runtime_upgrade_in_progress")));
+                }
+                Envelope::PreemptAutomaticAudit { reply, .. } => {
+                    active.fetch_sub(1, Ordering::AcqRel);
+                    let _ = reply.send(Err(anyhow::anyhow!("runtime_upgrade_in_progress")));
+                }
+                Envelope::ClearAutomaticAuditSuspension { reply, .. } => {
                     active.fetch_sub(1, Ordering::AcqRel);
                     let _ = reply.send(Err(anyhow::anyhow!("runtime_upgrade_in_progress")));
                 }
                 Envelope::Missing(_) => {
                     active.fetch_sub(1, Ordering::AcqRel);
                     accepted_missing.fetch_sub(1, Ordering::AcqRel);
+                }
+                // The next failed scan measures the folder again.
+                Envelope::Oversized(..) => {
+                    active.fetch_sub(1, Ordering::AcqRel);
                 }
             }
             true
@@ -174,6 +269,7 @@ impl airk_supervisor::source_supervisor::MissingSourceReporter for MissingReport
         }
     }
 }
+use oversized::OversizedWork;
 struct MissingWork {
     event: airk_catalog_control::catalog_source_change_control::NativeMissingSourceEvent,
     nonce: Option<Incarnation>,
@@ -248,9 +344,19 @@ impl MissingWork {
         ) {
             anyhow::bail!("native accepted fence continuation pending");
         }
-        native
-            .coordinator
-            .apply_fenced(registry, &draft.request, draft.preview_digest)?;
+        if let Err(error) =
+            (native.coordinator).apply_own_fenced(registry, &draft.request, draft.preview_digest)
+        {
+            // Nothing was saved, so the next attempt reviews the index as it is then.
+            if registry
+                .catalog_fence_observation(draft.request.caller, &draft.request.key)?
+                .is_none()
+            {
+                self.draft = None;
+                self.nonce = None;
+            }
+            return Err(error);
+        }
         // The watcher commits directly on the metadata actor, without a
         // CatalogApply request returning through the service listener.
         if let Some(on_retired) = &native.on_missing_retired
@@ -387,6 +493,7 @@ impl CatalogRuntime {
         registry: &mut ServiceRegistry,
         request: airk_catalog_control::catalog_authority::OpenConnectRequest,
         look: Look,
+        demand: airk_supervisor::project_supervisor::ResidentDemand,
     ) -> Result<airk_supervisor::project_supervisor::ScopedConnectionDelivery> {
         self.reconcile(registry)?;
         anyhow::ensure!(
@@ -397,7 +504,7 @@ impl CatalogRuntime {
             airk_catalog_control::catalog_coordinator::CatalogRevisionChanged
         );
         self.control
-            .issue_open(request, look, Duration::from_secs(300))
+            .issue_open(request, look, Duration::from_secs(300), demand)
     }
     fn pending_cleanup(&self) -> bool {
         self.policy_completions_pending
@@ -448,6 +555,8 @@ pub struct Management {
     root: PathBuf,
     /// `None` without a catalog.
     eyes: Option<Eyes>,
+    supervisor_control: Option<airk_supervisor::project_supervisor::CatalogControlHandle>,
+    stop_wait_budget: Duration,
     checkpoint_pause: Arc<AtomicBool>,
     checkpoint_observed: Arc<AtomicBool>,
     sender: Option<Arc<mailbox::Sender>>,
@@ -518,6 +627,12 @@ fn failure_response(error: &anyhow::Error, read_only: bool) -> ControlResponse {
             code: refused.code().into(),
         };
     }
+    if let Some(refused) = error.downcast_ref::<airk_core::generated_files::GeneratedFilesRefused>()
+    {
+        return ControlResponse::Failure {
+            code: refused.code().into(),
+        };
+    }
     // An index setup review that refused its folders names why (missing,
     // overlapping, occupied, redirected) instead of the generic code.
     if let Some(refused) =
@@ -554,6 +669,11 @@ fn failure_response(error: &anyhow::Error, read_only: bool) -> ControlResponse {
             code: SourceFoldersFixed::CODE.into(),
         };
     }
+    if error.is::<airk_store::service::registry::ExclusionJobNotCancelable>() {
+        return ControlResponse::Failure {
+            code: airk_store::service::registry::ExclusionJobNotCancelable::CODE.into(),
+        };
+    }
     // A folder that overlaps the installation, the private state or index
     // storage is refused alike when the change is reviewed and when it commits.
     if error.is::<airk_store::service::registry::SourceBoundary>() {
@@ -573,7 +693,18 @@ fn failure_response(error: &anyhow::Error, read_only: bool) -> ControlResponse {
     if let Some(busy) = error.downcast_ref::<airk_core::catalog_source_change::SourceChangeBusy>() {
         return ControlResponse::SourceChangeBusy {
             code: "source_change_jobs_pending".into(),
-            busy: *busy,
+            busy: busy.clone(),
+        };
+    }
+    // The registry was busy before anything was saved. This is the refusal of a
+    // write blocked before mailbox admission, so the same request may come again.
+    if error.is::<airk_catalog_control::catalog_coordinator::CatalogApplyRejectedNoEffects>()
+        && error.downcast_ref::<airk_core::catalog_fences::FencePrepareRejected>()
+            == Some(&airk_core::catalog_fences::FencePrepareRejected::NotStarted)
+        && airk_store::service::registry::is_sqlite_contention(error)
+    {
+        return ControlResponse::Failure {
+            code: "registry_busy".into(),
         };
     }
     if error
@@ -765,10 +896,50 @@ fn catalog_request(
             }))
         }
         ControlMethod::CatalogSourceMutationDraft { selection } => {
-            Ok(Some(ControlResponse::CatalogSourceMutationDraft {
-                draft: airk_catalog_control::catalog_source_change_control::draft(
-                    registry, control, selection,
-                )?,
+            let draft = airk_catalog_control::catalog_source_change_control::draft(
+                registry, control, selection,
+            )?;
+            if matches!(
+                selection.change,
+                airk_core::catalog_source_draft::SourceMutationSelection::TrimPath { .. }
+                    | airk_core::catalog_source_draft::SourceMutationSelection::UnblockPath { .. }
+                    | airk_core::catalog_source_draft::SourceMutationSelection::ReplaceSizeExclusions { .. }
+                    | airk_core::catalog_source_draft::SourceMutationSelection::ChooseGeneratedFiles { .. }
+                    | airk_core::catalog_source_draft::SourceMutationSelection::AddRoot { .. }
+                    | airk_core::catalog_source_draft::SourceMutationSelection::RemoveRoot { .. }
+            ) && let Ok(now_ms) = unix_ms_now()
+            {
+                let _ = registry.suspend_automatic_audit_for_index(
+                    selection.index_id,
+                    now_ms,
+                    airk_store::service::registry::REVIEW_AUDIT_SUSPEND_MS,
+                );
+            }
+            Ok(Some(ControlResponse::CatalogSourceMutationDraft { draft }))
+        }
+        // This decides only whether the index may be measured. The service
+        // measures it afterwards, without the registry.
+        ControlMethod::CatalogPolicyMeasure {
+            request,
+            preview_digest,
+        } => {
+            anyhow::ensure!(
+                matches!(
+                    request.operation,
+                    airk_core::catalog_management::CatalogOperation::ChangeIndexPolicy { .. }
+                ),
+                "only a change of exclusions is measured"
+            );
+            airk_catalog_control::catalog_source_change_control::review_request(
+                registry,
+                control,
+                request,
+                Some(*preview_digest),
+            )?;
+            Ok(Some(ControlResponse::CatalogPolicyMeasured {
+                request_digest: request.identity()?,
+                size_check: airk_core::size_exclusions::SizeCheck::Unavailable {},
+                generated_files: None,
             }))
         }
         ControlMethod::CatalogPreview { request }
@@ -783,6 +954,19 @@ fn catalog_request(
             let draft = airk_catalog_control::catalog_source_change_control::review_request(
                 registry, control, request, None,
             )?;
+            if let airk_core::catalog_management::CatalogOperation::ChangeIndexPolicy { id, .. }
+            | airk_core::catalog_management::CatalogOperation::BeginIndexSourceChange {
+                id,
+                ..
+            } = &request.operation
+                && let Ok(now_ms) = unix_ms_now()
+            {
+                let _ = registry.suspend_automatic_audit_for_index(
+                    *id,
+                    now_ms,
+                    airk_store::service::registry::REVIEW_AUDIT_SUSPEND_MS,
+                );
+            }
             Ok(Some(ControlResponse::CatalogPreview {
                 preview: draft.preview,
                 preview_digest: draft.preview_digest,
@@ -1164,10 +1348,10 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
             );
         }
         ControlMethod::Cancel { id } => ControlResponse::Job {
-            job: registry.request_cancellation(id)?,
+            job: registry.request_user_cancellation(id)?,
         },
         ControlMethod::CancelPending { id } => ControlResponse::Job {
-            job: registry.cancel_pending(id)?,
+            job: registry.cancel_user_pending(id)?,
         },
         ControlMethod::Logs { .. }
         | ControlMethod::ScopedLogs { .. }
@@ -1185,7 +1369,10 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::CatalogSourceMutationDraft { .. }
         | ControlMethod::CatalogSourceChangeObservation { .. }
         | ControlMethod::CatalogPolicyStatus { .. }
+        | ControlMethod::CatalogMissingExclusions { .. }
         | ControlMethod::CatalogIndexRetirementEvidence { .. }
+        | ControlMethod::CatalogIndexSetupMeasure { .. }
+        | ControlMethod::CatalogPolicyMeasure { .. }
         | ControlMethod::CatalogIndexSetupApply { .. }
         | ControlMethod::CatalogIndexSetupReceipt { .. }
         | ControlMethod::SourceStatus
@@ -1260,15 +1447,21 @@ impl maintenance::RegistryOwner {
         let registry = &mut self.registry;
         let catalog = &mut self.catalog;
         let missing_work = &mut self.missing_work;
+        let oversized_work = &mut self.oversized_work;
         let (method, look, reply, effect_check) = match envelope {
-            Envelope::AdministrativeRead(project, sender) => {
+            Envelope::AdministrativeRead(project, demand, sender) => {
+                if sender.is_closed() {
+                    ctx.active.fetch_sub(1, Ordering::AcqRel);
+                    return;
+                }
                 let result = match (registry.as_ref(), catalog.as_ref()) {
                     (Ok(registry), Some(native)) => native.reconcile(registry).and_then(|_| {
                         anyhow::ensure!(
                             registry.is_registered(project)?,
                             UnregisteredAdministrativeBinding
                         );
-                        native.control.administrative_read(project)
+                        anyhow::ensure!(!sender.is_closed(), "native administrative caller closed");
+                        native.control.administrative_read(project, demand)
                     }),
                     _ => Err(anyhow::anyhow!("native administrative catalog unavailable")),
                 };
@@ -1285,9 +1478,11 @@ impl maintenance::RegistryOwner {
                 let _ = sender.send(result);
                 return;
             }
-            Envelope::Open(request, look, sender) => {
+            Envelope::Open(request, look, demand, sender) => {
                 let result = match (registry.as_mut(), catalog.as_ref()) {
-                    (Ok(registry), Some(native)) => native.connect_open(registry, *request, look),
+                    (Ok(registry), Some(native)) => {
+                        native.connect_open(registry, *request, look, demand)
+                    }
                     _ => Err(anyhow::anyhow!("catalog_authority_unavailable")),
                 };
                 trace_scoped_admission_failure("open", &result);
@@ -1300,8 +1495,85 @@ impl maintenance::RegistryOwner {
                 }
                 return;
             }
+            Envelope::PreemptAutomaticAudit {
+                index_id,
+                caller,
+                key,
+                expected_catalog_revision,
+                now_ms,
+                suspend_ms,
+                reply,
+            } => {
+                let result = match registry.as_mut() {
+                    Ok(registry) => (|| -> Result<PreemptStep> {
+                        if let Some(state) = registry.catalog_state()? {
+                            if registry.catalog_saved_observation(caller, &key)?.is_some() {
+                                return Ok(PreemptStep::SavedReplay);
+                            }
+                            if let Some(expected) = expected_catalog_revision
+                                && state.revision != expected
+                            {
+                                return Err(CatalogRevisionChanged.into());
+                            }
+                        }
+                        match registry
+                            .preempt_automatic_audit_for_index(index_id, now_ms, suspend_ms)?
+                        {
+                            airk_store::service::registry::AutomaticAuditPreempt::Ready {
+                                project,
+                            } => Ok(PreemptStep::Ready { project }),
+                            airk_store::service::registry::AutomaticAuditPreempt::Stopping {
+                                project,
+                                job,
+                            } => Ok(PreemptStep::Stopping { project, job }),
+                        }
+                    })(),
+                    Err(error) => Err(anyhow::anyhow!(registry_failure_code(
+                        error,
+                        "registry_unavailable"
+                    ))),
+                };
+                ctx.active.fetch_sub(1, Ordering::AcqRel);
+                let _ = reply.send(result);
+                return;
+            }
+            Envelope::ClearAutomaticAuditSuspension {
+                project,
+                now_ms,
+                deadline,
+                reply,
+            } => {
+                let result = match registry.as_mut() {
+                    Ok(registry) => registry.with_busy_deadline(deadline, |registry| {
+                        registry.clear_automatic_audit_suspension(project, now_ms)
+                    }),
+                    Err(error) => Err(anyhow::anyhow!(registry_failure_code(
+                        error,
+                        "registry_unavailable"
+                    ))),
+                };
+                ctx.active.fetch_sub(1, Ordering::AcqRel);
+                let _ = reply.send(result);
+                return;
+            }
             Envelope::Request(method, reply, check) => (*method, None, reply, check),
             Envelope::Looked(method, look, reply, check) => (*method, Some(look), reply, check),
+            Envelope::Oversized(project, measured) => {
+                let work = OversizedWork::new(project, measured, Instant::now());
+                match oversized_work
+                    .iter_mut()
+                    .find(|known| known.project == project)
+                {
+                    // The newest scan is the one that counts.
+                    Some(known) => *known = work,
+                    None => oversized_work.push_back(work),
+                }
+                // It can wait for the user's work for a long time. It holds up
+                // neither an upgrade nor the end of the service, because the
+                // next failed scan measures the folder again.
+                ctx.active.fetch_sub(1, Ordering::AcqRel);
+                return;
+            }
             Envelope::Missing(event) => {
                 if missing_work.iter().any(|work| {
                     work.event.binding() == event.binding()
@@ -1457,6 +1729,7 @@ impl Management {
     ) -> Result<Self> {
         let strict_catalog = catalog_binding.is_some();
         let eyes = (catalog_binding.as_ref()).map(|binding| binding.eyes.clone());
+        let supervisor_control = (catalog_binding.as_ref()).map(|binding| binding.control.clone());
         let (sender, receiver) = mailbox::channel(32);
         let pending = Arc::new(AtomicUsize::new(0));
         let missing = Arc::new(AtomicUsize::new(0));
@@ -1510,7 +1783,21 @@ impl Management {
                     None => {
                         let registry =
                             ServiceRegistry::open(&root, instance).and_then(|mut registry| {
-                                registry.record_service_instance(&_ownership, instance)?;
+                                let damaged = registry
+                                    .record_service_instance_with_audit_diagnostics(
+                                        &_ownership,
+                                        instance,
+                                    )?;
+                                for (project, detail) in damaged {
+                                    let _ = airk_host::service_logs::record_service_error(
+                                        &root,
+                                        "automatic_audit_schedule_damaged",
+                                        "automatic_audit_schedule_damaged",
+                                        &anyhow::anyhow!(
+                                            "project {project} automatic check schedule damaged: {detail}"
+                                        ),
+                                    );
+                                }
                                 airk_host::install_layout::record_registry_root(
                                     &_ownership,
                                     registry.incarnation()?,
@@ -1542,7 +1829,7 @@ impl Management {
                     recovery_fenced,
                 };
                 actor.run(
-                    maintenance::RegistryOwner::new(registry, catalog),
+                    maintenance::RegistryOwner::new(registry, catalog, instance),
                     |available| {
                         let result = if available {
                             bootstrap
@@ -1558,6 +1845,8 @@ impl Management {
         let management = Self {
             root: registry_root,
             eyes,
+            supervisor_control,
+            stop_wait_budget: AUTOMATIC_CHECK_STOP_WAIT,
             checkpoint_pause,
             checkpoint_observed,
             sender: Some(Arc::new(sender)),
@@ -1588,18 +1877,31 @@ impl Management {
         deadline: Instant,
         ask: impl Fn(&ServiceRegistry) -> Result<()> + Send + Sync + 'static,
     ) -> Result<Look> {
+        self.look_ahead_with(deadline, ask)
+            .await
+            .map(|(look, _)| look)
+    }
+
+    async fn look_ahead_with<T: Send + 'static>(
+        &self,
+        deadline: Instant,
+        ask: impl Fn(&ServiceRegistry) -> Result<T> + Send + Sync + 'static,
+    ) -> Result<(Look, Option<T>)> {
         let Some(eyes) = &self.eyes else {
-            return Ok(Look::default());
+            return Ok((Look::default(), None));
         };
         let ask = Arc::new(ask);
         let seen = look::looking(eyes, deadline, |look| {
             let (root, ask) = (self.root.clone(), Arc::clone(&ask));
             async move {
                 tokio::task::spawn_blocking(move || {
-                    ServiceRegistry::with_saved_before(&root, Some(deadline), None, |registry| {
-                        registry.with_look(&look, |registry| ask(registry))
-                    })?;
-                    Ok(look)
+                    let answer = ServiceRegistry::with_saved_before(
+                        &root,
+                        Some(deadline),
+                        None,
+                        |registry| registry.with_look(&look, |registry| ask(registry)),
+                    )?;
+                    Ok((look, Some(answer)))
                 })
                 .await?
             }
@@ -1608,10 +1910,188 @@ impl Management {
         match seen {
             // The call itself says what is wrong with it or with the registry.
             Err(error) if !airk_store::service::registry::source_scope_retryable(&error) => {
-                Ok(Look::default())
+                Ok((Look::default(), None))
             }
             seen => seen,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_stop_wait_budget(mut self, budget: Duration) -> Self {
+        self.stop_wait_budget = budget;
+        self
+    }
+
+    async fn clear_automatic_audit_suspension(&self, project: ProjectBinding) {
+        self.clear_automatic_audit_suspension_within(project, Duration::from_secs(1))
+            .await;
+    }
+
+    async fn clear_automatic_audit_suspension_within(
+        &self,
+        project: ProjectBinding,
+        budget: Duration,
+    ) {
+        let Ok(now_ms) = unix_ms_now() else {
+            return;
+        };
+        let deadline = Instant::now() + budget;
+        let _ = self
+            .request_in_process(deadline, |reply| Envelope::ClearAutomaticAuditSuspension {
+                project,
+                now_ms,
+                deadline,
+                reply,
+            })
+            .await;
+    }
+
+    /// Before applying a folder change (`ChangeIndexPolicy` or
+    /// `BeginIndexSourceChange`), yield any running automatic check and wait
+    /// asynchronously (off the metadata actor thread) up to `stop_wait_budget`
+    /// for it to stop at a safe point.
+    async fn preempt_folder_change_automatic_check(
+        &self,
+        index_id: airk_core::index_catalog::IndexId,
+        caller: Incarnation,
+        key: airk_core::service::RequestKey,
+        expected_catalog_revision: Option<airk_core::index_catalog::CatalogRevision>,
+        effect_check: Option<&airk_https::admin_plane::NativeDispatchCheck>,
+    ) -> std::result::Result<Option<ProjectBinding>, Box<ControlResponse>> {
+        if let Some(refusal) = effect_refusal(effect_check) {
+            return Err(Box::new(refusal));
+        }
+        let now_ms = unix_ms_now().unwrap_or(0);
+        let preempt = self
+            .request_in_process(Instant::now() + Duration::from_secs(3), |reply| {
+                Envelope::PreemptAutomaticAudit {
+                    index_id,
+                    caller,
+                    key,
+                    expected_catalog_revision,
+                    now_ms,
+                    suspend_ms: airk_store::service::registry::APPLY_SUSPEND_MS,
+                    reply,
+                }
+            })
+            .await;
+        let (project, job) = match preempt {
+            Ok(PreemptStep::SavedReplay) => return Ok(None),
+            Ok(PreemptStep::Ready { project }) => return Ok(project),
+            Ok(PreemptStep::Stopping { project, job }) => (project, job),
+            Err(error) => {
+                if let Some(busy) =
+                    error.downcast_ref::<airk_core::catalog_source_change::SourceChangeBusy>()
+                {
+                    return Err(Box::new(ControlResponse::SourceChangeBusy {
+                        code: "source_change_jobs_pending".into(),
+                        busy: busy.clone(),
+                    }));
+                }
+                let text = error.to_string();
+                if text == "runtime_upgrade_in_progress"
+                    || text == "registry_unavailable"
+                    || text
+                        == airk_store::service::registry::catalog::RegistrySchemaUnsupported::CODE
+                {
+                    return Err(Box::new(ControlResponse::Failure { code: text }));
+                }
+                if error
+                    .downcast_ref::<airk_supervisor::project_supervisor::ConnectionSetupPending>()
+                    .is_some()
+                    || airk_store::service::registry::is_sqlite_contention(&error)
+                {
+                    return Err(Box::new(ControlResponse::Failure {
+                        code: "registry_busy".into(),
+                    }));
+                }
+                // Fail closed: an unexpected error while checking or yielding
+                // automatic checks must refuse the change rather than bypassing
+                // the wait.
+                return Err(Box::new(failure_response(&error, false)));
+            }
+        };
+        if let Some(control) = &self.supervisor_control {
+            control.wake_work_control(project);
+        }
+        let last_seen_job = airk_core::catalog_source_change::BlockingJob {
+            id: job,
+            kind: airk_core::service::JobKind::Verify,
+            state: airk_core::service::JobState::Running,
+            automatic: true,
+            work: Some(airk_core::service_progress::JobWork::Checking),
+            can_stop: Some(true),
+        };
+        #[cfg(test)]
+        notify_before_stop_wait_poll();
+        let stop_deadline = tokio::time::Instant::now() + self.stop_wait_budget;
+        let std_deadline = Instant::now() + self.stop_wait_budget;
+        loop {
+            if let Some(refusal) = effect_refusal(effect_check) {
+                self.clear_automatic_audit_suspension_within(project, Duration::from_millis(200))
+                    .await;
+                return Err(Box::new(refusal));
+            }
+            if tokio::time::Instant::now() >= stop_deadline {
+                break;
+            }
+            let root = self.root.clone();
+            let poll = tokio::task::spawn_blocking(move || {
+                let result = ServiceRegistry::with_saved_before(
+                    &root,
+                    Some(std_deadline),
+                    None,
+                    |registry| registry.observe_yielding_automatic_audit(index_id, project, job),
+                );
+                #[cfg(test)]
+                notify_stop_wait_poll_result(&result);
+                result
+            });
+            let Ok(observed) = tokio::time::timeout_at(stop_deadline, poll).await else {
+                break;
+            };
+            match observed {
+                Ok(Ok(airk_store::service::registry::YieldAuditObservation::Settled)) => {
+                    return Ok(Some(project));
+                }
+                Ok(Ok(airk_store::service::registry::YieldAuditObservation::Blocked(busy))) => {
+                    self.clear_automatic_audit_suspension_within(
+                        project,
+                        Duration::from_millis(200),
+                    )
+                    .await;
+                    return Err(Box::new(ControlResponse::SourceChangeBusy {
+                        code: "source_change_jobs_pending".into(),
+                        busy,
+                    }));
+                }
+                Ok(Ok(airk_store::service::registry::YieldAuditObservation::StillRunning))
+                | Ok(Err(_))
+                | Err(_) => {}
+            }
+            let now = tokio::time::Instant::now();
+            if now >= stop_deadline {
+                break;
+            }
+            tokio::time::sleep(
+                AUTOMATIC_CHECK_STOP_POLL.min(stop_deadline.saturating_duration_since(now)),
+            )
+            .await;
+        }
+        self.clear_automatic_audit_suspension_within(project, Duration::from_millis(200))
+            .await;
+        let busy = airk_core::catalog_source_change::SourceChangeBusy {
+            index_id,
+            pending_jobs: 0,
+            running_jobs: 1,
+            jobs: vec![last_seen_job],
+            jobs_truncated: false,
+            automatic_check_stop_timed_out: true,
+        };
+        Err(Box::new(ControlResponse::SourceChangeBusy {
+            code: "source_change_jobs_pending".into(),
+            busy,
+        }))
     }
 
     pub async fn request(&self, method: ControlMethod) -> ControlResponse {
@@ -1622,6 +2102,42 @@ impl Management {
         method: ControlMethod,
         effect_check: Option<airk_https::admin_plane::NativeDispatchCheck>,
     ) -> ControlResponse {
+        self.request_guarded_with_look(method, effect_check, None)
+            .await
+    }
+
+    pub(crate) async fn request_guarded_with_look(
+        &self,
+        method: ControlMethod,
+        effect_check: Option<airk_https::admin_plane::NativeDispatchCheck>,
+        capture: Option<&mut Option<(Look, CatalogClock)>>,
+    ) -> ControlResponse {
+        let suspended_project = match &method {
+            ControlMethod::CatalogApply { request, .. } => match &request.operation {
+                airk_core::catalog_management::CatalogOperation::ChangeIndexPolicy {
+                    id, ..
+                }
+                | airk_core::catalog_management::CatalogOperation::BeginIndexSourceChange {
+                    id,
+                    ..
+                } => match self
+                    .preempt_folder_change_automatic_check(
+                        *id,
+                        request.caller,
+                        request.key.clone(),
+                        Some(request.expected_catalog_revision),
+                        effect_check.as_ref(),
+                    )
+                    .await
+                {
+                    Ok(project) => project,
+                    Err(response) => return *response,
+                },
+                _ => None,
+            },
+            _ => None,
+        };
+        let is_cancel = matches!(method, ControlMethod::Cancel { .. });
         let observation = method.is_registry_observation();
         let timeout = if observation {
             airk_core::service::REGISTRY_OBSERVATION_REPLY_BUDGET
@@ -1639,7 +2155,7 @@ impl Management {
                 }
             }
         };
-        let look = match &method {
+        let (look, exclusions_at) = match &method {
             ControlMethod::CatalogPage { request }
                 if request.kind == airk_core::catalog_management::CatalogKind::Memberships
                     && request.project_id.is_some() =>
@@ -1647,13 +2163,23 @@ impl Management {
                 let request = request.clone();
                 let until = (started + timeout * 2 / 3).into_std();
                 match self
-                    .look_ahead(until, move |registry| {
-                        registry.catalog_live_group_page(&request).map(|_| ())
+                    .look_ahead_with(until, move |registry| {
+                        let (page, has_exclusions) =
+                            registry.catalog_live_group_page_with_exclusion_presence(&request)?;
+                        Ok(has_exclusions.then_some(CatalogClock {
+                            namespace: page.namespace,
+                            revision: page.revision,
+                        }))
                     })
                     .await
                 {
-                    Ok(look) => Some(look),
-                    Err(_) => return busy(),
+                    Ok((look, clock)) => (Some(look), clock.flatten()),
+                    Err(_) => {
+                        if let Some(project) = suspended_project {
+                            self.clear_automatic_audit_suspension(project).await;
+                        }
+                        return busy();
+                    }
                 }
             }
             ControlMethod::CatalogPreview { request }
@@ -1670,12 +2196,20 @@ impl Management {
                     })
                     .await
                 {
-                    Ok(look) => Some(look),
-                    Err(_) => return busy(),
+                    Ok(look) => (Some(look), None),
+                    Err(_) => {
+                        if let Some(project) = suspended_project {
+                            self.clear_automatic_audit_suspension(project).await;
+                        }
+                        return busy();
+                    }
                 }
             }
-            _ => None,
+            _ => (None, None),
         };
+        if let (Some(capture), Some(look), Some(clock)) = (capture, &look, exclusions_at) {
+            *capture = Some((look.clone(), clock));
+        }
         let (sender, receiver) = oneshot::channel();
         let reply = ManagementReply::Control(sender);
         let envelope = match look {
@@ -1689,40 +2223,90 @@ impl Management {
             .is_none_or(|queue| queue.try_send(envelope).is_err())
         {
             self.pending.fetch_sub(1, Ordering::AcqRel);
+            if let Some(project) = suspended_project {
+                self.clear_automatic_audit_suspension(project).await;
+            }
             return busy();
         }
-        match tokio::time::timeout_at(started + timeout, receiver).await {
+        let response = match tokio::time::timeout_at(started + timeout, receiver).await {
             Ok(Ok(response)) => response,
             _ if observation => ControlResponse::registry_busy(),
             _ => ControlResponse::Failure {
                 code: REGISTRY_OUTCOME_UNKNOWN.into(),
             },
+        };
+        if let Some(project) = suspended_project
+            && !matches!(response, ControlResponse::CatalogApplied { .. })
+        {
+            self.clear_automatic_audit_suspension(project).await;
         }
+        if is_cancel
+            && let ControlResponse::Job { job } = &response
+            && let Some(control) = &self.supervisor_control
+        {
+            control.wake_work_control(job.project);
+        }
+        response
     }
     pub(crate) async fn request_administrative_read(
         &self,
         project: ProjectBinding,
+        deadline: Instant,
     ) -> Result<airk_supervisor::project_supervisor::NativeAdministrativeRead> {
-        let (sender, receiver) = oneshot::channel();
-        self.pending.fetch_add(1, Ordering::AcqRel);
-        if self.sender.as_ref().is_none_or(|queue| {
-            queue
-                .try_send(Envelope::AdministrativeRead(project, sender))
-                .is_err()
-        }) {
-            self.pending.fetch_sub(1, Ordering::AcqRel);
-            anyhow::bail!("native administrative service busy");
+        use airk_supervisor::project_supervisor::{ConnectionSetupPending, ResidentRead};
+        let budget = deadline.saturating_duration_since(Instant::now());
+        anyhow::ensure!(
+            !budget.is_zero(),
+            "native administrative admission deadline expired"
+        );
+        let read = ResidentRead::new(budget);
+        loop {
+            let demand = read.demand();
+            let result = self
+                .request_in_process(deadline, |reply| {
+                    Envelope::AdministrativeRead(project, demand.clone(), reply)
+                })
+                .await;
+            if matches!(
+                result.as_ref().err().and_then(|error| error.downcast_ref()),
+                Some(ConnectionSetupPending::Queue | ConnectionSetupPending::Draining)
+            ) {
+                demand.withdraw();
+            }
+            match result {
+                Err(error)
+                    if matches!(
+                        error.downcast_ref(),
+                        Some(
+                            ConnectionSetupPending::Draining
+                                | ConnectionSetupPending::Queue
+                                | ConnectionSetupPending::ResidentTurn
+                                | ConnectionSetupPending::ResidentCap { .. }
+                                | ConnectionSetupPending::ResidentMemoryReclaim
+                        )
+                    ) =>
+                {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return Err(error);
+                    }
+                    // The caller owns the wait. The management actor can
+                    // serve other requests while the old owner is reaped.
+                    tokio::time::sleep(left.min(Duration::from_millis(100))).await;
+                    if Instant::now() >= deadline {
+                        return Err(error);
+                    }
+                }
+                result => return result,
+            }
         }
-        tokio::time::timeout(Duration::from_secs(15), receiver)
-            .await
-            .map_err(|_| anyhow::anyhow!("native administrative admission outcome unknown"))?
-            .map_err(|_| anyhow::anyhow!("native administrative owner unavailable"))?
     }
     /// U105: the service's own open-read handler admits one whole index in
     /// process; the result is consumed only by `take_in_process`.
     pub(crate) async fn connect_open(
         &self,
         request: airk_catalog_control::catalog_authority::OpenConnectRequest,
+        demand: airk_supervisor::project_supervisor::ResidentDemand,
     ) -> Result<airk_supervisor::project_supervisor::ScopedConnectionDelivery> {
         let deadline = Instant::now() + CONNECTION_BUDGET;
         let look = if request.needs_look() {
@@ -1733,7 +2317,7 @@ impl Management {
             Look::default()
         };
         self.request_in_process(deadline, |sender| {
-            Envelope::Open(Box::new(request), look, sender)
+            Envelope::Open(Box::new(request), look, demand, sender)
         })
         .await
     }
@@ -1807,6 +2391,14 @@ impl Management {
             sender: self.sender.as_ref().map(Arc::downgrade).unwrap_or_default(),
             pending: self.pending.clone(),
             missing: self.missing.clone(),
+        })
+    }
+    pub(crate) fn oversized_reporter(
+        &self,
+    ) -> Arc<dyn airk_supervisor::project_supervisor::OversizedIndexReporter> {
+        Arc::new(oversized::Reporter {
+            sender: self.sender.as_ref().map(Arc::downgrade).unwrap_or_default(),
+            pending: self.pending.clone(),
         })
     }
 }
@@ -1913,6 +2505,36 @@ mod tests {
         assert!(matches!(response, ControlResponse::Failure { .. }));
         assert!(registry.catalog_state()?.is_none());
         Ok(())
+    }
+
+    #[test]
+    fn a_change_that_could_not_start_to_write_may_be_sent_again() {
+        use airk_catalog_control::catalog_coordinator::CatalogApplyRejectedNoEffects;
+        use airk_core::catalog_fences::FencePrepareRejected;
+        for (cause, rejected, expected) in [
+            (
+                rusqlite::ffi::SQLITE_BUSY,
+                FencePrepareRejected::NotStarted,
+                "registry_busy",
+            ),
+            (
+                rusqlite::ffi::SQLITE_FULL,
+                FencePrepareRejected::NotStarted,
+                "catalog_preparation_rejected",
+            ),
+            (
+                rusqlite::ffi::SQLITE_BUSY,
+                FencePrepareRejected::Capacity,
+                "catalog_preparation_rejected",
+            ),
+        ] {
+            let cause = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(cause), None);
+            let error = anyhow::Error::from(cause)
+                .context(rejected)
+                .context(CatalogApplyRejectedNoEffects);
+            let answer = failure_response(&error, false);
+            assert!(matches!(answer, ControlResponse::Failure { code } if code == expected));
+        }
     }
 
     #[test]
@@ -2120,6 +2742,8 @@ mod tests {
             let management = Arc::new(Management {
                 root: PathBuf::new(),
                 eyes: Some(look::eyes_here()),
+                supervisor_control: None,
+                stop_wait_budget: AUTOMATIC_CHECK_STOP_WAIT,
                 checkpoint_pause: Arc::new(AtomicBool::new(false)),
                 checkpoint_observed: Arc::new(AtomicBool::new(false)),
                 sender: Some(Arc::new(sender)),
@@ -2184,6 +2808,8 @@ mod tests {
         let management = Management {
             root: PathBuf::new(),
             eyes: Some(look::eyes_here()),
+            supervisor_control: None,
+            stop_wait_budget: AUTOMATIC_CHECK_STOP_WAIT,
             checkpoint_pause: Arc::new(AtomicBool::new(false)),
             checkpoint_observed: Arc::new(AtomicBool::new(false)),
             sender: Some(Arc::new(sender)),
@@ -2426,6 +3052,7 @@ mod tests {
                     additional_roots: vec![],
                     setup_watch: false,
                     exclusions: vec![],
+                    generated_files: None,
                 },
             })
             .await;
@@ -2551,6 +3178,8 @@ mod tests {
             let management = Management {
                 root: PathBuf::new(),
                 eyes: Some(look::eyes_here()),
+                supervisor_control: None,
+                stop_wait_budget: AUTOMATIC_CHECK_STOP_WAIT,
                 checkpoint_pause: Arc::new(AtomicBool::new(false)),
                 checkpoint_observed: Arc::new(AtomicBool::new(false)),
                 sender: Some(Arc::new(sender)),
@@ -2666,6 +3295,8 @@ mod tests {
         let management = Management {
             root: PathBuf::new(),
             eyes: Some(look::eyes_here()),
+            supervisor_control: None,
+            stop_wait_budget: AUTOMATIC_CHECK_STOP_WAIT,
             checkpoint_pause: Arc::new(AtomicBool::new(false)),
             checkpoint_observed: Arc::new(AtomicBool::new(false)),
             sender: Some(Arc::new(sender)),
@@ -2951,6 +3582,749 @@ mod tests {
         assert!(
             console_page(&mut registry, None, revision, 32, 300).is_err(),
             "changed registry accepted old pagination identity"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn folder_change_preempt_waits_for_running_automatic_check_and_reports_timeout_when_stuck()
+    -> Result<()> {
+        let owner = airk_host::test_support::tempdir()?;
+        let root = owner.path().canonicalize()?.join("control");
+        crate::local_ipc::prepare_root(&root)?;
+        let instance = Incarnation::from_bytes([151; 16]);
+        let lease = Arc::new(airk_store::service::ServiceLease::acquire(&root)?);
+        let project = ProjectRegistration::new(
+            owner.path().join("source").to_str().unwrap().into(),
+            owner.path().join("data").to_str().unwrap().into(),
+            "preempt-mgmt".into(),
+        )?;
+        let index_id =
+            airk_core::index_catalog::IndexId::from_identity(Incarnation::from_bytes([152; 16]));
+        let (ns, epoch, job_id) = {
+            let mut registry = ServiceRegistry::open(&root, instance)?;
+            registry.register(&project)?;
+            let sql = rusqlite::Connection::open(root.join("service-1.4.sqlite3"))?;
+            sql.execute(
+                "INSERT INTO index_definitions VALUES(?1,?2,?2,?3,?4,'collections-1.4',?5,'Preempt',1,1,0,NULL,0,'complete')",
+                rusqlite::params![
+                    index_id.to_string(),
+                    project.binding.to_string(),
+                    project.root,
+                    project.data_root,
+                    project.collection
+                ],
+            )?;
+            let intent = serde_json::to_vec(&serde_json::json!({
+                "version": 1,
+                "head": {
+                    "incarnation": Incarnation::from_bytes([153; 16]),
+                    "sequence": 0,
+                    "digest": airk_core::identity::Sha256Digest::from_bytes([154; 32])
+                },
+                "allowance": 512u64 << 20
+            }))?;
+            sql.execute(
+                "INSERT INTO service_background_audit(project,revision,campaign,job,parked,manual,intent,coverage,blocked,next_ms)
+                 VALUES(?1,1,0,NULL,0,0,?2,NULL,NULL,0)",
+                rusqlite::params![project.binding.to_string(), intent],
+            )?;
+            let auto_job = registry.enqueue_automatic_audit(
+                project.binding,
+                1,
+                Incarnation::from_bytes([155; 16]),
+                Incarnation::from_bytes([156; 16]),
+                0,
+            )?;
+            let mut worker_lease =
+                airk_store::service::ProjectLease::acquire(&root, project.binding)?;
+            registry.admit_worker(&mut worker_lease)?;
+            registry
+                .claim_job_id(&worker_lease, auto_job.id)?
+                .expect("running automatic check");
+            let (ns, epoch) = registry.saved_request_epoch()?;
+            (ns, epoch, auto_job.id)
+        };
+        let (log, _logs) = airk_host::service_logs::Log::start(root.clone(), instance);
+        let sources = airk_supervisor::source_supervisor::SourceSupervisor::start(
+            root.clone(),
+            instance,
+            log.clone(),
+        )?;
+        let management = Management::start_with_catalog(
+            root.clone(),
+            instance,
+            sources.wake_handle(),
+            log,
+            lease,
+            None,
+            None,
+        )?
+        .with_stop_wait_budget(Duration::from_millis(200));
+
+        // 1. Stuck running automatic check -> times out with automatic_check_stop_timed_out = true.
+        let key1 = airk_core::service::RequestKey {
+            namespace: ns,
+            epoch,
+            nonce: Incarnation::from_bytes([158; 16]),
+        };
+        let Err(timeout_err) = management
+            .preempt_folder_change_automatic_check(
+                index_id,
+                Incarnation::from_bytes([159; 16]),
+                key1,
+                None,
+                None,
+            )
+            .await
+        else {
+            anyhow::bail!("expected SourceChangeBusy on stop timeout");
+        };
+        let ControlResponse::SourceChangeBusy { code, busy } = *timeout_err else {
+            anyhow::bail!(
+                "expected SourceChangeBusy on stop timeout, got {}",
+                serde_json::to_value(&*timeout_err)?
+            );
+        };
+        assert_eq!(code, "source_change_jobs_pending");
+        assert!(busy.automatic_check_stop_timed_out);
+        assert_eq!(busy.jobs.len(), 1);
+        assert_eq!(busy.jobs[0].id, job_id);
+        assert!(busy.jobs[0].automatic);
+
+        // 2. Yielding automatic check that stops promptly -> preempt succeeds with Ok(Some(project)).
+        let root_bg = root.clone();
+        let stopper = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline {
+                if let Ok(saved) = ServiceRegistry::open_saved(&root_bg)
+                    && saved.cancellation_requested(job_id).unwrap_or(false)
+                {
+                    let sql =
+                        rusqlite::Connection::open(root_bg.join("service-1.4.sqlite3")).unwrap();
+                    let canceled =
+                        serde_json::to_vec(&airk_core::service::JobOutcome::Canceled).unwrap();
+                    sql.execute(
+                        "UPDATE service_jobs SET state='canceled', outcome=?1 WHERE id=?2",
+                        rusqlite::params![canceled, job_id.to_string()],
+                    )
+                    .unwrap();
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            panic!("cancellation was never requested for yielding automatic check");
+        });
+        let management_fast = management.with_stop_wait_budget(Duration::from_secs(3));
+        let key2 = airk_core::service::RequestKey {
+            namespace: ns,
+            epoch,
+            nonce: Incarnation::from_bytes([160; 16]),
+        };
+        let result = management_fast
+            .preempt_folder_change_automatic_check(
+                index_id,
+                Incarnation::from_bytes([159; 16]),
+                key2,
+                None,
+                None,
+            )
+            .await;
+        stopper.join().expect("stopper thread");
+        assert_eq!(result.ok(), Some(Some(project.binding)));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn unexpected_preempt_error_fails_closed_without_running_apply() -> Result<()> {
+        let owner = airk_host::test_support::tempdir()?;
+        let root = owner.path().canonicalize()?.join("control");
+        crate::local_ipc::prepare_root(&root)?;
+        let instance = Incarnation::from_bytes([161; 16]);
+        let lease = Arc::new(airk_store::service::ServiceLease::acquire(&root)?);
+        let project = ProjectRegistration::new(
+            owner.path().join("source").to_str().unwrap().into(),
+            owner.path().join("data").to_str().unwrap().into(),
+            "preempt-fail-closed".into(),
+        )?;
+        let index_id =
+            airk_core::index_catalog::IndexId::from_identity(Incarnation::from_bytes([162; 16]));
+        let (ns, epoch) = {
+            let mut registry = ServiceRegistry::open(&root, instance)?;
+            registry.register(&project)?;
+            let sql = rusqlite::Connection::open(root.join("service-1.4.sqlite3"))?;
+            sql.execute(
+                "INSERT INTO index_definitions VALUES(?1,?2,?2,?3,?4,'collections-1.4',?5,'Corrupt',1,1,0,NULL,0,'complete')",
+                rusqlite::params![
+                    index_id.to_string(),
+                    project.binding.to_string(),
+                    project.root,
+                    project.data_root,
+                    project.collection
+                ],
+            )?;
+            registry.saved_request_epoch()?
+        };
+        let (log, _logs) = airk_host::service_logs::Log::start(root.clone(), instance);
+        let sources = airk_supervisor::source_supervisor::SourceSupervisor::start(
+            root.clone(),
+            instance,
+            log.clone(),
+        )?;
+        let management = Management::start_with_catalog(
+            root.clone(),
+            instance,
+            sources.wake_handle(),
+            log,
+            lease,
+            None,
+            None,
+        )?;
+        // Corrupt audit intent JSON after startup so Management's open registry
+        // hits an unexpected decode error inside preempt_automatic_audit_for_index.
+        {
+            let sql = rusqlite::Connection::open(root.join("service-1.4.sqlite3"))?;
+            sql.execute(
+                "INSERT INTO service_background_audit(project,revision,campaign,job,parked,manual,intent,coverage,blocked,next_ms)
+                 VALUES(?1,1,0,NULL,0,0,?2,NULL,NULL,0)",
+                rusqlite::params![project.binding.to_string(), b"{corrupt".as_slice()],
+            )?;
+        }
+        let Err(refused) = management
+            .preempt_folder_change_automatic_check(
+                index_id,
+                Incarnation::from_bytes([163; 16]),
+                airk_core::service::RequestKey {
+                    namespace: ns,
+                    epoch,
+                    nonce: Incarnation::from_bytes([164; 16]),
+                },
+                None,
+                None,
+            )
+            .await
+        else {
+            anyhow::bail!("unexpected preempt error must fail closed, not return Ok(None)");
+        };
+        assert_eq!(
+            serde_json::to_value(&*refused)?,
+            serde_json::json!({"status": "failure", "code": "invalid_registry_request"})
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn stale_folder_change_refuses_before_canceling_running_automatic_check() -> Result<()> {
+        let owner = airk_host::test_support::tempdir()?;
+        let base = owner.path().canonicalize()?;
+        let root = base.join("control");
+        let instance = Incarnation::from_bytes([171; 16]);
+        drop(airk_host::catalog_test_fixture::authority_one(
+            &root, instance,
+        )?);
+        let lease = Arc::new(airk_store::service::ServiceLease::acquire(&root)?);
+        let mut registry = ServiceRegistry::open_for_service(&lease, instance)?;
+        registry.record_service_instance(&lease, instance)?;
+        let data = base.join("folder-71-data");
+        std::fs::create_dir(&data)?;
+        airk_store::service::data_scope::bind(&data, &root, registry.incarnation()?)?;
+        let folder = airk_host::catalog_test_fixture::empty_folder(&mut registry, &base, 71)?;
+        let index_id = folder.index_id;
+        // Bump catalog revision so we have a valid stale revision >= 1.
+        let sql = rusqlite::Connection::open(root.join("service-1.4.sqlite3"))?;
+        let binding_str: String = sql.query_row(
+            "SELECT active_registration FROM index_definitions WHERE id=?1",
+            [index_id.to_string()],
+            |row| row.get(0),
+        )?;
+        let binding: ProjectBinding = binding_str.parse()?;
+        sql.execute(
+            "UPDATE index_catalog_meta SET revision=revision+1 WHERE id=1",
+            [],
+        )?;
+        let intent = serde_json::to_vec(&serde_json::json!({
+            "version": 1,
+            "head": {
+                "incarnation": Incarnation::from_bytes([174; 16]),
+                "sequence": 0,
+                "digest": airk_core::identity::Sha256Digest::from_bytes([175; 32])
+            },
+            "allowance": 512u64 << 20
+        }))?;
+        sql.execute(
+            "DELETE FROM service_jobs WHERE project=?1",
+            [binding.to_string()],
+        )?;
+        sql.execute(
+            "DELETE FROM service_background WHERE project=?1",
+            [binding.to_string()],
+        )?;
+        sql.execute(
+            "DELETE FROM service_background_audit WHERE project=?1",
+            [binding.to_string()],
+        )?;
+        sql.execute(
+            "INSERT INTO service_background_audit(project,revision,campaign,job,parked,manual,intent,coverage,blocked,next_ms)
+             VALUES(?1,1,0,NULL,0,0,?2,NULL,NULL,0)",
+            rusqlite::params![binding.to_string(), intent],
+        )?;
+        let auto_job = registry.enqueue_automatic_audit(
+            binding,
+            1,
+            Incarnation::from_bytes([176; 16]),
+            Incarnation::from_bytes([177; 16]),
+            0,
+        )?;
+        let mut worker_lease = airk_store::service::ProjectLease::acquire(&root, binding)?;
+        registry.admit_worker(&mut worker_lease)?;
+        registry
+            .claim_job_id(&worker_lease, auto_job.id)?
+            .expect("running automatic check");
+        let (ns, epoch) = registry.saved_request_epoch()?;
+        let catalog = registry.catalog_state()?.context("active catalog")?;
+        let current_rev = catalog.revision;
+        drop(worker_lease);
+        drop(registry);
+        let (log, _logs) = airk_host::service_logs::Log::start(root.clone(), instance);
+        let sources = airk_supervisor::source_supervisor::SourceSupervisor::start(
+            root.clone(),
+            instance,
+            log.clone(),
+        )?;
+        let management = Management::start_with_catalog(
+            root.clone(),
+            instance,
+            sources.wake_handle(),
+            log,
+            lease,
+            None,
+            None,
+        )?
+        .with_stop_wait_budget(Duration::from_millis(100));
+        let job_id = auto_job.id;
+        let original_intent = intent;
+        let stale_rev = airk_core::index_catalog::CatalogRevision::try_from(current_rev.get() - 1)?;
+        let request = airk_core::catalog_management::CatalogRequest {
+            caller: Incarnation::from_bytes([178; 16]),
+            key: airk_core::service::RequestKey {
+                namespace: ns,
+                epoch,
+                nonce: Incarnation::from_bytes([179; 16]),
+            },
+            expected_catalog_revision: stale_rev,
+            operation: airk_core::catalog_management::CatalogOperation::ChangeIndexPolicy {
+                id: index_id,
+                expected_source_revision: airk_core::index_catalog::CatalogRevision::INITIAL,
+                expected_policy_epoch: 0,
+                expected_policy_digest: None,
+                change: airk_core::source_policy::PolicyChange::Trim {
+                    rule_id: airk_core::index_catalog::DenyId::from_identity(
+                        Incarnation::from_bytes([180; 16]),
+                    ),
+                    selector: airk_core::index_catalog::ScopeAtom {
+                        source_root_id: airk_core::index_catalog::SourceRootId::from_identity(
+                            Incarnation::from_bytes([181; 16]),
+                        ),
+                        kind: airk_core::index_catalog::PathScope::Subtree,
+                        path: "private".into(),
+                    },
+                },
+                configuration: Box::new(airk_core::service_configuration::ConfigurationRequest {
+                    incarnation: Incarnation::from_bytes([182; 16]),
+                    settings: airk_core::identity::Sha256Digest::from_bytes([183; 32]),
+                    prepare: false,
+                    configuration:
+                        airk_core::service_configuration::ProjectConfiguration::Unregister,
+                }),
+                engine_identity: airk_core::identity::Sha256Digest::from_bytes([184; 32]),
+            },
+        };
+        let response = management
+            .request(ControlMethod::CatalogApply {
+                request,
+                preview_digest: airk_core::identity::Sha256Digest::from_bytes([185; 32]),
+            })
+            .await;
+        assert!(
+            matches!(&response, ControlResponse::Failure { code } if code == "catalog_revision_changed"),
+            "stale folder change must refuse with catalog_revision_changed, got {}",
+            serde_json::to_value(&response)?
+        );
+        // Running automatic check must NOT have been canceled or suspended.
+        let saved = ServiceRegistry::open_saved(&root)?;
+        assert!(
+            !saved.cancellation_requested(job_id)?,
+            "stale folder change must NOT request cancellation of running automatic check"
+        );
+        let after_intent: Vec<u8> = sql.query_row(
+            "SELECT intent FROM service_background_audit WHERE project=?1",
+            [binding.to_string()],
+            |row| row.get(0),
+        )?;
+        assert_eq!(
+            after_intent, original_intent,
+            "stale folder change must leave automatic audit intent untouched"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cancel_and_cancel_pending_refuse_exclusion_job_until_ended() -> Result<()> {
+        let owner = airk_host::test_support::tempdir()?;
+        let root = owner.path().canonicalize()?.join("control");
+        crate::local_ipc::prepare_root(&root)?;
+        let instance = Incarnation::from_bytes([191; 16]);
+        let lease = Arc::new(airk_store::service::ServiceLease::acquire(&root)?);
+        let project = ProjectRegistration::new(
+            owner.path().join("source").to_str().unwrap().into(),
+            owner.path().join("data").to_str().unwrap().into(),
+            "cancel-excl".into(),
+        )?;
+        let index_id =
+            airk_core::index_catalog::IndexId::from_identity(Incarnation::from_bytes([192; 16]));
+        let (excl_job_id, other_cfg_job_id) = {
+            let mut registry = ServiceRegistry::open(&root, instance)?;
+            registry.register(&project)?;
+            let (ns, epoch) = registry.saved_request_epoch()?;
+            let policy = airk_core::source_policy::SourcePolicy {
+                schema: airk_core::source_policy::POLICY_SCHEMA.into(),
+                index_id,
+                owner_binding: project.binding,
+                namespace: "collections-1.4".into(),
+                collection: project.collection.clone(),
+                epoch: airk_core::index_catalog::CatalogRevision::INITIAL,
+                roots: vec![airk_core::source_policy::SourceRoot {
+                    id: airk_core::index_catalog::SourceRootId::from_identity(
+                        Incarnation::from_bytes([193; 16]),
+                    ),
+                    canonical_path: project.root.clone(),
+                    aliases: Vec::new(),
+                    owner: true,
+                }],
+                positive_includes: None,
+                denies: Vec::new(),
+                generated_files: None,
+            };
+            let excl_req = airk_core::service_configuration::ConfigurationRequest {
+                incarnation: Incarnation::from_bytes([194; 16]),
+                settings: airk_core::identity::Sha256Digest::from_bytes([195; 32]),
+                prepare: false,
+                configuration:
+                    airk_core::service_configuration::ProjectConfiguration::ApplySourcePolicy {
+                        policy: Box::new(policy),
+                        operation_id: Incarnation::from_bytes([196; 16]),
+                    },
+            };
+            let excl_job_id = airk_core::identity::Sha256Digest::from_bytes([197; 32]);
+            let sql = rusqlite::Connection::open(root.join("service-1.4.sqlite3"))?;
+            sql.execute(
+                "INSERT INTO service_jobs(id,project,kind,state,attempts,epoch,outcome) VALUES(?1,?2,'configure','pending',0,0,NULL)",
+                rusqlite::params![excl_job_id.to_string(), project.binding.to_string()],
+            )?;
+            let work = airk_core::service_configuration::ConfigurationWork {
+                request: excl_req,
+                engine: airk_core::identity::Sha256Digest::from_bytes([198; 32]),
+            };
+            sql.execute(
+                "INSERT INTO service_configuration(job,payload,result) VALUES(?1,?2,zeroblob(16392))",
+                rusqlite::params![excl_job_id.to_string(), serde_json::to_vec(&work)?],
+            )?;
+            let other = registry.enqueue_configuration(
+                project.binding,
+                Incarnation::from_bytes([199; 16]),
+                &airk_core::service::RequestKey {
+                    namespace: ns,
+                    epoch,
+                    nonce: Incarnation::from_bytes([200; 16]),
+                },
+                &airk_core::service_configuration::ConfigurationRequest {
+                    incarnation: Incarnation::from_bytes([201; 16]),
+                    settings: airk_core::identity::Sha256Digest::from_bytes([202; 32]),
+                    prepare: false,
+                    configuration:
+                        airk_core::service_configuration::ProjectConfiguration::Unregister,
+                },
+                airk_core::identity::Sha256Digest::from_bytes([203; 32]),
+            )?;
+            (excl_job_id, other.id)
+        };
+        let (log, _logs) = airk_host::service_logs::Log::start(root.clone(), instance);
+        let sources = airk_supervisor::source_supervisor::SourceSupervisor::start(
+            root.clone(),
+            instance,
+            log.clone(),
+        )?;
+        let management = Management::start_with_catalog(
+            root.clone(),
+            instance,
+            sources.wake_handle(),
+            log,
+            lease,
+            None,
+            None,
+        )?;
+
+        // 1. Waiting ApplySourcePolicy job refused by BOTH Cancel and CancelPending.
+        for method in [
+            ControlMethod::Cancel { id: excl_job_id },
+            ControlMethod::CancelPending { id: excl_job_id },
+        ] {
+            let response = management.request(method).await;
+            assert!(
+                matches!(&response, ControlResponse::Failure { code } if code == "exclusion_job_not_cancelable"),
+                "waiting exclusion job must refuse with exclusion_job_not_cancelable, got {}",
+                serde_json::to_value(&response)?
+            );
+        }
+        assert_eq!(
+            ServiceRegistry::open_saved(&root)?.job(excl_job_id)?.state,
+            airk_core::service::JobState::Pending
+        );
+
+        // 2. Running ApplySourcePolicy job refused by Cancel and CancelPending with no cancellation row.
+        {
+            let sql = rusqlite::Connection::open(root.join("service-1.4.sqlite3"))?;
+            sql.execute(
+                "UPDATE service_jobs SET state='running' WHERE id=?1",
+                [excl_job_id.to_string()],
+            )?;
+        }
+        for method in [
+            ControlMethod::Cancel { id: excl_job_id },
+            ControlMethod::CancelPending { id: excl_job_id },
+        ] {
+            let response = management.request(method).await;
+            assert!(
+                matches!(&response, ControlResponse::Failure { code } if code == "exclusion_job_not_cancelable"),
+                "running exclusion job must refuse with exclusion_job_not_cancelable, got {}",
+                serde_json::to_value(&response)?
+            );
+        }
+        assert!(
+            !ServiceRegistry::open_saved(&root)?.cancellation_requested(excl_job_id)?,
+            "refused cancel must not write service_job_cancellation"
+        );
+
+        // 3. Other Configure job keeps its present cancelable behavior.
+        let other_resp = management
+            .request(ControlMethod::CancelPending {
+                id: other_cfg_job_id,
+            })
+            .await;
+        assert!(
+            matches!(&other_resp, ControlResponse::Job { job } if job.state == airk_core::service::JobState::Canceled),
+            "other Configure job must remain cancelable, got {}",
+            serde_json::to_value(&other_resp)?
+        );
+
+        // 4. Ended ApplySourcePolicy job keeps its present answer (not refused).
+        {
+            let sql = rusqlite::Connection::open(root.join("service-1.4.sqlite3"))?;
+            let failed = serde_json::to_vec(&airk_core::service::JobOutcome::Failed {
+                code: "configuration_outcome_unknown_reinspect".into(),
+            })?;
+            sql.execute(
+                "UPDATE service_jobs SET state='failed', outcome=?1 WHERE id=?2",
+                rusqlite::params![failed, excl_job_id.to_string()],
+            )?;
+        }
+        let ended_resp = management
+            .request(ControlMethod::Cancel { id: excl_job_id })
+            .await;
+        assert!(
+            matches!(&ended_resp, ControlResponse::Job { job } if job.state == airk_core::service::JobState::Failed),
+            "already-ended exclusion job must keep its present answer, got {}",
+            serde_json::to_value(&ended_resp)?
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn stop_wait_bounds_registry_reads_uses_last_seen_job_and_settled_allows_apply()
+    -> Result<()> {
+        let owner = airk_host::test_support::tempdir()?;
+        let root = owner.path().canonicalize()?.join("control");
+        crate::local_ipc::prepare_root(&root)?;
+        let instance = Incarnation::from_bytes([211; 16]);
+        let lease = Arc::new(airk_store::service::ServiceLease::acquire(&root)?);
+        let project = ProjectRegistration::new(
+            owner.path().join("source").to_str().unwrap().into(),
+            owner.path().join("data").to_str().unwrap().into(),
+            "a3-bound".into(),
+        )?;
+        let index_id =
+            airk_core::index_catalog::IndexId::from_identity(Incarnation::from_bytes([212; 16]));
+        let (ns, epoch, job_id) = {
+            let mut registry = ServiceRegistry::open(&root, instance)?;
+            registry.register(&project)?;
+            let sql = rusqlite::Connection::open(root.join("service-1.4.sqlite3"))?;
+            sql.execute(
+                "INSERT INTO index_definitions VALUES(?1,?2,?2,?3,?4,'collections-1.4',?5,'A3',1,1,0,NULL,0,'complete')",
+                rusqlite::params![
+                    index_id.to_string(),
+                    project.binding.to_string(),
+                    project.root,
+                    project.data_root,
+                    project.collection
+                ],
+            )?;
+            let intent = serde_json::to_vec(&serde_json::json!({
+                "version": 1,
+                "head": {
+                    "incarnation": Incarnation::from_bytes([213; 16]),
+                    "sequence": 0,
+                    "digest": airk_core::identity::Sha256Digest::from_bytes([214; 32])
+                },
+                "allowance": 512u64 << 20
+            }))?;
+            sql.execute(
+                "INSERT INTO service_background_audit(project,revision,campaign,job,parked,manual,intent,coverage,blocked,next_ms)
+                 VALUES(?1,1,0,NULL,0,0,?2,NULL,NULL,0)",
+                rusqlite::params![project.binding.to_string(), intent],
+            )?;
+            let auto_job = registry.enqueue_automatic_audit(
+                project.binding,
+                1,
+                Incarnation::from_bytes([215; 16]),
+                Incarnation::from_bytes([216; 16]),
+                0,
+            )?;
+            let mut worker_lease =
+                airk_store::service::ProjectLease::acquire(&root, project.binding)?;
+            registry.admit_worker(&mut worker_lease)?;
+            registry
+                .claim_job_id(&worker_lease, auto_job.id)?
+                .expect("running automatic check");
+            let (ns, epoch) = registry.saved_request_epoch()?;
+            (ns, epoch, auto_job.id)
+        };
+        let (log, _logs) = airk_host::service_logs::Log::start(root.clone(), instance);
+        let sources = airk_supervisor::source_supervisor::SourceSupervisor::start(
+            root.clone(),
+            instance,
+            log.clone(),
+        )?;
+        let management = Management::start_with_catalog(
+            root.clone(),
+            instance,
+            sources.wake_handle(),
+            log,
+            lease,
+            None,
+            None,
+        )?
+        .with_stop_wait_budget(Duration::from_millis(150));
+
+        // Synchronize entry into the stop-wait poll: acquire the exclusive SQLite
+        // lock deterministically right before the first poll runs so this test
+        // proves the poll itself blocked on SQLite and stayed bounded by the budget.
+        let lock_root = root.clone();
+        let (enter_poll_tx, enter_poll_rx) = std::sync::mpsc::sync_channel::<()>(1);
+        let (locked_tx, locked_rx) = std::sync::mpsc::sync_channel::<()>(1);
+        let locked_rx = std::sync::Mutex::new(locked_rx);
+        *BEFORE_STOP_WAIT_POLL_HOOK
+            .lock()
+            .expect("stop-wait hook lock") = Some(Box::new(move || {
+            enter_poll_tx
+                .send(())
+                .expect("signal locker to acquire lock");
+            locked_rx
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5))
+                .expect("locker must hold exclusive SQLite lock before poll starts");
+        }));
+        let locker = std::thread::spawn(move || {
+            enter_poll_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("preempt must reach stop-wait poll");
+            let saved = ServiceRegistry::open_saved(&lock_root).expect("saved registry");
+            assert!(
+                saved.cancellation_requested(job_id).unwrap_or(false),
+                "cancellation must already be persisted before stop-wait poll"
+            );
+            drop(saved);
+            let mut conn =
+                rusqlite::Connection::open(lock_root.join("service-1.4.sqlite3")).unwrap();
+            let tx = conn
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Exclusive)
+                .unwrap();
+            locked_tx
+                .send(())
+                .expect("signal poll to proceed under lock");
+            std::thread::sleep(Duration::from_millis(1_500));
+            drop(tx);
+        });
+
+        let (saw_busy_tx, saw_busy_rx) = std::sync::mpsc::sync_channel::<String>(4);
+        *STOP_WAIT_POLL_RESULT_HOOK
+            .lock()
+            .expect("stop-wait result hook lock") = Some(Box::new(move |res| {
+            if let Err(err) = res
+                && err.chain().any(|cause| {
+                    matches!(
+                        cause.downcast_ref::<rusqlite::Error>(),
+                        Some(rusqlite::Error::SqliteFailure(code, _))
+                            if matches!(
+                                code.code,
+                                rusqlite::ErrorCode::DatabaseBusy
+                                    | rusqlite::ErrorCode::DatabaseLocked
+                            )
+                    )
+                })
+            {
+                let _ = saw_busy_tx.try_send(format!("{err:#}"));
+            }
+        }));
+        struct ClearResultHook;
+        impl Drop for ClearResultHook {
+            fn drop(&mut self) {
+                *STOP_WAIT_POLL_RESULT_HOOK
+                    .lock()
+                    .expect("stop-wait result hook lock") = None;
+            }
+        }
+        let _clear_result_hook = ClearResultHook;
+
+        let started = Instant::now();
+        let result = management
+            .preempt_folder_change_automatic_check(
+                index_id,
+                Incarnation::from_bytes([217; 16]),
+                airk_core::service::RequestKey {
+                    namespace: ns,
+                    epoch,
+                    nonce: Incarnation::from_bytes([218; 16]),
+                },
+                None,
+                None,
+            )
+            .await;
+        let elapsed = started.elapsed();
+        let busy_error = saw_busy_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("A3: bounded poll must actually enter with_saved_before and hit the exclusive SQLite lock");
+        assert!(
+            !busy_error.is_empty(),
+            "expected SQLite busy error from bounded read"
+        );
+        locker.join().expect("locker thread");
+
+        let Err(err) = result else {
+            anyhow::bail!("expected bounded stop timeout refusal");
+        };
+        let ControlResponse::SourceChangeBusy { busy, .. } = *err else {
+            anyhow::bail!(
+                "expected SourceChangeBusy, got {}",
+                serde_json::to_value(&*err)?
+            );
+        };
+        assert!(busy.automatic_check_stop_timed_out);
+        assert_eq!(busy.jobs.len(), 1);
+        assert_eq!(busy.jobs[0].id, job_id);
+        assert!(
+            elapsed < Duration::from_millis(900),
+            "stop wait and timeout reporting must be bounded by remaining budget (took {elapsed:?}, lock held 1.5s)"
         );
         Ok(())
     }

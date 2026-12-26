@@ -139,6 +139,12 @@ impl ExecutionScope {
     pub fn stuck(&self) -> Option<StuckReason> {
         StuckReason::decode(self.0.stuck.load(Ordering::Acquire))
     }
+    #[cfg(test)]
+    pub(crate) fn mark_stalled_for_test(&self) {
+        if let Some(owner) = self.0.owner.get() {
+            owner.stalled.store(true, Ordering::Release);
+        }
+    }
 }
 
 fn grant_ttl_ms() -> Option<u64> {
@@ -180,6 +186,18 @@ pub fn progress() -> Option<airk_core::service_progress::WorkProgress> {
 pub fn progress_phase(phase: airk_core::service_progress::WorkPhase) {
     progress_waiting(None);
     observe(|progress, now| progress.phase(phase, now));
+}
+pub fn progress_activity(activity: Option<airk_core::service_progress::WorkActivity>) {
+    observe(|progress, _| progress.activity(activity));
+}
+pub(crate) fn progress_discovered(count: u64) {
+    observe(|progress, now| progress.discovered(count, now));
+}
+pub(crate) fn progress_went_on() {
+    observe(|progress, now| progress.went_on(now));
+}
+pub(crate) fn progress_total_files(total: Option<u64>) {
+    observe(|progress, _| progress.total_files(total));
 }
 /// Metadata only: a wait observation must never reset work advancement clocks.
 pub fn progress_waiting(reason: Option<airk_core::service_resources::WaitReason>) {
@@ -415,6 +433,25 @@ pub fn checkpoint() -> Result<()> {
         }
     })
     .unwrap_or(Ok(()))
+}
+/// Non-blocking check for whether the active execution has been told to stop
+/// (draining, canceled, stalled, or allowance expired). Never sleeps on pause,
+/// so it is safe to call from an in-flight SQLite progress handler.
+pub fn stop_requested() -> bool {
+    if bound_scope_draining() {
+        return true;
+    }
+    with_owner(|owner| {
+        let Some(ttl) = grant_ttl_ms() else {
+            return false;
+        };
+        if owner.canceled.load(Ordering::Acquire) || owner.stalled.load(Ordering::Acquire) {
+            return true;
+        }
+        let elapsed = owner.started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+        elapsed.saturating_sub(owner.renewed.load(Ordering::Acquire)) >= ttl
+    })
+    .unwrap_or(false)
 }
 pub(crate) fn installed() -> bool {
     with_owner(|_| ()).is_some()

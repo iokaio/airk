@@ -337,6 +337,8 @@ export type HookClient = "claude-code" | "codex" | "copilot";
 
 export type Idempotency = "read" | "request_key" | "operation_digest" | "natural";
 
+export type Incarnation = string;
+
 export type IndexId = string;
 
 /**
@@ -358,6 +360,16 @@ export type KeyMode = "generate" | "review";
 export type LineRange = {
     end: number;
     start: number;
+};
+
+/**
+ * One indexed position. `path` is relative to the source root and `""` is the
+ * root itself. It never carries a root alias or an absolute path.
+ */
+export type Location = {
+    index_id: IndexId;
+    path: string;
+    source_root_id: SourceRootId;
 };
 
 export type LocationKind = "folder" | "group";
@@ -384,6 +396,21 @@ export type ManualClient = "claude" | "codex" | "vscode";
 export type ManualFormat = "json" | "toml";
 
 export type ManualScope = "project" | "user";
+
+export type MissingExclusions = {
+    paths: Array<Location>;
+    /**
+     * Number of confirmed misses. A lower bound when the observation is truncated.
+     */
+    total: number;
+    truncated: boolean;
+};
+
+export type MissingExclusionsRequest = {
+    expected_catalog_revision: number;
+    index_id: IndexId;
+    namespace: Incarnation;
+};
 
 /**
  * Acknowledgment issued before a non-journaled keyed mutation can execute.
@@ -928,6 +955,8 @@ export type SkillSelection = {
  * What stands in the folder under one skill's name.
  */
 export type SkillState = "missing" | "current" | "older" | "modified" | "conflicting" | "unsupported";
+
+export type SourceRootId = string;
 
 /**
  * The stages in their order. The first one that does not pass ends the test.

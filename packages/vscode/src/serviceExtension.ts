@@ -425,7 +425,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
         }));
     }
     context.subscriptions.push(
-        vscode.window.onDidChangeWindowState(state => { if (state.focused) { window.surfaces.postTo('folders', { type: 'changed' }); } }),
+        vscode.window.onDidChangeWindowState(state => { if (state.focused) { window.surfaces.postTo('folders', { type: 'changed' }); window.surfaces.postTo('admin', { type: 'changed' }); } }),
         vscode.window.onDidChangeActiveTextEditor(() => window.editorChanged()),
         vscode.workspace.onDidChangeTextDocument(() => window.editorChanged()),
         vscode.workspace.onDidSaveTextDocument(() => window.editorChanged()),

@@ -15,6 +15,11 @@ fn progress(job: Sha256Digest) -> WorkProgress {
         grant: nonce(3),
         sequence: 1,
         phase: WorkPhase::Extracting,
+        activity: None,
+        work: None,
+        unit: None,
+        can_stop: None,
+        retry: None,
         paused: false,
         stalled: false,
         elapsed_ms: 5,
@@ -22,6 +27,7 @@ fn progress(job: Sha256Digest) -> WorkProgress {
         phase_totals_ms: Default::default(),
         last_advance_age_ms: Some(0),
         unpaused_idle_ms: 0,
+        discovered_files: None,
         captured_files: 1,
         extracted_files: 1,
         prepared_changes: 0,
@@ -201,5 +207,160 @@ fn retained_progress_rejects_persisted_vector_count_fields() -> Result<()> {
     registry.observe_progress(identity, &snapshot, 1001)?;
     let updated = registry.progress_observation(project)?.unwrap();
     assert_eq!(updated.progress.sequence, 2);
+    Ok(())
+}
+
+#[test]
+fn stale_progress_sample_from_earlier_worker_is_suppressed_after_restart_and_reclaim() -> Result<()>
+{
+    let root = tempfile::tempdir()?;
+    let mut registry = ServiceRegistry::open(root.path(), nonce(21))?;
+    let registration =
+        ProjectRegistration::new("/source".into(), "/derived".into(), "stale-b3".into())?;
+    let project = registration.binding;
+    registry.register(&registration)?;
+    let job = registry.enqueue_internal(project, nonce(21), JobKind::Index, nonce(22))?;
+
+    // Worker 1 claims the job and records progress (prepared_changes=40).
+    let mut lease1 = ProjectLease::acquire(root.path(), project)?;
+    let gen1 = registry.admit_worker(&mut lease1)?;
+    registry.claim_job_id(&lease1, job.id)?.unwrap();
+    let worker1 = WorkerIdentity {
+        service: nonce(21),
+        worker: nonce(23),
+        project,
+        fencing_generation: gen1,
+    };
+    let mut sample1 = progress(job.id);
+    sample1.prepared_changes = 40;
+    registry.observe_progress(worker1, &sample1, 1000)?;
+    assert_eq!(
+        registry
+            .progress_observation(project)?
+            .unwrap()
+            .progress
+            .prepared_changes,
+        40
+    );
+
+    // Worker 1 disappears; worker 2 starts (gen2 > gen1), recovers the job, and re-claims it
+    // WITHOUT writing a first progress sample yet.
+    drop(lease1);
+    let mut lease2 = ProjectLease::acquire(root.path(), project)?;
+    let gen2 = registry.admit_worker(&mut lease2)?;
+    assert!(gen2 > gen1);
+    registry.recover_jobs(&lease2)?;
+    assert!(
+        registry.progress_observation(project)?.is_none(),
+        "B3: recovered pending job must not surface earlier worker's saved progress sample"
+    );
+    registry.claim_job_id(&lease2, job.id)?.unwrap();
+    assert!(
+        registry.progress_observation(project)?.is_none(),
+        "B3: re-claimed running job before first progress must not inherit earlier worker's counts"
+    );
+
+    // Once worker 2 reports its own progress, progress_observation returns the fresh sample.
+    let worker2 = WorkerIdentity {
+        service: nonce(21),
+        worker: nonce(24),
+        project,
+        fencing_generation: gen2,
+    };
+    let mut sample2 = progress(job.id);
+    sample2.grant = nonce(25);
+    sample2.sequence = 0;
+    sample2.prepared_changes = 3;
+    registry.observe_progress(worker2, &sample2, 2000)?;
+    let fresh = registry.progress_observation(project)?.unwrap();
+    assert_eq!(fresh.worker, worker2);
+    assert_eq!(fresh.job.fencing_generation, gen2);
+    assert_eq!(fresh.progress.prepared_changes, 3);
+    Ok(())
+}
+
+#[test]
+fn c4_same_lease_reclaim_clears_prior_attempt_stalled_sample_accepts_new_grant_and_still_refuses_crossed_grant()
+-> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut registry = ServiceRegistry::open(root.path(), nonce(31))?;
+    let registration =
+        ProjectRegistration::new("/source".into(), "/derived".into(), "c4-same-lease".into())?;
+    let project = registration.binding;
+    registry.register(&registration)?;
+    let job = registry.enqueue_internal(project, nonce(31), JobKind::Index, nonce(32))?;
+
+    // Hold ONE lease throughout (same worker identity and fencing generation).
+    let mut lease = ProjectLease::acquire(root.path(), project)?;
+    let epoch = registry.admit_worker(&mut lease)?;
+    let worker = WorkerIdentity {
+        service: nonce(31),
+        worker: nonce(33),
+        project,
+        fencing_generation: epoch,
+    };
+
+    // Attempt 1: claim and record stalled progress with grant A and high counts.
+    let attempt1 = registry.claim_job_id(&lease, job.id)?.unwrap();
+    assert_eq!(attempt1.attempts, 1);
+    let mut stalled_sample = progress(job.id);
+    stalled_sample.grant = nonce(34);
+    stalled_sample.sequence = 5;
+    stalled_sample.prepared_changes = 40;
+    stalled_sample.stalled = true;
+    registry.observe_progress(worker, &stalled_sample, 1_000)?;
+
+    // Crossed grant within the SAME attempt must still be refused!
+    let mut crossed = progress(job.id);
+    crossed.grant = nonce(35);
+    crossed.sequence = 6;
+    assert!(
+        registry.observe_progress(worker, &crossed, 1_001).is_err(),
+        "C4: crossed grant within one attempt must still be refused"
+    );
+
+    // Cooperative deferral puts the job back to Pending.
+    assert!(registry.defer_job_failure(
+        &lease,
+        job.id,
+        "work_stalled",
+        &crate::service::registry::RecoveryCondition::Delay,
+        2_000,
+    )?);
+    assert!(
+        registry.progress_observation(project)?.is_none(),
+        "C4: deferred pending job must not expose prior attempt's stalled counts"
+    );
+
+    // Release the delay and re-claim the SAME job on the SAME lease (same fencing generation!).
+    let due = registry.waiting_recoveries(10_000_000_000)?;
+    assert_eq!(due.len(), 1);
+    registry.check_recovery(job.id, true, 100_000)?;
+    let attempt2 = registry.claim_job_id(&lease, job.id)?.unwrap();
+    assert_eq!(attempt2.attempts, 2);
+    assert_eq!(attempt2.fencing_generation, epoch);
+
+    // Immediately after re-claim (before first progress): NO stale counts or stall mark!
+    assert!(
+        registry.progress_observation(project)?.is_none(),
+        "C4: re-claimed job on same lease must clear earlier attempt's sample atomically"
+    );
+
+    // New grant with LOWER counts on the SAME lease/generation must be ACCEPTED!
+    let mut fresh = progress(job.id);
+    fresh.grant = nonce(36);
+    fresh.sequence = 0;
+    fresh.elapsed_ms = 1;
+    fresh.phase_elapsed_ms = 1;
+    fresh.prepared_changes = 2;
+    fresh.captured_files = 1;
+    fresh.extracted_files = 1;
+    fresh.stalled = false;
+    registry.observe_progress(worker, &fresh, 3_000)?;
+    let observed = registry.progress_observation(project)?.unwrap();
+    assert_eq!(observed.job.attempts, 2);
+    assert_eq!(observed.progress.grant, nonce(36));
+    assert_eq!(observed.progress.prepared_changes, 2);
+    assert!(!observed.progress.stalled);
     Ok(())
 }

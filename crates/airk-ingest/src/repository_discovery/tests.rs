@@ -7,7 +7,7 @@ use airk_core::{
     identity::{Incarnation, Sha256Digest},
     index_catalog::{CatalogRevision, DenyId, IndexId, PathScope, SourceRootId},
     omitted_files::OmittedFormat,
-    source_policy::{DenyReason, DenyRule, POLICY_SCHEMA, SourceRoot},
+    source_policy::{DenyReason, DenyRule, POLICY_SCHEMA, SourcePolicy, SourceRoot},
 };
 use std::collections::BTreeSet;
 
@@ -80,8 +80,10 @@ impl Tree {
                     rule_id: DenyId::from_identity(Incarnation::from_bytes([number; 16])),
                     reason: DenyReason::Trim,
                     created_epoch: CatalogRevision::INITIAL,
+                    size: None,
                 })
                 .collect(),
+            generated_files: None,
         }
     }
 
@@ -141,18 +143,22 @@ impl Tree {
     }
 
     fn preview(&self, policy: Option<&SourcePolicy>, entries: usize) -> Result<SourcePreview> {
-        preview(
-            &self.root,
-            &self.data,
-            policy,
-            PreviewLimits {
-                entries,
-                duration: Duration::from_secs(60),
-            },
-            &|| Ok(()),
-        )
+        self.preview_with(policy.into(), entries)
+    }
+
+    fn preview_with(&self, rules: SourceRules<'_>, entries: usize) -> Result<SourcePreview> {
+        let limits = PreviewLimits { entries, ..LIMITS };
+        preview(&self.root, &self.data, rules, limits, &|| Ok(()))
     }
 }
+
+const LIMITS: PreviewLimits = PreviewLimits {
+    entries: 1000,
+    duration: Duration::from_secs(60),
+    file_bytes: 1024 * 1024,
+    path_prefix: 0,
+    undecided_bytes: UNDECIDED_BYTES,
+};
 
 struct Scanned {
     indexed: Vec<String>,
@@ -323,7 +329,7 @@ fn watching_verification_and_coverage_agree_about_a_withheld_branch() -> Result<
         crate::inventory::InventoryLimits::default(),
         crate::inventory::InventoryPolicy {
             scan_limits: crate::ScanLimits::default(),
-            source_policy: Some(&policy),
+            source_rules: Some(&policy).into(),
             checkpoint: &|| Ok(()),
         },
     )?;
@@ -792,6 +798,135 @@ fn a_mixed_folder_reports_each_omitted_format_per_root() -> Result<()> {
             ("xls", 1, &["@extra/ledger.xls"]),
         ])
     );
+    Ok(())
+}
+
+/// A package folder holds binary files that no scan counts, because it leaves the
+/// whole folder out. An unfinished walk judges nothing.
+#[test]
+fn the_preview_does_not_count_what_a_scan_leaves_out_as_generated() -> Result<()> {
+    use airk_core::generated_files::{FolderPlace, GeneratedFilesChoices, GeneratedFilesDefault};
+    let tree = Tree::new()?;
+    tree.file("venv/pyvenv.cfg", "home = here\n")?;
+    for file in ["one.pdf", "two.pdf", "three.py"] {
+        tree.file(&format!("venv/Lib/site-packages/{file}"), "%PDF-1.7\n")?;
+    }
+    tree.file("contract.pdf", "%PDF-1.7\n")?;
+    let all = omitted(&[(
+        "pdf",
+        3,
+        &[
+            "contract.pdf",
+            "venv/Lib/site-packages/one.pdf",
+            "venv/Lib/site-packages/two.pdf",
+        ],
+    )]);
+    let own = omitted(&[("pdf", 1, &["contract.pdf"])]);
+    fn on(policy: Option<&SourcePolicy>) -> SourceRules<'_> {
+        SourceRules {
+            policy,
+            generated_files: Some(GeneratedFilesDefault::ON),
+        }
+    }
+    let look =
+        |rules: SourceRules<'_>, entries| anyhow::Ok(tree.preview_with(rules, entries)?.omitted);
+    assert_eq!(look(on(None), 1000)?, own);
+    assert_eq!(look(None.into(), 1000)?, all);
+    let mut policy = tree.excluding(&["elsewhere"]);
+    let packages = FolderPlace::folder("venv/Lib/site-packages");
+    let kept = vec![packages.in_root(policy.roots[0].id)];
+    for choices in [
+        GeneratedFilesChoices::new(false, vec![]),
+        GeneratedFilesChoices::new(true, kept),
+    ] {
+        policy.generated_files = Some(choices);
+        assert_eq!(look(on(Some(&policy)), 1000)?, all);
+    }
+    // The whole tree has 9 entries, with its root and its folders. Without one of
+    // them, a PDF with packages beside it can still turn out to be left out.
+    let unfinished = tree.preview_with(on(None), 8)?;
+    assert!(!unfinished.complete);
+    assert!(
+        [own, OmittedFiles::default()].contains(&unfinished.omitted),
+        "{:?}",
+        unfinished.omitted
+    );
+    Ok(())
+}
+
+/// Names that only the end of the walk decides have a bound of their own. Beyond
+/// it the look is partial, and it counts nothing that a scan leaves out. Nobody
+/// has to wait for the end once nobody wants the answer.
+#[test]
+fn the_names_that_a_preview_holds_are_bounded_and_the_count_stays_true() -> Result<()> {
+    use airk_core::generated_files::GeneratedFilesDefault;
+    let tree = Tree::new()?;
+    tree.file("contract.pdf", "%PDF-1.7\n")?;
+    tree.file("venv/pyvenv.cfg", "home = here\n")?;
+    let packages = tree.root.join("venv/Lib/site-packages");
+    tree.file("venv/Lib/site-packages/three.py", "pass\n")?;
+    tree.file("venv/Lib/site-packages/one.pdf", "%PDF-1.7\n")?;
+    tree.file("venv/Lib/site-packages/two.pdf", "%PDF-1.7\n")?;
+    tree.file("runs/2026-12-01T10-30-00.123.xls", "sheet")?;
+    let outside = tempfile::tempdir()?;
+    link_directory(&packages.join("linked"), outside.path())?;
+    link_directory(&tree.root.join("linked"), outside.path())?;
+    let on = SourceRules {
+        policy: None,
+        generated_files: Some(GeneratedFilesDefault::ON),
+    };
+    let look = |rules, undecided_bytes, checkpoint: &dyn Fn() -> Result<()>| {
+        let limits = PreviewLimits {
+            undecided_bytes,
+            ..LIMITS
+        };
+        preview(&tree.root, &tree.data, rules, limits, checkpoint)
+    };
+    let own = omitted(&[
+        ("pdf", 1, &["contract.pdf"]),
+        ("xls", 1, &["runs/2026-12-01T10-30-00.123.xls"]),
+    ]);
+    // The three names in the packages, and the one that a program could have
+    // written, each with two bytes more.
+    let needed = 30 + 30 + 29 + 32 + 4 * 2;
+    let whole = look(on, needed, &|| Ok(()))?;
+    assert!(whole.complete);
+    assert_eq!(whole.omitted, own);
+    assert_eq!(whole.skipped_links, 1);
+    let partial = look(on, needed - 1, &|| Ok(()))?;
+    assert!(!partial.complete);
+    assert!(partial.omitted.files() <= 1 && partial.skipped_links <= 1);
+    // With the rule off nothing waits for the end.
+    let calls = std::cell::Cell::new(0);
+    let off = look(None.into(), 0, &|| {
+        calls.set(calls.get() + 1);
+        Ok(())
+    })?;
+    assert!(off.complete);
+    assert_eq!((off.omitted.files(), off.skipped_links), (4, 2));
+    // The walk itself asks as often as without the rule.
+    let left = std::cell::Cell::new(calls.get());
+    let abandoned = look(on, needed, &|| {
+        ensure!(left.get() > 0, "nobody waits");
+        left.set(left.get() - 1);
+        Ok(())
+    });
+    assert_eq!(abandoned.unwrap_err().to_string(), "nobody waits");
+    Ok(())
+}
+
+/// In an additional source folder, the alias counts for the length of a path.
+#[test]
+fn a_preview_counts_no_path_that_is_too_long_for_the_index() -> Result<()> {
+    let tree = Tree::new()?;
+    tree.file("a.pdf", "%PDF-1.7\n")?;
+    tree.file("ab.pdf", "%PDF-1.7\n")?;
+    let limits = PreviewLimits {
+        path_prefix: 4096 - "a.pdf".len(),
+        ..LIMITS
+    };
+    let seen = preview(&tree.root, &tree.data, None.into(), limits, &|| Ok(()))?;
+    assert_eq!(seen.omitted, omitted(&[("pdf", 1, &["a.pdf"])]));
     Ok(())
 }
 

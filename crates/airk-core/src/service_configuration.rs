@@ -3,9 +3,12 @@
 //! and exact file selectors; source text never enters control IPC.
 use crate::{
     extraction::IndexDetail,
+    generated_files::GeneratedFilesChoices,
     identity::{Incarnation, Sha256Digest},
+    index_catalog::DenyId,
+    source_policy::{PolicyChange, SizeRule, SourcePolicy},
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_CONFIGURATION_BYTES: usize = 16_384;
@@ -83,7 +86,7 @@ pub enum ProjectConfiguration {
     /// Constructed only from an accepted native catalog policy receipt. Public
     /// configuration admission must refuse this operation without that receipt.
     ApplySourcePolicy {
-        policy: Box<crate::source_policy::SourcePolicy>,
+        policy: Box<SourcePolicy>,
         operation_id: Incarnation,
     },
     ExtractionPolicy {
@@ -204,6 +207,59 @@ impl ConfigurationRequest {
 pub struct ConfigurationWork {
     pub engine: Sha256Digest,
     pub request: ConfigurationRequest,
+}
+
+/// Whether one job can still carry `policy` with `folders` left out as well, and
+/// with `generated_files` if the rule is turned on in the same change.
+/// The error names what does not fit. The result takes the place of the size
+/// exclusions that it covers, as in the change itself.
+pub fn exclusions_for_size_fit(
+    policy: &SourcePolicy,
+    folders: &[crate::size_exclusions::OversizedFolder],
+    generated_files: Option<&GeneratedFilesChoices>,
+) -> Result<()> {
+    let rules = folders.iter().enumerate().map(|(position, folder)| {
+        let root = policy
+            .roots
+            .iter()
+            .find(|root| root.canonical_path == folder.source)
+            .context("the folder to leave out has no source folder")?;
+        // Not the ID of the later rule, only one of the same length.
+        let mut id = [255; 16];
+        id[..8].copy_from_slice(&(position as u64).to_be_bytes());
+        Ok(SizeRule {
+            rule_id: DenyId::from_identity(Incarnation::from_bytes(id)),
+            source_root_id: root.id,
+            path: folder.path.clone(),
+            size: folder.size,
+        })
+    });
+    let change = PolicyChange::LeaveOutForSize {
+        rules: rules.collect::<Result<_>>()?,
+        generated_files: generated_files.cloned(),
+    };
+    policy_fits(policy.preview_change(policy.identity()?, change)?.after)
+}
+
+/// Whether one job can carry `policy`.
+pub fn policy_fits(policy: SourcePolicy) -> Result<()> {
+    let ids = |byte| Incarnation::from_bytes([byte; 16]);
+    let digest = Sha256Digest::from_bytes([255; 32]);
+    let work = ConfigurationWork {
+        engine: digest,
+        request: ConfigurationRequest {
+            prepare: false,
+            incarnation: ids(255),
+            settings: digest,
+            configuration: ProjectConfiguration::ApplySourcePolicy {
+                policy: Box::new(policy),
+                operation_id: ids(254),
+            },
+        },
+    };
+    work.request.validate()?;
+    crate::index_catalog::encoded_size(&work, MAX_CONFIGURATION_BYTES)?;
+    Ok(())
 }
 
 #[cfg(test)]

@@ -18,6 +18,25 @@ impl RecoveryChild {
             .wait()
             .map_err(|error| failed(format!("native uninstall result: {error}")))
     }
+
+    #[cfg(unix)]
+    pub(super) fn wait_for_cleanup(
+        &mut self,
+        timeout: std::time::Duration,
+    ) -> std::io::Result<Option<std::process::ExitStatus>> {
+        use std::time::{Duration, Instant};
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(status) = self.child.try_wait()? {
+                return Ok(Some(status));
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(None);
+            }
+            std::thread::sleep(remaining.min(Duration::from_millis(25)));
+        }
+    }
 }
 
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
@@ -67,7 +86,23 @@ pub(crate) fn launch(airk: &Path, operation: &Path) -> Result<RecoveryChild, Err
     } else {
         arguments
     };
-    spawn_private(airk, &arguments, None)
+    spawn_private(airk, &arguments, None, None)
+}
+
+#[cfg(unix)]
+pub(super) fn retire_finished_setup(
+    airk: &Path,
+    operation: &Path,
+    diagnostics: std::fs::File,
+) -> Result<RecoveryChild, ErrorLine> {
+    let arguments = [
+        "__airk_role".into(),
+        "setup".into(),
+        "--operation".into(),
+        operation.as_os_str().into(),
+        "--retire-finished-setup".into(),
+    ];
+    spawn_private(airk, &arguments, None, Some(diagnostics))
 }
 
 pub(super) fn launch_hook_cleanup(airkctl: &Path) -> Result<(), ErrorLine> {
@@ -76,13 +111,14 @@ pub(super) fn launch_hook_cleanup(airkctl: &Path) -> Result<(), ErrorLine> {
         .ok_or_else(|| failed("retained CLI folder missing"))?;
     let arguments =
         ["agents", "hooks", "remove-all", "--output", "json"].map(std::ffi::OsString::from);
-    spawn_private(airkctl, &arguments, Some(directory)).map(drop)
+    spawn_private(airkctl, &arguments, Some(directory), None).map(drop)
 }
 
 fn spawn_private(
     image: &Path,
     arguments: &[std::ffi::OsString],
     directory: Option<&Path>,
+    _diagnostics: Option<std::fs::File>,
 ) -> Result<RecoveryChild, ErrorLine> {
     #[cfg(windows)]
     let child = airk_process::detached::spawn_detached_at(image, arguments, directory);
@@ -96,7 +132,7 @@ fn spawn_private(
             .args(arguments)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
+            .stderr(_diagnostics.map_or_else(std::process::Stdio::null, std::process::Stdio::from));
         airk_process::detached::new_session(&mut command);
         airk_process::child_group::require_waitable_children()
             .and_then(|()| airk_process::detached::without_error_dialogs(|| command.spawn()))
@@ -104,4 +140,26 @@ fn spawn_private(
     child
         .map(|child| RecoveryChild { child })
         .map_err(|error| failed(format!("{}: {error}", image.display())))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::{
+        process::{Command, Stdio},
+        time::Duration,
+    };
+
+    #[test]
+    fn cleanup_wait_times_out_without_killing_a_child() -> std::io::Result<()> {
+        let child = Command::new("/bin/cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()?;
+        let mut recovery = RecoveryChild { child };
+        assert!(recovery.wait_for_cleanup(Duration::ZERO)?.is_none());
+        drop(recovery.child.stdin.take());
+        assert!(recovery.child.wait()?.success());
+        Ok(())
+    }
 }

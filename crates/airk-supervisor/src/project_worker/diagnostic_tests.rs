@@ -99,7 +99,7 @@ fn corrupt_plain_scope_keeps_exact_stage_across_index_paths() -> Result<()> {
     assert_index_failures(
         failures,
         "index_current_scope_metadata_incomplete",
-        "0: current_scope\n1: EOF while parsing an object at line 1 column 1\n",
+        "0: current_scope\n1: index scope JSON is corrupt\n2: EOF while parsing an object at line 1 column 1\n",
     )?;
     assert_eq!(scope_bytes()?, original);
     drop(database);

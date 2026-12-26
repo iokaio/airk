@@ -42,7 +42,9 @@ fn trim_request(namespace: Incarnation, authority: &Base) -> Result<CatalogReque
             rule_id,
             reason: DenyReason::Trim,
             created_epoch: CatalogRevision::INITIAL,
+            size: None,
         }],
+        generated_files: None,
     };
     let operation_id =
         airk_core::catalog_management::catalog_operation_id(request.caller, &request.key)?;

@@ -23,6 +23,93 @@ use airk_core::{
 };
 use std::future::Future;
 
+#[tokio::test]
+async fn missing_exclusions_blocked_group_leaves_pages_saving_and_searching_available() -> Result<()>
+{
+    let fixture = Fixture::new(true)?;
+    let gate = Gate::new(&fixture)?;
+    let _service = fixture.start_with_env(&[gate.env()?]).await?;
+    let id = fixture.indexes[2].to_string();
+    let exclude = format!("{id}:private");
+    let name = "Reading group";
+    reviewed(
+        &fixture,
+        &[
+            "group",
+            "create",
+            name,
+            "--member",
+            &id,
+            "--exclude-path",
+            &exclude,
+        ],
+    )
+    .await?;
+    let args = ["group", "show", name, "--json"];
+    let before = common::ctl::data(&public(&fixture, &args).await?)?;
+    let project: QueryProjectId = serde_json::from_value(before["group"]["id"].clone())?;
+    let revision = pipe::clock(&fixture.control).await?.revision;
+    let input = surface_closure::page_request(revision, project);
+    let before = common::registry::request(&fixture.control, input.clone()).await?;
+    let ControlResponse::CatalogPage { page: baseline, .. } = before else {
+        anyhow::bail!("fixture membership page missing");
+    };
+
+    let root = Path::new(&fixture.registrations[2].root);
+    fs::rename(root.join("private"), root.join("renamed"))?;
+    let (listener, hold) = gate.rendezvous_at("group-exclusion").await?;
+    let read = || common::registry::request(&fixture.control, input.clone());
+    let (first, accepted) = tokio::join!(
+        read(),
+        tokio::time::timeout(Duration::from_secs(2), listener.accept())
+    );
+    let (blocked, _) = accepted??;
+    let second = read().await?;
+    for (position, response) in [first?, second].into_iter().enumerate() {
+        let ControlResponse::CatalogPage { page, .. } = response else {
+            anyhow::bail!("group lookup {} was refused", position + 1);
+        };
+        assert_eq!(serde_json::to_vec(&page)?, serde_json::to_vec(&baseline)?);
+    }
+
+    let scope = project.to_string();
+    let result = gate
+        .through(common::native::owner_evidence(
+            &fixture.control,
+            &scope,
+            json!({"op":"search","input":{"query":"boundaryneedle"}}),
+            None,
+            None,
+        ))
+        .await?;
+    let answer = result.map_err(|error| anyhow::anyhow!("group search refused: {error:?}"))?;
+    assert_eq!(answer.status.members.len(), 1);
+    reviewed(
+        &fixture,
+        &["group", "create", "Second reading group", "--member", &id],
+    )
+    .await?;
+    let added = common::ctl::data(
+        &public(
+            &fixture,
+            &["group", "show", "Second reading group", "--json"],
+        )
+        .await?,
+    )?;
+    assert_eq!(
+        added["members"]
+            .as_array()
+            .context("saved group membership")?
+            .len(),
+        1
+    );
+
+    drop(hold);
+    drop(blocked);
+    fs::rename(root.join("renamed"), root.join("private"))?;
+    fixture.assert_sources_unchanged()
+}
+
 /// The service's delivery gate, in the fixture's private directory.
 pub(super) struct Gate {
     directory: PathBuf,
@@ -135,9 +222,16 @@ impl Gate {
 
     /// Let each read signal its own admission after it acquires its catalog lease.
     async fn rendezvous(&self) -> Result<(tokio::net::TcpListener, Held)> {
+        self.rendezvous_at("members").await
+    }
+
+    pub(super) async fn rendezvous_at(
+        &self,
+        step: &str,
+    ) -> Result<(tokio::net::TcpListener, Held)> {
         let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
         let marker = format!("rendezvous:{}", listener.local_addr()?.port());
-        Ok((listener, self.hold_what("members", &marker)?))
+        Ok((listener, self.hold_what(step, &marker)?))
     }
 
     /// A read with nothing changed at the gate.
@@ -2456,6 +2550,7 @@ async fn native_setup_refuses_a_junction_and_subst_to_one_directory() -> Result<
                     additional_roots: Vec::new(),
                     setup_watch: false,
                     exclusions: Vec::new(),
+                    generated_files: None,
                 },
             },
         )

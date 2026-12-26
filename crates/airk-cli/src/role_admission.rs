@@ -500,6 +500,9 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                     Some("--confirm-review") if mode.is_none() => {
                         mode = Some(crate::setup_role::SetupMode::ConfirmReview);
                     }
+                    Some("--retire-finished-setup") if mode.is_none() => {
+                        mode = Some(crate::setup_role::SetupMode::RetireFinishedSetup);
+                    }
                     Some("--report-complete") if mode.is_none() => {
                         mode = Some(crate::setup_role::SetupMode::Report { failed: false });
                     }
@@ -568,7 +571,26 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                 "role_admission_refused: unchosen review bases require all four bases"
             );
             let unchosen = unchosen_bases.unwrap_or_default();
-            let managed_placement = if project_locations {
+            let managed_placement = if mode == SetupMode::RetireFinishedSetup {
+                ensure!(
+                    !project_locations
+                        && installed_program.is_none()
+                        && !placement_review
+                        && !has_review_args
+                        && !program_explicit
+                        && base_count == 0,
+                    "role_admission_refused: finished setup cleanup takes no placement values"
+                );
+                if let Some(directory) = projection_directory {
+                    ensure!(
+                        cfg!(windows) && directory.is_absolute(),
+                        "role_admission_refused: cleanup notice directory must be absolute on Windows"
+                    );
+                    Some(ManagedPlacement::CleanupNotice(directory))
+                } else {
+                    None
+                }
+            } else if project_locations {
                 ensure!(
                     mode == SetupMode::Complete
                         && !has_review_args

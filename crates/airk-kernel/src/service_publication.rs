@@ -6,6 +6,36 @@ use airk_store::service::collection;
 use anyhow::{Context, Result, ensure};
 use std::sync::Arc;
 
+/// Whether this error proves that the index is damaged or has another format.
+fn holds_nothing(error: &anyhow::Error) -> bool {
+    error.is::<airk_store::index::IncompatibleIndex>()
+        || airk_store::index::is_corrupt_index_error(error)
+}
+
+/// Whether the present index has readable content of one of `paths`, which other
+/// programs hold. It reads only these files, and ends at the first one. If the
+/// index cannot tell at the moment, it counts as having the content.
+fn keeps_content_of(
+    store: &airk_store::FileStore,
+    paths: &std::collections::BTreeSet<String>,
+) -> Result<bool> {
+    let present = store
+        .plain_index_present()
+        .and_then(|present| present.then(|| store.plain_read()).transpose());
+    let read = match present {
+        Ok(Some(read)) => read,
+        Ok(None) => return Ok(false),
+        Err(error) => return Ok(!holds_nothing(&error)),
+    };
+    for path in paths {
+        crate::service_execution::checkpoint()?;
+        if read.holds_content(path).unwrap_or(true) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 impl Kernel {
     pub fn pending_service_retirements(&self) -> Result<usize> {
         self.service_collection
@@ -128,19 +158,34 @@ impl Kernel {
             .as_ref()
             .context("replacement rebuilding requires a service project owner")?;
         collection.recover_abandoned_replacement()?;
-        let previous = self.refresh_service_snapshot()?;
-        let scope = match previous.current_scope() {
-            Ok(scope) => scope,
-            Err(error) if error.is::<airk_store::index::IncompatibleIndex>() => None,
+        let previous = match self.refresh_service_snapshot() {
+            Ok(selected) => Some(selected),
+            Err(error) if airk_store::index::is_corrupt_index_error(&error) => None,
             Err(error) => return Err(error),
         };
-        let expected = scope.as_ref().and_then(|scope| {
-            previous
-                .store
-                .current_read(scope)
-                .and_then(|read| read.token())
-                .ok()
-        });
+        // A damaged or incompatible index has nothing that a rebuild could lose.
+        let mut unusable = false;
+        let scope = match &previous {
+            Some(previous) => match previous.current_scope() {
+                Ok(scope) => scope,
+                Err(error) if holds_nothing(&error) => {
+                    unusable = true;
+                    None
+                }
+                Err(error) => return Err(error),
+            },
+            None => None,
+        };
+        let expected = previous
+            .as_ref()
+            .zip(scope.as_ref())
+            .and_then(|(prev, scope)| {
+                prev.store
+                    .current_read(scope)
+                    .and_then(|read| read.token())
+                    .inspect_err(|error| unusable |= holds_nothing(error))
+                    .ok()
+            });
         let mut replacement =
             collection.begin_replacement(crate::service_broker::new_instance_id()?, job)?;
         let mut next = self.clone();
@@ -150,16 +195,29 @@ impl Kernel {
         next.store = self.inherit_shared_models(replacement.store())?;
         next.service_selection = None;
         next.request_publication = None;
-        let settings = collection::copy_settings(
-            &previous.store,
-            &next.store,
-            &self.root_id(),
-            &self.collection_quota()?,
-        )?;
+        let settings = match &previous {
+            Some(previous) => collection::copy_settings(
+                &previous.store,
+                &next.store,
+                &self.root_id(),
+                &self.collection_quota()?,
+            )?,
+            None => collection::settings_digest(&next.store, &self.root_id())?,
+        };
         next.rebuild_extraction_policy()?;
         next.scan_limits()?;
         next.configured_roots()?;
-        next.index_current_requested(true, true, request)?;
+        let (_report, receipt, held_paths) =
+            next.index_current_requested_with_in_use(true, true, request)?;
+        let held_count = usize::try_from(receipt.proof.in_use_files).unwrap_or(usize::MAX);
+        if held_count > 0
+            && let Some(previous) = previous.as_ref().filter(|_| !unusable)
+            && keeps_content_of(&previous.store, &held_paths)?
+        {
+            return Err(anyhow::Error::new(airk_ingest::SourceFileInUse).context(
+                "another program is using an indexed file; the current index stays selected",
+            ));
+        }
         // Bounded pages authenticate retained sources/extractions and identify
         // one exact target revision. No live-source substitution is permitted.
         let mut after = None;
@@ -181,31 +239,48 @@ impl Kernel {
                     .context("replacement verification continuation missing")?,
             );
         }
-        let coverage = next.coverage(true)?;
+        let (coverage, in_use_unreadable) =
+            next.coverage_with_in_use(true, airk_ingest::inventory::InventoryLimits::default())?;
         // A deterministic per-file extraction failure (malformed or over-budget
         // input) must not block replacement forever. It stays reported in the
         // refreshed coverage; every other incomplete measurement still refuses.
+        // Never-indexed files held by another program during the scan are also
+        // accounted for; already-indexed held files were refused above.
         ensure!(
             coverage.indexed
-                && coverage.scan_complete
+                && (coverage.scan_complete
+                    || (in_use_unreadable > 0
+                        && in_use_unreadable == coverage.unreadable
+                        && !coverage.budget_exhausted))
                 && !coverage.budget_exhausted
                 && !coverage.source_configuration_pending
                 && coverage.stale == 0
                 && coverage.missing == 0
                 && coverage.capacity_blocked == 0
-                && coverage.unreadable == 0
+                && coverage.unreadable == in_use_unreadable
+                && in_use_unreadable <= held_count
                 && coverage.pending_removals == 0
                 && coverage.current.checked_add(coverage.extraction_failed)
                     == Some(coverage.eligible),
             "sources or configuration changed during replacement; keep the current index and reconcile before retrying"
         );
-        ensure!(
-            collection::settings_digest(&previous.store, &self.root_id())? == settings
-                && collection::settings_digest(&next.store, &self.root_id())? == settings,
-            "replacement configuration plan expired"
-        );
+        if let Some(previous) = &previous {
+            ensure!(
+                collection::settings_digest(&previous.store, &self.root_id())? == settings
+                    && collection::settings_digest(&next.store, &self.root_id())? == settings,
+                "replacement configuration plan expired"
+            );
+        } else {
+            ensure!(
+                collection::settings_digest(&next.store, &self.root_id())? == settings,
+                "replacement configuration plan expired"
+            );
+        }
         crate::service_execution::checkpoint()?;
-        let token = replacement.commit_from_store(expected, settings, &previous.store)?;
+        let token = match &previous {
+            Some(previous) => replacement.commit_from_store(expected, settings, &previous.store)?,
+            None => replacement.commit(None, settings)?,
+        };
         self.retire_failed_native_owner_after_replacement(
             scope.as_ref().map(|scope| scope.incarnation),
             token,
@@ -798,6 +873,172 @@ mod tests {
             coverage.current + coverage.extraction_failed,
             coverage.eligible
         );
+        Ok(())
+    }
+
+    /// Setup repairs a damaged index by a rebuild. What such an index cannot
+    /// give any more needs no protection, so a file in use does not stop the
+    /// repair, also when the index still lists it. An intact index is kept.
+    #[test]
+    fn a_damaged_index_rebuilds_while_one_of_its_files_is_in_use() -> Result<()> {
+        type Damage = fn(&std::path::Path) -> Result<()>;
+        type Case<'a> = (
+            &'static str,
+            &'a dyn Fn(&std::path::Path) -> Result<()>,
+            bool,
+        );
+        let change = |sql: &'static str| {
+            move |slot: &std::path::Path| -> Result<()> {
+                let database = slot.join(airk_store::index::DATABASE_FILE);
+                let changed = rusqlite::Connection::open(database)?.execute(sql, [])?;
+                ensure!(changed > 0, "no row was damaged");
+                Ok(())
+            }
+        };
+        let garbage: Damage = |slot| {
+            let database = slot.join(airk_store::index::DATABASE_FILE);
+            Ok(std::fs::write(database, b"corrupted non-sqlite bytes")?)
+        };
+        let marker: Damage = |slot| Ok(std::fs::write(slot.join("fts5-rebuild.json"), b"")?);
+        let scope = change("UPDATE meta SET value=x'7b' WHERE key='scope'");
+        let state = change("UPDATE meta SET value=x'7b' WHERE key='collection_state'");
+        let content = change(
+            "UPDATE payloads SET body=x'00' WHERE digest=(SELECT payload FROM files WHERE path='held.txt')",
+        );
+        let record = change("UPDATE files SET record=x'7b' WHERE path='held.txt'");
+        let swapped = change(
+            "UPDATE files SET payload=(SELECT payload FROM files WHERE path='free.txt') WHERE path='held.txt'",
+        );
+        let source = change("UPDATE files SET source_hash=zeroblob(32) WHERE path='held.txt'");
+        let other = change("UPDATE files SET record=x'7b' WHERE path='free.txt'");
+        let cases: [Case; 10] = [
+            ("intact", &|_| Ok(()), false),
+            ("another file damaged", &other, false),
+            ("not a database", &garbage, true),
+            ("interrupted rebuild", &marker, true),
+            ("scope", &scope, true),
+            ("collection state", &state, true),
+            ("content of the file", &content, true),
+            ("record of the file", &record, true),
+            ("content of another file", &swapped, true),
+            ("record of an older content", &source, true),
+        ];
+        for (label, damage, rebuilds) in cases {
+            let owner = crate::unlinked_tempdir()?;
+            let (source, data) = (owner.path().join("source"), owner.path().join("data"));
+            std::fs::create_dir(&source)?;
+            std::fs::write(source.join("free.txt"), b"harbor lantern signal\n")?;
+            std::fs::write(source.join("held.txt"), b"harbor beacon signal\n")?;
+            let kernel = Kernel::open_service_collection(&source, Some(data.clone()), "damaged")?;
+            kernel.index_service_sources()?;
+            let slot = kernel.store.directory().to_path_buf();
+            drop(kernel);
+            damage(&slot).context(label)?;
+
+            let _held = airk_ingest::inject_in_use(&source.join("held.txt"));
+            let opened = Kernel::open_service_collection_for_diagnostics(
+                &source,
+                Some(data.clone()),
+                "damaged",
+            )?
+            .with_expected_source_policy(None)?;
+            let rebuilt = opened.rebuild_service(Sha256Digest::from_bytes([0x46; 32]));
+            if !rebuilds {
+                let refused = rebuilt.unwrap_err();
+                assert!(
+                    refused.is::<airk_ingest::SourceFileInUse>(),
+                    "{label}: {refused:#}"
+                );
+                continue;
+            }
+            rebuilt.with_context(|| format!("{label}: the repair failed"))?;
+            let fresh = opened.refresh_service_snapshot()?;
+            assert!(!fresh.search(&query("lantern"))?.hits.is_empty(), "{label}");
+            assert!(fresh.search(&query("beacon"))?.hits.is_empty(), "{label}");
+            let check = fresh.store.plain_read()?.reconciliation()?;
+            assert_eq!(check.context("no check")?.in_use_files, 1, "{label}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn corrupt_index_rebuilds_to_searchable_publication() -> Result<()> {
+        for (label, target_file, corrupt_bytes) in [
+            ("non_sqlite_garbage", "db", b"corrupted non-sqlite bytes".as_slice()),
+            (
+                "corrupted_sqlite_header",
+                "db",
+                b"SQLite format 3\0\xff\xff\xff\xffcorrupt_body_bytes_that_fail_sqlite_header_check_1234567890123456789012345678901234567890"
+                    .as_slice(),
+            ),
+            ("empty_sqlite_file", "db", b"".as_slice()),
+            ("empty_active_json", "active", b"".as_slice()),
+            ("truncated_active_json", "active", b"{\"version\":140".as_slice()),
+            ("invalid_active_json", "active", b"not json at all".as_slice()),
+            ("deleted_index_sqlite3_with_wal_shm", "delete_db_sidecars", b"".as_slice()),
+            ("deleted_active_incarnation_slot", "delete_slot", b"".as_slice()),
+        ] {
+            let owner = crate::unlinked_tempdir()?;
+            let source = owner.path().join("source");
+            let data = owner.path().join("data");
+            std::fs::create_dir(&source)?;
+            std::fs::write(
+                source.join("lantern.txt"),
+                b"harbor lantern signal for corrupt rebuild test\n",
+            )?;
+            let kernel =
+                Kernel::open_service_collection(&source, Some(data.clone()), "corrupt-case")?;
+            kernel.index_service_sources()?;
+            assert!(
+                !kernel.search(&query("lantern"))?.hits.is_empty(),
+                "{label}: baseline search should succeed"
+            );
+            let slot_dir = kernel.store.directory().to_path_buf();
+            let db_path = slot_dir.join(airk_store::index::DATABASE_FILE);
+            let active_path = data
+                .join("collections-1.4")
+                .join("corrupt-case")
+                .join("active.json");
+            assert!(db_path.is_file(), "{label}: index database missing");
+            assert!(active_path.is_file(), "{label}: active.json missing");
+            drop(kernel);
+
+            match target_file {
+                "db" => std::fs::write(&db_path, corrupt_bytes)?,
+                "active" => std::fs::write(&active_path, corrupt_bytes)?,
+                "delete_db_sidecars" => {
+                    std::fs::remove_file(&db_path)?;
+                    std::fs::write(slot_dir.join("index.sqlite3-wal"), b"stale wal")?;
+                    std::fs::write(slot_dir.join("index.sqlite3-shm"), b"stale shm")?;
+                }
+                "delete_slot" => std::fs::remove_dir_all(&slot_dir)?,
+                _ => unreachable!(),
+            }
+
+            let opened = Kernel::open_service_collection_for_diagnostics(
+                &source,
+                Some(data.clone()),
+                "corrupt-case",
+            )?
+            .with_expected_source_policy(None)?;
+            let token = opened
+                .rebuild_service(Sha256Digest::from_bytes([0x44; 32]))
+                .with_context(|| format!("{label}: rebuild over corrupt index failed"))?;
+            let fresh = opened.refresh_service_snapshot()?;
+            assert_eq!(
+                fresh
+                    .status()?
+                    .publication
+                    .context("rebuilt publication missing")?
+                    .token,
+                token
+            );
+            let hits = fresh.search(&query("lantern"))?.hits;
+            assert!(
+                hits.iter().any(|hit| hit.citation.path == "lantern.txt"),
+                "{label}: rebuilt index is not searchable: {hits:?}"
+            );
+        }
         Ok(())
     }
 }

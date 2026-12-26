@@ -283,6 +283,7 @@ impl InventoryV2 {
                             extracted_bytes: file.extracted_bytes,
                             facts: file.facts,
                             profile: Some(self.profiles[&file.state.profile_id].clone()),
+                            older_extractor: false,
                         }),
                     },
                 )

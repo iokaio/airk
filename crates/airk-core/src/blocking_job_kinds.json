@@ -1,0 +1,13 @@
+[
+  { "kind": "index", "automatic": false, "label": "indexing", "phrase": "indexing" },
+  { "kind": "reconcile", "automatic": false, "label": "folder refresh", "phrase": "a folder refresh" },
+  { "kind": "rebuild", "automatic": false, "label": "index rebuild", "phrase": "an index rebuild" },
+  { "kind": "verify", "automatic": true, "label": "automatic integrity check", "phrase": "an automatic integrity check" },
+  { "kind": "verify", "automatic": false, "label": "integrity check you started", "phrase": "an integrity check you started" },
+  { "kind": "configure", "automatic": false, "label": "folder change", "phrase": "a folder change" },
+  { "kind": "maintain", "automatic": false, "label": "index cleanup", "phrase": "index cleanup" },
+  { "kind": "inspect", "automatic": false, "label": "index inspection", "phrase": "an index inspection" },
+  { "kind": "plan_inspect", "automatic": false, "label": "index inspection", "phrase": "an index inspection" },
+  { "kind": "repair", "automatic": false, "label": "index repair", "phrase": "an index repair" },
+  { "kind": "recover", "automatic": false, "label": "index repair", "phrase": "an index repair" }
+]

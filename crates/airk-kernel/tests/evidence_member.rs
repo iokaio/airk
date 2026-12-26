@@ -28,6 +28,7 @@ use airk_core::{
         SourceDescriptor,
     },
     service::{ProjectBinding, ProjectRegistration},
+    size_exclusions::{SizeExclusion, SizeLimit},
     source_policy::{DenyReason, DenyRule, POLICY_SCHEMA, SourcePolicy, SourceRoot},
     verification::SourceCheckState,
 };
@@ -138,6 +139,8 @@ struct Grant {
     sources: Vec<SourceDescriptor>,
     selection: MemberSelection,
     roots: Vec<TreeRoot>,
+    /// The locations that the request itself names.
+    included: Vec<Location>,
 }
 
 impl Folder {
@@ -183,6 +186,7 @@ impl Folder {
                 withheld: Vec::new(),
             },
             roots: self.roots(),
+            included: Vec::new(),
         }
     }
 
@@ -192,6 +196,14 @@ impl Folder {
         grant.audience = ReadAudience::Agent;
         grant.agent = true;
         grant.selection.withheld = denied.iter().map(|path| at(primary(), path)).collect();
+        grant
+    }
+
+    /// The same agent when its request names `path`.
+    fn agent_in(&self, denied: &[&str], path: &str) -> Grant {
+        let mut grant = self.agent(denied);
+        grant.selection.arms = vec![ReadArm::below(at(primary(), path))];
+        grant.included = vec![at(primary(), path)];
         grant
     }
 
@@ -205,7 +217,21 @@ impl Folder {
 
     /// This folder under a permanent policy that denies the directory
     /// `denied`, which is applied and then scanned again.
-    fn restricted(mut self, denied: &str) -> Result<Self> {
+    fn restricted(self, denied: &str) -> Result<Self> {
+        self.with_denied(&[(denied, None)])
+    }
+
+    /// The same with several directories, each with the size for which AIRK left
+    /// it out or without one.
+    fn with_denied(self, denied: &[(&str, Option<SizeExclusion>)]) -> Result<Self> {
+        let folder = self.with_denied_unscanned(denied)?;
+        folder.owner.index()?;
+        Ok(folder)
+    }
+
+    /// The same exclusions, applied and removed from the index, before a scan
+    /// ran with them.
+    fn with_denied_unscanned(mut self, denied: &[(&str, Option<SizeExclusion>)]) -> Result<Self> {
         let policy = SourcePolicy {
             schema: POLICY_SCHEMA.into(),
             index_id: index_id(),
@@ -220,21 +246,25 @@ impl Folder {
                 owner: true,
             }],
             positive_includes: None,
-            denies: vec![DenyRule {
-                source_root_id: primary(),
-                kind: PathScope::Subtree,
-                path: denied.into(),
-                rule_id: DenyId::from_identity(Incarnation::from_bytes([14; 16])),
-                reason: DenyReason::Trim,
-                created_epoch: CatalogRevision::INITIAL,
-            }],
+            denies: (0..)
+                .zip(denied)
+                .map(|(number, (path, size))| DenyRule {
+                    source_root_id: primary(),
+                    kind: PathScope::Subtree,
+                    path: (*path).into(),
+                    rule_id: DenyId::from_identity(Incarnation::from_bytes([20 + number; 16])),
+                    reason: size.map_or(DenyReason::Trim, |_| DenyReason::Size),
+                    created_epoch: CatalogRevision::INITIAL,
+                    size: *size,
+                })
+                .collect(),
+            generated_files: None,
         };
         self.owner = self
             .owner
             .with_expected_source_policy(Some(policy.clone()))?;
         self.owner
             .apply_source_policy(&policy, Incarnation::from_bytes([15; 16]))?;
-        self.owner.index()?;
         self.policy = Some(policy);
         Ok(self)
     }
@@ -315,7 +345,7 @@ impl Folder {
             index_id: index_id(),
             roots: selected.roots.clone(),
             selection: selected.selection.clone(),
-            included: Vec::new(),
+            included: selected.included.clone(),
             excluded: Vec::new(),
             repositories: Vec::new(),
             refresh: None,
@@ -743,6 +773,7 @@ fn one_root_of_a_multi_root_folder_is_read_alone() -> Result<()> {
             withheld: Vec::new(),
         },
         roots: folder.roots(),
+        included: Vec::new(),
     };
     let found = folder.search(&grant, of_kind("needle", HitKind::Reference), 32)?;
     assert_eq!(found.paths(), vec!["@notes/other.rs"]);
@@ -1840,6 +1871,7 @@ fn owner_tree_withholds_an_unexamined_repository_under_a_permanent_trim() -> Res
             refresh: current.refresh,
             started_unix_ms: current.started_unix_ms,
             completed_unix_ms: current.completed_unix_ms,
+            in_use_files: 0,
         }),
         &Default::default(),
     )?;
@@ -2869,5 +2901,494 @@ fn a_large_overview_is_cut_below_the_workers_payload() -> Result<()> {
     assert_eq!(named, (0..named.len()).map(name).collect::<Vec<_>>());
     let sent = part.claims.len();
     assert!(sent.div_ceil(2) >= named.len() && sent < 512, "{sent}");
+    Ok(())
+}
+
+/// 5 KB in 2 files of an index of 9 KB, where 8 KB are allowed.
+fn for_size(source_bytes: u64) -> Option<SizeExclusion> {
+    Some(SizeExclusion {
+        limit: SizeLimit::SourceBytes,
+        allowed: 8_000,
+        measured: 9_000,
+        source_bytes,
+        files: 2,
+        extracted_bytes: None,
+    })
+}
+
+fn left_out_gap(folders: Option<u64>, paths: &[&str]) -> CoverageGap {
+    CoverageGap::LeftOutForSize {
+        index_id: index_id(),
+        folders,
+        paths: paths.iter().map(|path| (*path).to_owned()).collect(),
+    }
+}
+
+fn sized() -> Vec<(String, String)> {
+    owned(&[
+        ("src/alpha.rs", "pub fn alpha() {}\n"),
+        ("other/gamma.rs", "pub fn alpha() {}\n"),
+        ("testdata/runs/beta.rs", "pub fn alpha() {}\n"),
+        ("testdata/small/delta.rs", "pub fn alpha() {}\n"),
+        ("logs/epsilon.rs", "pub fn alpha() {}\n"),
+    ])
+}
+
+/// Decision 194: an index without the folders that AIRK left out for its size
+/// is never called complete, and an exclusion of the user still allows it.
+#[test]
+fn a_folder_left_out_for_its_size_is_a_gap_where_the_selection_meets_it() -> Result<()> {
+    let sizes = [
+        ("testdata/runs", for_size(5_000)),
+        ("logs", for_size(1_000)),
+    ];
+    let folder = folder(&sized(), None)?.with_denied(&sizes)?;
+    let both = left_out_gap(Some(2), &["testdata/runs", "logs"]);
+    for grant in [folder.grant("", &[]), folder.leased(""), folder.agent(&[])] {
+        let found = folder.search(&grant, input("alpha"), 32)?;
+        assert_eq!(found.gaps, std::slice::from_ref(&both));
+        assert!(!found.paths().iter().any(|path| path.contains("runs")));
+        assert_eq!(folder.profile(&grant, None)?.1, std::slice::from_ref(&both));
+    }
+    let gaps = |grant: &Grant| -> Result<Vec<CoverageGap>> {
+        Ok(folder.search(grant, input("alpha"), 32)?.gaps)
+    };
+    assert_eq!(gaps(&folder.grant("src", &[]))?, []);
+    assert_eq!(
+        gaps(&folder.grant("testdata", &[]))?,
+        [left_out_gap(Some(1), &["testdata/runs"])]
+    );
+    // An agent with the same narrow request learns the same. The names outside
+    // of its request are not among them.
+    assert_eq!(
+        gaps(&folder.agent_in(&[], "testdata"))?,
+        [left_out_gap(Some(1), &["testdata/runs"])]
+    );
+    assert_eq!(gaps(&folder.agent_in(&[], "src"))?, []);
+    assert_eq!(gaps(&folder.grant("", &["testdata/runs", "logs"]))?, []);
+    // What is withheld from an agent hides the names and the number. Its
+    // unsupported files are not known either, as before.
+    let unsupported = CoverageGap::UnsupportedFormat {
+        index_id: index_id(),
+        files: None,
+    };
+    assert_eq!(
+        gaps(&folder.agent(&["other"]))?,
+        [unsupported.clone(), left_out_gap(None, &[])]
+    );
+    assert_eq!(gaps(&folder.agent(&["logs", "testdata"]))?, [unsupported]);
+
+    let user = [("testdata/runs", None), ("logs", None)];
+    let excluded = self::folder(&sized(), None)?.with_denied(&user)?;
+    let found = excluded.search(&excluded.grant("", &[]), input("alpha"), 32)?;
+    assert_eq!(found.gaps, []);
+    Ok(())
+}
+
+/// A link to a directory outside of the folder.
+fn link_directory(link: &Path, target: &Path) -> Result<()> {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link)?;
+    #[cfg(windows)]
+    {
+        let made = std::process::Command::new("cmd")
+            .args(["/D", "/C", "mklink", "/J"])
+            .args([link, target])
+            .output()?;
+        anyhow::ensure!(made.status.success(), "junction creation failed");
+    }
+    Ok(())
+}
+
+/// `false` where Windows does not let this account make such a link.
+fn link_file(link: &Path, target: &Path) -> Result<bool> {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link)?;
+    #[cfg(windows)]
+    if let Err(error) = std::os::windows::fs::symlink_file(target, link) {
+        const PRIVILEGE_NOT_HELD: i32 = 1314;
+        if error.raw_os_error() != Some(PRIVILEGE_NOT_HELD) {
+            return Err(error.into());
+        }
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// One reply names each kind of content that is missing. A folder left out for
+/// the size hides no number of the others. An agent from which something is
+/// withheld gets the same kinds without numbers and paths, and none for a file
+/// that it may not see.
+#[test]
+fn folders_left_out_files_in_use_and_skipped_links_are_named_together() -> Result<()> {
+    let outside = tempfile::tempdir()?;
+    let root = tempfile::tempdir()?;
+    write(root.path(), &sized())?;
+    link_directory(&root.path().join("linked"), outside.path())?;
+    let folder = prepared(root, None)?;
+    let _held = airk_ingest::inject_in_use(&folder.root.path().join("src/alpha.rs"));
+    let folder = folder.with_denied(&[
+        ("testdata/runs", for_size(5_000)),
+        ("logs", for_size(1_000)),
+    ])?;
+    let in_use = |files: Option<u64>| CoverageGap::FilesInUse {
+        index_id: index_id(),
+        files,
+        stale_files: files,
+    };
+    let links = |links: Option<u64>| CoverageGap::SkippedLinks {
+        index_id: index_id(),
+        links,
+        // Only Windows says in a link that it leads to a directory.
+        directories: links.filter(|_| cfg!(windows)),
+    };
+    let all = [
+        left_out_gap(Some(2), &["testdata/runs", "logs"]),
+        in_use(Some(1)),
+        links(Some(1)),
+    ];
+    for grant in [folder.grant("", &[]), folder.leased(""), folder.agent(&[])] {
+        assert_eq!(folder.search(&grant, input("alpha"), 32)?.gaps, all);
+        assert_eq!(folder.profile(&grant, None)?.1, all);
+    }
+    let gaps = |withheld: &[&str]| -> Result<Vec<CoverageGap>> {
+        Ok(folder
+            .search(&folder.agent(withheld), input("alpha"), 32)?
+            .gaps)
+    };
+    let unsupported = CoverageGap::UnsupportedFormat {
+        index_id: index_id(),
+        files: None,
+    };
+    let hidden = left_out_gap(None, &[]);
+    assert_eq!(
+        gaps(&["other"])?,
+        [
+            unsupported.clone(),
+            hidden.clone(),
+            in_use(None),
+            links(None)
+        ]
+    );
+    assert_eq!(gaps(&["src"])?, [unsupported, hidden, links(None)]);
+    Ok(())
+}
+
+/// The user excluded a folder, and AIRK left out others for the size. An agent
+/// learns of the exclusion only that numbers are missing, and the owner of the
+/// request sees them. The folders left out for the size keep their own rule.
+#[test]
+fn an_exclusion_of_the_user_beside_folders_left_out_hides_the_numbers_from_an_agent() -> Result<()>
+{
+    let outside = tempfile::tempdir()?;
+    let root = tempfile::tempdir()?;
+    write(root.path(), &sized())?;
+    link_directory(&root.path().join("linked"), outside.path())?;
+    let folder = prepared(root, None)?;
+    let _held = airk_ingest::inject_in_use(&folder.root.path().join("src/alpha.rs"));
+    let folder = folder.with_denied(&[
+        ("testdata/runs", for_size(5_000)),
+        ("logs", for_size(1_000)),
+        ("testdata/small", None),
+    ])?;
+    let missing = |oversized: CoverageGap, number: Option<u64>| {
+        [
+            oversized,
+            CoverageGap::FilesInUse {
+                index_id: index_id(),
+                files: number,
+                stale_files: number,
+            },
+            CoverageGap::SkippedLinks {
+                index_id: index_id(),
+                links: number,
+                directories: number.filter(|_| cfg!(windows)),
+            },
+        ]
+    };
+    let gaps = |grant: &Grant| -> Result<Vec<CoverageGap>> {
+        let found = folder.search(grant, input("alpha"), 32)?;
+        assert!(!format!("{:?}", found.gaps).contains("small"));
+        Ok(found.gaps)
+    };
+    let named = left_out_gap(Some(2), &["testdata/runs", "logs"]);
+    assert_eq!(
+        gaps(&folder.grant("", &[]))?,
+        missing(named.clone(), Some(1))
+    );
+    let unsupported = CoverageGap::UnsupportedFormat {
+        index_id: index_id(),
+        files: None,
+    };
+    let with_unsupported = |rest: [CoverageGap; 3]| {
+        let mut all = vec![unsupported.clone()];
+        all.extend(rest);
+        all
+    };
+    assert_eq!(
+        gaps(&folder.agent(&[]))?,
+        with_unsupported(missing(named, None))
+    );
+    assert_eq!(
+        gaps(&folder.agent(&["other"]))?,
+        with_unsupported(missing(left_out_gap(None, &[]), None))
+    );
+    Ok(())
+}
+
+/// Between a change of the exclusions and the next scan, the lists of the last
+/// scan are older than the index. A file in use and a link that still count are
+/// named without a number. A held file below a folder that is now left out is
+/// not, and a link whose target is gone from the index becomes a gap.
+#[test]
+fn lists_older_than_the_exclusions_give_their_gaps_without_a_number() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    write(root.path(), &sized())?;
+    link_directory(&root.path().join("linked"), &root.path().join("logs"))?;
+    let folder = prepared(root, None)?;
+    let hold = |path: &str| airk_ingest::inject_in_use(&folder.root.path().join(path));
+    let _below = hold("logs/epsilon.rs");
+    let above = hold("src/alpha.rs");
+    folder.owner.index()?;
+    let in_use = |files: Option<u64>| CoverageGap::FilesInUse {
+        index_id: index_id(),
+        files,
+        stale_files: files,
+    };
+    let links = |links: Option<u64>| CoverageGap::SkippedLinks {
+        index_id: index_id(),
+        links,
+        directories: links.filter(|_| cfg!(windows)),
+    };
+    let gaps = |folder: &Folder| -> Result<Vec<CoverageGap>> {
+        let owner = folder.search(&folder.grant("", &[]), input("alpha"), 32)?;
+        let agent = folder.search(&folder.agent(&[]), input("alpha"), 32)?;
+        assert_eq!(owner.gaps, agent.gaps);
+        let held = |hit: &&airk_core::evidence_read::MemberHit| hit.result.path == "src/alpha.rs";
+        let hit = owner.search.hits.iter().find(held).context("no hit")?;
+        assert!(hit.result.staleness.is_some());
+        Ok(owner.gaps)
+    };
+    assert_eq!(gaps(&folder)?, [in_use(Some(2))]);
+    let left_out = left_out_gap(Some(1), &["logs"]);
+    let folder = folder.with_denied_unscanned(&[("logs", for_size(1_000))])?;
+    assert_eq!(
+        gaps(&folder)?,
+        [left_out.clone(), in_use(None), links(None)]
+    );
+    folder.owner.index()?;
+    assert_eq!(
+        gaps(&folder)?,
+        [left_out.clone(), in_use(Some(1)), links(Some(1))]
+    );
+    drop(above);
+    Ok(())
+}
+
+/// Whether a folder still has indexed files below the present exclusions is not
+/// known before the next complete scan. A link to it then stays in the gap;
+/// otherwise its missing gap would tell an agent that the folder has files. A
+/// link that is known to point to a file which is still there stays covered.
+/// Only Windows knows that without following the link.
+#[test]
+fn a_link_to_a_folder_says_nothing_about_a_new_exclusion_below_it() -> Result<()> {
+    let source = ("src/alpha.rs", "pub fn alpha() {}\n");
+    let secret = ("docs/secret/plan.txt", "alpha\n");
+    let prepared_with = |files: &[(&str, &str)]| -> Result<tempfile::TempDir> {
+        let root = tempfile::tempdir()?;
+        write(root.path(), &owned(files))?;
+        fs::create_dir_all(root.path().join("docs"))?;
+        Ok(root)
+    };
+    let gaps = |folder: &Folder| -> Result<[Vec<CoverageGap>; 3]> {
+        let of = |grant: Grant| -> Result<Vec<CoverageGap>> {
+            Ok(folder.search(&grant, input("alpha"), 32)?.gaps)
+        };
+        Ok([
+            of(folder.grant("", &[]))?,
+            of(folder.agent(&[]))?,
+            of(folder.agent(&["other"]))?,
+        ])
+    };
+    let index_id = index_id();
+    let unknown = CoverageGap::UnsupportedFormat {
+        index_id,
+        files: None,
+    };
+    let links = CoverageGap::SkippedLinks {
+        index_id,
+        links: None,
+        directories: None,
+    };
+    let named = || left_out_gap(Some(1), &["docs/secret"]);
+    let hidden = || left_out_gap(None, &[]);
+    for (size, without_links) in [
+        (None, [vec![], vec![unknown.clone()], vec![unknown.clone()]]),
+        (
+            for_size(1_000),
+            [
+                vec![named()],
+                vec![named()],
+                vec![unknown.clone(), hidden()],
+            ],
+        ),
+    ] {
+        let with_links = without_links.clone().map(|mut gaps| {
+            gaps.push(links.clone());
+            gaps
+        });
+        for files in [&[source, secret][..], &[source]] {
+            let root = prepared_with(files)?;
+            link_directory(&root.path().join("linked"), &root.path().join("docs"))?;
+            let folder = prepared(root, None)?;
+            folder.owner.index()?;
+            // Only this difference existed before the exclusion.
+            assert_eq!(gaps(&folder)?[1].is_empty(), files.len() == 2);
+            let folder = folder.with_denied_unscanned(&[("docs/secret", size)])?;
+            assert_eq!(
+                gaps(&folder)?,
+                with_links,
+                "{size:?}, {} files",
+                files.len()
+            );
+        }
+
+        let root = prepared_with(&[source, secret])?;
+        if !link_file(&root.path().join("named.rs"), &root.path().join(source.0))? {
+            continue;
+        }
+        let folder = prepared(root, None)?;
+        folder.owner.index()?;
+        let folder = folder.with_denied_unscanned(&[("docs/secret", size)])?;
+        let expected = if cfg!(windows) {
+            without_links
+        } else {
+            with_links
+        };
+        assert_eq!(gaps(&folder)?, expected, "{size:?}, link to a file");
+    }
+    Ok(())
+}
+
+/// A read of something that is in the index is complete. One inside a folder
+/// that was left out says so to a reader of the whole folder. Everyone else
+/// gets the refusal of a path that is not there.
+#[test]
+fn a_read_inside_a_folder_left_out_for_its_size_says_so() -> Result<()> {
+    let folder = folder(&sized(), None)?
+        .with_denied(&[("testdata/runs", for_size(5_000)), ("logs", None)])?;
+    let refused = |grant: &Grant, operation: MemberOperation| -> Result<EvidenceRefused> {
+        match folder.reply(grant, operation, Instant::now() + LIMIT)? {
+            EvidenceMemberReply::Refused { code, .. } => Ok(code),
+            other => bail!("expected a refusal, got {other:?}"),
+        }
+    };
+    let read = |path: &str| read_of(path, DEFAULT_REPLY_BYTES);
+    let outline = |path: &str| MemberOperation::Outline {
+        path: path.into(),
+        start: 0,
+        count: 8,
+        payload_bytes: DEFAULT_REPLY_BYTES,
+    };
+    use EvidenceRefused::{LeftOutForSize, LocationNotFound};
+    let inside = "testdata/runs/beta.rs";
+    for whole in [folder.grant("", &[]), folder.leased(""), folder.agent(&[])] {
+        assert_eq!(refused(&whole, read(inside)?)?, LeftOutForSize);
+        assert_eq!(refused(&whole, outline(inside))?, LeftOutForSize);
+        // Also a file that never was, and never one that the user excluded.
+        assert_eq!(
+            refused(&whole, read("testdata/runs/no.rs")?)?,
+            LeftOutForSize
+        );
+        assert_eq!(refused(&whole, read("logs/epsilon.rs")?)?, LocationNotFound);
+        let page = folder.page(&whole, read("src/alpha.rs")?, Instant::now() + LIMIT)?;
+        assert_eq!(page.gaps, []);
+    }
+    // An agent that searches or reads one path learns it for that path, and
+    // nothing about a place outside of its request.
+    let search = || MemberOperation::Search {
+        input: input("alpha"),
+        depth: 32,
+    };
+    for path in ["testdata/runs", inside, "testdata/runs/no.rs"] {
+        let agent = folder.agent_in(&[], path);
+        assert_eq!(refused(&agent, search())?, LeftOutForSize, "{path}");
+    }
+    let agent = folder.agent_in(&[], "testdata");
+    assert_eq!(refused(&agent, read(inside)?)?, LeftOutForSize);
+    let elsewhere = folder.agent_in(&[], "src");
+    assert_eq!(refused(&elsewhere, read(inside)?)?, LocationNotFound);
+    assert_eq!(refused(&elsewhere, outline(inside))?, LocationNotFound);
+    assert_eq!(
+        refused(&folder.agent_in(&[], "logs"), search())?,
+        LocationNotFound
+    );
+    assert_eq!(
+        refused(&folder.agent_in(&[], "gone"), search())?,
+        LocationNotFound
+    );
+
+    // An agent from which something is withheld gets one answer for a place
+    // that is withheld, one that was left out and one that is not there.
+    let withheld = ["other"];
+    let whole = |grant: &Grant, operation: MemberOperation| -> Result<serde_json::Value> {
+        let reply = folder.reply(grant, operation, Instant::now() + LIMIT)?;
+        Ok(serde_json::to_value(reply)?)
+    };
+    let agent = folder.agent(&withheld);
+    let hidden = whole(&agent, read("other/gamma.rs")?)?;
+    assert_eq!(hidden["code"], "location_not_found", "{hidden}");
+    for path in [inside, "testdata/runs/no.rs", "gone/no.rs"] {
+        assert_eq!(whole(&agent, read(path)?)?, hidden, "{path}");
+    }
+    for path in [
+        "other/gamma.rs",
+        inside,
+        "testdata/runs/no.rs",
+        "gone/no.rs",
+    ] {
+        assert_eq!(whole(&agent, outline(path))?, hidden, "{path}");
+    }
+    for path in ["other", "testdata/runs", inside, "gone"] {
+        let agent = folder.agent_in(&withheld, path);
+        assert_eq!(whole(&agent, search())?, hidden, "{path}");
+    }
+    Ok(())
+}
+
+/// The index status names what was left out. A session that may read less than
+/// the whole index gets no such status.
+#[test]
+fn the_index_status_lists_what_was_left_out_for_the_size() -> Result<()> {
+    let folder = folder(&sized(), None)?.with_denied(&[
+        ("logs", for_size(1_000)),
+        ("other", None),
+        ("testdata/runs", for_size(5_000)),
+    ])?;
+    let row = |path: &str, bytes: u64| {
+        serde_json::json!({
+            "path": path, "limit": "source_bytes", "allowed": 8_000,
+            "measured": 9_000, "source_bytes": bytes, "files": 2,
+        })
+    };
+    let expected = serde_json::json!({
+        "total": 2, "truncated": false,
+        "folders": [row("testdata/runs", 5_000), row("logs", 1_000)],
+    });
+    assert_eq!(
+        folder.owner.status_summary()?["left_out_for_size"],
+        expected
+    );
+    let status = serde_json::to_value(folder.owner.status()?)?;
+    assert_eq!(status["left_out_for_size"], expected);
+    let narrowed = folder.session(&folder.grant("src", &[]))?;
+    assert!(narrowed.status_summary().is_err() && narrowed.status().is_err());
+    let user = self::folder(&sized(), None)?.restricted("logs")?;
+    assert!(
+        user.owner
+            .status_summary()?
+            .get("left_out_for_size")
+            .is_none()
+    );
     Ok(())
 }

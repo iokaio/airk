@@ -452,6 +452,21 @@ test('Map change without a file in an editor explains itself', async t => {
     assert.deepEqual(vscode.messages.map(item => item.text), ['Open a saved file first. Map change starts from a symbol or a line in it.']);
 });
 
+test('#11 returning focus to VS Code notifies both the folders sidebar and the open Admin tab', async t => {
+    const { vscode } = await opened(t, { later: '1.9.201:install' });
+    const folders = new FakeView();
+    vscode.providers.get('airk.folders')!.provider.resolveWebviewView(folders);
+    folders.webview.send({ type: 'ready' });
+    await vscode.registered.get('airk.openAdmin')!();
+    const [admin] = vscode.panels;
+    admin.webview.send({ type: 'ready' });
+    const beforeFolders = folders.webview.posts.filter(post => post.type === 'changed').length;
+    const beforeAdmin = admin.webview.posts.filter(post => post.type === 'changed').length;
+    vscode.focus.fire({ focused: true });
+    assert.equal(folders.webview.posts.filter(post => post.type === 'changed').length, beforeFolders + 1);
+    assert.equal(admin.webview.posts.filter(post => post.type === 'changed').length, beforeAdmin + 1);
+});
+
 test('each state has one status text and one step', async t => {
     const { module: { advice, serviceView } } = await opened(t), state = (kind: string, more: object = {}) => ({ kind, version: '1.9.201', ...more }) as unknown as AirkctlState;
     const incompatible = (installed: string) => state('incompatible', { installed, airkctlVersion: installed === 'newer' ? '1.10.0' : '1.9.12', extensionVersion: '1.9.201' });

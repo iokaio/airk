@@ -50,13 +50,24 @@ impl std::fmt::Display for NotText {
 }
 impl std::error::Error for NotText {}
 
+pub(crate) const NOT_TEXT_REASON: &str = "binary or non-UTF-8; extractor unavailable";
+
 pub(crate) fn source_text(bytes: &[u8]) -> Result<&str> {
-    let text = std::str::from_utf8(bytes)
-        .map_err(|_| NotText("binary or non-UTF-8; extractor unavailable"))?;
+    let text = std::str::from_utf8(bytes).map_err(|_| NotText(NOT_TEXT_REASON))?;
     if text.contains('\0') {
-        return Err(NotText("binary data; extractor unavailable").into());
+        return Err(NotText(NOT_TEXT_REASON).into());
     }
     Ok(text)
+}
+
+/// [`source_text`] for the first bytes of a longer file. The cut can fall
+/// inside a character, which says nothing against the file.
+pub(crate) fn starts_as_text(start: &[u8]) -> bool {
+    let whole = match std::str::from_utf8(start) {
+        Err(error) if error.error_len().is_none() => error.valid_up_to(),
+        _ => start.len(),
+    };
+    source_text(&start[..whole]).is_ok()
 }
 
 /// True when extraction refused the file because its contents are not text.
@@ -160,16 +171,24 @@ pub(crate) fn is_pdf_input(path: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
 }
 
-/// Binary document formats that no adapter reads. PDF is refused by name. The
-/// others are refused when their contents are not text, which is usual.
-const OMITTED_DOCUMENTS: &[&str] = &[
-    "pdf", "doc", "dot", "docm", "dotm", "dotx", "xls", "xlt", "xlsb", "xlsm", "xltm", "xltx",
-    "ppt", "pot", "pps", "potm", "potx", "ppsm", "ppsx", "pptm", "odt", "ods", "odp", "epub",
-];
+/// The binary documents that an adapter reads. Their contents are not text, and
+/// the limit on extracted text does not apply to the file itself.
+pub(crate) fn is_office_input(path: &str) -> bool {
+    std::path::Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            ["docx", "pptx", "xlsx"]
+                .iter()
+                .any(|office| extension.eq_ignore_ascii_case(office))
+        })
+}
 
 /// Whether the name suggests that indexing will leave this document out.
 pub(crate) fn omitted_by_name(path: &str) -> bool {
-    OMITTED_DOCUMENTS.contains(&airk_core::omitted_files::extension(path).as_str())
+    airk_core::omitted_files::OMITTED_DOCUMENT_EXTENSIONS
+        .binary_search(&airk_core::omitted_files::extension(path).as_str())
+        .is_ok()
 }
 
 pub fn extract(path: &str, bytes: &[u8]) -> Result<Extracted> {

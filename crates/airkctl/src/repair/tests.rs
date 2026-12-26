@@ -868,11 +868,24 @@ fn a_real_archive_is_listed_extracted_and_run() {
 #[test]
 fn a_computer_without_airk_gets_the_way_to_install_it() {
     let folder = tempfile::tempdir().unwrap();
-    let line = crate::install::with_fixture_pointer(
-        &folder.path().join("installation.json"),
+    // A computer where AIRK's installation metadata folder does not exist yet.
+    let absent = crate::install::with_fixture_pointer(
+        &folder.path().join("absent").join("installation.json"),
         Ok(()),
         || review().unwrap_err(),
     );
+    assert_eq!(absent.code, "service_not_installed");
+    assert_eq!(absent.class, ExitClass::ServiceMissing);
+
+    // An empty owner-private installation metadata folder: create it
+    // owner-only because the OS temporary folder may grant other accounts
+    // access, which `active_owner_for_setup_review` refuses.
+    let empty = folder.path().join("empty");
+    airk_ipc::endpoint::prepare_root(&empty).unwrap();
+    let line =
+        crate::install::with_fixture_pointer(&empty.join("installation.json"), Ok(()), || {
+            review().unwrap_err()
+        });
     assert_eq!(line.code, "service_not_installed");
     assert_eq!(line.class, ExitClass::ServiceMissing);
 }

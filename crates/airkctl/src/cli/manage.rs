@@ -38,14 +38,17 @@ use std::{collections::BTreeMap, time::Instant};
 pub(super) mod completion;
 pub(super) mod doctor;
 pub(super) mod folder;
+mod generated;
 pub(super) mod group;
 pub(super) mod help;
 pub(super) mod index;
 pub(super) mod job;
 pub(super) mod mcp;
+mod missing_exclusions;
 pub(super) mod open;
 pub(super) mod review;
 pub(super) mod service;
+mod sizes;
 pub(super) mod skills;
 
 #[cfg(test)]
@@ -192,13 +195,24 @@ pub(super) fn observe_until(
         .map_err(CliFailure::from)
 }
 
-/// A stored path as people write it, without the Windows `\\?\` prefix. JSON
+/// A stored path as people write it, without the Windows `\\?\` prefix on drive
+/// and UNC paths. Volume GUID paths (`\\?\Volume{...}\`) stay whole, and JSON
 /// keeps the stored form.
 pub(super) fn shown_path(path: &str) -> String {
-    match path.strip_prefix(r"\\?\UNC\") {
-        Some(share) => format!(r"\\{share}"),
-        None => path.strip_prefix(r"\\?\").unwrap_or(path).to_owned(),
+    if let Some(rest) = path.strip_prefix(r"\\?\") {
+        if rest.len() >= 4 && rest.as_bytes()[..4].eq_ignore_ascii_case(br"UNC\") {
+            return format!(r"\\{}", &rest[4..]);
+        }
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 2
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes.len() == 2 || bytes[2] == b'\\' || bytes[2] == b'/')
+        {
+            return rest.to_owned();
+        }
     }
+    path.to_owned()
 }
 
 pub(super) fn refused(code: &str, message: &str) -> CliFailure {
@@ -214,13 +228,19 @@ pub(super) fn refusal(response: &ControlResponse) -> CliFailure {
             line.code.clone_from(code);
             line.message = "The service did not confirm whether the change was applied.".into();
         }
-        ControlResponse::SourceChangeBusy { code, .. } => {
+        ControlResponse::SourceChangeBusy { code, busy } => {
             line.class = ExitClass::Refused;
             line.code.clone_from(code);
             line.retryable = true;
-            line.message =
-                "Another change to this folder is still running. Try again when it has finished."
-                    .into();
+            line.message = busy.summary();
+            let mut failure = CliFailure::from(line).with_hint(&busy.action_guidance());
+            if busy.jobs.len() == 1 && !busy.jobs_truncated {
+                failure.error.job_id = Some(busy.jobs[0].id.to_string());
+            }
+            if let Ok(data) = NativeData::document(json!({ "busy": busy })) {
+                failure = failure.with_data(data);
+            }
+            return failure;
         }
         ControlResponse::Failure { code } => {
             if let Some(guidance) = crate::journal::refusal_guidance(code) {
@@ -540,6 +560,7 @@ pub(super) struct Pages<'a> {
     native: &'a dyn Native,
     pub revision: Option<CatalogRevision>,
     namespace: Option<Incarnation>,
+    pub missing_exclusions: Option<airk_core::missing_exclusions::MissingExclusions>,
 }
 
 impl<'a> Pages<'a> {
@@ -548,6 +569,7 @@ impl<'a> Pages<'a> {
             native,
             revision: None,
             namespace: None,
+            missing_exclusions: None,
         }
     }
 
@@ -611,6 +633,9 @@ impl<'a> Pages<'a> {
                 || *self.namespace.get_or_insert(page.namespace) != page.namespace
             {
                 return Err(changed());
+            }
+            if project_id.is_some() && after.is_none() {
+                self.missing_exclusions = page.missing_exclusions;
             }
             items.extend(page.items);
             match page.continuation {

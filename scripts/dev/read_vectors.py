@@ -284,11 +284,13 @@ def main() -> None:
         ],
         1,
     )
-    # The overview's sequence depends on every rule and on the profile's shape.
+    # The overview's sequence depends on every rule, the briefing selection
+    # version and the profile's shape.
     token(
         "overview",
         '{"op":"overview","input":{"focus":"components","brief":false,"limit":1}}',
         [
+            "airk.profile.brief/2",
             "airk.profile.cargo-manifest/1",
             "airk.profile.composer-manifest/1",
             "airk.profile.dotnet-project/1",
@@ -303,6 +305,7 @@ def main() -> None:
             "airk.profile.python-pyproject/1",
             "airk.profile.requirement-ids/1",
             "airk.profile.stack-languages/1",
+            "airk.profile.test-files/1",
             "airk.profile.tests-catalog/1",
             "airk.profile/1",
         ],

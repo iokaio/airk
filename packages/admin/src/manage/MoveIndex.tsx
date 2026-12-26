@@ -41,11 +41,12 @@ export function MoveIndex({ catalog, folder, health, show, reload, reloadHealth 
       : setup ? <Approval setup={setup} old={old.current} onSent={() => draft.set({ reviewing: false })} onBack={change} onAgain={() => { change(); reload(); }} onDone={() => { setMoved(true); reload(); }} onPending={() => { reload(); show(LIST); }} />
       : <form class="card form" onSubmit={event => { event.preventDefault(); if (storage.trim() !== '') review(); }}>
         <dl class="summary"><dt>Stored now in</dt><dd class="mono">{folder.storage}</dd></dl>
-        <div class="field-row"><Field label="New index storage" wide mono input={field} disabled={work.busy} value={storage} onInput={storage => draft.set({ storage })} note="Choose an empty or new folder outside your indexed folders." /><Button disabled={work.busy} onClick={() => setPicking(true)}>Browse</Button></div>
+        <div class="field-row"><Field label="New index storage" wide mono input={field} disabled={work.busy} value={storage} onInput={storage => { work.clear(); draft.set({ storage }); }} note="Choose an empty or new folder outside your indexed folders." /><Button disabled={work.busy} onClick={() => setPicking(true)}>Browse</Button></div>
         <Trouble failure={moveFailure(work.failure)} />
+        {storage.trim() === '' && !work.busy && <p class="muted" role="status">Enter a new index storage folder to review the move.</p>}
         <div class="actions spread"><Button look="link" onClick={() => { draft.clear(); back(); }}>Cancel</Button><Button look="primary" type="submit" icon="arrow" busy={work.busy} disabled={storage.trim() === ''}>Review move</Button></div>
       </form>}
-    {picking && <FolderPicker title="Choose a storage folder" initial={storage || folder.storage} allowNew onClose={() => setPicking(false)} onPick={path => { draft.set({ storage: readableFolderPath(path) }); setPicking(false); }} />}
+    {picking && <FolderPicker title="Choose a storage folder" initial={storage || folder.storage} allowNew onClose={() => setPicking(false)} onPick={path => { work.clear(); draft.set({ storage: readableFolderPath(path) }); setPicking(false); }} />}
   </div>;
 }
 

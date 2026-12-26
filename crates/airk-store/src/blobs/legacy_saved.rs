@@ -81,6 +81,7 @@ impl FileStore {
             extracted_bytes: artifact.extracted_bytes(),
             facts: artifact.facts.len(),
             profile: profile.cloned(),
+            older_extractor: false,
         });
         compact.chunks.clear();
         compact.facts.clear();

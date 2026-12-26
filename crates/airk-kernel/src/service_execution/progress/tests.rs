@@ -186,3 +186,59 @@ fn file_reading_keeps_its_phases_and_publication_count() -> anyhow::Result<()> {
     assert_eq!(coverage.total_files, Some(1));
     Ok(())
 }
+
+#[test]
+fn slow_moving_exclusion_removal_over_ten_minutes_never_stalls_while_stuck_job_does()
+-> anyhow::Result<()> {
+    let start = Instant::now();
+    let mut moving = tracker(start)?;
+    moving.activity(Some(WorkActivity::ApplyingExclusion));
+    moving.phase(WorkPhase::Preparing, start);
+    moving.total_files(Some(1_000));
+
+    // 15 minutes (900 s > 600 s watchdog) of slow but real pre-commit removal progress:
+    // prepared_changes advances every 60 s, committed_changes stays 0 until commit.
+    for minute in 1..=15 {
+        let now = start + Duration::from_secs(minute * 60);
+        moving.prepared(50, now);
+        assert_eq!(moving.watchdog(now), (false, false));
+        let snap = moving.snapshot(now);
+        snap.validate()?;
+        assert!(!snap.stalled);
+        assert_eq!(snap.activity, Some(WorkActivity::ApplyingExclusion));
+        assert_eq!(snap.phase, WorkPhase::Preparing);
+        assert_eq!(snap.prepared_changes, minute * 50);
+        assert_eq!(snap.committed_changes, 0);
+        assert_eq!(snap.total_files, Some(1_000));
+        assert_eq!(snap.elapsed_ms, minute * 60_000);
+    }
+    let commit_at = start + Duration::from_secs(905);
+    moving.prepared(250, commit_at);
+    moving.phase(WorkPhase::Publishing, commit_at);
+    moving.committed(1_000, commit_at);
+    let committed = moving.snapshot(commit_at);
+    committed.validate()?;
+    assert_eq!(committed.committed_changes, 1_000);
+    assert_eq!(committed.prepared_changes, 1_000);
+
+    // A truly stuck exclusion job still hits the unchanged 600 s stall / 630 s quarantine limits.
+    let mut stuck = tracker(start)?;
+    stuck.activity(Some(WorkActivity::ApplyingExclusion));
+    stuck.phase(WorkPhase::Preparing, start);
+    stuck.total_files(Some(1_000));
+    stuck.prepared(100, start + Duration::from_secs(10));
+    assert_eq!(
+        stuck.watchdog(start + Duration::from_secs(609)),
+        (false, false)
+    );
+    assert_eq!(
+        stuck.watchdog(start + Duration::from_secs(610)),
+        (true, false)
+    );
+    assert!(stuck.snapshot(start + Duration::from_secs(610)).stalled);
+    assert_eq!(
+        stuck.watchdog(start + Duration::from_secs(640)),
+        (true, true)
+    );
+    Ok(())
+}

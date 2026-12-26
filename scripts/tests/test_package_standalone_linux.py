@@ -244,6 +244,9 @@ case $mode in
     --report-complete)
         if [ -L "$HOME/.local/bin/airk" ] || [ -e "$HOME/.local/bin/airk" ]; then linked=true; else linked=false; fi
         result "\"state\":\"complete\",\"linked\":$linked" ;;
+    --retire-finished-setup)
+        # The fake proves wrapper ordering only. Deletion uses the native tests.
+        [ -s "$folder/installer-result.json" ] || exit 90 ;;
     --report-failure) result "\"state\":\"failed\",\"message\":\"$(cat "$folder/failure.txt")\"" ;;
 esac
 printf '{"schema":"airk-setup-result/1","status":"fixture"}\n'
@@ -524,7 +527,8 @@ class LinuxServiceInstaller(unittest.TestCase):
         options = [f"--{role}-dir={path}/" for role, path in locations.items()]
         result, calls = self.run_installer(stage, "--yes", "--acknowledge-reset", *options, AIRK_FAKE_REMOVED="true")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls, ["--plan", "--wrapper-lease-script", "--prepare", "complete", "--report-complete"])
+        self.assertEqual(calls, ["--plan", "--wrapper-lease-script", "--prepare", "complete",
+                                 "--report-complete", "--retire-finished-setup", "--retire-finished-setup"])
         log = self.base / "airk.log"
         prepared = (Path(str(log) + ".prepare.json")).read_bytes()
         self.assertEqual(prepared, Path(str(log) + ".complete.json").read_bytes(), "placement resumes one operation")
@@ -548,7 +552,7 @@ class LinuxServiceInstaller(unittest.TestCase):
         self.assertEqual((program / "airkctl-link-owner.txt").read_text(),
                          f"airk-airkctl-link/1\n{link}\n{program / 'bin/airk'}\n")
 
-    # The review leaves no files. A run that started setup keeps its recovery folder.
+    # The mock records native calls and leaves their files for inspection.
     def outcome(self, *arguments, target=True, **environment):
         base = self.base / f"case-{len(list(self.base.glob('case-*')))}"
         base.mkdir()
@@ -574,12 +578,13 @@ class LinuxServiceInstaller(unittest.TestCase):
                 len(list(home.glob(".airk-setup-recovery.*"))))
 
     @unittest.skipIf(SH is None or gnu_sha256sum() is None, "needs a POSIX sh and GNU sha256sum")
-    def test_each_run_publishes_one_result_and_keeps_only_a_started_setup(self):
+    def test_each_run_publishes_one_result_and_calls_cleanup_only_after_completion(self):
         lease = ["--plan", "--wrapper-lease-script"]
         reused = "setup_already_current: another installer already set up AIRK Service. Nothing was changed."
         busy = "installation_in_progress: another outer installer owns placement/finalization"
+        complete = [*lease, "--prepare", "complete", "--report-complete", "--retire-finished-setup"]
         cases = [
-            ("complete", [], {}, 0, [*lease, "--prepare", "complete", "--report-complete"], '"state":"complete"', 2, ""),
+            ("complete", [], {}, 0, [*complete, "--retire-finished-setup"], '"state":"complete"', 2, ""),
             ("review", ["--review"], {}, 0, ["--plan"], '"state":"reviewed","action":"install"', 0, ""),
             ("another action was approved", ["--approve", "repair"], {}, 1, ["--plan"],
              '"state":"reviewed","action":"install"', 0, "setup_action_changed: you approved repair"),
@@ -592,7 +597,7 @@ class LinuxServiceInstaller(unittest.TestCase):
             ("a file could not be placed", ["--block-program"], {}, 1, [*lease, "--prepare", "--report-failure"],
              '"state":"failed","message":"files could not be placed in', 2, "AIRK setup recovery:"),
             ("the result name was taken during setup", ["--occupy"], {}, 13,
-             [*lease, "--prepare", "complete", "--report-complete"], "the caller file", 2,
+             complete, "the caller file", 2,
              "AIRK setup itself finished, but its result could not be written to"),
         ]
         for label, arguments, environment, code, calls, published, kept, message in cases:
@@ -627,6 +632,155 @@ class LinuxServiceInstaller(unittest.TestCase):
                 self.assertEqual((result.returncode, calls), (1, []))
                 self.assertIn(message, result.stderr)
         self.assertEqual(occupied.read_text(encoding="utf-8"), "keep me")
+
+    def test_install_sh_replaces_dangling_airk_link_and_preserves_foreign(self):
+        script = (package.ROOT / "installers/linux/install.sh.in").read_text(encoding="utf-8")
+        section = script[script.index("# ---------- airk on PATH"):]
+        self.assertIn("airk_is_mountpoint", section)
+        self.assertIn("airk_dangling_cli_link", section)
+        self.assertIn("airk_replace_cli_link", section)
+        self.assertIn("/run/media/", section)
+        self.assertIn("*/bin/airk", section)
+        self.assertNotIn("it is not claimed by this installation", section)
+        if SH is not None and sys.platform != "win32":
+            fns = section[section.index("airk_is_mountpoint()"):section.index("airkctl=")]
+            # 1. Real airk_is_mountpoint: missing dir and same-fs empty dir return 1; real mountpoint returns 0.
+            empty_dir = self.base / "empty-unmounted-dir"
+            empty_dir.mkdir()
+            for candidate, expected_rc in (
+                (self.base / "missing-mount", 1),
+                (empty_dir, 1),
+                (Path("/proc"), 0),
+            ):
+                if candidate == Path("/proc") and not candidate.is_dir():
+                    continue
+                res = subprocess.run([SH, "-c", f'{fns}\nairk_is_mountpoint "$1"', "sh", str(candidate)])
+                self.assertEqual(res.returncode, expected_rc, f"mountpoint:{candidate}")
+
+            # 2. Dangling AIRK link, foreign target, live link, and newline target.
+            dangling_airk = self.base / "dangling-airk"
+            dangling_airk.symlink_to(self.base / "deleted-airk/bin/airk")
+            dangling_other = self.base / "dangling-other"
+            dangling_other.symlink_to(self.base / "deleted-other/bin/other")
+            dangling_nl = self.base / "dangling-nl"
+            dangling_nl.symlink_to(str(self.base / "bad\nairk/bin/airk"))
+            live_dir = self.base / "live-airk/bin"
+            live_dir.mkdir(parents=True)
+            live_bin = live_dir / "airk"
+            live_bin.write_text("ok", encoding="utf-8")
+            live_link = self.base / "live-link"
+            live_link.symlink_to(live_bin)
+            for path, expected_rc in (
+                (dangling_airk, 0),
+                (dangling_other, 1),
+                (dangling_nl, 1),
+                (live_link, 1),
+            ):
+                res = subprocess.run([SH, "-c", f'{fns}\nairk_dangling_cli_link "$1"', "sh", str(path)])
+                self.assertEqual(res.returncode, expected_rc, path.name)
+
+            # 3. Removable volume prefixes (/mnt, /media, /run/media): missing, unmounted empty folder, and mounted.
+            for label, target, mount in (
+                ("mnt", "/mnt/airk-test-vol/old/bin/airk", "/mnt/airk-test-vol"),
+                ("media", "/media/alice/airk-test-vol/old/bin/airk", "/media/alice/airk-test-vol"),
+                ("run-media", "/run/media/alice/airk-test-vol/old/bin/airk", "/run/media/alice/airk-test-vol"),
+            ):
+                link = self.base / f"link-{label}"
+                link.symlink_to(target)
+                # Missing mount on host -> refused (rc 1) and names mount in reason.
+                res = subprocess.run(
+                    [SH, "-c", f'{fns}\nairk_dangling_cli_link "$1"; rc=$?; printf "%s" "$airk_link_unproven_reason"; exit $rc', "sh", str(link)],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(res.returncode, 1, f"{label}:missing")
+                self.assertIn(mount, res.stdout, f"{label}:reason")
+                # Unmounted empty folder (override simulates dev == parent dev -> rc 1).
+                res = subprocess.run(
+                    [SH, "-c", f'{fns}\nairk_is_mountpoint() {{ return 1; }}\nairk_dangling_cli_link "$1"', "sh", str(link)],
+                )
+                self.assertEqual(res.returncode, 1, f"{label}:unmounted")
+                # Mounted volume (override returns 0 only for the exact mount path).
+                res = subprocess.run(
+                    [SH, "-c", f'{fns}\nairk_is_mountpoint() {{ [ "$1" = "{mount}" ]; }}\nairk_dangling_cli_link "$1"', "sh", str(link)],
+                )
+                self.assertEqual(res.returncode, 0, f"{label}:mounted")
+
+            # 4. Two-link chain (Astra A3): outer link -> inner symlink -> unplugged volume MUST NOT count as gone.
+            inner_bin = self.base / "tools/bin"
+            inner_bin.mkdir(parents=True)
+            inner_link = inner_bin / "airk"
+            inner_link.symlink_to("/mnt/airk-unplugged/tool")
+            outer_link = self.base / "chain-airk"
+            outer_link.symlink_to(inner_link)
+            res = subprocess.run([SH, "-c", f'{fns}\nairk_dangling_cli_link "$1"', "sh", str(outer_link)])
+            self.assertEqual(res.returncode, 1, "two-link chain must not be treated as gone")
+            self.assertEqual(os.readlink(outer_link), str(inner_link))
+
+            # 5. Atomic replacement: private staging preserves any pre-existing .airk-link-$$.tmp sentinel,
+            #    recheck stops if link changed before publish, and failing ln preserves the old symlink.
+            bin_dir = self.base / "atomic-bin"
+            bin_dir.mkdir()
+            old_link = bin_dir / "airk"
+            old_target = str(self.base / "deleted-airk/bin/airk")
+            old_link.symlink_to(old_target)
+            receipt = self.base / "airkctl-link-owner.txt"
+            res = subprocess.run(
+                [SH, "-c", f'{fns}\nln() {{ return 1; }}\nairk_replace_cli_link "$1" "$2" "$3" "$4"', "sh", str(old_link), old_target, str(live_bin), str(receipt)],
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertTrue(old_link.is_symlink(), "failed ln must preserve the old symlink")
+            self.assertEqual(os.readlink(old_link), old_target)
+            self.assertFalse(receipt.exists(), "failed ln must remove the receipt")
+            # Changed link target right before replace must refuse without overwriting or writing receipt.
+            res = subprocess.run(
+                [SH, "-c", f'{fns}\nairk_replace_cli_link "$1" "$2" "$3" "$4"', "sh", str(old_link), str(self.base / "other-old/bin/airk"), str(live_bin), str(receipt)],
+            )
+            self.assertNotEqual(res.returncode, 0, "changed link target must stop replacement")
+            self.assertEqual(os.readlink(old_link), old_target)
+            self.assertFalse(receipt.exists())
+            # Race after staging (Astra round 3): ln creates the staged link and swaps the old
+            # link for a regular file before returning; the regular file must keep its bytes,
+            # no receipt may remain, and this run's staging folder must be removed.
+            race_dir = self.base / "race-bin"
+            race_dir.mkdir()
+            race_link = race_dir / "airk"
+            race_link.symlink_to(old_target)
+            race_receipt = self.base / "race-airkctl-link-owner.txt"
+            res = subprocess.run(
+                [
+                    SH,
+                    "-c",
+                    f'{fns}\n'
+                    f'ln() {{ command ln "$@"; rm -f -- "{race_link}"; printf "user-launcher" > "{race_link}"; }}\n'
+                    f'airk_replace_cli_link "$1" "$2" "$3" "$4"',
+                    "sh",
+                    str(race_link),
+                    old_target,
+                    str(live_bin),
+                    str(race_receipt),
+                ],
+            )
+            self.assertNotEqual(res.returncode, 0, "swap during staging must abort before rename")
+            self.assertFalse(race_link.is_symlink(), "swapped regular file must not be overwritten by symlink")
+            self.assertEqual(race_link.read_text(encoding="utf-8"), "user-launcher")
+            self.assertFalse(race_receipt.exists(), "aborted replace must leave no receipt")
+            self.assertEqual(list(race_dir.glob(".airk-link.*")), [], "staging dir must be cleaned up")
+            # Existing sibling file at the old predictable name .airk-link-$$.tmp must survive untouched.
+            res = subprocess.run(
+                [
+                    SH,
+                    "-c",
+                    f'{fns}\nsentinel="{bin_dir}/.airk-link-$$.tmp"\nprintf "keep-sentinel" > "$sentinel"\nairk_replace_cli_link "$1" "$2" "$3" "$4"\nrc=$?\ntest -f "$sentinel" && [ "$(cat "$sentinel")" = "keep-sentinel" ] || exit 99\nexit $rc',
+                    "sh",
+                    str(old_link),
+                    old_target,
+                    str(live_bin),
+                    str(receipt),
+                ],
+            )
+            self.assertEqual(res.returncode, 0, "private staging must preserve sibling .airk-link-$$.tmp sentinel")
+            self.assertEqual(os.readlink(old_link), str(live_bin))
+            self.assertTrue(receipt.exists())
 
 
 if __name__ == "__main__":

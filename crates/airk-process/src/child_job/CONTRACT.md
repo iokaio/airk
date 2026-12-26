@@ -22,6 +22,9 @@ cannot be read. Windows can leave a child in a restrictive ancestor. If the
 request fails with access
 denied, it retries once with the same image and arguments and the ordinary
 job inheritance. The child receives neither a console nor inherited handles.
+It starts in the native Windows system directory so an installer or CLI can
+remove its launch folder while AIRK runs. On Linux and macOS the detached
+service starts at the filesystem root.
 The client checks job membership through the exact child handle. It warns for
 a retained kill-on-close job and for partial breakaway when an ancestor's
 limits cannot be read. The normal fixture spawns stay contained. The full

@@ -38,6 +38,11 @@ test('Workbench kernel refusal gives the minimum version and keeps read activiti
   assert.match(result.nextStep, /Your draft is kept/);
   assert.match(result.nextStep, /wsl --update in Windows/);
 });
+test('a folder that AIRK left out for its size is not called missing', () => {
+  const { message, nextStep } = presentError({ code: 'left_out_for_size', class: 'not_found' }, { dispatch: 'read' });
+  assert.equal(message, 'AIRK left this folder out of the index because the index was over a size limit.');
+  assert.match(nextStep, /choose in Admin what to leave out instead/);
+});
 test('unknown or scoped diagnostics retain permitted recovery without displaying their codes', () => {
   assert.equal(presentError({ code: 'later_code', class: 'forbidden' }, { target: 'Field Notes' }).message,
     'This connection cannot access Field Notes.');

@@ -504,7 +504,7 @@ fn member_reply(value: Value) -> Result<Result<LocationTreeMemberReply>, Stopped
     }
     match evidence_read::envelope(&value) {
         Envelope::Exhausted => Ok(Err(ConnectionSetupPending::RestartExhausted.into())),
-        Envelope::Retry(busy) => Err(Box::new(ControlResponse::Retry(busy))),
+        Envelope::Retry(busy, _) => Err(Box::new(ControlResponse::Retry(busy))),
         Envelope::Unavailable => Err(refused(SCOPE_UNAVAILABLE)),
     }
 }

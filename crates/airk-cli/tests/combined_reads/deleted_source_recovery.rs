@@ -135,6 +135,7 @@ async fn explicit_retirement_allows_fresh_subset_index() -> Result<()> {
         additional_roots: vec![],
         setup_watch: false,
         exclusions: vec![],
+        generated_files: None,
     };
     let response = crate::common::registry::request(
         &f.control,
@@ -1959,6 +1960,7 @@ async fn registry_projects_and_setup_draft_during_retirement_restart() -> Result
         additional_roots: vec![],
         setup_watch: false,
         exclusions: vec![],
+        generated_files: None,
     };
     let response = crate::common::registry::request(
         &f.control,

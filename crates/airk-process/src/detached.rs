@@ -134,6 +134,87 @@ impl DetachedChild {
     }
 }
 
+#[cfg(all(test, windows))]
+mod service_directory_tests {
+    use super::*;
+    use std::{
+        io::{Read, Write},
+        net::{TcpListener, TcpStream},
+        process::Command,
+        time::{Duration, Instant},
+    };
+
+    const ADDRESS: &str = "AIRK_TEST_DETACHED_DIRECTORY_ADDRESS";
+
+    #[test]
+    fn detached_directory_fixture() -> io::Result<()> {
+        let Some(address) = std::env::var_os(ADDRESS) else {
+            return Ok(());
+        };
+        let mut stream = TcpStream::connect(address.to_string_lossy().as_ref())?;
+        stream.set_read_timeout(Some(Duration::from_secs(15)))?;
+        stream.write_all(&[1])?;
+        // Remain active until the test attempts the rename.
+        assert_eq!(stream.read(&mut [0])?, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn detached_directory_launcher() -> io::Result<()> {
+        if std::env::var_os(ADDRESS).is_none() {
+            return Ok(());
+        }
+        spawn_detached_service(
+            &std::env::current_exe()?,
+            &[
+                "--exact".into(),
+                "detached::service_directory_tests::detached_directory_fixture".into(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn detached_service_leaves_launchers_recovery_directory_free() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let recovery = temp.path().join("setup-recovery");
+        let operation = recovery.join("operation");
+        std::fs::create_dir_all(&operation)?;
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+        listener.set_nonblocking(true)?;
+        let status = Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "detached::service_directory_tests::detached_directory_launcher",
+            ])
+            .env(ADDRESS, listener.local_addr()?.to_string())
+            .current_dir(&operation)
+            .output()?;
+        assert!(status.status.success(), "{status:?}");
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error)
+                    if error.kind() == io::ErrorKind::WouldBlock && Instant::now() < until =>
+                {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => return Err(error),
+            }
+        };
+        stream.set_read_timeout(Some(
+            until
+                .saturating_duration_since(Instant::now())
+                .max(Duration::from_millis(1)),
+        ))?;
+        stream.read_exact(&mut [0])?;
+        std::fs::rename(&recovery, temp.path().join("setup-recovery.removing"))?;
+        drop(stream);
+        Ok(())
+    }
+}
+
 /// A detached Windows helper keeps its job membership and inherits no handles.
 #[cfg(windows)]
 pub fn spawn_detached(
@@ -141,6 +222,18 @@ pub fn spawn_detached(
     args: &[std::ffi::OsString],
 ) -> io::Result<DetachedChild> {
     spawn_detached_at(executable, args, None)
+}
+
+/// A resident service starts outside every installation, source and setup folder.
+pub fn service_working_directory() -> io::Result<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        crate::bounded_command::windows_system_directory()
+    }
+    #[cfg(unix)]
+    {
+        Ok(std::path::PathBuf::from("/"))
+    }
 }
 
 /// Start the verified service without inheriting handles or a console. Windows
@@ -156,7 +249,9 @@ pub fn spawn_detached_service(
         System::Threading::{CREATE_BREAKAWAY_FROM_JOB, GetCurrentProcess},
     };
 
-    let spawn = |flags| spawn_detached_with(executable, args, None, flags, None::<fn()>);
+    let directory = service_working_directory()?;
+    let spawn =
+        |flags| spawn_detached_with(executable, args, Some(&directory), flags, None::<fn()>);
     // SAFETY: this pseudo-handle always refers to the calling process.
     let starter = unsafe { GetCurrentProcess() };
     if !is_in_job(starter).unwrap_or(true) {
@@ -403,6 +498,7 @@ fn spawn_fixture_command(
 
     command
         .args(args)
+        .current_dir(service_working_directory()?)
         .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
         .stdin(Stdio::null())
         .stdout(Stdio::null());

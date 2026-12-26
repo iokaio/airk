@@ -34,12 +34,12 @@ use airk_core::{
         OutlineRead, ReadOutput, SearchOutput, SearchResult,
     },
     evidence_reference::{EvidenceReference, ReferenceOutcome, UncheckedCause, VerifyOutput},
-    evidence_report::{CoverageState, ReadStatus},
+    evidence_report::{ContentStaleness, CoverageState, ReadStatus},
     index_freshness::IndexFreshness,
     location::RegionLocation,
     location_selection::Location,
     project_profile::CitedSource,
-    result_page::{HitKind, ResultCategory},
+    result_page::{HitKind, MatchMode, ResultCategory, ResultTotal},
     verification::SourceCheckState,
 };
 use serde_json::json;
@@ -135,7 +135,9 @@ fn items(reply: &EvidenceReadReply) -> Vec<MarkdownItem> {
                 if let Some(place) = result_place(result, Style::Markdown) {
                     let _ = write!(title, " {place}");
                 }
-                if let Some(state) = checked(&output.verification, &result.at) {
+                if let Some(state) =
+                    checked_with_staleness(&output.verification, &result.at, result.staleness)
+                {
                     let _ = write!(title, "; {state}");
                 }
                 item(
@@ -154,7 +156,7 @@ fn items(reply: &EvidenceReadReply) -> Vec<MarkdownItem> {
                     read.lines.start,
                     read.lines.end
                 );
-                if let Some(state) = unmatched(read.verification) {
+                if let Some(state) = unmatched_with_staleness(read.verification, read.staleness) {
                     let _ = write!(title, "; {state}");
                 }
                 vec![item(0, title, &read.reference, read.text.clone())]
@@ -169,6 +171,9 @@ fn items(reply: &EvidenceReadReply) -> Vec<MarkdownItem> {
                         Style::Markdown.name(&document.path),
                         place(&excerpt.location, excerpt.cell.as_deref(), Style::Markdown)
                     );
+                    if let Some(note) = staleness_text(document.staleness) {
+                        let _ = write!(title, "; {note}");
+                    }
                     for detail in excerpt_details(excerpt, Style::Markdown) {
                         let _ = write!(title, "; {detail}");
                     }
@@ -189,7 +194,9 @@ fn items(reply: &EvidenceReadReply) -> Vec<MarkdownItem> {
                             Style::Markdown
                         )
                     );
-                    if let Some(state) = unmatched(outline.verification) {
+                    if let Some(state) =
+                        unmatched_with_staleness(outline.verification, outline.staleness)
+                    {
                         let _ = write!(title, "; {state}");
                     }
                     let text = format!(
@@ -368,7 +375,7 @@ fn outline_text(out: &mut String, status: &ReadStatus, outline: &OutlineRead) {
         "\n{}  outline",
         literal(&spelled(status, &outline.at, &outline.path))
     );
-    if let Some(state) = unmatched(outline.verification) {
+    if let Some(state) = unmatched_with_staleness(outline.verification, outline.staleness) {
         let _ = write!(out, "  {state}");
     }
     let _ = writeln!(out);
@@ -472,7 +479,9 @@ fn search_text(out: &mut String, status: &ReadStatus, output: &SearchOutput) {
             category(result.category),
             hit(result.hit)
         );
-        if let Some(state) = checked(&output.verification, &result.at) {
+        if let Some(state) =
+            checked_with_staleness(&output.verification, &result.at, result.staleness)
+        {
             let _ = write!(out, "  {state}");
         }
         let _ = writeln!(out);
@@ -501,7 +510,7 @@ fn code_text(out: &mut String, status: &ReadStatus, read: &CodeRead) {
         read.lines.end,
         read.total_lines
     );
-    if let Some(state) = unmatched(read.verification) {
+    if let Some(state) = unmatched_with_staleness(read.verification, read.staleness) {
         let _ = write!(out, "  {state}");
     }
     let _ = writeln!(out);
@@ -512,7 +521,11 @@ fn code_text(out: &mut String, status: &ReadStatus, read: &CodeRead) {
 }
 
 fn document_text(out: &mut String, document: &DocumentReply) {
-    let _ = writeln!(out, "\n{}", Style::Text.name(&document.path));
+    let _ = write!(out, "\n{}", Style::Text.name(&document.path));
+    if let Some(note) = staleness_text(document.staleness) {
+        let _ = write!(out, "  {note}");
+    }
+    let _ = writeln!(out);
     if document.locations.is_empty() && matches!(document.outcome, DocumentOutcome::NothingFound) {
         let _ = writeln!(out, "\nNo results.");
     }
@@ -588,8 +601,10 @@ fn notes(
     let mut notes = Vec::new();
     match &reply.result {
         EvidenceResult::Search(output) => {
+            let mut hid_every_match = false;
             if let Some(filtered) = &output.filtered {
                 if filtered.hid_every_match {
+                    hid_every_match = true;
                     notes.push("Every match was hidden by this search's filters.".into());
                 }
                 if !filtered.hidden.is_empty() {
@@ -599,6 +614,26 @@ fn notes(
                         hidden.join(" and ")
                     ));
                 }
+            }
+            let whole_words = match &read.request {
+                ReadRequest::Search(args) => {
+                    args.expr.is_none()
+                        && args.kind != Some(HitKind::File)
+                        && matches!(
+                            args.match_mode.unwrap_or_default(),
+                            MatchMode::Terms | MatchMode::Exact
+                        )
+                }
+                _ => false,
+            };
+            if output.results.is_empty()
+                && matches!(output.total, ResultTotal::Exact { count: 0 })
+                && reply.status.coverage == CoverageState::Complete
+                && !reply.status.members.is_empty()
+                && !hid_every_match
+                && whole_words
+            {
+                notes.push("Search matches whole words. Try the full word.".into());
             }
         }
         EvidenceResult::Read(output) => match output.as_ref() {
@@ -613,7 +648,7 @@ fn notes(
             ReadOutput::Document(document) => document_notes(document, style, &mut notes),
             ReadOutput::Outline(_) => {}
         },
-        EvidenceResult::Map(output) => notes = map::notes(output),
+        EvidenceResult::Map(output) => notes = map::notes(&reply.status, output),
         EvidenceResult::Overview(_) | EvidenceResult::Verify(_) => {}
     }
     notes
@@ -800,8 +835,46 @@ pub(super) fn state_of(checks: &[CitedSource], at: &Location) -> Option<&'static
 }
 
 /// The same for a search result, which can name a file that nothing cites.
-fn checked(checks: &[CitedSource], at: &Location) -> Option<&'static str> {
-    (checks.iter().find(|file| file.at == *at)).and_then(|file| unmatched(file.check))
+fn checked_with_staleness(
+    checks: &[CitedSource],
+    at: &Location,
+    staleness: Option<ContentStaleness>,
+) -> Option<&'static str> {
+    match checks.iter().find(|file| file.at == *at) {
+        Some(file) => unmatched_with_staleness(file.check, staleness),
+        None => staleness_text(staleness),
+    }
+}
+
+fn staleness_text(staleness: Option<ContentStaleness>) -> Option<&'static str> {
+    match staleness {
+        Some(ContentStaleness::FileInUse) => {
+            Some("another program is using this file; indexed content may be out of date")
+        }
+        None => None,
+    }
+}
+
+fn unmatched_with_staleness(
+    state: SourceCheckState,
+    staleness: Option<ContentStaleness>,
+) -> Option<&'static str> {
+    if state == SourceCheckState::Matched {
+        return None;
+    }
+    if staleness == Some(ContentStaleness::FileInUse) {
+        return match state {
+            SourceCheckState::FileInUse
+            | SourceCheckState::Unreadable
+            | SourceCheckState::BudgetExhausted
+            | SourceCheckState::OutOfScope
+            | SourceCheckState::Unsupported => {
+                Some("another program is using this file; indexed content may be out of date")
+            }
+            _ => unmatched(state),
+        };
+    }
+    unmatched(state)
 }
 
 /// Why a source no longer supports its result; `None` when it matched.
@@ -810,6 +883,9 @@ fn unmatched(state: SourceCheckState) -> Option<&'static str> {
         SourceCheckState::Matched => return None,
         SourceCheckState::Mismatch => "source changed since indexing",
         SourceCheckState::Missing => "source missing",
+        SourceCheckState::FileInUse => {
+            "another program is using this file; indexed content may be out of date"
+        }
         SourceCheckState::ChangedDuringCheck => "source changed during the check",
         SourceCheckState::PublicationExpired => "index changed during the check",
         SourceCheckState::Unreadable

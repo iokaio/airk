@@ -4,15 +4,18 @@
 //! Store owns transactions; Supervisor alone owns private child exchanges.
 use crate::catalog_admission::{FenceKey, FenceTicket, NativeCatalogAdmission};
 use airk_core::{
-    catalog_management::CatalogRequest, identity::Sha256Digest, service::WorkerIdentity,
+    catalog_management::{CatalogOperation, CatalogRequest, catalog_operation_id},
+    identity::{Incarnation, Sha256Digest},
+    service::{ProjectBinding, WorkerIdentity},
 };
 use airk_store::service::registry::{
     ServiceRegistry,
     catalog::{
         look::Look,
         operations::{
-            CatalogFenceAbsence, CatalogFenceUnpreparedAbsence, FenceIntent, FenceObservation,
-            FencePreparation, FenceTarget, FencedReceipt,
+            CatalogFenceAbsence, CatalogFenceUnpreparedAbsence, CatalogSavedObservation,
+            FenceIntent, FenceObservation, FencePreparation, FencePrepareRejected, FenceTarget,
+            FencedReceipt,
         },
     },
 };
@@ -166,6 +169,15 @@ pub struct CatalogCoordinator<C: CatalogControl> {
     /// was admitted with. Its commit can come in a later turn, and that turn
     /// looks at no directory.
     look: Option<(CatalogRequest, Look)>,
+    /// Source policy fences that no durable fence owns, with the operation of
+    /// each. They are released once that operation is no longer pending.
+    unowned_policy_fences: Vec<(ProjectBinding, Incarnation)>,
+    /// The last operation that AIRK began by itself.
+    own: Option<Incarnation>,
+    /// Requests of clients that were found to have saved nothing after their
+    /// answer said that the outcome is unknown. Until a receipt tells the client,
+    /// it may send the identical request again, and that one is a first attempt.
+    repeatable: Vec<Incarnation>,
 }
 /// A native accepted operation may have durable/fence effects. Keep the exact
 /// journal identity and complete known record; never report a no-write refusal.
@@ -250,10 +262,13 @@ impl<C: CatalogControl> CatalogCoordinator<C> {
             cleanup: None,
             receipt_reconciliation_pending: false,
             look: None,
+            unowned_policy_fences: Vec::new(),
+            own: None,
+            repeatable: Vec::new(),
         })
     }
     pub fn has_pending_cleanup(&self) -> bool {
-        self.cleanup.is_some()
+        self.cleanup.is_some() || !self.unowned_policy_fences.is_empty()
     }
     fn finish_provider_cleanup(&mut self, receipt: &FencedReceipt) -> Result<()> {
         self.cleanup = Some(receipt.clone());
@@ -283,6 +298,19 @@ impl<C: CatalogControl> CatalogCoordinator<C> {
     ) -> Result<FencedReceipt> {
         self.apply_fenced_after_prepare(registry, request, preview_digest, || {})
     }
+    /// [`Self::apply_fenced`] for a change that AIRK makes by itself. No client can
+    /// ask what became of it, so nothing is kept about it once it is refused.
+    pub fn apply_own_fenced(
+        &mut self,
+        registry: &mut ServiceRegistry,
+        request: &CatalogRequest,
+        preview_digest: Sha256Digest,
+    ) -> Result<FencedReceipt> {
+        if self.gate.pending_fence_key()?.is_none() {
+            self.own = Some(catalog_operation_id(request.caller, &request.key)?);
+        }
+        self.apply_fenced(registry, request, preview_digest)
+    }
     /// Qualification can retain the actual accepted owner at the durable
     /// prepare boundary. It uses the same classification/control/commit path.
     #[cfg(any(test, feature = "test-support"))]
@@ -306,6 +334,9 @@ impl<C: CatalogControl> CatalogCoordinator<C> {
         if let Some(receipt) = self.cleanup.clone() {
             self.finish_provider_cleanup(&receipt)?;
         }
+        // An earlier change of the same folder may still stop its watcher. A
+        // release that fails here holds up only that folder.
+        let _ = self.release_unowned_policy_fences();
         let look = self.admitted_look(registry, request);
         let result = registry.with_look(&look, |registry| {
             self.apply_with_hooks(registry, request, preview_digest, || {}, after_prepare)
@@ -468,6 +499,16 @@ impl<C: CatalogControl> CatalogCoordinator<C> {
         } else {
             None
         };
+        if pending.is_none() {
+            let operation = catalog_operation_id(request.caller, &request.key)?;
+            if self.repeatable.contains(&operation)
+                && self.gate.retained_request(request.caller, &request.key)?
+                    == Some(request.clone())
+            {
+                self.gate.forget_unprepared(operation)?;
+                self.repeatable.retain(|id| *id != operation);
+            }
+        }
         let mut plan = match (&pending, self.gate.matching_plan(request)?) {
             (_, Some(plan)) => plan,
             (Some(intent), None) => self.gate.restore_pending_fence(intent)?,
@@ -476,41 +517,23 @@ impl<C: CatalogControl> CatalogCoordinator<C> {
                 None => self.gate.close_request_admission(request)?,
             },
         };
-        if let Some((id, backing)) = retirement_backing {
-            self.gate
-                .bind_retirement_backing(&plan.ticket, id, backing)?;
-            if matches!(
-                request.operation,
-                airk_core::catalog_management::CatalogOperation::ChangeIndexPolicy { .. }
-            ) {
-                self.control.fence_source_policy(
-                    backing,
-                    airk_core::catalog_management::catalog_operation_id(
-                        request.caller,
-                        &request.key,
-                    )?,
-                )?;
+        match self.capture(request, pending.is_some(), retirement_backing, plan) {
+            Ok(captured) => plan = captured,
+            // Nothing was saved. The next turn releases the watcher, which may be
+            // what did not answer.
+            Err(error) => {
+                if pending.is_none() {
+                    let _ = self.reopen_repeatable(registry, request);
+                }
+                return Err(error);
             }
-            plan = self.control.capture_workers(&plan.ticket, backing)?;
-        }
-        if pending.is_some()
-            && matches!(
-                request.operation,
-                airk_core::catalog_management::CatalogOperation::ChangeIndexPolicy { .. }
-            )
-        {
-            let obligation = plan
-                .durable
-                .worker_obligation
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("source policy worker census missing"))?;
-            self.control.fence_source_policy(
-                obligation.backing,
-                airk_core::catalog_management::catalog_operation_id(request.caller, &request.key)?,
-            )?;
         }
         before_prepare();
         let prepared = registry.catalog_prepare_fence(request, preview_digest, &plan.durable);
+        if prepared.is_ok() {
+            let saved = catalog_operation_id(request.caller, &request.key)?;
+            self.unowned_policy_fences.retain(|(_, id)| *id != saved);
+        }
         let intent = match prepared {
             Ok(FencePreparation::Replay(receipt)) => {
                 self.gate.reconcile_terminal(request, &receipt)?;
@@ -521,16 +544,19 @@ impl<C: CatalogControl> CatalogCoordinator<C> {
             Err(error) => {
                 // A synchronous, known rejection may reopen only after exact
                 // durable absence and unchanged native revision are observed.
-                // Read/commit uncertainty or any native effect leaves it closed.
-                if error.downcast_ref::<airk_store::service::registry::catalog::operations::FencePrepareRejected>().is_some()
-                    && let Ok(proof) = ReconciledUnprepared::observe(registry, request)
-                    && self.gate.abort_reconciled_unprepared(&plan.ticket, proof).is_ok()
+                // Read/commit uncertainty or any native effect leaves it closed
+                // until [`Self::resume_pending`] can observe that absence.
+                if let Some(rejected) = error.downcast_ref::<FencePrepareRejected>()
+                    && self.reopen_unprepared(registry, request).is_ok()
                 {
-                    if matches!(request.operation, airk_core::catalog_management::CatalogOperation::ChangeIndexPolicy { .. }) {
-                        let obligation = plan.durable.worker_obligation.as_ref()
-                            .ok_or_else(|| anyhow::anyhow!("source policy worker census missing"))?;
-                        self.control.release_source_policy(obligation.backing, airk_core::catalog_management::catalog_operation_id(request.caller,&request.key)?)?;
+                    // The answer is that the service was busy, so the same request
+                    // may come again.
+                    if *rejected == FencePrepareRejected::NotStarted {
+                        let operation = catalog_operation_id(request.caller, &request.key)?;
+                        self.gate.forget_unprepared(operation)?;
                     }
+                    // A later turn repeats a release that fails here.
+                    let _ = self.release_unowned_policy_fences();
                     return Err(error.context(CatalogApplyRejectedNoEffects));
                 }
                 return Err(error);
@@ -575,6 +601,16 @@ impl<C: CatalogControl> CatalogCoordinator<C> {
             self.control.revoke_selection(worker, scope)?;
         }
         self.gate.require_commit_ready(&plan.ticket)?;
+        // A worker that left is not asked again. An earlier attempt may not have
+        // saved that, for example because the registry was busy.
+        if plan.durable.worker_obligation.is_some() {
+            registry.catalog_record_worker_fence_confirmations(
+                request.caller,
+                &request.key,
+                intent.prepared_digest,
+                &self.gate.worker_confirmations(&plan.ticket)?,
+            )?;
+        }
         let confirmations = self.gate.confirmations(&plan.ticket)?;
         registry.catalog_record_fence_confirmations(
             request.caller,
@@ -601,13 +637,96 @@ impl<C: CatalogControl> CatalogCoordinator<C> {
         registry: &ServiceRegistry,
         request: &CatalogRequest,
     ) -> Result<()> {
+        self.reopen_unprepared(registry, request)?;
+        Ok(())
+    }
+    /// [`Self::reopen_unprepared`] for a client that does not know it yet.
+    fn reopen_repeatable(
+        &mut self,
+        registry: &ServiceRegistry,
+        request: &CatalogRequest,
+    ) -> Result<()> {
+        self.reopen_unprepared(registry, request)?;
+        let operation = catalog_operation_id(request.caller, &request.key)?;
+        if self.own != Some(operation) {
+            self.repeatable.push(operation);
+        }
+        Ok(())
+    }
+    /// Open the admission again that `request` closed, after a read has shown that
+    /// nothing was saved for it.
+    fn reopen_unprepared(
+        &self,
+        registry: &ServiceRegistry,
+        request: &CatalogRequest,
+    ) -> Result<airk_core::service::CatalogClock> {
         let plan = self
             .gate
             .matching_plan(request)?
             .ok_or_else(|| anyhow::anyhow!("native pending catalog operation unavailable"))?;
         let proof = ReconciledUnprepared::observe(registry, request)?;
-        self.gate.abort_reconciled_unprepared(&plan.ticket, proof)?;
-        Ok(())
+        let clock = self.gate.abort_reconciled_unprepared(&plan.ticket, proof)?;
+        let operation = catalog_operation_id(request.caller, &request.key)?;
+        if self.own == Some(operation) {
+            self.gate.forget_unprepared(operation)?;
+        }
+        Ok(clock)
+    }
+    /// Let the watcher observe a folder again whose change was not saved. A
+    /// release that fails is kept for the next turn.
+    fn release_unowned_policy_fences(&mut self) -> Result<()> {
+        let pending = self.gate.pending_fence_key()?;
+        let pending = pending
+            .map(|key| catalog_operation_id(key.caller, &key.key))
+            .transpose()?;
+        let mut failed = None;
+        let control = &self.control;
+        self.unowned_policy_fences.retain(|(backing, operation)| {
+            if pending == Some(*operation) {
+                return true;
+            }
+            let released = control.release_source_policy(*backing, *operation);
+            let keep = released.is_err();
+            failed = released.err().or(failed.take());
+            keep
+        });
+        failed.map_or(Ok(()), Err)
+    }
+    /// Stop the watcher and count the workers of the index that a change is about.
+    fn capture(
+        &mut self,
+        request: &CatalogRequest,
+        saved: bool,
+        retirement_backing: Option<(airk_core::index_catalog::IndexId, ProjectBinding)>,
+        mut plan: crate::catalog_admission::FencePlan,
+    ) -> Result<crate::catalog_admission::FencePlan> {
+        let changes_policy = matches!(
+            request.operation,
+            CatalogOperation::ChangeIndexPolicy { .. }
+        );
+        let operation = catalog_operation_id(request.caller, &request.key)?;
+        if let Some((id, backing)) = retirement_backing {
+            self.gate
+                .bind_retirement_backing(&plan.ticket, id, backing)?;
+            if changes_policy {
+                // Also a fence that fails can be in place.
+                if !(self.unowned_policy_fences).contains(&(backing, operation)) {
+                    self.unowned_policy_fences.push((backing, operation));
+                }
+                self.control.fence_source_policy(backing, operation)?;
+            }
+            plan = self.control.capture_workers(&plan.ticket, backing)?;
+        }
+        if saved && changes_policy {
+            let obligation = plan
+                .durable
+                .worker_obligation
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("source policy worker census missing"))?;
+            self.control
+                .fence_source_policy(obligation.backing, operation)?;
+        }
+        Ok(plan)
     }
     /// Called only by the readonly receipt handler after native saved-record
     /// inspection. Full original identity comes from this same service's gate.
@@ -626,6 +745,8 @@ impl<C: CatalogControl> CatalogCoordinator<C> {
                 Some(plan) => self.gate.abort_reconciled_unprepared(&plan.ticket, proof)?,
                 None => self.gate.reobserve_unprepared(&request, proof)?,
             };
+            let told = catalog_operation_id(caller, key)?;
+            self.repeatable.retain(|id| *id != told);
             Ok(
                 airk_core::service::ControlResponse::CatalogReceiptUnprepared {
                     request_digest: request.identity()?,
@@ -649,7 +770,6 @@ impl<C: CatalogControl> CatalogCoordinator<C> {
         key: &airk_core::service::RequestKey,
     ) -> Result<airk_core::service::ControlResponse> {
         use airk_core::service::ControlResponse;
-        use airk_store::service::registry::catalog::operations::CatalogSavedObservation;
         let unknown = |error: anyhow::Error, native: Option<&Self>| -> anyhow::Error {
             if let Some(native) = native
                 && let Ok(Some(request)) = native.gate.retained_request(caller, key)
@@ -765,17 +885,26 @@ impl<C: CatalogControl> CatalogCoordinator<C> {
             return Ok(Some(receipt));
         }
         let Some(key) = self.gate.pending_fence_key()? else {
+            self.release_unowned_policy_fences()?;
             return Ok(None);
         };
         let Some(intent) = registry.catalog_pending_fence()? else {
-            if let Some(FenceObservation::Applied(receipt)) =
-                registry.catalog_fence_observation(key.caller, &key.key)?
+            if let Some(CatalogSavedObservation::Fence(fence)) =
+                registry.catalog_saved_observation(key.caller, &key.key)?
+                && let FenceObservation::Applied(receipt) = *fence
             {
                 return self
                     .apply_fenced(registry, &receipt.request, receipt.preview_digest)
                     .map(Some);
             }
-            // Absence never reopens ephemeral admission or invents no effects.
+            // The admission is closed for a change that was never saved, for
+            // example because the registry was busy. Only this owner saves such a
+            // change, so what it reads now is final. Reads of every folder wait,
+            // and nobody else may ask.
+            if let Some(request) = self.gate.retained_request(key.caller, &key.key)? {
+                self.reopen_repeatable(registry, &request)?;
+                self.release_unowned_policy_fences()?;
+            }
             return Ok(None);
         };
         let memory = self

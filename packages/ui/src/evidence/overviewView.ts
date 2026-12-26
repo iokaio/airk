@@ -2,7 +2,7 @@
 // The project overview: four summary cards, places to start, relationships and
 // every section of the reply with its own totals.
 import { icon, type IconName } from './icons';
-import { citationText, fileName, isRoot, sameFile } from './locator';
+import { isRoot, sameFile, writtenCitationText } from './locator';
 import { coverageNotice } from './resultsView';
 import { checkOf, sourceIcon } from './rows';
 import { button, message, problemMessage, type Child, type Context } from './view';
@@ -41,19 +41,23 @@ export function summaryCards(reply: ProfileReply, cut: boolean): Card[] {
   const stack = distinct(of('stack').filter(claim => isProperty(claim, 'framework', 'sdk')).map(value));
   const total = (section: ProfileFocus, one: string, many: string): string => { const known = sectionTotal(reply, section); return known ? totalText(known, one, many) : 'Not read'; };
   const first = (section: ProfileFocus): string => { const [claim] = of(section); return claim ? value(claim) : absent(reply, section, cut); };
-  const tests = sectionTotal(reply, 'tests');
+  const tests = sectionTotal(reply, 'tests'), testClaims = of('tests');
+  const onlyTestFiles = tests !== null && tests.kind === 'exact' && tests.count === testClaims.length
+    && testClaims.length > 0 && testClaims.every(claim => isProperty(claim, 'test_file'));
   const stated = of('requirements').find(claim => !isLead(claim)), leads = of('requirements').length;
   return [
     { focus: 'stack', label: 'Languages', tone: 'code', icon: 'code', title: languages.length ? listOf(languages.slice(0, 3)) : absent(reply, 'stack', cut), text: stack.length ? listOf(stack.slice(0, 2)) : total('stack', 'stack fact', 'stack facts') },
     { focus: 'interfaces', label: 'Interfaces', tone: 'document', icon: 'branch', title: first('interfaces'), text: total('interfaces', 'interface fact', 'interface facts') },
     { focus: 'requirements', label: 'Requirements', tone: 'code', icon: 'sheet', title: stated ? value(stated) : leads ? totalText({ kind: 'at_least', count: leads }, 'document to look in', 'documents to look in') : first('requirements'), text: total('requirements', 'requirement fact', 'requirement facts') },
-    { focus: 'tests', label: 'Tests', tone: 'test', icon: 'test', title: tests && tests.kind !== 'unknown' && tests.count > 0 ? totalText(tests, 'test fact') : first('tests'), text: 'No tests ran' },
+    { focus: 'tests', label: 'Tests', tone: 'test', icon: 'test', title: tests && tests.kind !== 'unknown' && tests.count > 0 ? (onlyTestFiles ? totalText(tests, 'test file', 'test files') : totalText(tests, 'test fact')) : first('tests'), text: 'No tests ran' },
   ];
 }
 const basisPill = <N>({ h }: Context<N>, basis: ClaimBasis): N => h('span', { class: `ev-pill ev-basis-${basis}` }, BASES[basis] ?? 'Unknown');
 const cites = <N>(context: Context<N>, citations: readonly EvidenceCitation[], most: number): Child<N>[] => citations.slice(0, most).flatMap(citation => {
-  const check = checkText(checkOf(context.s.panes.overview.reply?.verification, citation.at));
-  return [button(context, citationText(citation), () => context.c.openSource(citation, citations.filter(other => other !== citation)), { kind: 'link', icon: sourceIcon(citation), class: 'ev-cite', label: `Open ${citationText(citation, true)}`, focus: `cite:${citationText(citation, true)}` }),
+  const verification = context.s.panes.overview.reply?.verification;
+  const check = checkText(checkOf(verification, citation.at));
+  const shown = writtenCitationText(citation, context.s.scopes.list);
+  return [button(context, shown, () => context.c.openSource(citation, citations.filter(other => other !== citation)), { kind: 'link', icon: sourceIcon(citation), class: 'ev-cite', label: `Open ${shown}`, focus: `cite:${shown}` }),
     check && context.h('span', { class: 'ev-warn' }, check)];
 });
 
@@ -72,14 +76,14 @@ function claimView<N>(context: Context<N>, claim: Claim, status: ReadStatus): N 
 function startHere<N>(context: Context<N>, reply: ProfileReply, status: ReadStatus): N {
   const { h, c } = context;
   const kinds: ProfileFocus[] = ['components', 'guidance', 'requirements', 'tests'], none = kinds.every(section => settled(reply, section, isCut(status)));
-  const starts = reply.claims.filter(claim => claim.citations?.length && isProperty(claim, 'entry_point', 'guidance_status', 'requirement_id', 'test_command')).slice(0, 6);
+  const starts = reply.claims.filter(claim => claim.citations?.length && isProperty(claim, 'entry_point', 'guidance_status', 'requirement_id', 'test_command', 'test_file')).slice(0, 6);
   return h('section', { class: 'ev-card ev-start', 'aria-labelledby': 'ev-start-title' }, h('h2', { id: 'ev-start-title' }, 'Start here'),
     h('p', { class: 'ev-muted' }, 'Open an indexed location to inspect the original evidence.'),
     starts.length ? h('ul', null, ...starts.map(claim => {
-      const [citation] = claim.citations!;
+      const [citation] = claim.citations!, shown = writtenCitationText(citation!, context.s.scopes.list);
       return h('li', null, icon(h, sourceIcon(citation!), 20), h('div', null, h('strong', null, folderName(status, citation!.at.index_id)),
         h('div', { class: 'ev-muted' }, claim.statement.kind === 'property' ? `${propertyText(claim.statement.property)} · ${value(claim)}` : claimText(claim))),
-      h('span', { class: 'ev-mono' }, citationText(citation!)), button(context, null, () => c.openSource(citation!), { kind: 'bare', icon: 'open', label: `Open ${citationText(citation!, true)}`, focus: `start:${citationText(citation!, true)}` }));
+      h('span', { class: 'ev-mono' }, shown), button(context, null, () => c.openSource(citation!), { kind: 'bare', icon: 'open', label: `Open ${shown}`, focus: `start:${shown}` }));
     })) : h('p', null, none ? 'No entry point, guidance or requirement was found in these locations.' : 'No entry point, guidance or requirement is listed so far. AIRK has not settled all of them.'));
 }
 function relationships<N>(context: Context<N>, reply: ProfileReply, status: ReadStatus): N {
@@ -96,7 +100,7 @@ function relationships<N>(context: Context<N>, reply: ProfileReply, status: Read
       h('div', null, h('strong', null, targetText(statement.target)), h('span', { class: 'ev-muted' }, statement.target.state === 'resolved' ? folderName(status, statement.target.subject.at.index_id) : 'Not resolved'))),
     statement.condition ? h('p', null, `Only when ${statement.condition}.`) : null,
     gaps.length ? h('p', { class: 'ev-warn' }, `Open: ${gaps.join('; ')}.`) : null,
-    h('div', { class: 'ev-actions' }, place ? button(context, `Map ${fileName(place.target)}`, () => c.mapPlace(place.target, place.folder), { kind: 'primary', label: `Map change of ${place.target} in ${folderName(status, place.folder)}`, focus: 'map-place' }) : null,
+    h('div', { class: 'ev-actions' }, place ? button(context, `Map ${place.target}`, () => c.mapPlace(place.target, place.folder), { kind: 'primary', label: `Map change of ${place.target} in ${folderName(status, place.folder)}`, focus: 'map-place' }) : null,
       citations.length ? button(context, citations.some(other => !sameFile(other.at, citations[0]!.at)) ? 'Inspect both ends' : 'Inspect the source', () => c.openSource(citations[0]!, [...citations.slice(1), ...against]), { kind: 'link', icon: 'branch', focus: 'ends' }) : null),
     h('div', { class: 'ev-claim-cites' }, ...cites(context, citations, 4), against.length ? h('span', { class: 'ev-warn' }, 'Disputed by ') : null, ...cites(context, against, 4)),
     rest.length ? h('ul', { class: 'ev-list-plain' }, ...rest.slice(0, 3).map(item => h('li', null, `${subjectText(item.claim.subject)} ${claimText(item.claim)}`, ' ', basisPill(context, item.claim.basis)))) : null,

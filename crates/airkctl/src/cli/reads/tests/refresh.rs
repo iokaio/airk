@@ -464,3 +464,148 @@ fn a_job_without_its_publication_is_not_a_refresh() {
     assert_eq!(error(&stdout).0["code"], "invalid_native_reply");
     assert!(service.reads.sent.is_empty());
 }
+
+/// C1 / Fable B1: When `--refresh` on an explicit folder resumes a failed
+/// exclusion (`Configure`, `work: applying_exclusion`) that succeeds without a
+/// publication, both `search --refresh` and `map --refresh` queue one ordinary
+/// `Index` with a new key within the original deadline and name that `Index`
+/// job's proof in the final read.
+#[test]
+fn search_and_map_with_refresh_follow_up_applied_exclusion_with_ordinary_index() {
+    let make_service = |read_reply: Value| {
+        let mut excl_pending = job(1, PAYMENTS, JobState::Pending);
+        excl_pending.kind = JobKind::Configure;
+        excl_pending.work = Some(airk_core::service_progress::JobWork::ApplyingExclusion);
+        excl_pending.can_stop = Some(false);
+        let mut excl_done = excl_pending.clone();
+        excl_done.state = JobState::Succeeded;
+        excl_done.attempts = 1;
+        excl_done.outcome = Some(JobOutcome::Succeeded { revision: None });
+
+        let idx_pending = job(2, PAYMENTS, JobState::Pending);
+        let idx_done = published(2, PAYMENTS);
+
+        let library = Library::new()
+            .script("location_tree", [failure("source_policy_unavailable")])
+            .script(
+                "client_request_prepare",
+                [
+                    Ok(ControlResponse::ClientRequestPrepared {
+                        nonce: Incarnation::from_bytes([1; 16]),
+                        project: binding(PAYMENTS),
+                        kind: JobKind::Index,
+                        duplicate: false,
+                    }),
+                    Ok(ControlResponse::ClientRequestPrepared {
+                        nonce: Incarnation::from_bytes([2; 16]),
+                        project: binding(PAYMENTS),
+                        kind: JobKind::Index,
+                        duplicate: false,
+                    }),
+                ],
+            )
+            .script(
+                "client_request_submit",
+                [
+                    Ok(ControlResponse::Job { job: excl_pending }),
+                    Ok(ControlResponse::Job { job: idx_pending }),
+                ],
+            )
+            .script(
+                "client_request_forget",
+                [
+                    Ok(ControlResponse::ClientRequestForgotten {
+                        nonce: Incarnation::from_bytes([1; 16]),
+                        existed: true,
+                    }),
+                    Ok(ControlResponse::ClientRequestForgotten {
+                        nonce: Incarnation::from_bytes([2; 16]),
+                        existed: true,
+                    }),
+                ],
+            )
+            .script(
+                "job",
+                [Ok(ControlResponse::Job { job: excl_done }), idx_done],
+            );
+
+        service(library, [read_reply])
+    };
+
+    // 1. `airk search x --in Payments --refresh --json`
+    let mut search_service = make_service(found(one_folder("current"), Vec::new(), None));
+    let (code, stdout, _) = ask(
+        &mut search_service,
+        &["search", "x", "--in", "Payments", "--refresh", "--json"],
+    );
+    assert_eq!(code, 0, "search --refresh failed: {stdout}");
+    let sent_search = serde_json::to_value(
+        search_service
+            .reads
+            .sent
+            .last()
+            .expect("final search read must be sent"),
+    )
+    .unwrap();
+    assert_eq!(
+        sent_search["refresh"][0]["job_id"],
+        "02".repeat(32),
+        "final search read must name the follow-up Index job proof: {sent_search}"
+    );
+    assert_eq!(sent_search["refresh"][0]["publication"], token("02"));
+
+    // 2. `airk map sym --in Payments --refresh --json`
+    let map_reply = json!({
+        "status": "evidence_read",
+        "reply": {
+            "status": one_folder("current"),
+            "result": {
+                "op": "map",
+                "output": {
+                    "schema": "airk.agent.related/2",
+                    "targets": [],
+                    "relationships": [],
+                    "total": { "kind": "exact", "count": 0 },
+                    "missing": [],
+                    "filtered": { "hidden": 0, "roles": [] },
+                    "rules": [],
+                    "verification": []
+                }
+            },
+            "context": {
+                "scope": "c4".repeat(32),
+                "publications": [{"index_id": PAYMENTS, "revision": token("02")}]
+            }
+        }
+    });
+    let mut map_service = make_service(map_reply);
+    let (map_code, map_stdout, _) = ask(
+        &mut map_service,
+        &["map", "sym", "--in", "Payments", "--refresh", "--json"],
+    );
+    assert_eq!(map_code, 0, "map --refresh failed: {map_stdout}");
+    assert_eq!(
+        search_service.library.count("client_request_prepare"),
+        2,
+        "search must prepare a fresh key for the follow-up Index"
+    );
+    assert_eq!(
+        map_service.library.count("client_request_prepare"),
+        2,
+        "map must prepare a fresh key for the follow-up Index"
+    );
+    let sent_map = serde_json::to_value(
+        map_service
+            .reads
+            .sent
+            .last()
+            .expect("final map read must be sent"),
+    )
+    .unwrap();
+    assert_eq!(
+        sent_map["refresh"][0]["job_id"],
+        "02".repeat(32),
+        "final map read must name the follow-up Index job proof: {sent_map}"
+    );
+    assert_eq!(sent_map["refresh"][0]["publication"], token("02"));
+}

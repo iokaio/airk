@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Explicit selected-index source recovery. This is a bounded native metadata
 //! receipt scan, not an indexed lookup or work performed for retrieval/startup.
-use super::*;
+use super::{
+    super::{is_whole_receipt, receipt_body},
+    *,
+};
 use airk_core::{
     catalog_fences::FenceIntent,
     catalog_setup::{IndexSetupReceipt, SetupStage},
@@ -44,7 +47,7 @@ pub(super) fn source_observation(
 
 impl ServiceRegistry {
     /// Discover current source work only for an explicitly selected index.
-    /// The native receipt table is bounded to 1024 rows of at most 16 KiB each;
+    /// The native receipt table is bounded to 1024 rows of at most 56 KiB each;
     /// no receipt JSON expression index exists. Never call this per query or as
     /// a startup/corpus walk. Unknown/complete/tombstoned indexes return None,
     /// which is diagnostic absence, not source readiness or query authority.
@@ -76,7 +79,7 @@ impl ServiceRegistry {
 
         // Bound bytes BEFORE decoding JSON, including corrupted rows. A corrupt
         // candidate must remain a diagnostic error, never fabricated absence.
-        let mut statement = read.prepare("SELECT id,kind,stage,revision,length(payload),substr(payload,1,16385) FROM index_operation_receipts ORDER BY id LIMIT 1025")?;
+        let mut statement = read.prepare(&format!("SELECT id,kind,stage,revision,length(payload),{} FROM index_operation_receipts ORDER BY id LIMIT 1025",receipt_body()))?;
         let mut rows = statement.query([])?;
         let mut count = 0;
         let mut begin = None;
@@ -91,9 +94,7 @@ impl ServiceRegistry {
             let length: i64 = row.get(4)?;
             let bytes: Vec<u8> = row.get(5)?;
             ensure!(
-                length >= 0
-                    && length <= i64::try_from(MAX_RECEIPT_BYTES)?
-                    && usize::try_from(length)? == bytes.len(),
+                is_whole_receipt(length, &bytes),
                 "source recovery receipt exceeds bound"
             );
             match kind.as_str() {

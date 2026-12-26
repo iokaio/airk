@@ -1050,6 +1050,7 @@ fn prepare_index_observing(
             setup_watch: false,
             exclusions: vec![],
             moves: None,
+            generated_files: None,
         };
         request.validate()?;
         journal.indexes[position].request = Some(request);

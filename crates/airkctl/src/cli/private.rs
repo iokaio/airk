@@ -393,7 +393,11 @@ fn uninstall(cx: &mut Context, yes: bool, purge_indexes: bool) -> Result<u8, u8>
     }
 }
 
-pub(super) fn report_uninstall(cx: &mut Context<'_, '_>, value: &serde_json::Value) -> u8 {
+pub(super) fn report_uninstall(
+    cx: &mut Context<'_, '_>,
+    result: &crate::uninstall::UninstallResult,
+) -> u8 {
+    let value = &result.value;
     let receipt = value["receipt"]
         .as_str()
         .expect("uninstall result has receipt path");
@@ -402,13 +406,25 @@ pub(super) fn report_uninstall(cx: &mut Context<'_, '_>, value: &serde_json::Val
             cx.io.stderr,
             "AIRK removal continues in the background. Check the result in {receipt}. If the receipt does not appear after removal stops, run the AIRK uninstaller again."
         );
+    } else if value["delete_indexes"] == "purge" {
+        let _ = writeln!(
+            cx.io.stderr,
+            "AIRK removal finished. Setup will report any files it kept."
+        );
     } else {
         let _ = writeln!(
             cx.io.stderr,
             "AIRK removal finished. See {receipt} for the result and any files kept."
         );
     }
-    json_line(cx, value)
+    // json_line flushes the result. Preserve it and the recovery evidence
+    // if the pipe closed before the caller could receive it.
+    let code = json_line(cx, value);
+    #[cfg(unix)]
+    if code == 0 {
+        result.retire(cx.io.stderr);
+    }
+    code
 }
 
 /// `service record-error` (M14; U75), printing `{"recorded":true}`.
@@ -636,18 +652,26 @@ fn report_control_error(cx: &mut Context, response: &ControlResponse) -> Option<
         ControlResponse::CatalogIndexNameConflict { .. } => {
             fail(cx, &crate::service::refusal(response))
         }
-        ControlResponse::CatalogOutcomeUnknown { code, .. }
-        | ControlResponse::SourceChangeBusy { code, .. } => {
-            let class = if matches!(response, ControlResponse::CatalogOutcomeUnknown { .. }) {
-                ExitClass::OutcomeUnknown
-            } else {
-                ExitClass::Refused
-            };
+        ControlResponse::CatalogOutcomeUnknown { code, .. } => {
             let mut line = ErrorLine::new(
-                class,
+                ExitClass::OutcomeUnknown,
                 code,
                 false,
                 &format!("native request refused: {code}"),
+            );
+            line.native = serde_json::to_value(response).ok();
+            fail(cx, &line)
+        }
+        ControlResponse::SourceChangeBusy { code, busy } => {
+            let mut line = ErrorLine::new(
+                ExitClass::Refused,
+                code,
+                true,
+                &format!(
+                    "native request refused: {code}; {} {}",
+                    busy.summary(),
+                    busy.action_guidance()
+                ),
             );
             line.native = serde_json::to_value(response).ok();
             fail(cx, &line)

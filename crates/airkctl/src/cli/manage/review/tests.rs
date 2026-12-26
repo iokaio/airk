@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::super::tests::{lost, *};
+use super::super::{
+    sizes::tests::too_large,
+    tests::{lost, *},
+};
 use super::*;
 use airk_core::{
     catalog_setup::{IndexSetupRequest, IndexSetupSelection, SetupSource, SetupStorageAction},
     group_rules::RuleMode,
     service::ProjectRegistration,
+    size_exclusions::SourceSize,
 };
 
 fn rename(name: &str) -> Change {
@@ -567,7 +571,7 @@ fn an_exclusion_shows_its_root_its_path_and_its_reach() {
             library.revision,
         )
         .unwrap();
-        proposal(&native, &reviewed.preview, &library).unwrap()
+        proposal(&native, &reviewed.preview, &library, None, None).unwrap()
     };
     assert_eq!(
         shown(DOCS_ROOT, PathScope::Exact),
@@ -737,6 +741,7 @@ fn rebuilt(selection: &IndexSetupSelection, watch: bool) -> IndexSetupDraft {
         setup_watch: watch,
         exclusions: Vec::new(),
         moves: None,
+        generated_files: None,
     };
     IndexSetupDraft::new(
         request,
@@ -757,6 +762,7 @@ fn select(key: RequestKey, expected_catalog_revision: CatalogRevision) -> IndexS
         additional_roots: Vec::new(),
         setup_watch: true,
         exclusions: Vec::new(),
+        generated_files: None,
     }
 }
 
@@ -768,6 +774,23 @@ fn absolute(name: &str) -> String {
     }
 }
 
+/// The review stands when the call that measures the folder fails.
+#[test]
+fn a_failed_measurement_does_not_end_the_review_of_a_new_folder() {
+    let native = Library::new();
+    native.push("catalog_index_setup_measure", lost());
+    let shown = add_folder(&native, Step::Preview, true).0.unwrap();
+    assert!(shown.text.contains("AIRK could not measure this folder"));
+    let document = data(Ok(shown));
+    assert_eq!(document["size_check"], json!({"state": "unavailable"}));
+    assert!(
+        document["request_id"]
+            .as_str()
+            .unwrap()
+            .starts_with("req_02")
+    );
+}
+
 /// One `airk folder add work --name Work`. The service drafts what it is asked
 /// for, with `watch`.
 fn add_folder(native: &Library, step: Step, watch: bool) -> (Outcome, Option<IndexSetupDraft>) {
@@ -776,6 +799,7 @@ fn add_folder(native: &Library, step: Step, watch: bool) -> (Outcome, Option<Ind
         typed: json!({"path": absolute("work"), "name": "Work"}),
     };
     let asked = std::cell::RefCell::new(None);
+    let applying = matches!(step, Step::Apply { .. });
     let outcome = setup(
         native,
         &change,
@@ -795,6 +819,16 @@ fn add_folder(native: &Library, step: Step, watch: bool) -> (Outcome, Option<Ind
                     likely_omitted: None,
                 }),
             );
+            if !applying {
+                native.push(
+                    "catalog_index_setup_measure",
+                    Ok(ControlResponse::CatalogIndexSetupMeasured {
+                        request_digest: draft.request.identity().unwrap(),
+                        size_check: too_large(),
+                        generated_files: Some(generated(json!({"rule": 1, "state": "off"}))),
+                    }),
+                );
+            }
             asked.replace(Some(draft));
             Ok(SetupChange {
                 method: ControlMethod::CatalogIndexSetupDraft { selection },
@@ -816,8 +850,18 @@ fn a_new_folder_is_reviewed_and_then_added() {
         absolute("work"),
         absolute("airk-work")
     )));
+    assert!(shown.text.contains("indexing this folder would fail"));
+    assert!(shown.text.contains("  Generated files: indexed."));
     let document = data(Ok(shown));
+    assert_eq!(
+        document["generated_files"],
+        json!({"rule": 1, "state": "off"})
+    );
     assert_eq!(document["draft"]["request"]["setup_watch"], true);
+    assert_eq!(
+        document["size_check"],
+        serde_json::to_value(too_large()).unwrap()
+    );
     let id = document["request_id"].as_str().unwrap();
     assert!(id.starts_with("req_02"));
 
@@ -846,6 +890,11 @@ fn a_new_folder_is_reviewed_and_then_added() {
     assert_eq!(again.text, "Already applied.");
     assert_eq!(data(Ok(again))["receipt"], saved["receipt"]);
     assert_eq!(native.count("catalog_index_setup_apply"), 1);
+    assert_eq!(
+        native.count("catalog_index_setup_measure"),
+        1,
+        "only a review measures, never an apply"
+    );
 }
 
 #[test]
@@ -1079,4 +1128,414 @@ fn a_named_question_shows_escapes_and_takes_the_exact_name() {
         output: &mut shown,
     };
     assert!(terminal.agrees("", None).is_ok());
+}
+
+/// Issue #2: adding a folder that is the same as, inside, or a parent of an
+/// already-added folder says so on the review without blocking approval.
+#[test]
+fn setup_proposal_names_overlapping_added_folders() {
+    let existing = [
+        ("Trip".to_owned(), r"\\?\D:\Long Folder\Trip".to_owned()),
+        ("Sibling".to_owned(), r"\\?\D:\Long Folder\Trip2".to_owned()),
+    ];
+    let make = |root: &str| {
+        let selection = IndexSetupSelection {
+            key: RequestKey {
+                namespace: Incarnation::from_bytes([2; 16]),
+                epoch: 1,
+                nonce: Incarnation::from_bytes([3; 16]),
+            },
+            expected_catalog_revision: CatalogRevision::try_from(1).unwrap(),
+            name: "New".into(),
+            primary_root: root.into(),
+            data_root: r"D:\airk-data\new".into(),
+            collection: "new".into(),
+            additional_roots: Vec::new(),
+            exclusions: Vec::new(),
+            setup_watch: true,
+            generated_files: None,
+        };
+        rebuilt(&selection, true)
+    };
+    let same = setup_proposal(
+        &make(r"D:/Long Folder/Trip/"),
+        None,
+        &existing,
+        None,
+        None,
+        Shell::Posix,
+    );
+    assert!(
+        same.contains("This folder is already added as Trip. You can still add it."),
+        "{same}"
+    );
+    let case_different = setup_proposal(
+        &make(r"d:/long folder/trip/"),
+        None,
+        &existing,
+        None,
+        None,
+        Shell::Posix,
+    );
+    assert!(
+        !case_different.contains("already added"),
+        "different canonical casing must not report an overlap: {case_different}"
+    );
+    let parent = setup_proposal(
+        &make(r"D:\Long Folder"),
+        None,
+        &existing,
+        None,
+        None,
+        Shell::Posix,
+    );
+    assert!(
+        parent.contains(
+            "This folder contains Trip and Sibling, which are already added. You can still add it."
+        ),
+        "{parent}"
+    );
+    let child = setup_proposal(
+        &make(r"D:\Long Folder\Trip\notes"),
+        None,
+        &existing,
+        None,
+        None,
+        Shell::Posix,
+    );
+    assert!(
+        child.contains("This folder is inside Trip, which is already added. You can still add it."),
+        "{child}"
+    );
+    let separate = setup_proposal(
+        &make(r"D:\Other"),
+        None,
+        &existing,
+        None,
+        None,
+        Shell::Posix,
+    );
+    assert!(!separate.contains("already added"), "{separate}");
+
+    // F7-B3-9: `airk folder add` prints likely left-out files and skipped links.
+    let with_links = setup_proposal(
+        &make(r"D:\Other"),
+        None,
+        &[],
+        Some(&LikelyOmissions::Complete {
+            files: 4,
+            formats: vec![
+                LikelyFormat {
+                    extension: "pdf".into(),
+                    files: 3,
+                },
+                LikelyFormat {
+                    extension: String::new(),
+                    files: 1,
+                },
+            ],
+            truncated: false,
+            skipped_links: 3,
+        }),
+        None,
+        Shell::Posix,
+    );
+    assert!(
+        with_links.contains("Likely left out: About 4 files (3 .pdf, 1 other). This is judged from file names, so the number can change. AIRK does not follow links and will skip 3 of them."),
+        "{with_links}"
+    );
+    let zero_with_one_link = setup_proposal(
+        &make(r"D:\Other"),
+        None,
+        &[],
+        Some(&LikelyOmissions::Complete {
+            files: 0,
+            formats: Vec::new(),
+            truncated: false,
+            skipped_links: 1,
+        }),
+        None,
+        Shell::Posix,
+    );
+    assert!(
+        zero_with_one_link.contains("Likely left out: None found by name. AIRK checks the contents while it indexes. AIRK does not follow links and will skip 1."),
+        "{zero_with_one_link}"
+    );
+}
+
+/// One change of the exclusions of Docs, as `airk folder edit` sends it.
+fn exclusions(
+    native: &Library,
+    step: Step,
+    change: SourceMutationSelection,
+    input: &str,
+) -> (Outcome, String) {
+    let mut shown = Vec::new();
+    let outcome = catalog(
+        native,
+        &Change {
+            command: "folder edit",
+            typed: json!({"folder": "Docs", "test": true}),
+        },
+        step,
+        &mut Terminal {
+            input: &mut input.as_bytes(),
+            output: &mut shown,
+        },
+        |_, _| Ok(Edit::Source(DOCS.parse().unwrap(), change)),
+    );
+    (outcome, String::from_utf8(shown).unwrap())
+}
+
+fn atom(root: &str, kind: PathScope, path: &str) -> ScopeAtom {
+    ScopeAtom {
+        source_root_id: root.parse().unwrap(),
+        kind,
+        path: path.into(),
+    }
+}
+
+fn measured_as(size_check: SizeCheck) -> Reply {
+    Ok(ControlResponse::CatalogPolicyMeasured {
+        request_digest: Sha256Digest::from_bytes([1; 32]),
+        size_check,
+        generated_files: None,
+    })
+}
+
+fn generated(document: Value) -> GeneratedFilesStatus {
+    serde_json::from_value(document).unwrap()
+}
+
+/// The review names the new choice, what stays of the old one, the folders that
+/// come back although they were too large, and what is left out then.
+#[test]
+fn a_choice_about_generated_files_is_reviewed_with_everything_that_it_changes() {
+    let native = Library::new().left_out_for_size(&[
+        (DOCS_ROOT, "runs/a/logs", 3),
+        (DOCS_ROOT, "media", 1),
+        (SHARED_ROOT, "runs/a/logs", 1),
+    ]);
+    let class = |root: &str| json!({"root": root, "parent": "runs", "name": "logs"});
+    let one = |path: &str| json!({"root": SHARED_ROOT, "path": path});
+    (native.policy.borrow_mut().as_mut().unwrap()).generated_files =
+        serde_json::from_value(json!({"rule": 1, "on": true, "kept": [one("old"), one("z")]}))
+            .unwrap();
+    let choice = |on: bool, kept: Value| {
+        let change = json!({"operation": "choose_generated_files", "on": on, "kept": kept});
+        serde_json::from_value::<SourceMutationSelection>(change).unwrap()
+    };
+    let measured = json!({"rule": 1, "state": "on", "left_out": {
+        "files": 60, "source_bytes": 2048, "total_folders": 1, "places": [
+            {"root": SHARED_ROOT, "alias": "shared", "place": {"path": "old"}, "folders": 1,
+             "reason": "generated_files", "files": 60, "source_bytes": 2048}]}});
+    native.push(
+        "catalog_policy_measure",
+        Ok(ControlResponse::CatalogPolicyMeasured {
+            request_digest: Sha256Digest::from_bytes([1; 32]),
+            size_check: too_large(),
+            generated_files: Some(generated(measured.clone())),
+        }),
+    );
+    let on = choice(true, json!([class(DOCS_ROOT), one("z")]));
+    let (previewed, _) = exclusions(&native, Step::Preview, on, "");
+    let previewed = previewed.unwrap();
+    let expected = "Choose what AIRK does with the generated files of folder Docs. These are files that a program wrote by itself, such as logs. Your files stay.\n  Generated files: left out\n  Kept in the index from now on:\n    logs/ in every subfolder of runs/\n  Kept as before:\n    @shared/z/\n  Not kept any more:\n    @shared/old/\n  Indexed again, although AIRK left this out because of the size of the folder:\n    runs/a/logs/ (3.0 GiB, 1000 files)\n  Left out then: 60 files (2.0 KiB) in 1 folder\n    @shared/old/ (2.0 KiB, 60 files)\n  AIRK then updates the index.\n";
+    assert!(previewed.text.starts_with(expected), "{}", previewed.text);
+    assert!(previewed.text.contains("Size after this change"));
+    let document = data(Ok(previewed));
+    assert_eq!(document["generated_files"], measured);
+    assert_eq!(document["size_check"]["state"], "over");
+
+    // The folder is looked through also if no size exclusion is there.
+    let native = Library::new().left_out_for_size(&[(DOCS_ROOT, "media", 1)]);
+    {
+        let mut policy = native.policy.borrow_mut();
+        let own = &mut policy.as_mut().unwrap().denies[0];
+        (own.reason, own.size) = (airk_core::source_policy::DenyReason::Trim, None);
+    }
+    native.push("catalog_policy_measure", measured_as(too_large()));
+    // The exclusion of the user holds one of these folders, and wins.
+    let media = |path: &str| json!({"root": DOCS_ROOT, "path": path});
+    let kept = json!([class(SHARED_ROOT), media("media/raw"), media("media2")]);
+    let off = choice(false, kept);
+    let (previewed, _) = exclusions(&native, Step::Preview, off, "");
+    let text = previewed.unwrap().text;
+    assert!(
+        text.contains(
+            "  Generated files: indexed\n  Kept when you leave out generated files again:\n    media/raw/\n    media2/\n    logs/ in every subfolder of @shared/runs/\n  Note: media/raw/ stays out of the index, because you excluded media\n  AIRK then updates the index.\n"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("Size after this change"), "{text}");
+}
+
+/// The review of a replacement names both sides and says whether the folder
+/// then fits. One answer applies it.
+#[test]
+fn a_replacement_is_measured_and_applied_in_one_step() {
+    let native = Library::new().left_out_for_size(&[
+        (DOCS_ROOT, "testdata/a/logs", 3),
+        (DOCS_ROOT, "testdata/b/logs", 2),
+        (SHARED_ROOT, "media", 1),
+    ]);
+    let rule = |byte: &str| format!("deny_{}", byte.repeat(16)).parse().unwrap();
+    let replacement = || SourceMutationSelection::ReplaceSizeExclusions {
+        removed: vec![rule("60"), rule("61")],
+        added: vec![
+            atom(DOCS_ROOT, PathScope::Exact, "testdata/a/big.bin"),
+            atom(SHARED_ROOT, PathScope::Subtree, "old"),
+        ],
+    };
+    let fits = || SizeCheck::Fits {
+        limits: SourceSize {
+            source_bytes: 4 << 30,
+            files: 100_000,
+        },
+        measured: SourceSize {
+            source_bytes: 3 << 30,
+            files: 7,
+        },
+    };
+    let expected = "Choose what to leave out of folder Docs, instead of what AIRK chose because \
+                    of its size. Your files stay.\n  Indexed again:\n    logs/ in 2 \
+                    subfolders of testdata/ (5.0 GiB, 2000 files)\n  Left out instead:\n    \
+                    testdata/a/big.bin\n    @shared/old and everything below it\n  AIRK then \
+                    updates the index.\n  Reads that are running may stop.\n  Size after this \
+                    change: at most 3.0 GiB in 7 files. The limits are 4.0 GiB and 100000 \
+                    files.\n  A third limit, on the extracted text, is checked only while \
+                    indexing.\n";
+    native.push("catalog_policy_measure", measured_as(fits()));
+    let (previewed, _) = exclusions(&native, Step::Preview, replacement(), "");
+    let previewed = previewed.unwrap();
+    assert!(previewed.text.starts_with(expected), "{}", previewed.text);
+    assert_eq!(
+        data(Ok(previewed))["size_check"],
+        json!({"state": "fits",
+            "limits": {"source_bytes": 4_294_967_296_u64, "files": 100_000},
+            "measured": {"source_bytes": 3_221_225_472_u64, "files": 7}})
+    );
+    assert!(native.changes.borrow().is_empty());
+
+    native.push("catalog_policy_measure", measured_as(fits()));
+    let (applied, shown) = exclusions(&native, Step::Ask, replacement(), "Docs\n");
+    let applied = applied.map(|answer| answer.text);
+    assert_eq!(
+        applied.map_err(|failure| failure.error),
+        Ok("Applied.".into())
+    );
+    assert_eq!(
+        shown,
+        format!(
+            "Measuring the folder. This can take up to 30 seconds.\n{expected}Type \"Docs\" to apply this change: "
+        )
+    );
+    assert_eq!(native.count("catalog_apply"), 1);
+    // A measurement that failed says so, and the review stands.
+    native.push("catalog_policy_measure", lost());
+    let (previewed, _) = exclusions(&native, Step::Preview, replacement(), "");
+    let text = previewed.unwrap().text;
+    assert!(text.contains("could not measure this folder"), "{text}");
+}
+
+/// A path inside a folder that AIRK left out is not in the index already. The
+/// review offers the replacement. Without such a folder nothing is measured.
+#[test]
+fn an_exclusion_inside_an_automatic_one_offers_the_replacement() {
+    let trim = |kind, path: &str| SourceMutationSelection::TrimPath {
+        source_root_id: SHARED_ROOT.parse().unwrap(),
+        kind,
+        path: path.into(),
+    };
+    let native = Library::new().left_out_for_size(&[(SHARED_ROOT, "media", 6)]);
+    let text = |native: &Library, kind, path| {
+        exclusions(native, Step::Preview, trim(kind, path), "")
+            .0
+            .unwrap()
+            .text
+    };
+    native.push("catalog_policy_measure", measured_as(too_large()));
+    let deeper = text(&native, PathScope::Subtree, "media/raw");
+    assert!(
+        deeper.contains(&format!(
+            "  Note: AIRK already leaves out @shared/media/ because of the size of the folder, \
+             so this changes nothing in the index now.\n  To leave out only your path instead: \
+             airk folder edit {DOCS} --replace-size-exclusion {media} --exclude {raw} --preview\n",
+            media = quoted_for_host("@shared/media/"),
+            raw = quoted_for_host("@shared/media/raw/"),
+        )),
+        "{deeper}"
+    );
+    assert!(deeper.contains("Size after this change"), "{deeper}");
+    for (kind, path) in [
+        (PathScope::Subtree, "media"),
+        (PathScope::Exact, "mediathek"),
+    ] {
+        native.push("catalog_policy_measure", measured_as(too_large()));
+        assert!(!text(&native, kind, path).contains("Note:"), "{path}");
+    }
+    let current = json!({"content": [], "structuredContent": {"freshness": {"state": "current"}}});
+    let plain = Library::new().script(
+        "index_status",
+        [Ok(ControlResponse::ToolResult { result: current })],
+    );
+    let text = text(&plain, PathScope::Exact, "media/raw");
+    assert!(!text.contains("Note:") && !text.contains("Size"), "{text}");
+    assert_eq!(plain.count("catalog_policy_measure"), 0);
+}
+
+fn quoted_for_host(path: &str) -> String {
+    line(&[path.into()], Shell::host()).unwrap()
+}
+
+/// Admin measures an exclusion change also when the last scan stopped for the
+/// size and AIRK left nothing out yet. So does the CLI, before the first
+/// exclusion and after one that was not enough.
+#[test]
+fn a_change_after_a_scan_that_stopped_for_the_size_is_measured() {
+    let trim = || SourceMutationSelection::TrimPath {
+        source_root_id: SHARED_ROOT.parse().unwrap(),
+        kind: PathScope::Subtree,
+        path: "media/raw".into(),
+    };
+    let status = |document: serde_json::Value| -> Reply {
+        Ok(ControlResponse::ToolResult {
+            result: json!({"content": [], "structuredContent": document}),
+        })
+    };
+    let limit = "source_limit_exceeded";
+    let cases = [
+        (status(json!({"freshness": {"failure": limit}})), true),
+        (status(json!({"index_error": {"code": limit}})), true),
+        // The newest failure counts, like in Admin.
+        (
+            status(json!({"freshness": {"failure": "source_unavailable"},
+                "index_error": {"code": limit}})),
+            false,
+        ),
+        (status(json!({"freshness": {"state": "current"}})), false),
+        (lost(), false),
+    ];
+    for (row, (answer, measured)) in cases.into_iter().enumerate() {
+        let native = Library::new().script("index_status", [answer]);
+        native.push("catalog_policy_measure", measured_as(too_large()));
+        let text = exclusions(&native, Step::Preview, trim(), "")
+            .0
+            .unwrap()
+            .text;
+        assert_eq!(
+            text.contains("Size after this change"),
+            measured,
+            "{row}: {text}"
+        );
+        assert_eq!(
+            native.count("catalog_policy_measure"),
+            usize::from(measured),
+            "{row}"
+        );
+    }
+    // Another change of the same folder asks for neither.
+    let native = Library::new().script("index_status", []);
+    preview(&native);
+    assert_eq!(native.count("index_status"), 0);
 }

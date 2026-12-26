@@ -33,7 +33,15 @@ async function start() {
   const executable = process.env.AIRK_BROWSER;
   if (!executable) throw Error('Set AIRK_BROWSER to the private Chromium');
   const profile = join(folder, 'profile');
-  await mkdir(profile, { recursive: true });
+  // A page saves its files below the folder of this session, never in the
+  // Downloads folder of the person. Each step opens its own connection, so the
+  // profile itself must say it.
+  const downloads = join(folder, 'downloads'), preferences = join(profile, 'Default', 'Preferences');
+  await mkdir(join(profile, 'Default'), { recursive: true });
+  await mkdir(downloads, { recursive: true });
+  const saved = JSON.parse(await readFile(preferences, 'utf8').catch(() => '{}'));
+  saved.download = { ...saved.download, default_directory: downloads, prompt_for_download: false };
+  await writeFile(preferences, JSON.stringify(saved));
   const child = spawn(executable, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + profile,
     '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--window-size=1280,900', 'about:blank'],
     { detached: true, stdio: 'ignore', windowsHide: true });

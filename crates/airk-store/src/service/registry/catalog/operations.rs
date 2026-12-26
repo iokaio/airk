@@ -17,6 +17,13 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 
 mod fences;
+
+pub struct GroupExclusionProbe {
+    pub at: airk_core::location_selection::Location,
+    pub root: std::path::PathBuf,
+    pub witness: airk_core::group_rules::RootWitness,
+    pub spelling: Option<(String, airk_core::group_rules::RootWitness)>,
+}
 pub use fences::{
     CatalogFenceAbsence, CatalogFenceProof, CatalogFenceUnpreparedAbsence, CatalogSavedObservation,
     FenceConfirmation, FenceConfirmationMethod, FenceIntent, FenceObservation, FencePlan,
@@ -343,6 +350,7 @@ pub(super) fn mutate(
     request: &CatalogRequest,
     runtime: &std::path::Path,
     look: &Look,
+    mode: super::super::background::audit::automatic::FolderChangeWorkMode,
 ) -> Result<()> {
     let op = &request.operation;
     match op {
@@ -356,10 +364,10 @@ pub(super) fn mutate(
             changed(db.execute("UPDATE query_projects SET definition_revision=?1 WHERE id=?2 AND definition_revision=?3",params![number(expected_definition_revision.next()?),id.to_string(),number(*expected_definition_revision)])?)?;
             super::descriptions::store(db,super::descriptions::DescriptionKind::Project,&id.to_string(),description.as_deref())?;
         }
-        CatalogOperation::ChangeIndexPolicy { .. } => super::policy::mutate(db,request)?,
+        CatalogOperation::ChangeIndexPolicy { .. } => super::policy::mutate(db,request,mode)?,
         CatalogOperation::BeginIndexSourceChange {..}
         | CatalogOperation::CompleteIndexSourceChange {..}
-        | CatalogOperation::RetireIndex {..} => super::source_change::mutate(db,request,runtime)?,
+        | CatalogOperation::RetireIndex {..} => super::source_change::mutate(db,request,runtime,mode)?,
         // The definition keeps its revision: its retirement evidence names it.
         CatalogOperation::PurgeIndex { id, expected_definition_revision } => {
             let index = purgeable(db, *id, *expected_definition_revision)?;
@@ -443,7 +451,32 @@ fn preview(
     runtime: &std::path::Path,
     look: Option<&Look>,
 ) -> Result<CatalogPreview> {
-    preview_reserved(db, r, None, runtime, look, Effect::Discard)
+    preview_reserved(
+        db,
+        r,
+        None,
+        runtime,
+        look,
+        Effect::Discard,
+        super::super::background::audit::automatic::FolderChangeWorkMode::Preview,
+    )
+}
+
+fn preview_for_fence(
+    db: &Connection,
+    r: &CatalogRequest,
+    runtime: &std::path::Path,
+    look: Option<&Look>,
+) -> Result<CatalogPreview> {
+    preview_reserved(
+        db,
+        r,
+        None,
+        runtime,
+        look,
+        Effect::Discard,
+        super::super::background::audit::automatic::FolderChangeWorkMode::PrepareFence,
+    )
 }
 
 /// Whether the mutation that a preview describes stays in the transaction.
@@ -468,7 +501,15 @@ pub(super) fn apply_reviewed(
     look: Option<&Look>,
     confirmed: Sha256Digest,
 ) -> Result<CatalogPreview> {
-    let reviewed = preview_reserved(db, r, reserved, runtime, look, Effect::Keep)?;
+    let reviewed = preview_reserved(
+        db,
+        r,
+        reserved,
+        runtime,
+        look,
+        Effect::Keep,
+        super::super::background::audit::automatic::FolderChangeWorkMode::Apply,
+    )?;
     ensure!(
         reviewed.identity()? == confirmed,
         FencePrepareRejected::StaleReview
@@ -491,6 +532,7 @@ fn preview_reserved(
     runtime: &std::path::Path,
     look: Option<&Look>,
     effect: Effect,
+    mode: super::super::background::audit::automatic::FolderChangeWorkMode,
 ) -> Result<CatalogPreview> {
     #[cfg(test)]
     if matches!(effect, Effect::Keep) {
@@ -625,7 +667,7 @@ fn preview_reserved(
     // Savepoint rollback makes validation use the exact mutation path.
     db.execute_batch("SAVEPOINT catalog_preview")?;
     let result = (|| {
-        mutate(db, r, runtime, look)?;
+        mutate(db, r, runtime, look, mode)?;
         let mut after = Vec::new();
         for (k, id) in &targets {
             after.extend(optional_item(db, *k, id)?);
@@ -794,12 +836,81 @@ impl ServiceRegistry {
         Ok(detail)
     }
     pub fn catalog_page(&mut self, request: &CatalogPageRequest) -> Result<CatalogPage> {
-        self.catalog_page_with(request, None)
+        self.catalog_page_with(request, None).map(|(page, _)| page)
+    }
+
+    /// The optional questions left by the required group look. Present paths
+    /// with exact spelling already have an answer.
+    pub fn group_exclusion_probes(
+        &self,
+        request: &CatalogPageRequest,
+        page: &CatalogPage,
+        look: &Look,
+    ) -> Result<(usize, usize, Vec<GroupExclusionProbe>)> {
+        use super::root_witness::{Registered, registered};
+        use airk_core::group_rules::RuleMode;
+        let Some(group) = request.project_id.filter(|_| request.after.is_none()) else {
+            return Ok((0, 0, Vec::new()));
+        };
+        let tx = self.read_transaction()?;
+        let catalog = ready(&tx)?;
+        ensure!(
+            catalog.namespace == page.namespace && catalog.revision == page.revision,
+            CatalogRevisionChanged
+        );
+        let index = request.index_id.map(|id| id.to_string());
+        let disk = Disk::Seen(look);
+        let (mut total, mut present, mut probes) = (0, 0, Vec::new());
+        for rule in groups::rules(&tx, &group.to_string(), index.as_deref())? {
+            if rule.mode != RuleMode::Exclude {
+                continue;
+            }
+            total += 1;
+            if rule.review.is_some() {
+                continue;
+            }
+            let Registered::At(root) = registered(&tx, rule.at.index_id, rule.at.source_root_id)?
+            else {
+                continue;
+            };
+            if airk_core::source_policy::source_root_is_reserved(&root) {
+                continue;
+            }
+            let root = std::path::PathBuf::from(root);
+            if disk.witness(&root)? != Some(rule.reviewed_root) {
+                continue;
+            }
+            let spelling = disk.located(&root, &rule.at.path)?;
+            if spelling
+                .as_ref()
+                .is_some_and(|(name, _)| name == &rule.at.path)
+            {
+                present += 1;
+            } else {
+                probes.push(GroupExclusionProbe {
+                    at: rule.at,
+                    root,
+                    witness: rule.reviewed_root,
+                    spelling,
+                });
+            }
+        }
+        Ok((total, present, probes))
     }
 
     /// A group-filtered read with the current checks of its reviewed places.
     /// With no supplied look, a nonempty question is refused without disk I/O.
     pub fn catalog_live_group_page(&self, request: &CatalogPageRequest) -> Result<CatalogPage> {
+        self.catalog_live_group_page_with_exclusion_presence(request)
+            .map(|(page, _)| page)
+    }
+
+    /// Also say whether the reviewed rule set contains an exclusion, even if it
+    /// falls beyond the requested page. This is internal to the owner lookup.
+    pub fn catalog_live_group_page_with_exclusion_presence(
+        &self,
+        request: &CatalogPageRequest,
+    ) -> Result<(CatalogPage, bool)> {
         ensure!(request.kind == CatalogKind::Memberships && request.project_id.is_some());
         let empty = Look::default();
         self.catalog_page_with(request, Some(self.look().unwrap_or(&empty)))
@@ -809,7 +920,7 @@ impl ServiceRegistry {
         &self,
         request: &CatalogPageRequest,
         look: Option<&Look>,
-    ) -> Result<CatalogPage> {
+    ) -> Result<(CatalogPage, bool)> {
         request.validate()?;
         let tx = self.read_transaction()?;
         let current = ready(&tx)?;
@@ -825,7 +936,7 @@ impl ServiceRegistry {
                 "catalog continuation namespace changed"
             );
         }
-        let live_reviews = match (look, request.project_id) {
+        let (live_reviews, has_exclusions) = match (look, request.project_id) {
             (Some(look), Some(group)) => {
                 groups::live_places(&tx, Disk::Seen(look), group, request.index_id)?
             }
@@ -885,6 +996,7 @@ impl ServiceRegistry {
             revision: current.revision,
             items: Vec::new(),
             continuation: None,
+            missing_exclusions: None,
         };
         for (position, id) in ids.iter().enumerate() {
             if position >= request.limit {
@@ -929,7 +1041,7 @@ impl ServiceRegistry {
             page.continuation = None;
         }
         encoded_size(&page, request.max_bytes)?;
-        Ok(page)
+        Ok((page, has_exclusions))
     }
 }
 

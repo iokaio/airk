@@ -597,8 +597,12 @@ impl Check {
             .coverage_gaps
             .iter()
             .filter_map(|gap| match gap {
-                CoverageGap::UnsupportedFormat { files, .. } => Some(files.is_some()),
-                CoverageGap::ScanIncomplete { .. }
+                CoverageGap::UnsupportedFormat { files, .. }
+                | CoverageGap::FilesInUse { files, .. }
+                | CoverageGap::GeneratedFiles { files, .. } => Some(files.is_some()),
+                CoverageGap::SkippedLinks { links, .. } => Some(links.is_some()),
+                CoverageGap::LeftOutForSize { .. }
+                | CoverageGap::ScanIncomplete { .. }
                 | CoverageGap::ExtractionFailed { .. }
                 | CoverageGap::RepositoryUncertain { .. } => Some(true),
                 _ => None,

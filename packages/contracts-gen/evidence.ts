@@ -155,6 +155,11 @@ export type ClaimGap = "no_supporting_evidence" | "conflicting" | "ambiguous" | 
 export type ClientFamily = "unknown" | "native_scheduler" | "cli" | "vscode" | "claude_code" | "codex" | "cursor" | "gemini" | "cline" | "roo" | "junie" | "copilot_cli" | "open_code" | "kilo" | "amazon_q" | "windsurf" | "workbench" | "antigravity" | "grok" | "explorer" | "connection_test";
 
 /**
+ * Why returned indexed content for a file may be out of date.
+ */
+export type ContentStaleness = "file_in_use";
+
+/**
  * Why a read could not examine everything it was asked to. A further page is
  * not a gap. A gap that names a folder, path or count is reported only to a
  * caller who may see that fact. Anyone else gets `Restricted`.
@@ -177,6 +182,28 @@ export type CoverageGap = {
     files?: number | null;
     index_id: IndexId;
     reason: "unsupported_format";
+} | {
+    folders?: number | null;
+    index_id: IndexId;
+    paths?: Array<string>;
+    reason: "left_out_for_size";
+} | {
+    files?: number | null;
+    index_id: IndexId;
+    reason: "files_in_use";
+    stale_files?: number | null;
+} | {
+    directories?: number | null;
+    index_id: IndexId;
+    links?: number | null;
+    reason: "skipped_links";
+} | {
+    files?: number | null;
+    index_id: IndexId;
+    reason: "generated_files";
+} | {
+    index_id: IndexId;
+    reason: "renamed_import";
 } | {
     reason: "time_budget";
 } | {
@@ -263,6 +290,10 @@ export type DocumentReply = {
      * Always `DOCUMENT_SCHEMA`. Decoding refuses a reply of any other version.
      */
     schema: string;
+    /**
+     * Present when indexed content may be out of date because the file was in use.
+     */
+    staleness?: ContentStaleness | null;
     truncated: boolean;
     /**
      * Selected slides, worksheet rows and cells whose content the reply cannot supply.
@@ -430,7 +461,7 @@ export type EvidenceResult = {
  * Why the newest attempt failed. The list is closed: a code that names an
  * error number, a path or anything else maps to `refresh_failed`.
  */
-export type FailureCode = "source_unavailable" | "source_changed" | "source_limit_exceeded" | "protected_source_boundary" | "storage_full" | "storage_quota_reached" | "index_old_format" | "index_damaged" | "index_busy" | "work_stalled" | "work_interrupted" | "refresh_failed";
+export type FailureCode = "source_unavailable" | "source_changed" | "source_limit_exceeded" | "source_file_in_use" | "protected_source_boundary" | "storage_full" | "storage_quota_reached" | "index_old_format" | "index_damaged" | "index_busy" | "work_stalled" | "work_interrupted" | "refresh_failed";
 
 /**
  * What the filters left out of the bounded sequence. `roles` lists the roles
@@ -509,7 +540,7 @@ export type FreshnessCoverage = "folder" | "selection";
 /**
  * Why a folder is not current, or why a dated check has not been extended.
  */
-export type FreshnessReason = "reconciliation_failed" | "never_indexed" | "unwatched" | "polled" | "watch_gap" | "reconciliation_interrupted" | "reconciliation_pending" | "paused" | "evidence_unavailable";
+export type FreshnessReason = "reconciliation_failed" | "never_indexed" | "unwatched" | "polled" | "watch_gap" | "reconciliation_interrupted" | "reconciliation_pending" | "paused" | "files_in_use" | "evidence_unavailable";
 
 /**
  * What kind of hit a result is.
@@ -525,10 +556,37 @@ export type IndexFreshness = "unknown" | "changes_detected" | "refreshing" | "cu
 
 export type IndexId = string;
 
+export type JobKind = "inspect" | "plan_inspect" | "repair" | "index" | "reconcile" | "configure" | "verify" | "rebuild" | "recover" | "maintain";
+
+/**
+ * Whether AIRK has scheduled automatic retry for this job or its pending
+ * cleanup (Decision 196).
+ */
+export type JobRetry = "automatic" | "none";
+
+/**
+ * Native classification of what a service job is doing (Decision 196).
+ */
+export type JobWork = "indexing" | "applying_exclusion" | "folder_settings" | "checking" | "cleaning_up" | "recovering";
+
 /**
  * Which bound stopped the work.
  */
 export type LimitReached = "time" | "size";
+
+/**
+ * The admitted file's line count, carried when a requested line is past its end.
+ */
+export type LineLimit = {
+    /**
+     * Relative path of the admitted file.
+     */
+    path: string;
+    /**
+     * Total lines in the pinned publication of the file (0 for an empty file).
+     */
+    total_lines: number;
+};
 
 /**
  * Lines of a text file, counted from one, both ends included.
@@ -675,12 +733,14 @@ export type MissingEvidence = {
     check: ResolvingCheck;
     evidence: MissingKind;
     gap: ClaimGap;
+    line_limit?: LineLimit | null;
+    renamed_import?: RenamedImportSite | null;
 };
 
 /**
  * What evidence a relationship or a map lacks.
  */
-export type MissingKind = "definition" | "unique_definition" | "target_end" | "consumer" | "end_to_end_test" | "test" | "assertion" | "requirement" | "binding" | "condition" | "trace_step" | "coverage";
+export type MissingKind = "definition" | "unique_definition" | "target_end" | "consumer" | "end_to_end_test" | "test" | "assertion" | "requirement" | "binding" | "condition" | "trace_step" | "coverage" | "line_out_of_range" | "renamed_import";
 
 /**
  * A narrower read the caller can send next, tagged like the operation.
@@ -794,12 +854,20 @@ export type ProfileRequest = {
     focus?: ProfileFocus | null;
     /**
      * Claims per section on one page, 1 to [`MAX_PROFILE_PAGE`]. A briefing
-     * shows at most [`BRIEF_COMPONENTS`] components whatever the limit.
+     * shows at most [`BRIEF_COMPONENTS`] components and [`BRIEF_TEST_FILES`]
+     * test files whatever the limit; an unfocused briefing also caps entry
+     * points at [`BRIEF_ENTRY_POINTS`] and languages at [`BRIEF_LANGUAGES`].
      */
     limit: number;
 };
 
-export type Property = "language" | "framework" | "sdk" | "declared_version" | "resolved_version" | "entry_point" | "build_target" | "test_command" | "prerequisite" | "guidance_status" | "requirement_id" | "requirement_location";
+/**
+ * Unit of a job's reported count (Decision 196). Totals are sent only in the
+ * same unit.
+ */
+export type ProgressUnit = "files_found" | "files_read" | "changes_prepared" | "changes_committed" | "excluded_files_removed" | "objects_checked" | "objects_reclaimed";
+
+export type Property = "language" | "framework" | "sdk" | "declared_version" | "resolved_version" | "entry_point" | "build_target" | "test_command" | "prerequisite" | "guidance_status" | "requirement_id" | "test_file" | "requirement_location";
 
 /**
  * A place that a caller can paste back, with the folder that holds it.
@@ -902,6 +970,10 @@ export type ReadOutput = {
      * The reference to `citation`.
      */
     ref?: string | null;
+    /**
+     * Present when indexed content may be out of date because the file was in use.
+     */
+    staleness?: ContentStaleness | null;
     text: string;
     /**
      * Lines the indexed file has.
@@ -929,6 +1001,10 @@ export type ReadOutput = {
      */
     path: string;
     revision: RevisionToken;
+    /**
+     * Present when indexed content may be out of date because the file was in use.
+     */
+    staleness?: ContentStaleness | null;
     /**
      * Entries of the whole outline.
      */
@@ -982,12 +1058,25 @@ export type ReadStatus = {
 export type ReferenceOutcome = "matched" | "moved" | "changed" | "missing" | "unchecked";
 
 /**
- * The running reconciliation. Queued and paused work is job status only.
+ * The running job for a folder. Queued and paused work is job status only.
+ * Optional fields (`kind`, `phase`, `activity`, `elapsed_ms`, `unpaused_idle_ms`,
+ * `stalled`) appear only in `airk_status` (`airk.index.status/3`), never in
+ * search, overview or map-change evidence replies (Decision 196).
  */
 export type RefreshJob = {
+    activity?: WorkActivity | null;
+    can_stop?: boolean | null;
+    elapsed_ms?: number | null;
     job_id: Sha256Digest;
+    kind?: JobKind | null;
+    phase?: WorkPhase | null;
     processed: number;
+    retry?: JobRetry | null;
+    stalled?: boolean;
     total?: number | null;
+    unit?: ProgressUnit | null;
+    unpaused_idle_ms?: number | null;
+    work?: JobWork | null;
 };
 
 /**
@@ -1070,6 +1159,20 @@ export type Relationship = {
 export type RelationshipFocus = "callers" | "callees" | "tests" | "contracts" | "consumers" | "trace";
 
 /**
+ * The first admitted renamed import (or local export alias) of a target.
+ */
+export type RenamedImportSite = {
+    /**
+     * Location of the admitted file (index, source folder, path).
+     */
+    at: Location;
+    /**
+     * One-based line number of the import or export statement.
+     */
+    line: number;
+};
+
+/**
  * Limits as a caller sends them. The service fills in an absent value and
  * refuses one above its ceiling.
  */
@@ -1082,7 +1185,7 @@ export type RequestedLimits = {
  * A check that could settle missing evidence. AIRK suggests it and never
  * runs it.
  */
-export type ResolvingCheck = "qualify_target" | "widen_selection" | "consumer_check" | "end_to_end_test" | "test_assertion" | "requirement_review" | "read_test" | "read_source" | "narrow_request" | "folder_status";
+export type ResolvingCheck = "qualify_target" | "widen_selection" | "consumer_check" | "end_to_end_test" | "test_assertion" | "requirement_review" | "read_test" | "read_source" | "narrow_request" | "folder_status" | "choose_valid_line";
 
 /**
  * One category per result, declared in display order. A test is `Tests`
@@ -1201,6 +1304,10 @@ export type SearchResult = {
     ref?: string | null;
     revision: RevisionToken;
     /**
+     * Present when indexed content may be out of date because the file was in use.
+     */
+    staleness?: ContentStaleness | null;
+    /**
      * The matched line or name. Bounded, and never a whole passage.
      */
     text?: string | null;
@@ -1226,7 +1333,7 @@ export type SelectedMember = {
 
 export type Sha256Digest = string;
 
-export type SourceCheckState = "matched" | "mismatch" | "missing" | "unreadable" | "out_of_scope" | "changed_during_check" | "budget_exhausted" | "publication_expired" | "unsupported";
+export type SourceCheckState = "matched" | "mismatch" | "missing" | "unreadable" | "file_in_use" | "out_of_scope" | "changed_during_check" | "budget_exhausted" | "publication_expired" | "unsupported";
 
 export type SourceRootId = string;
 
@@ -1321,3 +1428,11 @@ export type VerifyOutput = {
     outcome: ReferenceOutcome;
     ref: string;
 };
+
+/**
+ * Content-free activity label when `JobKind` and `WorkPhase` alone cannot
+ * distinguish an operation (Decision 196).
+ */
+export type WorkActivity = "applying_exclusion";
+
+export type WorkPhase = "starting" | "discovering" | "extracting" | "preparing" | "publishing" | "embedding" | "verifying" | "recovering" | "retiring" | "finished";

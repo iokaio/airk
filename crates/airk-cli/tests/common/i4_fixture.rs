@@ -52,6 +52,7 @@ pub(crate) struct I4Fixture {
     pub airkctl: PathBuf,
     image_hash: Sha256Digest,
     git_owner: Option<FixtureGitOwner>,
+    extra_env: Vec<(String, String)>,
 }
 
 struct FixtureGitOwner {
@@ -217,8 +218,16 @@ impl I4Fixture {
             airkctl: paired,
             image_hash,
             git_owner: None,
+            extra_env: Vec::new(),
         };
         Ok(fixture)
+    }
+
+    pub(super) fn set_extra_env(&mut self, extra_env: &[(&str, &str)]) {
+        self.extra_env = extra_env
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect();
     }
 
     pub(super) fn set_reviewed_owner(&mut self, owner: &Path) {
@@ -322,6 +331,10 @@ impl I4Fixture {
                     );
                 }
             }
+        }
+        for (key, value) in &self.extra_env {
+            environment.retain(|name, _| !name.eq_ignore_ascii_case(key));
+            environment.insert(key.clone(), value.clone());
         }
         let arguments = [
             "__airk_role",
@@ -576,6 +589,7 @@ fn isolated_i4_spawn_failure_cleans_up_unstarted_fixture() -> Result<()> {
         airkctl: root.join("airk.exe"),
         image_hash: Sha256Digest::from_bytes([0; 32]),
         git_owner: None,
+        extra_env: Vec::new(),
         root: root.clone(),
     };
     fs::write(&fixture.airkctl, b"disposable companion")?;

@@ -207,6 +207,9 @@ fn clean_break_preference_failure_retains_job_and_only_clears_its_own_error() ->
         fencing_generation: 1,
         attempts: 1,
         outcome: None,
+        work: None,
+        can_stop: None,
+        retry: None,
     });
     let completed = serde_json::to_value(&progress.completed)?;
     let original = "preference write failed: ".to_owned() + &"x".repeat(8192);

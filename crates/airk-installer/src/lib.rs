@@ -9,6 +9,7 @@ pub mod control_client;
 pub mod legacy_processes;
 pub mod legacy_startup;
 pub mod manual_start;
+pub mod path_absence;
 pub mod runtime_install;
 pub mod runtime_legacy_origin;
 pub mod service_manager;

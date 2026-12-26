@@ -32,6 +32,9 @@ pub(in crate::cli) enum GroupCommand {
         output: JsonOutput,
     },
     /// Show one group and the rules that define it.
+    #[command(
+        after_long_help = "AIRK lists confirmed missing exclusions. Exclude a renamed or moved path under its new name. JSON includes missing_exclusions when AIRK confirms at least one missing path."
+    )]
     Show {
         /// The group's name or stable ID.
         group: String,
@@ -340,14 +343,30 @@ pub(super) fn show(native: &dyn Native, name: &str) -> Outcome {
         .collect::<Result<Vec<_>, _>>()?;
     group.group.review = GroupSummary::of(members.iter().flat_map(|member| &member.rules)).review;
     let members: Vec<_> = members.iter().collect();
-    Answer::new(
-        json!({
-            "catalog_revision": library.revision,
-            "group": value(&group)?,
-            "members": value(&members)?,
-        }),
-        member_lines(&library, &group, &members),
-    )
+    let mut document = json!({
+        "catalog_revision": library.revision,
+        "group": value(&group)?,
+        "members": value(&members)?,
+    });
+    let mut text = member_lines(&library, &group, &members);
+    if let Some(report) = pages.missing_exclusions {
+        let roots = super::missing_exclusions::source_labels(native, &report);
+        text.push_str(&super::missing_exclusions::text(
+            &report,
+            |at| {
+                let folder = library.name_of(at.index_id);
+                if let Some(alias) = super::missing_exclusions::source_alias(&roots, at) {
+                    format!("{folder}: {alias}")
+                } else {
+                    folder
+                }
+            },
+            "Edit the group locations to exclude the new path or remove the old exclusion.",
+            true,
+        ));
+        document["missing_exclusions"] = value(&report)?;
+    }
+    Answer::new(document, text)
 }
 
 fn named(option: &str, name: &str) -> Result<(), CliFailure> {

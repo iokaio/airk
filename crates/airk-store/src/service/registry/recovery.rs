@@ -17,6 +17,10 @@ pub(super) const ELIGIBLE: &str = "NOT EXISTS(
  AND NOT EXISTS(SELECT 1 FROM service_background_audit a
  WHERE a.job=j.id AND a.manual=0 AND (a.blocked IS NOT NULL
  OR a.next_ms>CAST(unixepoch('subsec')*1000 AS INTEGER)
+ OR (a.intent IS NOT NULL AND (NOT json_valid(CAST(a.intent AS TEXT))
+   OR json_type(CAST(a.intent AS TEXT))<>'object'
+   OR json_extract(CAST(a.intent AS TEXT),'$.version') IS NOT 1
+   OR coalesce(json_extract(CAST(a.intent AS TEXT),'$.suspend_until_ms'),0)>CAST(unixepoch('subsec')*1000 AS INTEGER)))
  OR EXISTS(SELECT 1 FROM service_jobs f JOIN projects fp ON fp.binding=f.project
  WHERE f.state='pending'
  AND (fp.paused=0 OR f.kind IN('inspect','plan_inspect') OR (f.kind='configure'
@@ -39,6 +43,267 @@ pub(super) const ELIGIBLE: &str = "NOT EXISTS(
 /// The reason of a source check that waits for its folder's startup delay.
 /// It is no recovery: status leaves it out, and the job's claim removes it.
 pub(super) const STARTUP_CHECK: &str = "startup_check";
+
+/// Companion scope prefix in `service_recovery_budget` for durable growing
+/// automatic retry backoff (`failures` stays `0`, so schema 15 stays valid).
+pub const SOURCE_BACKOFF_PREFIX: &str = "source_backoff:";
+
+/// Longest automatic retry interval for held in-use files (5 minutes).
+pub const IN_USE_MAX_INTERVAL_MS: u64 = 300_000;
+/// Longest automatic retry interval for non-size source failures (30 minutes).
+pub const FAILURE_MAX_INTERVAL_MS: u64 = 1_800_000;
+/// Automatic retry interval after a size-limit failure with no folder change (24 hours).
+pub const SIZE_LIMIT_IDLE_INTERVAL_MS: u64 = 86_400_000;
+/// Automatic retry wait after a size-limit failure when the folder changed (1 hour).
+pub const SIZE_LIMIT_CHANGE_COOLDOWN_MS: u64 = 3_600_000;
+
+/// Single canonical classifier for folder size-limit failures (Decision 199 /
+/// Decision 200). The large-folder pair joins here when deciding whether to
+/// apply an automatic exclusion adjustment.
+pub fn is_source_limit_failure(code: &str) -> bool {
+    airk_core::index_freshness::FailureCode::of_job(code)
+        == airk_core::index_freshness::FailureCode::SourceLimitExceeded
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceBackoffKind {
+    InUse,
+    Failure,
+    SizeLimit,
+}
+
+impl SourceBackoffKind {
+    /// Idle automatic retry interval (counting from the end of the last attempt).
+    pub const fn idle_interval_ms(self, step: u32) -> u64 {
+        match self {
+            Self::InUse => match step {
+                0 | 1 => 15_000,
+                2 => 30_000,
+                3 => 60_000,
+                4 => 120_000,
+                _ => IN_USE_MAX_INTERVAL_MS,
+            },
+            Self::Failure => match step {
+                0 | 1 => 10_000,
+                2 => 20_000,
+                3 => 60_000,
+                4 => 120_000,
+                5 => 300_000,
+                6 => 900_000,
+                _ => FAILURE_MAX_INTERVAL_MS,
+            },
+            Self::SizeLimit => SIZE_LIMIT_IDLE_INTERVAL_MS,
+        }
+    }
+
+    /// Minimum waiting time after a real folder change (counting from the end
+    /// of the last attempt).
+    pub const fn change_cooldown_ms(self, step: u32) -> u64 {
+        match self {
+            Self::InUse => 15_000,
+            Self::Failure => match step {
+                0..=3 => 30_000,
+                4 => 60_000,
+                5 => 120_000,
+                _ => 300_000,
+            },
+            Self::SizeLimit => SIZE_LIMIT_CHANGE_COOLDOWN_MS,
+        }
+    }
+
+    /// Matching upper limit for the wall-clock rollback guard.
+    pub const fn cap_ms(self) -> u64 {
+        match self {
+            Self::InUse => IN_USE_MAX_INTERVAL_MS,
+            Self::Failure => FAILURE_MAX_INTERVAL_MS,
+            Self::SizeLimit => SIZE_LIMIT_IDLE_INTERVAL_MS,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceBackoff {
+    pub kind: SourceBackoffKind,
+    pub step: u32,
+    pub last_ms: u64,
+}
+
+pub(super) fn source_backoff_scope(project: ProjectBinding) -> String {
+    format!("{SOURCE_BACKOFF_PREFIX}{project}")
+}
+
+pub(super) fn read_source_backoff(
+    connection: &rusqlite::Connection,
+    project: ProjectBinding,
+) -> Result<Option<(SourceBackoff, u64, u64)>> {
+    let row: Option<(String, i64, i64)> = connection
+        .query_row(
+            "SELECT engine,next_ms,started_ms FROM service_recovery_budget WHERE scope=?1",
+            [source_backoff_scope(project)],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((engine, next_ms, started_ms)) = row else {
+        return Ok(None);
+    };
+    let backoff: SourceBackoff = serde_json::from_str(&engine)?;
+    Ok(Some((
+        backoff,
+        u64::try_from(next_ms)?,
+        u64::try_from(started_ms)?,
+    )))
+}
+
+/// Advance durable growing backoff at the end of a source attempt. Switching
+/// between `InUse` and `Failure` preserves the step; `SizeLimit` jumps straight
+/// to step 7 with no quick attempts, and whatever follows it starts at step 1.
+/// So does the first attempt after [`end_source_wait`]. If `changed_during_scan` is true, the next
+/// deadline uses the shorter change cooldown rather than the full idle wait.
+pub(super) fn advance_source_backoff(
+    connection: &rusqlite::Connection,
+    project: ProjectBinding,
+    kind: SourceBackoffKind,
+    now_ms: u64,
+    changed_during_scan: bool,
+) -> Result<u64> {
+    let of_size = |kind| kind == SourceBackoffKind::SizeLimit;
+    let continued = read_source_backoff(connection, project)
+        .ok()
+        .flatten()
+        .filter(|(prev, _, _)| prev.step > 0 && of_size(prev.kind) == of_size(kind));
+    let step = match kind {
+        SourceBackoffKind::SizeLimit => 7,
+        SourceBackoffKind::InUse | SourceBackoffKind::Failure => {
+            continued.map_or(1, |(prev, _, _)| prev.step.saturating_add(1).min(7))
+        }
+    };
+    let idle = kind.idle_interval_ms(step);
+    let wait_ms = if changed_during_scan {
+        kind.change_cooldown_ms(step).min(idle)
+    } else {
+        idle
+    };
+    let next_ms = now_ms.saturating_add(wait_ms);
+    let started_ms = continued.map_or(now_ms, |(_, _, started)| started);
+    let engine = serde_json::to_string(&SourceBackoff {
+        kind,
+        step,
+        last_ms: now_ms,
+    })?;
+    ensure!(engine.len() <= 128, "source backoff payload exceeds bound");
+    connection.execute(
+        "INSERT INTO service_recovery_budget VALUES(?1,?2,0,?3,?4,0) \
+         ON CONFLICT(scope) DO UPDATE SET engine=excluded.engine,failures=0,next_ms=excluded.next_ms,started_ms=excluded.started_ms,suppressed=0",
+        params![
+            source_backoff_scope(project),
+            engine,
+            i64::try_from(next_ms)?,
+            i64::try_from(started_ms)?,
+        ],
+    )?;
+    connection.execute(
+        "UPDATE service_watch SET next_ms=?1 WHERE project=?2",
+        params![i64::try_from(next_ms)?, project.to_string()],
+    )?;
+    Ok(next_ms)
+}
+
+/// Shorten an active backoff deadline to the kind's change cooldown without
+/// resetting `step`. Returns `None` when no backoff is active.
+pub(super) fn clamp_source_backoff_on_event(
+    connection: &rusqlite::Connection,
+    project: ProjectBinding,
+) -> Result<Option<u64>> {
+    let Some((backoff, current_next_ms, _)) =
+        read_source_backoff(connection, project).ok().flatten()
+    else {
+        return Ok(None);
+    };
+    let cooled = backoff
+        .last_ms
+        .saturating_add(backoff.kind.change_cooldown_ms(backoff.step));
+    let next_ms = current_next_ms.min(cooled);
+    let next_i64 = i64::try_from(next_ms)?;
+    connection.execute(
+        "UPDATE service_recovery_budget SET next_ms=?1 WHERE scope=?2",
+        params![next_i64, source_backoff_scope(project)],
+    )?;
+    connection.execute(
+        "UPDATE service_recovery_budget SET next_ms=min(next_ms,?1) WHERE scope=?2",
+        params![next_i64, format!("source:{project}")],
+    )?;
+    Ok(Some(next_ms))
+}
+
+/// Inspect every `source_backoff:` row without modifying it and return
+/// `(project, reason)` for any row whose JSON is invalid or does not decode as
+/// [`SourceBackoff`] (Decision 194 isolation).
+pub(super) fn damaged_source_backoffs(
+    connection: &rusqlite::Connection,
+) -> Result<Vec<(String, String)>> {
+    let mut statement = connection.prepare(
+        "SELECT scope, engine FROM service_recovery_budget WHERE scope LIKE 'source_backoff:%' ORDER BY scope",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut damaged = Vec::new();
+    for (scope, engine) in rows {
+        let project = scope
+            .strip_prefix(SOURCE_BACKOFF_PREFIX)
+            .unwrap_or(&scope)
+            .to_owned();
+        if let Err(error) = serde_json::from_str::<SourceBackoff>(&engine) {
+            damaged.push((project, format!("damaged source_backoff row: {error}")));
+        }
+    }
+    Ok(damaged)
+}
+
+/// The exclusions of the folder changed, so the failure that the wait follows
+/// says nothing about the next scan. The next automatic attempt is due, and its
+/// result starts at step 1 again (the stored step is 0). The row stays, because
+/// it asks for that attempt when no change was seen. A retry that the user
+/// canceled stays canceled.
+pub(super) fn end_source_wait(
+    connection: &rusqlite::Connection,
+    project: ProjectBinding,
+) -> Result<()> {
+    let Some((backoff, next_ms, _)) = read_source_backoff(connection, project).ok().flatten()
+    else {
+        return Ok(());
+    };
+    let due = i64::try_from(next_ms.min(backoff.last_ms))?;
+    let engine = serde_json::to_string(&SourceBackoff { step: 0, ..backoff })?;
+    connection.execute(
+        "UPDATE service_recovery_budget SET engine=?1,next_ms=?2 WHERE scope=?3",
+        params![engine, due, source_backoff_scope(project)],
+    )?;
+    connection.execute(
+        "UPDATE service_recovery_budget SET next_ms=?1 WHERE scope=?2",
+        params![due, format!("source:{project}")],
+    )?;
+    connection.execute(
+        "UPDATE service_watch SET next_ms=?1 WHERE project=?2",
+        params![due, project.to_string()],
+    )?;
+    Ok(())
+}
+
+pub(super) fn clear_source_backoff(
+    connection: &rusqlite::Connection,
+    project: ProjectBinding,
+) -> Result<()> {
+    connection.execute(
+        "DELETE FROM service_recovery_budget WHERE scope=?1",
+        [source_backoff_scope(project)],
+    )?;
+    Ok(())
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -514,21 +779,21 @@ mod tests {
         }
         drop(registry);
         let mut registry = ServiceRegistry::open(root.path(), nonce(9))?;
-        assert!(
-            registry
-                .due_source_projects(None, 1_000_000, 32)?
-                .is_empty()
-        );
-        assert!(registry.source_failure_blocked(project)?);
+        // After 3 failures (step=3, completed at 300_001, next_ms = 360_001,
+        // clamped by source_event to 330_001), the project waits before the
+        // deadline and becomes due once the backoff expires.
+        assert!(registry.due_source_projects(None, 320_000, 32)?.is_empty());
+        assert!(registry.source_failure_waiting(project, 320_000)?);
+        assert!(!registry.source_failure_waiting(project, 330_001)?);
         let recovery = registry.recovery_observations(project)?;
         assert!(
             recovery
                 .iter()
-                .any(|r| r.state == "needs_attention" && r.job == failed)
+                .any(|r| r.state == "waiting" && r.job == failed)
         );
         key.nonce = nonce(20);
         let retry = registry.retry_job(failed.unwrap(), nonce(3), &key)?;
-        assert!(!registry.source_failure_blocked(project)?);
+        assert!(!registry.source_failure_waiting(project, 320_000)?);
         registry.claim_job_id(&lease, retry.id)?.unwrap();
         registry.complete_job_at(
             &lease,
@@ -674,6 +939,7 @@ fn scope_valid(scope: &str) -> Result<()> {
             || scope
                 .strip_prefix("work:")
                 .or_else(|| scope.strip_prefix("source:"))
+                .or_else(|| scope.strip_prefix(SOURCE_BACKOFF_PREFIX))
                 .unwrap_or(scope)
                 .parse::<ProjectBinding>()
                 .is_ok(),
@@ -745,6 +1011,37 @@ impl ServiceRegistry {
         )? == 1)
     }
 
+    /// True while a source failure or in-use backoff window has not elapsed yet
+    /// (subject to the wall-clock rollback guard). Replaces the old permanent
+    /// `source_failure_blocked` stop. A damaged `source_backoff:` row never
+    /// prevents worker startup (Decision 194).
+    pub fn source_failure_waiting(&self, project: ProjectBinding, now_ms: u64) -> Result<bool> {
+        if let Some((backoff, next_ms, _)) = read_source_backoff(&self.connection, project)
+            .ok()
+            .flatten()
+        {
+            let cap = backoff.kind.cap_ms();
+            return Ok(next_ms > now_ms && next_ms <= now_ms.saturating_add(cap));
+        }
+        let next_ms: Option<i64> = self
+            .connection
+            .query_row(
+                "SELECT next_ms FROM service_recovery_budget WHERE scope=?1",
+                [format!("source:{project}")],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(next_ms.is_some_and(|next| {
+            let next = u64::try_from(next).unwrap_or(0);
+            next > now_ms && next <= now_ms.saturating_add(FAILURE_MAX_INTERVAL_MS)
+        }))
+    }
+
+    pub fn source_backoff(&self, project: ProjectBinding) -> Result<Option<(SourceBackoff, u64)>> {
+        Ok(read_source_backoff(&self.connection, project)?
+            .map(|(backoff, next_ms, _)| (backoff, next_ms)))
+    }
+
     pub fn source_failure_blocked(&self, project: ProjectBinding) -> Result<bool> {
         Ok(self.connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM service_recovery_budget WHERE scope=?1 AND failures>=3)",
@@ -753,7 +1050,11 @@ impl ServiceRegistry {
         )?)
     }
     pub fn has_recovery_waits(&self) -> Result<bool> {
-        Ok(self.connection.query_row("SELECT EXISTS(SELECT 1 FROM service_job_recovery r JOIN service_jobs j ON j.id=r.job JOIN projects p ON p.binding=j.project WHERE r.waiting=1 AND j.state='pending' AND p.registered=1 AND p.paused=0)",[],|r|r.get(0))?)
+        Ok(self.connection.query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM service_job_recovery r JOIN service_jobs j ON j.id=r.job JOIN projects p ON p.binding=j.project WHERE r.waiting=1 AND j.state='pending' AND p.registered=1 AND (p.paused=0 OR {}))", super::jobs::RUN_WHILE_PAUSED),
+            [],
+            |r| r.get(0),
+        )?)
     }
     pub fn recovery_budget(&self, scope: &str, engine: Sha256Digest) -> Result<RecoveryBudget> {
         Self::read_recovery_budget(&self.connection, scope, engine)
@@ -902,7 +1203,6 @@ impl ServiceRegistry {
         condition: &RecoveryCondition,
         now: u64,
     ) -> Result<bool> {
-        let limit = if code == "work_stalled" { 2 } else { 3 };
         let recognized = matches!(
             code,
             "work_stalled"
@@ -932,26 +1232,47 @@ impl ServiceRegistry {
                 && job.state == JobState::Running,
             "stale recovery owner"
         );
+        let config_work = (job.kind == JobKind::Configure)
+            .then(|| super::configuration::work(&tx, id))
+            .transpose()?
+            .flatten();
+        let is_apply_source_policy = config_work.as_ref().is_some_and(|w| {
+            matches!(
+                w.request.configuration,
+                airk_core::service_configuration::ProjectConfiguration::ApplySourcePolicy { .. }
+            )
+        });
+        let limit = if code == "work_stalled" && !is_apply_source_policy {
+            2
+        } else {
+            3
+        };
         let safe = matches!(
             job.kind,
             JobKind::Index | JobKind::Reconcile | JobKind::Recover
-        ) || job.kind == JobKind::Configure
-            && super::configuration::work(&tx, id)?.is_some_and(|w| w.request.prepare);
+        ) || (job.kind == JobKind::Configure
+            && (config_work.as_ref().is_some_and(|w| w.request.prepare)
+                || (is_apply_source_policy && code == "work_stalled")));
         let canceled:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM service_job_cancellation WHERE job=?1) OR NOT EXISTS(SELECT 1 FROM projects WHERE binding=?2 AND registered=1)",params![id.to_string(),job.project.to_string()],|r|r.get(0))?;
         if !safe || canceled || job.attempts >= limit {
             return Ok(false);
         }
-        // Source edits can create new jobs; they cannot replenish a failure budget.
-        let scope = format!("work:{}", job.project);
-        let failures: u32 = tx.query_row(
-            "SELECT coalesce((SELECT failures FROM service_recovery_budget WHERE scope=?1),0)",
-            [&scope],
-            |r| r.get(0),
-        )?;
-        if failures >= limit - 1 {
-            return Ok(false);
+        // C5: ApplySourcePolicy work_stalled counts only the policy job's own
+        // attempts (up to 3 in all) and neither reads nor charges the shared
+        // work:{project} recovery budget.
+        if !is_apply_source_policy {
+            // Source edits can create new jobs; they cannot replenish a failure budget.
+            let scope = format!("work:{}", job.project);
+            let failures: u32 = tx.query_row(
+                "SELECT coalesce((SELECT failures FROM service_recovery_budget WHERE scope=?1),0)",
+                [&scope],
+                |r| r.get(0),
+            )?;
+            if failures >= limit - 1 {
+                return Ok(false);
+            }
+            tx.execute("INSERT INTO service_recovery_budget VALUES(?1,'work',1,0,?2,0) ON CONFLICT(scope) DO UPDATE SET failures=min(failures+1,3)",params![scope,i64::try_from(now)?])?;
         }
-        tx.execute("INSERT INTO service_recovery_budget VALUES(?1,'work',1,0,?2,0) ON CONFLICT(scope) DO UPDATE SET failures=min(failures+1,3)",params![scope,i64::try_from(now)?])?;
         let bytes = serde_json::to_vec(condition)?;
         ensure!(bytes.len() <= 1024, "recovery condition exceeds bound");
         tx.execute("INSERT INTO service_job_recovery VALUES(?1,?2,?3,1,?4,?5) ON CONFLICT(job) DO UPDATE SET reason=excluded.reason,condition=excluded.condition,waiting=1,next_ms=excluded.next_ms",params![id.to_string(),code,bytes,i64::try_from(now.saturating_add(delay(&id.to_string(),job.attempts)))?,i64::try_from(now)?])?;
@@ -963,7 +1284,10 @@ impl ServiceRegistry {
         Ok(true)
     }
     pub fn waiting_recoveries(&self, now: u64) -> Result<Vec<WaitingRecovery>> {
-        let mut stmt=self.connection.prepare("SELECT r.job,j.project,r.condition FROM service_job_recovery r JOIN service_jobs j ON j.id=r.job JOIN projects p ON p.binding=j.project WHERE r.waiting=1 AND r.next_ms<=?1 AND j.state='pending' AND p.registered=1 AND p.paused=0 ORDER BY r.next_ms,r.job LIMIT 8")?;
+        let mut stmt = self.connection.prepare(&format!(
+            "SELECT r.job,j.project,r.condition FROM service_job_recovery r JOIN service_jobs j ON j.id=r.job JOIN projects p ON p.binding=j.project WHERE r.waiting=1 AND r.next_ms<=?1 AND j.state='pending' AND p.registered=1 AND (p.paused=0 OR {}) ORDER BY r.next_ms,r.job LIMIT 8",
+            super::jobs::RUN_WHILE_PAUSED
+        ))?;
         let rows = stmt.query_map([i64::try_from(now)?], |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -983,7 +1307,13 @@ impl ServiceRegistry {
         .collect()
     }
     pub fn check_recovery(&mut self, id: Sha256Digest, ready: bool, now: u64) -> Result<()> {
-        self.connection.execute("UPDATE service_job_recovery SET waiting=?1,next_ms=?2 WHERE job=?3 AND EXISTS(SELECT 1 FROM service_jobs j JOIN projects p ON p.binding=j.project WHERE j.id=?3 AND j.state='pending' AND p.registered=1 AND p.paused=0 AND NOT EXISTS(SELECT 1 FROM service_job_cancellation WHERE job=j.id))",params![!ready,i64::try_from(now.saturating_add(30_000))?,id.to_string()])?;
+        self.connection.execute(
+            &format!(
+                "UPDATE service_job_recovery SET waiting=?1,next_ms=?2 WHERE job=?3 AND EXISTS(SELECT 1 FROM service_jobs j JOIN projects p ON p.binding=j.project WHERE j.id=?3 AND j.state='pending' AND p.registered=1 AND (p.paused=0 OR {}) AND NOT EXISTS(SELECT 1 FROM service_job_cancellation WHERE job=j.id))",
+                super::jobs::RUN_WHILE_PAUSED
+            ),
+            params![!ready, i64::try_from(now.saturating_add(30_000))?, id.to_string()],
+        )?;
         Ok(())
     }
     pub fn recovery_observations(
@@ -1003,11 +1333,16 @@ impl ServiceRegistry {
             ))
         })? {
             let (scope, attempts, next, started, stopped, reason) = row?;
-            let job = if scope.starts_with("source:") {
-                self.connection.query_row("SELECT id FROM service_jobs WHERE project=?1 AND state='failed' AND kind IN('index','reconcile','recover','rebuild') ORDER BY seq DESC LIMIT 1",
-                    [project.to_string()],|r|r.get::<_,String>(0)).optional()?.map(|id|id.parse()).transpose()?
+            let (job, next_check_unix_ms) = if scope.starts_with("source:") {
+                let job = self.connection.query_row("SELECT id FROM service_jobs WHERE project=?1 AND state='failed' AND kind IN('index','reconcile','recover','rebuild') ORDER BY seq DESC LIMIT 1",
+                    [project.to_string()],|r|r.get::<_,String>(0)).optional()?.map(|id|id.parse()).transpose()?;
+                let backoff_next = read_source_backoff(&self.connection, project)
+                    .ok()
+                    .flatten()
+                    .map(|(_, next_ms, _)| next_ms);
+                (job, backoff_next.unwrap_or(u64::try_from(next)?))
             } else {
-                None
+                (None, u64::try_from(next)?)
             };
             result.push(RecoveryObservation {
                 reason: if scope.starts_with("source:") {
@@ -1020,7 +1355,7 @@ impl ServiceRegistry {
                 .into(),
                 state: if stopped {
                     "stopped"
-                } else if scope == "helper" && attempts >= 3 {
+                } else if (scope == "helper" || scope.starts_with("source:")) && attempts >= 3 {
                     "waiting"
                 } else if attempts >= 3 {
                     "needs_attention"
@@ -1030,7 +1365,7 @@ impl ServiceRegistry {
                 .into(),
                 attempts,
                 limit: 3,
-                next_check_unix_ms: u64::try_from(next)?,
+                next_check_unix_ms,
                 started_unix_ms: u64::try_from(started)?,
                 job,
             });
@@ -1055,7 +1390,13 @@ impl ServiceRegistry {
                 None => "retrying",
             };
             result.push(RecoveryObservation {
-                limit: if reason == "work_stalled" { 2 } else { 3 },
+                limit: if reason == "work_stalled"
+                    && job.work != Some(airk_core::service_progress::JobWork::ApplyingExclusion)
+                {
+                    2
+                } else {
+                    3
+                },
                 reason,
                 state: state.into(),
                 attempts: job.attempts,

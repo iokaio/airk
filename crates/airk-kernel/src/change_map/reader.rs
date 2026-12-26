@@ -15,7 +15,8 @@ use airk_core::{
         ChangeMapRequest,
         member::{
             Binding, CitedFile, ComponentOwner, DefinitionSite, Definitions, Found, MAX_LOOKUPS,
-            MapEvidence, MapLookup, PathMatch, PlacesOutside, Reference, UseKind, batches,
+            MapEvidence, MapLookup, MemberRenamedImport, PathMatch, PlacesOutside, Reference,
+            UseKind, batches,
         },
     },
     evidence_report::EvidenceCitation,
@@ -193,6 +194,18 @@ impl<'a> View<'a> {
         folders: impl Fn(IndexId) -> bool,
         lookup: &MapLookup,
     ) -> Result<Vec<Option<&'a MapEvidence>>> {
+        Ok(self
+            .ask_indexed(folders, lookup)?
+            .into_iter()
+            .map(|(_, answer)| answer)
+            .collect())
+    }
+
+    fn ask_indexed(
+        &mut self,
+        folders: impl Fn(IndexId) -> bool,
+        lookup: &MapLookup,
+    ) -> Result<Vec<(IndexId, Option<&'a MapEvidence>)>> {
         let written = key(lookup)?;
         let mapping = self.mapping;
         let mut answers = Vec::new();
@@ -208,7 +221,7 @@ impl<'a> View<'a> {
                     .or_default()
                     .insert(written.clone(), lookup.clone());
             }
-            answers.push(known);
+            answers.push((folder.index_id, known));
         }
         Ok(answers)
     }
@@ -268,6 +281,14 @@ impl SelectionEvidence for View<'_> {
         })
     }
 
+    fn admits_location(&self, at: &Location) -> bool {
+        self.mapping.folders.iter().any(|folder| {
+            folder.index_id == at.index_id
+                && matches!(folder.state, State::Reads(_))
+                && folder.selection.covers(at)
+        })
+    }
+
     fn definitions(&mut self, written: &str, max: usize) -> Result<Definitions> {
         let lookup = MapLookup::Definitions {
             written: written.to_owned(),
@@ -308,12 +329,16 @@ impl SelectionEvidence for View<'_> {
     }
 
     fn path(&mut self, path: &str, line: Option<usize>, max: usize) -> Result<PathMatch> {
+        enum OnePath {
+            Found(Found<DefinitionSite>),
+            LineOutOfRange { path: String, total_lines: u64 },
+        }
         let lookup = MapLookup::Path {
             path: path.to_owned(),
             line,
             max: u32::try_from(max)?,
         };
-        let mut found: Option<Found<DefinitionSite>> = None;
+        let mut matched: Option<OnePath> = None;
         let (mut cut, mut outside) = (false, 0);
         for answer in self.ask(|_| true, &lookup)? {
             match answer {
@@ -322,7 +347,18 @@ impl SelectionEvidence for View<'_> {
                 Some(MapEvidence::Path(PathMatch::OutsideTwice)) => outside += 2,
                 Some(MapEvidence::Path(PathMatch::Copies)) => return Ok(PathMatch::Copies),
                 Some(MapEvidence::Path(PathMatch::Found(part))) => {
-                    if found.replace(part.clone()).is_some() {
+                    if matched.replace(OnePath::Found(part.clone())).is_some() {
+                        return Ok(PathMatch::Copies);
+                    }
+                }
+                Some(MapEvidence::Path(PathMatch::LineOutOfRange { path, total_lines })) => {
+                    if matched
+                        .replace(OnePath::LineOutOfRange {
+                            path: path.clone(),
+                            total_lines: *total_lines,
+                        })
+                        .is_some()
+                    {
                         return Ok(PathMatch::Copies);
                     }
                 }
@@ -330,32 +366,55 @@ impl SelectionEvidence for View<'_> {
                 _ => cut = true,
             }
         }
-        Ok(match found {
+        Ok(match matched {
             _ if cut => PathMatch::Cut,
-            Some(found) => PathMatch::Found(found),
+            Some(OnePath::Found(found)) => PathMatch::Found(found),
+            Some(OnePath::LineOutOfRange { path, total_lines }) => {
+                PathMatch::LineOutOfRange { path, total_lines }
+            }
             None if outside == 1 => PathMatch::Outside,
             None => PathMatch::Absent,
         })
     }
 
-    fn references_to(&mut self, target: &DefinitionSite, max: usize) -> Result<Found<Reference>> {
+    fn references_to(
+        &mut self,
+        target: &DefinitionSite,
+        max: usize,
+    ) -> Result<super::rules::FoundReferences> {
         let lookup = MapLookup::References {
             target: Box::new(target.clone()),
             max: u32::try_from(max)?,
         };
-        let answers = self.ask(|_| true, &lookup)?;
+        let answers = self.ask_indexed(|_| true, &lookup)?;
         // The cells that the target's comment names bind only when one file
         // of the whole selection has the written path.
         let mut cited: BTreeSet<&CitedFile> = BTreeSet::new();
         let mut parts = Vec::new();
-        for answer in answers {
+        let mut renamed_import_indexes = BTreeSet::new();
+        let mut renamed_import_in_test = false;
+        let mut renamed_import_site: Option<MemberRenamedImport> = None;
+        for (index_id, answer) in answers {
             match answer {
                 Some(MapEvidence::References {
                     found,
                     cited: files,
+                    renamed_import,
+                    renamed_import_in_test: in_test,
+                    renamed_import_site: site,
                 }) => {
                     cited.extend(files);
                     parts.push(Some(found));
+                    if *renamed_import {
+                        renamed_import_indexes.insert(index_id);
+                    }
+                    renamed_import_in_test |= *in_test;
+                    if let Some(candidate) = site {
+                        MemberRenamedImport::keep_earlier(
+                            &mut renamed_import_site,
+                            candidate.clone(),
+                        );
+                    }
                 }
                 _ => parts.push(None),
             }
@@ -372,7 +431,12 @@ impl SelectionEvidence for View<'_> {
                 };
             }
         }
-        Ok(found)
+        Ok(super::rules::FoundReferences {
+            found,
+            renamed_import_indexes,
+            renamed_import_in_test,
+            renamed_import_site,
+        })
     }
 
     fn calls_in(&mut self, definition: &DefinitionSite, max: usize) -> Result<Found<Reference>> {

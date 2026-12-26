@@ -6,8 +6,8 @@ use airk_core::{
     catalog_fences::FencedReceipt,
     catalog_management::{CatalogOperation, CatalogReceipt, CatalogRequest, MAX_RECEIPT_BYTES},
     catalog_source_change::{
-        AppliedSourceChange, IndexRetirementReason, SourceChangeBusy, SourceChangeObservation,
-        SourceChangePlan, SourceConfigurationSnapshot, new_source_id, source_change_job_id,
+        AppliedSourceChange, IndexRetirementReason, SourceChangeObservation, SourceChangePlan,
+        SourceConfigurationSnapshot, new_source_id, source_change_job_id,
     },
     identity::{Incarnation, Sha256Digest, framed_digest},
     index_catalog::{CatalogRevision, IndexId, RemovedIndexData, encoded_size},
@@ -45,7 +45,7 @@ impl std::fmt::Display for SourceChangeReviewRequired {
 impl std::error::Error for SourceChangeReviewRequired {}
 
 /// A source policy names the folders of its index, and it stays after the last
-/// exclusion is removed. Changing those folders needs a policy transition that
+/// exclusion or choice about generated files is taken back. Changing those folders needs a policy transition that
 /// does not exist, so the index keeps them. Nothing was changed.
 #[derive(Clone, Copy, Debug)]
 pub struct SourceFoldersFixed;
@@ -57,7 +57,7 @@ impl SourceFoldersFixed {
 impl std::fmt::Display for SourceFoldersFixed {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(
-            "the source folders of an index cannot change after one of its paths was excluded",
+            "the source folders of an index cannot change after a change of what it leaves out",
         )
     }
 }
@@ -915,7 +915,12 @@ fn complete_native(
     // Release only this reserved native slot before the small final metadata
     // writes, so reserved pages remain available at the database size bound.
     changed(db.execute("UPDATE index_operation_receipts SET stage='metadata_applied',revision=?1,payload=?2 WHERE id=?3 AND kind=?4 AND stage='reserved' AND length(payload)=?5",params![number(receipt.catalog_revision),serde_json::to_vec(&receipt)?,receipt.operation_id.to_string(),COMPLETION_KIND,i64::try_from(MAX_RECEIPT_BYTES)?])?)?;
-    mutate(db, &request, runtime)?;
+    mutate(
+        db,
+        &request,
+        runtime,
+        super::super::background::audit::automatic::FolderChangeWorkMode::Apply,
+    )?;
     changed(db.execute(
         "UPDATE index_catalog_meta SET revision=?1 WHERE id=1 AND revision=?2",
         params![number(receipt.catalog_revision), number(state.revision)],
@@ -1157,6 +1162,7 @@ pub(in crate::service::registry) fn mutate(
     db: &Connection,
     request: &CatalogRequest,
     runtime: &Path,
+    mode: super::super::background::audit::automatic::FolderChangeWorkMode,
 ) -> Result<()> {
     match &request.operation {
         CatalogOperation::BeginIndexSourceChange {
@@ -1183,14 +1189,14 @@ pub(in crate::service::registry) fn mutate(
             );
             let registered:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM projects WHERE binding=?1 AND registered=1 AND cleanup_guard IS NULL)",[saved.binding.to_string()],|row|row.get(0))?;
             ensure!(registered, "source change registration unavailable");
-            let (pending,running):(u32,u32)=db.query_row("SELECT coalesce(sum(state='pending'),0),coalesce(sum(state='running'),0) FROM service_jobs WHERE project=?1 AND state IN('pending','running')",[saved.binding.to_string()],|row|Ok((row.get(0)?,row.get(1)?)))?;
-            if pending != 0 || running != 0 {
-                return Err(anyhow::Error::new(SourceChangeBusy {
-                    index_id: *id,
-                    pending_jobs: pending,
-                    running_jobs: running,
-                }));
-            }
+            super::super::background::audit::automatic::check_or_yield_folder_change_jobs(
+                db,
+                *id,
+                saved.binding,
+                None,
+                mode,
+                super::super::maintenance::clock_ms()?,
+            )?;
             validate_target_ids(db, request, *id, plan)?;
             super::super::source_isolation::validate(
                 db,

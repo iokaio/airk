@@ -30,6 +30,7 @@ export function Defaults({ catalog, preset, onClose }: { catalog: Catalog; /** T
   const draft = useDraft(`defaults/${preset ?? ''}`, () => ({ path: '', target: preset ?? catalog.folders[0]?.id ?? catalog.groups[0]?.id ?? '' })), { path, target } = draft.value, [picking, setPicking] = useState(false), [said, setSaid] = useState(''), [saved, setSaved] = useState(false), work = useSent<readonly WorkspaceDefault[]>();
   const names = new Map([...catalog.folders, ...catalog.groups].map(item => [item.id, item.name]));
   const done = () => { setSaved(true); list.again(); }, blocked = work.busy || !!work.failure?.unknown;
+  const clearFailure = () => { setSaved(false); if (!work.failure?.unknown) work.clear(); };
   const send = (request: WorkspaceScopeDefaultRequest, said: string, of: DraftId | null) => {
     setSaid(said); setSaved(false);
     work.send({ doing: `changing where a client starts in ${readableFolderPath(request.folders[0]!)}`, draft: of, send: () => ask(CALLS.scopeDefault, body.scopeDefault(request), 'saving the starting place', entriesOf), check: () => look(request) }, done);
@@ -42,13 +43,13 @@ export function Defaults({ catalog, preset, onClose }: { catalog: Catalog; /** T
       <span class="mono grow">{readableFolderPath(entry.folder)}</span><span>{[...entry.index_ids, ...entry.index_set_ids].map(id => names.get(id) ?? 'A removed folder or group').join(', ')}</span>
       <Button look="link" disabled={blocked} label={`Clear the default of ${readableFolderPath(entry.folder)}`} onClick={() => send({ folders: [entry.folder], index_ids: [], index_set_ids: [] }, 'The default is cleared.', null)}>Clear</Button></li>)}</ul>)}
     <form class="field-row" onSubmit={event => { event.preventDefault(); send({ folders: [path.trim()], index_ids: target.startsWith('idx_') ? [target] : [], index_set_ids: target.startsWith('prj_') ? [target] : [] }, 'The default is saved.', draft.id); }}>
-      <Field label="Workspace folder" wide mono value={path} onInput={path => draft.set({ path })} /><Button onClick={() => setPicking(true)}>Browse</Button>
-      <label class="field"><span>Starts in</span><select value={target} onChange={event => draft.set({ target: event.currentTarget.value })}>
+      <Field label="Workspace folder" wide mono value={path} onInput={path => { clearFailure(); draft.set({ path }); }} /><Button onClick={() => setPicking(true)}>Browse</Button>
+      <label class="field"><span>Starts in</span><select value={target} onChange={event => { clearFailure(); draft.set({ target: event.currentTarget.value }); }}>
         {catalog.folders.length > 0 && <optgroup label="Folders">{catalog.folders.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</optgroup>}
         {catalog.groups.length > 0 && <optgroup label="Groups">{catalog.groups.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</optgroup>}</select></label>
       <Button type="submit" busy={work.busy} disabled={blocked || path.trim() === '' || target === ''}>Set default</Button></form>
     <Trouble failure={work.failure} check={() => work.check(done)} />
     {saved && <Notice tone="good">{said}</Notice>}
-    {picking && <FolderPicker title="Choose a workspace folder" initial={path} onClose={() => setPicking(false)} onPick={chosen => { draft.set({ path: readableFolderPath(chosen) }); setPicking(false); }} />}
+    {picking && <FolderPicker title="Choose a workspace folder" initial={path} onClose={() => setPicking(false)} onPick={chosen => { clearFailure(); draft.set({ path: readableFolderPath(chosen) }); setPicking(false); }} />}
   </section>;
 }

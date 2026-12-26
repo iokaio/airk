@@ -26,6 +26,16 @@ ROOT = Path(__file__).resolve().parent.parent
 RUNS = []
 SOURCE = ROOT / "installers/windows/airk-service.iss"
 CSC = Path("C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe")
+INDEX_FINISH = {
+    "true": "Your indexes and saved service settings were kept.",
+    "reindex": "AIRK queued these indexes for rebuilding. Check their status in AIRK Management.",
+    "reindex_refused": "AIRK could not queue a rebuild for every index. Try Rebuild index in AIRK Management.",
+}
+LEFTOVER_REMOVALS = (
+    "uninstall-visible-leftovers", "uninstall-visible-purge-leftovers",
+    "uninstall-plain-leftovers", "uninstall-silent-leftovers",
+)
+LEFTOVER_SUMMARY = "Fixture kept a recovery folder."
 
 STUB = r'''
 using System;
@@ -201,6 +211,23 @@ class Stub {
   string op=Scoped(FIXTURE_ROOT,args[3]), folder=Path.GetDirectoryName(op);
   var value=Operation(op);
   string installedRequest=Path.Combine(FIXTURE_ROOT,"fixture-installed-request.json");
+  string upgradeOutcome=Path.Combine(FIXTURE_ROOT,"fixture-upgrade-index-outcome.txt");
+  bool retainedUpgrade=File.Exists(upgradeOutcome) && (string)value["kind"]=="upgrade";
+  if (Array.IndexOf(args,"--retire-finished-setup")>=0) {
+   if (!retainedUpgrade && !File.Exists(Path.Combine(FIXTURE_ROOT,"show-uninstall-leftovers"))) return 0;
+   string stage=Path.GetDirectoryName(Scoped(SCENARIO_ROOT,System.Reflection.Assembly.GetExecutingAssembly().Location));
+   string notice=Scoped(SCENARIO_ROOT,Argument(args,"--projection-dir"));
+   if (!Path.GetFileName(stage).StartsWith("airk-setup-cleanup-")
+       || Path.GetFileName(notice)!="airk-cleanup-notice"
+       || !notice.StartsWith(Path.Combine(SCENARIO_ROOT,"scratch")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)
+       || !Directory.Exists(notice)) throw new IOException("fixture cleanup notice is not in Inno's private Temp");
+   const string summary="Fixture kept a recovery folder.";
+   foreach (string name in new[]{"leftovers.txt","leftovers-summary.txt"})
+    using (var writer=new StreamWriter(new FileStream(Path.Combine(notice,name),FileMode.CreateNew),new UTF8Encoding(false)))
+     writer.WriteLine(summary);
+   Console.Error.WriteLine(summary);
+   return 0;
+  }
   if (Array.IndexOf(args,"--project-installed-locations")>=0) {
    var installed=(Dictionary<string,object>)Operation(installedRequest)["locations"];
    if ((string)installed["program"]!=Argument(args,"--installed-program")
@@ -268,7 +295,9 @@ class Stub {
    else if(field=="keeps-indexes") {
     string kind=(string)value["kind"];
     string[] kept=KeptData();
-    if (kept!=null && ((string)((Dictionary<string,object>)value["locations"])["data"]).Contains(KEPT_ID))
+    if (retainedUpgrade && File.Exists(Path.Combine(authority,"native-completed")))
+     projected=File.ReadAllText(upgradeOutcome);
+    else if (kept!=null && ((string)((Dictionary<string,object>)value["locations"])["data"]).Contains(KEPT_ID))
      projected=kept.Length>2?kept[2]:kept[0]=="kept"?"true":"reindex";
     else projected=(kind=="repair" || (kind=="upgrade" && !File.Exists(Path.Combine(FIXTURE_ROOT,"fixture-verified-1915.json"))))?"true":"false";
    }
@@ -376,8 +405,8 @@ class Stub {
    string action=File.Exists(offered)?File.ReadAllText(offered):verified!=null?"replace":"install";
    Scalar(folder,"plan-action",action);
    InstallerResult(folder,"reviewed",action);
-   Scalar(folder,"plan-kind",action=="reuse"||action=="repair"?"repair":verified!=null?"upgrade":"install");
-   Scalar(folder,"plan-transition",verified!=null?"predecessor_replacement":"fresh");
+   Scalar(folder,"plan-kind",action=="reuse"||action=="repair"?"repair":verified!=null||action=="upgrade"?"upgrade":"install");
+   Scalar(folder,"plan-transition",verified!=null?"predecessor_replacement":action=="upgrade"?"retain_trim":"fresh");
    Scalar(folder,"plan-install-id",installId);
    Scalar(folder,"plan-storage",kept!=null?kept[0]:"new");
    Scalar(folder,"plan-prior-record-sha256",verified!=null?(string)verified["record_sha256"]:"none");
@@ -401,6 +430,10 @@ class Stub {
    return 0;
   }
   if (Array.IndexOf(args,"--seal-inno")>=0) {
+   if (retainedUpgrade && File.Exists(Path.Combine(FIXTURE_ROOT,"fixture-fail-seal"))) {
+    File.WriteAllText(Path.Combine(folder,"error.txt"),"fixture seal refused after native completion");
+    return 8;
+   }
    if (SEAL_EXIT==0) {
     File.WriteAllText(Path.Combine(AuthorityFolder(value,folder),"setup-settled"),"settled");
     if (File.Exists(occupy)) File.WriteAllText(File.ReadAllText(occupy),"the caller file");
@@ -438,7 +471,13 @@ class Stub {
   File.WriteAllText(Path.Combine(folder,"error.txt"),"inert finalization refusal",new UTF8Encoding(false));
   if (FINAL_EXIT==0 || File.Exists(Path.Combine(folder,"resume-allowed"))
       || File.Exists(Path.Combine(FIXTURE_ROOT,"native-recovered"))) {
-   File.WriteAllText(Path.Combine(folder,"native-completed"),"complete"); return 0;
+   File.WriteAllText(Path.Combine(folder,"native-completed"),"complete");
+   if (retainedUpgrade && Path.GetFileName(op)=="operation.json") {
+    RetainRequest(op,folder);
+    File.Delete(op);
+    File.Delete(Path.Combine(folder,"error.txt"));
+   }
+   return 0;
   }
   return FINAL_EXIT;
  }
@@ -723,7 +762,7 @@ def uninstall_dialogs(desktop, captions):
         if title.value == "AIRK setup leftovers":
             if u.PostMessageW(window, 0x0010, 0, 0):  # WM_CLOSE
                 captions.add(title.value)
-        elif kind.value == "#32770" and title.value in {"AIRK Service Uninstall", "Uninstall"}:
+        elif kind.value == "#32770" and title.value in {"AIRK Service Uninstall", "Uninstall", "Information", "Error", "Runtime Error"}:
             button = 6 if u.GetDlgItem(window, 6) else 1  # IDYES or IDOK
             control = u.GetDlgItem(window, button)
             if control and u.PostMessageW(window, 0x0111, button, control):  # WM_COMMAND
@@ -739,8 +778,9 @@ def uninstall_dialogs(desktop, captions):
             raise ctypes.WinError(ctypes.get_last_error())
 
 
-def run_installer(root, image, *arguments, visible=None):
+def run_installer(root, image, *arguments, visible=None, silent_dialogs=None):
     command = fixture_command(root, image, arguments, visible=visible is not None)
+    dialogs = visible if visible is not None else silent_dialogs
     scratch = fixture_path(root, root / "scratch")
     scratch.mkdir(exist_ok=True)
     environment = {**os.environ, "TEMP": str(scratch), "TMP": str(scratch)}
@@ -751,9 +791,9 @@ def run_installer(root, image, *arguments, visible=None):
         )
         if probe.returncode != 0 or observation.read_text(encoding="utf-8") != desktop:
             raise RuntimeError("the child did not enter the private fixture desktop")
-        if visible is None:
+        if dialogs is None:
             return run_on_desktop(command, desktop, root, 120, environment)
-        with uninstall_dialogs(desktop, visible) as drive:
+        with uninstall_dialogs(desktop, dialogs) as drive:
             return run_on_desktop(command, desktop, root, 30, environment, drive=drive)
 
 
@@ -769,7 +809,7 @@ def isolate_source(source, work, name):
         raise ValueError("fixture path cannot be encoded as an Inno constant")
     predecessor_app_id = "1A421FBD-1C33-47AD-9770-AE490F2737CF"
     source = source.replace(predecessor_app_id, str(uuid.uuid4()).upper())
-    source = source.replace("[Setup]", "[Setup]\nUninstallable="+("yes" if name in ("uninstall-handoff", "uninstall-resume", "populated-reinstall", "uninstall-keep-flags", "uninstall-purge-flags", "uninstall-discover", "uninstall-visible-leftovers", "trim-scalar-placement-recovery") else "no")+"\nCreateUninstallRegKey=no")
+    source = source.replace("[Setup]", "[Setup]\nUninstallable="+("yes" if name in ("uninstall-handoff", "uninstall-resume", "populated-reinstall", "uninstall-keep-flags", "uninstall-purge-flags", "uninstall-discover", "trim-scalar-placement-recovery") + LEFTOVER_REMOVALS else "no")+"\nCreateUninstallRegKey=no")
     source = source[:source.index("[Icons]")] + source[source.index("[Code]"):]
     source = source.replace("{localappdata}", str(work / "private"))
     source = source.replace("UsePreviousAppDir=yes", "UsePreviousAppDir=no").replace("ChangesEnvironment=yes", "ChangesEnvironment=no")
@@ -779,6 +819,12 @@ def isolate_source(source, work, name):
     source = replace_routine(source, "function RetiredRegistrationMatches: Boolean;",
                              "  Result := (RetiredUninstaller <> '') and "
                              f"(ReadText('{work / 'private/fixture-retired-uninstaller'}') = RetiredUninstaller);")
+    source = replace_routine(source, "function OrphanedRegistrationMatches(var OrphanProgram: String): Boolean;",
+                             f"  OrphanProgram := ReadText('{work / 'private/fixture-orphaned-program'}');\n"
+                             "  Result := (OrphanProgram <> '') and "
+                             f"FileExists('{work / 'private/fixture-uninstall-registration'}');")
+    source = replace_routine(source, "function RegisteredUninstallerPresent: Boolean;",
+                             f"  Result := FileExists('{work / 'private/fixture-uninstall-registration'}');")
     source = replace_routine(source, "function DeleteRetiredRegistration: Boolean;",
                              f"  Result := DeleteFile('{work / 'private/fixture-uninstall-registration'}');")
     registered_program_read = (
@@ -821,17 +867,35 @@ def isolate_source(source, work, name):
     source = replace_routine(source, "procedure RemoveAgentHooks;", "  Log('Fixture leaves agent configuration untouched');")
     if name == "uninstall-resume":
         source = add_hook_report_checks(source)
+    source = replace_routine(source, "procedure RetireOrphanManagementShortcut(const OrphanProgram: String);", "  Log('Fixture leaves existing shortcuts untouched');")
     source = replace_routine(source, "procedure RetirePreviousManagementShortcut;", "  Log('Fixture leaves existing shortcuts untouched');")
     if predecessor_app_id in source or re.search(r"\b(?:HKCU|HKLM|GetPreviousData|SetPreviousData|Reg[A-Z]\w+)\b|\[Registry\]", source):
         raise ValueError("fixture source retains ambient registry access")
     return source
 
 
+def add_install_step_probe(source, statements, *, variables="", helpers=""):
+    """Insert an inert probe without replacing the existing event declarations."""
+    opening = re.compile(
+        r"^procedure CurStepChanged\(CurStep: TSetupStep\);\n"
+        r"(?P<declarations>var\n(?:[ \t]+[^\n]*\n|\n)+)?begin\n",
+        re.MULTILINE,
+    )
+    events = list(opening.finditer(source))
+    if len(events) != 1:
+        raise ValueError("fixture lost the unique CurStepChanged install event")
+    event = events[0]
+    end = source.find("\nend;", event.end())
+    if end < 0 or "  if CurStep = ssPostInstall then begin\n" not in source[event.end():end]:
+        raise ValueError("fixture lost the post-install step of CurStepChanged")
+    declarations = source[event.start():event.end() - len("begin\n")]
+    if variables:
+        declarations += ("" if event["declarations"] else "var\n") + variables
+    return source[:event.start()] + helpers + declarations + "begin\n" + statements + source[event.end():]
+
+
 def add_hook_report_checks(source):
     """Exercise the production predicate with inert captured output."""
-    header = "procedure CurStepChanged(CurStep: TSetupStep);\nbegin\n"
-    if source.count(header) != 1:
-        raise ValueError("fixture lost the install step for hook report checks")
     checks = """procedure CheckHookRemovalReports;
 var
   Output: TExecOutput;
@@ -865,7 +929,9 @@ begin
 end;
 
 """
-    return source.replace(header, checks + header + "  if CurStep = ssInstall then CheckHookRemovalReports;\n")
+    return add_install_step_probe(
+        source, "  if CurStep = ssInstall then CheckHookRemovalReports;\n", helpers=checks,
+    )
 
 
 def replace_procedure(source, name, body):
@@ -1218,13 +1284,10 @@ def kept_data_journey(work, program):
     if code == 0 or "kept_data_unverified: inert kept data refusal" not in text or program.exists():
         raise AssertionError(f"setup went on without the kept data: {code} {text[-2000:]}")
     for label, storage, choices, reviews, finish in (
-        ("kept", "kept", (), 1, "Your indexes and settings were kept."),
-        ("kept-reindex", "kept_reindex", (), 1,
-         "Your folders and settings were kept. AIRK indexes the folders whose index has an older format again."),
-        ("kept-refused", "kept_reindex", (), 1,
-         "Your folders and settings were kept. AIRK could not queue a new index for every folder whose index "
-         "has an older format. Rebuild those indexes in AIRK Management."),
-        ("kept-named", "kept", choose(kept, kept), 1, "Your indexes and settings were kept."),
+        ("kept", "kept", (), 1, INDEX_FINISH["true"]),
+        ("kept-reindex", "kept_reindex", (), 1, INDEX_FINISH["reindex"]),
+        ("kept-refused", "kept_reindex", (), 1, INDEX_FINISH["reindex_refused"]),
+        ("kept-named", "kept", choose(kept, kept), 1, INDEX_FINISH["true"]),
         ("separate", "kept", choose(other, other), 2, "Add a folder to index in AIRK Management"),
         ("separate-cache", "kept", choose(kept, other), 2, "Add a folder to index in AIRK Management"),
         ("other-version", "other-version", (), 2, "Add a folder to index in AIRK Management"),
@@ -1276,27 +1339,119 @@ def kept_data_journey(work, program):
     return {"name": "kept-data", "exit": 0}
 
 
-def visible_leftovers_journey(work, program, original):
+def upgrade_index_outcomes(work, program):
+    """Close an in-place upgrade after native setup consumes operation.json."""
+    private = work / "private"
+    (private / "fixture-action.txt").write_text("upgrade", encoding="utf-8")
+    (private / "fixture-uninstall-registration").touch()
+    (private / "fixture-uninstall-app-path").write_text(str(program), encoding="utf-8")
+    program.mkdir()
+    (program / "earlier-installation.txt").write_text("Inert earlier installation", encoding="utf-8")
+    for outcome, finish in INDEX_FINISH.items():
+        captions = set()
+        before = set(private.rglob("observed-prepare.json"))
+        (private / "fixture-upgrade-index-outcome.txt").write_text(outcome, encoding="utf-8")
+        result_file = work / (outcome + ".json")
+        log = work / (outcome + ".log")
+        result = run_installer(
+            work, work / "fixture.exe", f"/DIR={program}", "/AIRKAPPROVE=upgrade",
+            f"/AIRKRESULT={result_file}", f"/LOG={log}", silent_dialogs=captions,
+        )
+        prepared, = set(private.rglob("observed-prepare.json")) - before
+        folder = prepared.parent
+        retained = folder / "operation-request.json"
+        request = retained.read_bytes()
+        if (folder / "operation.json").exists() or request != prepared.read_bytes():
+            raise AssertionError("native completion did not consume the admission name and retain its exact request")
+        if json.loads(request)["kind"] != "upgrade" or not (folder / "native-completed").is_file():
+            raise AssertionError("the fixture did not complete an in-place upgrade")
+        text = log.read_text(encoding="utf-8")
+        if result.returncode or finish not in text:
+            raise AssertionError(f"{outcome}: exit {result.returncode}, expected {finish!r}; {text[-3000:]}")
+        if captions != {"AIRK setup leftovers"} or (
+            f"fixture leftovers memo: {LEFTOVER_SUMMARY}" not in text
+            or "fixture Open full report points to an existing file" not in text
+        ):
+            raise AssertionError("the finished upgrade did not display the temporary notice and its report button")
+        receipt = "complete\noperation_sha256=" + hashlib.sha256(request).hexdigest() + "\n"
+        if (folder.parent / "wrapper-outcome.txt").read_text(encoding="utf-8") != receipt:
+            raise AssertionError("the wrapper did not record completion against the retained request")
+        projection = folder.parent / "recovery-projection"
+        if (projection / "operation-request.json").read_bytes() != request or (
+            projection / "recovery-keeps-indexes.txt"
+        ).read_text(encoding="utf-8") != outcome:
+            raise AssertionError("the finish page did not use the completed operation's index outcome")
+        if (folder / "observed-seal.json").read_bytes() != request:
+            raise AssertionError("sealing used a different request")
+        if json.loads(result_file.read_bytes())["state"] != "complete":
+            raise AssertionError("the caller did not receive the completed result")
+    # If sealing fails after native completion, the caller still gets a failed result.
+    before = set(private.rglob("native-completed"))
+    (private / "fixture-fail-seal").touch()
+    result_file = work / "failed-seal.json"
+    log = work / "failed-seal.log"
+    result = run_installer(
+        work, work / "fixture.exe", f"/DIR={program}", "/AIRKAPPROVE=upgrade",
+        f"/AIRKRESULT={result_file}", f"/LOG={log}",
+    )
+    completed, = set(private.rglob("native-completed")) - before
+    failure = completed.with_name("observed-failure.txt").read_text(encoding="utf-8")
+    if result.returncode != 11 or json.loads(result_file.read_bytes())["state"] != "failed":
+        raise AssertionError("the caller did not receive a wrapper failure after native completion")
+    if "fixture seal refused after native completion" not in failure or str(
+        completed.with_name("operation-request.json")
+    ) not in failure:
+        raise AssertionError("failure reporting did not identify the exact retained request")
+    return {"name": "upgrade-index-outcomes", "exit": 0, "outcomes": list(INDEX_FINISH), "failed_seal": 11}
+
+
+def visible_leftovers_journey(work, program, original, name):
     uninstaller, = program.glob("unins*.exe")
     request = json.loads(original.read_bytes())
     request["kind"] = "uninstall"
     request["operation_id"] = uuid.uuid4().hex
-    request["options"] = {"login_startup": False, "start": False, "delete_indexes": "keep"}
+    purge = name == "uninstall-visible-purge-leftovers"
+    silent = name == "uninstall-silent-leftovers"
+    plain = name == "uninstall-plain-leftovers"
+    request["options"] = {"login_startup": False, "start": False, "delete_indexes": "purge" if purge else "keep"}
+    request["acknowledgements"]["index_reset"] = purge
+    for role, filename, contents in (
+        ("data", "old-index", "predecessor index"), ("state", "old-record", "predecessor record"),
+    ):
+        saved = fixture_path(work, Path(request["locations"][role]) / filename)
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        saved.write_text(contents, encoding="utf-8")
     operation = work / "private/visible-operation.json"
     raw = (json.dumps(request, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
     operation.write_bytes(raw)
     (work / "private/show-uninstall-leftovers").touch()
     captions = set()
     log = work / "visible-uninstall.log"
-    result = run_installer(work, uninstaller, f"/AIRKOPERATION={operation}", f"/LOG={log}", visible=captions)
+    dialogs = {"silent_dialogs": captions} if silent else {"visible": captions}
+    result = run_installer(work, uninstaller, f"/AIRKOPERATION={operation}", f"/LOG={log}", **dialogs)
+    text = log.read_text(encoding="utf-8")
     if operation.with_name("observed-program-cleanup.json").read_bytes() != raw:
         raise AssertionError("native cleanup did not finish the original removal")
     if (result.returncode or uninstaller.exists() or uninstaller.with_suffix(".dat").exists()
             or (program / "bin/airk.exe").exists()):
-        text = log.read_text(encoding="utf-8")
         raise AssertionError(f"visible uninstall exited {result.returncode} after native cleanup: {text.splitlines()[-20:]}")
-    if "AIRK setup leftovers" not in captions:
-        raise AssertionError("the visible uninstall did not display the native leftovers notice")
+    if "CurUninstallStepChanged raised an exception" in text or "Could not call proc" in text:
+        raise AssertionError("the uninstaller raised an exception while showing its report")
+    if LEFTOVER_SUMMARY not in text:
+        raise AssertionError("the cleanup helper did not write and log the temporary report")
+    if silent or plain:
+        if "AIRK setup leftovers" in captions or "fixture leftovers memo:" in text:
+            raise AssertionError("a silent or plain fallback removal displayed the custom report window")
+        if plain and "The AIRK leftover summary could not be displayed." not in text:
+            raise AssertionError("the plain message box fallback was not shown")
+    elif "AIRK setup leftovers" not in captions or (
+        f"fixture leftovers memo: {LEFTOVER_SUMMARY}" not in text
+        or "fixture Open full report points to an existing file" not in text
+    ):
+        raise AssertionError("the visible uninstall did not display the native leftovers notice and report button")
+    for role, filename in (("data", "old-index"), ("state", "old-record")):
+        if (Path(request["locations"][role]) / filename).exists() == purge:
+            raise AssertionError(f"the removal did not apply its {request['options']['delete_indexes']} choice")
     outcomes = [path.read_text(encoding="utf-8") for path in (work / "private").rglob("wrapper-outcome.txt")]
     if "complete\noperation_sha256=" + hashlib.sha256(raw).hexdigest() + "\n" not in outcomes:
         raise AssertionError("the visible uninstall did not close its wrapper receipt")
@@ -1333,8 +1488,7 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
     source = replace_procedure(source, "RemoveOwnedUserPath", "  if not FileExists(ExtractFileDir(ExpandConstant('{param:AIRKOPERATION|}')) + '\\wrapper-removal-allowed') then RaiseException('inert removal PATH refusal');" if name=="uninstall-resume" else "  Log('fixture: PATH untouched');")
     if name in ("uninstall-handoff","uninstall-resume"):
         destination=str(work).replace("'","''")
-        probe=("procedure CurStepChanged(CurStep: TSetupStep);\nvar\n  PairExe, PairData, PairEvent: String;\nbegin\n"
-               "  if (CurStep = ssPostInstall) or (CurStep = ssDone) then begin\n"
+        probe=("  if (CurStep = ssPostInstall) or (CurStep = ssDone) then begin\n"
                "    PairExe := ExpandConstant('{uninstallexe}');\n"
                "    PairData := ChangeFileExt(PairExe, '.dat');\n"
                "    if CurStep = ssPostInstall then PairEvent := 'post' else PairEvent := 'done';\n"
@@ -1342,12 +1496,35 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
                "      GetSHA256OfFile(PairExe) + #10 + GetSHA256OfFile(PairData) + #10, False) then\n"
                "      RaiseException('Cannot capture pair finalization proof.');\n"
                "  end;\n")
-        source=source.replace("procedure CurStepChanged(CurStep: TSetupStep);\nbegin\n",probe)
-    if name == "kept-data":
-        source = source.replace("procedure CurStepChanged(CurStep: TSetupStep);\nbegin\n",
-            "procedure CurStepChanged(CurStep: TSetupStep);\nbegin\n"
+        source = add_install_step_probe(source, probe, variables="  PairExe, PairData, PairEvent: String;\n")
+    if name == "upgrade-index-outcomes" or name in LEFTOVER_REMOVALS:
+        modal = "    Form.ActiveControl := Memo;\n    Form.ShowModal;"
+        if source.count(modal) != 1:
+            raise ValueError("fixture lost the leftovers form")
+        source = source.replace(modal, modal.replace(
+            "    Form.ShowModal;",
+            "    Log('fixture leftovers memo: ' + Memo.Text);\n"
+            "    if (ReportPath <> '') and FileExists(ReportPath) then\n"
+            "      Log('fixture Open full report points to an existing file');\n"
+            "    Form.ShowModal;",
+        ))
+    if name == "upgrade-index-outcomes":
+        show = "      if not WizardSilent then begin\n        try\n          ShowCompletedSetupLeftovers("
+        if source.count(show) != 1:
+            raise ValueError("fixture lost the closing setup report dispatch")
+        # Keep installer approval silent and exercise the actual report window on the private desktop.
+        source = source.replace(show, show.replace("if not WizardSilent then begin", "begin"))
+    if name == "uninstall-plain-leftovers":
+        sizing = "  if not GetMonitorInfoW(MonitorFromWindow(NoticeParent, MONITOR_DEFAULTTONEAREST), Info) then Exit;"
+        if source.count(sizing) != 1:
+            raise ValueError("fixture lost the report window sizing check")
+        source = source.replace(sizing, "  Exit;")
+    if name in ("kept-data", "upgrade-index-outcomes"):
+        source = add_install_step_probe(
+            source,
             "  if CurStep = ssDone then Log(FinishText(StartConfirmed, KeepsIndexes,\n"
-            "    IndexesAgain, IndexRefused, GuidesFirstFolder, False, ''));\n")
+            "    IndexesAgain, IndexRefused, GuidesFirstFolder, False, ''));\n",
+        )
     script = work / "fixture.iss"
     script.write_text(source, encoding="utf-8-sig")
     digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
@@ -1411,6 +1588,8 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
         return {"name": name, "exit": result.returncode, "predecessor_preserved": True}
     if name == "kept-data":
         return kept_data_journey(work, program)
+    if name == "upgrade-index-outcomes":
+        return upgrade_index_outcomes(work, program)
     if name in ("setup-choices", "long-profile"):
         journey = setup_choices_journey if name == "setup-choices" else long_profile_journey
         return journey(work, program, [item for item in command if not item.startswith("/LOG=")])
@@ -1662,9 +1841,9 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
     if name == "uninstall-discover":
         original, = (work / "private").rglob("observed-complete.json")
         journey = uninstall_discovery_journey(work, program, original)
-    if name == "uninstall-visible-leftovers":
+    if name in LEFTOVER_REMOVALS:
         original, = (work / "private").rglob("observed-complete.json")
-        journey = visible_leftovers_journey(work, program, original)
+        journey = visible_leftovers_journey(work, program, original, name)
     images = list((work / "private").rglob("airk-setup.exe"))
     if not images or any(digest(image) != digest(payload / "service/airksvc.exe") for image in images):
         raise AssertionError("verified recovery image missing or changed")
@@ -1711,7 +1890,8 @@ def main():
                  "uninstall-handoff", "resume-placement", "resume-finalization", "uninstall-resume",
                  "resume-native-completion", "skip-path-alias-check", "predecessor-removal-required",
                  "populated-reinstall", "uninstall-keep-flags", "uninstall-purge-flags", "uninstall-discover",
-                 "uninstall-visible-leftovers", "trim-scalar-placement-recovery", "setup-choices", "long-profile", "kept-data")
+                 "trim-scalar-placement-recovery", "setup-choices", "long-profile", "kept-data",
+                 "upgrade-index-outcomes") + LEFTOVER_REMOVALS
     parser.add_argument("--scenario", action="append", choices=scenarios)
     parser.add_argument("--emit-utf8",action="store_true",help="Also emit a stable inert canonical I4 operation from the compiled serializer")
     args=parser.parse_args()

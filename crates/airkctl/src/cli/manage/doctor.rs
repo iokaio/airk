@@ -9,7 +9,7 @@ use super::{
     refusal,
     review::{self, RequestId, State},
     service::status_text,
-    value,
+    shown_path, value,
 };
 use crate::{
     contract::{
@@ -146,18 +146,21 @@ fn shortcut(observed: anyhow::Result<install_shortcut::Observation>) -> (Value, 
     use install_shortcut::Observation;
     let row = |state: &str| json!({"state": state, "name": null, "path": null});
     match observed {
-        Ok(Observation::Selected(selected)) => (
-            json!({
-                "state": "selected",
-                "name": selected.alias,
-                "path": selected.launcher_path.display().to_string(),
-            }),
-            format!(
-                "Shortcut: {} ({})\nUse the shortcut's full path or put its directory before conflicting commands on PATH.\n",
-                selected.alias,
-                selected.launcher_path.display()
-            ),
-        ),
+        Ok(Observation::Selected(selected)) => {
+            let raw = selected.launcher_path.display().to_string();
+            (
+                json!({
+                    "state": "selected",
+                    "name": selected.alias,
+                    "path": raw,
+                }),
+                format!(
+                    "Shortcut: {} ({})\nUse the shortcut's full path or put its directory before conflicting commands on PATH.\n",
+                    selected.alias,
+                    shown_path(&raw)
+                ),
+            )
+        }
         Ok(Observation::None) => (row("none"), "Shortcut: none\n".into()),
         Ok(Observation::NoReceipt) => (
             row("not_recorded"),
@@ -183,7 +186,11 @@ fn portable_subject(package: &Package) -> Result<Subject, CliFailure> {
         },
         control: crate::portable::existing_control(package)?,
         shortcut: Value::Null,
-        text: format!("Portable AIRK {VERSION}: {program}\nPortable storage: {storage}\n"),
+        text: format!(
+            "Portable AIRK {VERSION}: {}\nPortable storage: {}\n",
+            shown_path(&program),
+            shown_path(&storage)
+        ),
         location: json!({
             "program": program,
             "data": storage,
@@ -223,12 +230,19 @@ fn report(
         .map(|path| path.display().to_string());
     let mut text = format!(
         "AIRK {VERSION}: {}\n{}{}",
-        client.as_deref().unwrap_or("unknown location"),
+        client
+            .as_deref()
+            .map(shown_path)
+            .as_deref()
+            .unwrap_or("unknown location"),
         subject.text,
         status_text(&status)
     );
     if let Some(control) = &subject.control {
-        text.push_str(&format!("Service state: {}\n", control.display()));
+        text.push_str(&format!(
+            "Service state: {}\n",
+            shown_path(&control.display().to_string())
+        ));
     }
     let mut document = value(&status)?;
     document["client"] = json!({

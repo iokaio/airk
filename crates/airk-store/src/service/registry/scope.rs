@@ -637,6 +637,18 @@ pub(super) fn busy_scope(
     })
 }
 
+/// Give the next lock at least `wait`, also when the work before it has used up
+/// the turn. The cancellation flag still ends the wait.
+pub(super) fn busy_scope_of_at_least(wait: Duration) -> BusyScope {
+    BUSY.with(|cell| {
+        let mut current = cell.borrow_mut();
+        let previous = current.clone();
+        current.deadline = (previous.deadline).map(|deadline| deadline.max(scope_now() + wait));
+        current.since = None;
+        BusyScope(previous)
+    })
+}
+
 impl Drop for BusyScope {
     fn drop(&mut self) {
         let previous = std::mem::take(&mut self.0);

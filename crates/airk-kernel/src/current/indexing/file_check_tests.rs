@@ -538,3 +538,275 @@ fn restarted_folders_use_separate_delays_on_the_same_process_clock() -> Result<(
     assert_eq!(slow.opened(), ["a.txt"]);
     Ok(())
 }
+
+/// Review Test 1: hold a file, restart the service, advance past the daily read,
+/// and run several automatic passes. Only the held file and changed files are
+/// opened after the first full pass (anchor and daily read are NOT held back).
+#[test]
+fn held_file_does_not_hold_back_clock_anchor_or_daily_read() -> Result<()> {
+    let folder = Folder::new("held-anchor", &Folder::text(&["a.txt", "b.txt", "c.txt"]))?;
+    // First pass indexes all 3 files.
+    folder.check()?;
+    assert_eq!(folder.opened(), ["a.txt", "b.txt", "c.txt"]);
+
+    // Hold a.txt, restart the service, and run the first post-restart full pass.
+    let _hold = airk_ingest::inject_in_use(&folder.root.join("a.txt"));
+    folder.restart();
+    folder.later(5 * MINUTE);
+    folder.check()?;
+    // First pass after restart opens every readable file (b.txt, c.txt) and
+    // tries a.txt (which hits in-use before completing read).
+    assert!(folder.opened().contains(&"b.txt".to_owned()));
+    assert!(folder.opened().contains(&"c.txt".to_owned()));
+
+    // Subsequent automatic pass: b.txt and c.txt MUST stay unopened!
+    folder.later(5 * MINUTE);
+    folder.check()?;
+    assert!(
+        !folder.opened().contains(&"b.txt".to_owned())
+            && !folder.opened().contains(&"c.txt".to_owned()),
+        "anchor must advance despite held a.txt; opened={:?}",
+        folder.opened()
+    );
+
+    // Edit b.txt: only b.txt is opened (c.txt stays unopened!).
+    folder.later(5 * MINUTE);
+    folder.save("b.txt", "updated beta\n")?;
+    folder.check()?;
+    assert!(folder.opened().contains(&"b.txt".to_owned()));
+    assert!(
+        !folder.opened().contains(&"c.txt".to_owned()),
+        "unchanged c.txt must stay unopened; opened={:?}",
+        folder.opened()
+    );
+
+    // Advance into the next scheduled daily full read window (within GRACE_MS):
+    // one full read runs and advances full_read_unix_ms, so the NEXT pass again
+    // leaves b.txt and c.txt unopened!
+    let schedule = Schedule::of("held-anchor");
+    let next_slot = schedule
+        .slot_before(folder.wall_ms())
+        .context("current slot")?
+        + DAY_MS;
+    let delta_ms = next_slot + 60_000 - folder.wall_ms();
+    folder.later(i64::try_from(delta_ms)? * MS);
+    folder.check()?;
+    assert!(
+        folder.opened().contains(&"b.txt".to_owned()),
+        "daily read must open b.txt; opened={:?}",
+        folder.opened()
+    );
+    assert!(
+        folder.opened().contains(&"c.txt".to_owned()),
+        "daily read must open c.txt; opened={:?}",
+        folder.opened()
+    );
+
+    folder.later(5 * MINUTE);
+    folder.check()?;
+    assert!(
+        !folder.opened().contains(&"b.txt".to_owned())
+            && !folder.opened().contains(&"c.txt".to_owned()),
+        "daily read must advance despite held a.txt; opened={:?}",
+        folder.opened()
+    );
+    Ok(())
+}
+
+/// Review Test 2: hold indexed files across an extractor version change.
+/// Pass 1 marks only held files `older_extractor = true` while the folder
+/// becomes `produced_here = true`. Pass 2 does NOT re-extract other files and
+/// does NOT reuse a held file's old payload for a new copy. After release with
+/// unchanged bytes, a held file with no sibling copy IS extracted fresh
+/// (`report.indexed >= 1`, `older_extractor = false`).
+#[test]
+fn held_file_across_extractor_change_marks_only_that_file_and_reextracts_on_release() -> Result<()>
+{
+    let folder = Folder::new("held-upgrade", &Folder::text(&["a.txt", "b.txt", "c.txt"]))?;
+    folder.check()?;
+    assert!(folder.kernel.store.plain_read()?.produced_here()?);
+
+    // Simulate an older extractor build by removing PRODUCER_KEY from SQLite.
+    rusqlite::Connection::open(folder.kernel.store.directory().join("index.sqlite3"))?.execute(
+        "DELETE FROM meta WHERE key=?1",
+        [airk_store::current::file_checks::PRODUCER_KEY],
+    )?;
+    assert!(!folder.kernel.store.plain_read()?.produced_here()?);
+
+    // Hold a.txt and c.txt during the upgrade pass.
+    let hold_a = airk_ingest::inject_in_use(&folder.root.join("a.txt"));
+    let hold_c = airk_ingest::inject_in_use(&folder.root.join("c.txt"));
+    folder.later(5 * MINUTE);
+    folder.check()?;
+    assert!(
+        folder.kernel.store.plain_read()?.produced_here()?,
+        "folder must count as produced despite kept files"
+    );
+    let artifacts = folder.kernel.store.plain_read()?.artifacts()?;
+    assert!(
+        artifacts["a.txt"]
+            .retained
+            .as_ref()
+            .is_some_and(|r| r.older_extractor),
+        "held a.txt must carry older_extractor = true"
+    );
+    assert!(
+        artifacts["c.txt"]
+            .retained
+            .as_ref()
+            .is_some_and(|r| r.older_extractor),
+        "held c.txt must carry older_extractor = true"
+    );
+    assert!(
+        artifacts["b.txt"]
+            .retained
+            .as_ref()
+            .is_some_and(|r| !r.older_extractor),
+        "readable b.txt must be freshly extracted"
+    );
+
+    // Pass 2: b.txt stays unopened (not re-extracted!), and a new copy of
+    // a.txt's bytes (`copy.txt`) MUST NOT reuse a.txt's older_extractor payload.
+    let a_bytes = std::fs::read(folder.root.join("a.txt"))?;
+    std::fs::write(folder.root.join("copy.txt"), &a_bytes)?;
+    folder.later(5 * MINUTE);
+    let report2 = folder.check()?;
+    assert!(
+        !folder.opened().contains(&"b.txt".to_owned()),
+        "b.txt must not be re-opened or re-extracted on pass 2"
+    );
+    assert!(
+        report2.indexed >= 1,
+        "copy.txt must be freshly extracted rather than reusing older_extractor a.txt"
+    );
+    let artifacts2 = folder.kernel.store.plain_read()?.artifacts()?;
+    assert!(
+        artifacts2["copy.txt"]
+            .retained
+            .as_ref()
+            .is_some_and(|r| !r.older_extractor),
+        "copy.txt must be freshly extracted, never reusing older_extractor"
+    );
+
+    // Release c.txt (no sibling copy) and a.txt WITHOUT changing their bytes:
+    // c.txt must be freshly extracted (indexed >= 1), and both clear older_extractor!
+    drop(hold_c);
+    drop(hold_a);
+    folder.later(5 * MINUTE);
+    let report3 = folder.check()?;
+    assert!(
+        report3.indexed >= 1,
+        "released older_extractor c.txt must be freshly extracted even with identical bytes"
+    );
+    let artifacts3 = folder.kernel.store.plain_read()?.artifacts()?;
+    assert!(
+        artifacts3["a.txt"]
+            .retained
+            .as_ref()
+            .is_some_and(|r| !r.older_extractor),
+        "a.txt must clear older_extractor after release"
+    );
+    assert!(
+        artifacts3["c.txt"]
+            .retained
+            .as_ref()
+            .is_some_and(|r| !r.older_extractor),
+        "c.txt must clear older_extractor after fresh extraction"
+    );
+    Ok(())
+}
+
+/// F7-RB-2: a refused known-binary file (`.sqlite`) that is held open across a
+/// service restart stays left out (not reported as in use, stored refusal
+/// preserved) on both the first post-restart full read and the following
+/// automatic check, while the post-restart full read still opens every
+/// readable file.
+#[test]
+fn held_refused_binary_survives_restart_and_subsequent_check() -> Result<()> {
+    let mut files = Folder::text(&["a.txt"]);
+    files.push(("cache.sqlite".into(), BINARY.to_vec()));
+    let folder = Folder::new("held-refusal-restart", &files)?;
+
+    // Pass 1: refuses `cache.sqlite` as Format and stores its refusal.
+    let rep1 = folder.check()?;
+    assert!(
+        rep1.skipped
+            .iter()
+            .any(|s| s.path == "cache.sqlite" && s.code.as_deref() == Some("extraction_failed")),
+        "pass 1 must refuse cache.sqlite as extraction_failed: {:?}",
+        rep1.skipped
+    );
+    assert!(
+        folder.stored()?.refusals.contains_key("cache.sqlite"),
+        "pass 1 must store Format refusal for cache.sqlite"
+    );
+
+    // Hold `cache.sqlite`, restart the service (clearing process clock anchor),
+    // and run the first check after restart (a full read with `skipping == false`).
+    let _hold = airk_ingest::inject_in_use(&folder.root.join("cache.sqlite"));
+    folder.restart();
+    folder.later(5 * MINUTE);
+    let rep2 = folder.check()?;
+    assert!(
+        folder.opened().contains(&"a.txt".to_owned()),
+        "post-restart full read must still open readable a.txt; opened={:?}",
+        folder.opened()
+    );
+    assert!(
+        rep2.skipped
+            .iter()
+            .any(|s| s.path == "cache.sqlite" && s.code.as_deref() == Some("extraction_failed")),
+        "post-restart full read must keep cache.sqlite as extraction_failed, not file_in_use: {:?}",
+        rep2.skipped
+    );
+    assert!(
+        !rep2
+            .skipped
+            .iter()
+            .any(|s| s.code.as_deref() == Some("file_in_use")),
+        "post-restart full read must report no file_in_use skip: {:?}",
+        rep2.skipped
+    );
+    assert!(
+        folder.stored()?.refusals.contains_key("cache.sqlite"),
+        "post-restart full read must preserve stored refusal for cache.sqlite"
+    );
+    assert_eq!(
+        folder
+            .reconciliation()?
+            .context("reconciliation after restart")?
+            .in_use_files,
+        0,
+        "reconciliation must report 0 in-use files after restart"
+    );
+
+    // Check a second time (automatic check with `skipping == true`):
+    // readable `a.txt` stays unopened, and `cache.sqlite` STILL stays left out!
+    folder.later(5 * MINUTE);
+    let rep3 = folder.check()?;
+    assert!(
+        !folder.opened().contains(&"a.txt".to_owned()),
+        "second check must leave unchanged a.txt unopened; opened={:?}",
+        folder.opened()
+    );
+    assert!(
+        rep3.skipped
+            .iter()
+            .any(|s| s.path == "cache.sqlite" && s.code.as_deref() == Some("extraction_failed")),
+        "second check must keep cache.sqlite as extraction_failed: {:?}",
+        rep3.skipped
+    );
+    assert!(
+        folder.stored()?.refusals.contains_key("cache.sqlite"),
+        "second check must keep stored refusal for cache.sqlite"
+    );
+    assert_eq!(
+        folder
+            .reconciliation()?
+            .context("reconciliation after second check")?
+            .in_use_files,
+        0,
+        "reconciliation must report 0 in-use files on second check"
+    );
+    Ok(())
+}

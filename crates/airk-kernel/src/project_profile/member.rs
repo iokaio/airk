@@ -167,7 +167,9 @@ pub(super) fn member_profile(
         // The active path lies in another member, which answers alone.
         return Ok((beside(member.omits), Vec::new()));
     }
-    let mut scan = scan(member, ask.work)?;
+    let include_loose_tests =
+        ask.input.focus.is_none() || ask.input.focus == Some(ProfileFocus::Tests);
+    let mut scan = scan(member, ask.work, include_loose_tests)?;
     if member.omits {
         scan.partial.insert(ProfileFocus::Requirements);
     }

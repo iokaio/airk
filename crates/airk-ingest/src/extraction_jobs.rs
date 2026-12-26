@@ -231,6 +231,49 @@ where
         Ok(())
     }
 
+    /// Keep a prior indexed artifact whose live file was held in use by another
+    /// program. Enforces corpus limits like any retained artifact without
+    /// counting it as reused or unopened.
+    pub fn retain_in_use(&mut self, path: &str, artifact: &Artifact) -> Result<()> {
+        self.retain_in_use_inner(path, artifact)
+            .inspect_err(|_| self.failed = true)
+    }
+
+    fn retain_in_use_inner(&mut self, path: &str, artifact: &Artifact) -> Result<()> {
+        use anyhow::{Context, ensure};
+        self.source_bytes = self
+            .source_bytes
+            .checked_add(artifact.bytes)
+            .context("source corpus byte count overflow")?;
+        self.extracted_bytes = self
+            .extracted_bytes
+            .checked_add(artifact.extracted_bytes())
+            .context("extracted corpus byte count overflow")?;
+        ensure!(
+            self.extracted_bytes <= self.limits.extracted_bytes,
+            "extracted corpus exceeds configured byte limit: {} > {} bytes at {}; previous generation retained. The folder's scan_limits setting holds the limits",
+            self.extracted_bytes,
+            self.limits.extracted_bytes,
+            path
+        );
+        ensure!(
+            self.source_bytes <= self.limits.corpus_bytes,
+            "corpus exceeds configured byte limit: {} > {} eligible source bytes at {}; previous generation retained. The folder's scan_limits setting holds the limits",
+            self.source_bytes,
+            self.limits.corpus_bytes,
+            path
+        );
+        ensure!(
+            self.artifacts.len() < self.limits.files,
+            "corpus exceeds configured file count: {} > {} at {}; previous generation retained",
+            self.artifacts.len() + 1,
+            self.limits.files,
+            path
+        );
+        self.artifacts.insert(path.to_owned(), artifact.clone());
+        Ok(())
+    }
+
     pub fn finish(
         &mut self,
         completed: crate::extraction_pool::Completed<FreshExtraction>,

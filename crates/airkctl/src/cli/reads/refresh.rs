@@ -67,10 +67,58 @@ impl Refresh<'_> {
         // After the first submit, another folder's job may already have
         // published. A tree that cannot be read is left out.
         let earlier = seen.or_else(|| self.look(native).ok());
-        match index::refresh_jobs(native, &folders, Some(self.until), pause) {
-            Ok(jobs) => finished(&jobs),
-            Err(unfinished) => Err(stopped(self.command, earlier.as_ref(), unfinished)),
+        let mut jobs = match index::refresh_jobs(native, &folders, Some(self.until), pause) {
+            Ok(jobs) => jobs,
+            Err(unfinished) => return Err(stopped(self.command, earlier.as_ref(), unfinished)),
+        };
+        // C1 / Fable B1: When a folder's refresh resumed a failed exclusion that
+        // succeeded without a publication, queue one ordinary Index for each
+        // such folder with a fresh key within the original deadline and use its
+        // publication. An indexing job without a publication stays an error.
+        let follow_up_indices: Vec<usize> = jobs
+            .iter()
+            .enumerate()
+            .filter_map(|(at, queued)| {
+                let is_exclusion = queued.job.work
+                    == Some(airk_core::service_progress::JobWork::ApplyingExclusion)
+                    || (queued.job.work.is_none()
+                        && queued.job.kind == airk_core::service::JobKind::Configure);
+                let no_revision = matches!(
+                    queued.job.outcome,
+                    Some(JobOutcome::Succeeded { revision: None })
+                );
+                (is_exclusion && no_revision).then_some(at)
+            })
+            .collect();
+        if !follow_up_indices.is_empty() {
+            let follow_up_folders: Vec<_> = follow_up_indices
+                .iter()
+                .map(|&at| folders[at].clone())
+                .collect();
+            match index::refresh_jobs(native, &follow_up_folders, Some(self.until), pause) {
+                Ok(replacements) => {
+                    for (&at, replacement) in follow_up_indices.iter().zip(replacements) {
+                        jobs[at].job = replacement.job;
+                        jobs[at].nonce = replacement.nonce;
+                    }
+                }
+                Err(unfinished) => {
+                    for (&at, partial) in follow_up_indices.iter().zip(unfinished.jobs) {
+                        jobs[at].job = partial.job;
+                        jobs[at].nonce = partial.nonce;
+                    }
+                    return Err(stopped(
+                        self.command,
+                        earlier.as_ref(),
+                        Unfinished {
+                            failure: unfinished.failure,
+                            jobs,
+                        },
+                    ));
+                }
+            }
         }
+        finished(&jobs)
     }
 
     fn look(&self, native: &dyn Native) -> Result<LocationTreeReply, CliFailure> {

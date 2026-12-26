@@ -95,21 +95,61 @@ pub(super) fn create(path: &Path) -> Result<Connection> {
     Ok(connection)
 }
 
+/// Convert a SQLite error raised directly while reading an index's own
+/// `index.sqlite3` database into a typed [`super::CorruptIndex`] when it proves
+/// on-disk damage, with the SQLite error below it. Transient/locking/permission/I/O/`SQLITE_SCHEMA` errors stay
+/// ordinary errors so inspection refuses instead of rebuilding.
+pub(crate) fn classify_index_sqlite_error(error: rusqlite::Error) -> anyhow::Error {
+    if is_index_damage(&error) {
+        super::CorruptIndex::proved_by("index database is corrupt", error)
+    } else {
+        anyhow::Error::new(error)
+    }
+}
+
+/// Whether a SQLite error proves damage of the file that was read.
+pub(crate) fn is_index_damage(error: &rusqlite::Error) -> bool {
+    use rusqlite::ErrorCode;
+    match error {
+        rusqlite::Error::SqliteFailure(err, msg) => match err.code {
+            ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase => true,
+            ErrorCode::Unknown => msg.as_deref().is_some_and(|text| {
+                let lower = text.to_ascii_lowercase();
+                lower.contains("no such table")
+                    || lower.contains("malformed")
+                    || lower.contains("not a database")
+                    || lower.contains("corrupt")
+            }),
+            _ => false,
+        },
+        rusqlite::Error::FromSqlConversionFailure(..) | rusqlite::Error::InvalidColumnType(..) => {
+            true
+        }
+        _ => false,
+    }
+}
+
 fn application_id(connection: &Connection) -> Result<i64> {
-    Ok(connection.pragma_query_value(None, "application_id", |row| row.get(0))?)
+    connection
+        .pragma_query_value(None, "application_id", |row| row.get(0))
+        .map_err(classify_index_sqlite_error)
 }
 
 fn check_format(connection: &Connection) -> Result<()> {
     let application = application_id(connection)?;
-    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let version: i64 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(classify_index_sqlite_error)?;
     if application != APPLICATION_ID || version != USER_VERSION {
         return Err(anyhow::Error::new(IncompatibleIndex));
     }
-    let current: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM meta WHERE key='format' AND value=?1)",
-        [super::FORMAT],
-        |row| row.get(0),
-    )?;
+    let current: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM meta WHERE key='format' AND value=?1)",
+            [super::FORMAT],
+            |row| row.get(0),
+        )
+        .map_err(classify_index_sqlite_error)?;
     if !current {
         return Err(IncompatibleIndex.into());
     }
@@ -138,10 +178,20 @@ fn open_writer_with_timeout(path: &Path, timeout: std::time::Duration) -> Result
 }
 
 fn open_read_only(path: &Path) -> Result<Connection> {
+    if let Ok(metadata) = std::fs::symlink_metadata(path)
+        && metadata.is_file()
+        && metadata.len() == 0
+    {
+        return Err(anyhow::Error::new(super::CorruptIndex(format!(
+            "index database {} is empty",
+            path.display()
+        ))));
+    }
     Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
+    .map_err(classify_index_sqlite_error)
     .context("open index database for reading")
 }
 
@@ -152,6 +202,16 @@ pub(crate) fn is_legacy_database(path: &Path) -> Result<bool> {
         APPLICATION_ID => Ok(false),
         _ => Err(IncompatibleIndex.into()),
     }
+}
+
+/// Whether `path` is a plain index written by a newer AIRK schema version that
+/// this build must refuse rather than rebuild or downgrade.
+pub(crate) fn is_future_version(path: &Path) -> Result<bool> {
+    let connection = open_read_only(path)?;
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    let app = application_id(&connection)?;
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    Ok(app == APPLICATION_ID && version > USER_VERSION)
 }
 
 /// Plain indexes written before source measurements were retired.
@@ -238,11 +298,12 @@ pub(super) fn meta_blob_matches(
 
 pub(super) fn meta_integer(connection: &Connection, key: &str) -> Result<Option<i64>> {
     use rusqlite::OptionalExtension;
-    Ok(connection
+    connection
         .query_row("SELECT value FROM meta WHERE key=?1", [key], |row| {
             row.get(0)
         })
-        .optional()?)
+        .optional()
+        .map_err(classify_index_sqlite_error)
 }
 
 #[cfg(test)]

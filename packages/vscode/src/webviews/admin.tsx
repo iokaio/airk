@@ -30,7 +30,7 @@ const saved = kept<At>();
 const first: At = initial.path !== '' ? placed(initial.path) : typeof saved?.path === 'string' ? { path: placed(saved.path).path, view: saved.view ?? LIST } : placed('');
 
 function Admin(): JSX.Element {
-  const [at, setAt] = useState(first), [changes, setChanges] = useState(0), connection = useConnection(), shown = useRef(false), moved = useRef(false), main = useRef<HTMLElement>(null);
+  const [at, setAt] = useState(first), [changes, setChanges] = useState(0), [returned, setReturned] = useState(0), connection = useConnection(), shown = useRef(false), moved = useRef(false), main = useRef<HTMLElement>(null);
   // A tab that VS Code restored waits for a press before it runs the installer's review.
   const asked = useRef(initial.path === SETUP_PATH);
   if (connection.open) shown.current = true;
@@ -46,7 +46,10 @@ function Admin(): JSX.Element {
   const show = useCallback((view: View) => { moved.current = true; setAt(now => ({ ...now, view })); }, []);
   useLayoutEffect(() => onCommand(command => {
     if (command.type === 'go') go(command.path);
-    else if (command.type === 'changed') setChanges(now => now + 1);
+    else if (command.type === 'changed' || command.type === 'shown') {
+      setReturned(Date.now());
+      setChanges(now => now + 1);
+    }
   }), []);
   useEffect(() => keep(at.view.name === 'skill-review' || (at.view.name === 'sharing' && at.view.fromUsage) ? { ...at, view: LIST } : at), [at]);
   const heading = JSON.stringify(at);
@@ -75,7 +78,7 @@ function Admin(): JSX.Element {
       {setup ? <SetupPage go={go} asked={asked.current} />
         : place?.page === 'help' ? <HelpPage topic={place.topic} go={go} />
         : !shown.current ? <div class="page"><ServiceStep compact={false} /></div>
-        : <AdminPage usage={usage.current} usageSession={connection.turn} usageAvailable={connection.open} page={page as ManagePage} view={at.view} show={show} go={go} epoch={connection.turn + changes} />}
+        : <AdminPage usage={usage.current} usageSession={connection.turn} usageAvailable={connection.open} page={page as ManagePage} view={at.view} show={show} go={go} epoch={connection.turn + changes} doubted={returned} />}
     </main>
   </>;
 }

@@ -20,6 +20,7 @@ export type Folder = {
   /** The registration that jobs, watching and progress use. */
   binding: string;
   definitionRevision: number;
+  policyDigest: string | null;
   /** A removed folder, by what is left of its index: all of it, a part that AIRK deletes now, or nothing. */
   removed: null | 'kept' | 'purging' | 'deleted';
   sharing: Sharing;
@@ -29,11 +30,11 @@ export type Group = {
   rules: readonly GroupRule[] | null;
   repositories: number; exclusions: number; needsReview: boolean;
 };
-export type Catalog = { revision: number; folders: readonly Folder[]; removed: readonly Folder[]; groups: readonly Group[] };
+export type Catalog = { namespace: string; revision: number; folders: readonly Folder[]; removed: readonly Folder[]; groups: readonly Group[] };
 export type Source = { id: string; path: string; name: string | null };
 
 const MOST_PAGES = 64;
-type Rows = { items: Rec[]; revision: number };
+type Rows = { items: Rec[]; revision: number; namespace: string };
 async function rows(kind: CatalogKind, indexId: string | null, revision: number | null, signal?: AbortSignal): Promise<Reply<Rows>> {
   const items: Rec[] = [];
   let after: unknown = null, at = revision;
@@ -43,8 +44,9 @@ async function rows(kind: CatalogKind, indexId: string | null, revision: number 
     at = num(reply.value.revision);
     items.push(...recs(reply.value.items).flatMap(item => { const row = itemOf(item); return row ? [row.value] : []; }));
     after = reply.value.continuation ?? null;
-    if (at === null) break;
-    if (after === null) return { ok: true, value: { items, revision: at } };
+    const namespace = str(reply.value.namespace);
+    if (at === null || namespace === null) break;
+    if (after === null) return { ok: true, value: { items, revision: at, namespace } };
   }
   return { ok: false, failure: { code: 'catalog_too_large', message: 'AIRK has more folders and groups than this page can list. Use airk folder list.', unknown: false } };
 }
@@ -61,14 +63,14 @@ function sharingOf(value: Rec): Sharing {
 function folderOf(value: Rec, sharing: Sharing): Folder | null {
   const backing = rec(value.backing), id = str(value.id), name = str(value.name), path = str(backing?.root), storage = str(backing?.data_root), binding = str(backing?.binding), definitionRevision = num(value.definition_revision);
   if (id === null || name === null || path === null || storage === null || binding === null || definitionRevision === null) return null;
-  return { id, name, path: readableFolderPath(path), storage: readableFolderPath(storage), binding, definitionRevision, sharing,
+  return { id, name, path: readableFolderPath(path), storage: readableFolderPath(storage), binding, definitionRevision, sharing, policyDigest: str(rec(value.policy)?.digest),
     removed: value.tombstone !== true ? null : value.index_data === 'retained' ? 'kept' : value.index_data === 'purging' ? 'purging' : 'deleted' };
 }
 
 async function readOnce(signal?: AbortSignal): Promise<Reply<Catalog>> {
   const indexes = await rows('indexes', null, null, signal);
   if (!indexes.ok) return indexes;
-  const { revision } = indexes.value;
+  const { namespace, revision } = indexes.value;
   const rest = await Promise.all((['projects', 'memberships', 'availability'] as const).map(kind => rows(kind, null, revision, signal)));
   const failed = rest.find(reply => !reply.ok);
   if (failed && !failed.ok) return failed;
@@ -87,7 +89,7 @@ async function readOnce(signal?: AbortSignal): Promise<Reply<Catalog>> {
       repositories: num(summary?.repositories) ?? 0, exclusions: num(summary?.exclusions) ?? 0, needsReview: recs(summary?.review).length > 0 }];
   });
   const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
-  return { ok: true, value: { revision, folders: folders.filter(folder => folder.removed === null).sort(byName),
+  return { ok: true, value: { namespace, revision, folders: folders.filter(folder => folder.removed === null).sort(byName),
     removed: folders.filter(folder => folder.removed !== null).sort(byName), groups: groups.sort(byName) } };
 }
 /** A change by somebody else during the read starts it again once. */
@@ -110,12 +112,33 @@ export async function readSources(folder: string, signal?: AbortSignal): Promise
   }) };
 }
 
+type RootKind = 'drive' | 'unc' | 'posix' | 'other';
+function rootKind(path: string): RootKind {
+  if (/^[a-z]:/i.test(path)) return 'drive';
+  if (path.startsWith('\\\\') || path.startsWith('//')) return 'unc';
+  if (path.startsWith('/')) return 'posix';
+  return 'other';
+}
 /** The part of `path` below `root` with forward slashes, '' for the root itself, or null when it is elsewhere. */
-export function below(root: string, path: string): string | null {
-  const windows = /^([a-z]:|\\\\)/i.test(root), parts = (value: string) => value.split(windows ? /[\\/]+/ : /\/+/).filter(Boolean);
-  const base = parts(root), whole = parts(path), same = (a: string, b: string) => windows ? a.toLowerCase() === b.toLowerCase() : a === b;
+export function below(root: string, path: string, foldCase = true): string | null {
+  const a = readableFolderPath(root), b = readableFolderPath(path), kind = rootKind(a);
+  if (kind !== rootKind(b) || kind === 'other') return null;
+  const windows = kind === 'drive' || kind === 'unc', parts = (value: string) => value.split(windows ? /[\\/]+/ : /\/+/).filter(Boolean);
+  const base = parts(a), whole = parts(b), same = (x: string, y: string) => windows && foldCase ? x.toLowerCase() === y.toLowerCase() : x === y;
   if (whole.length < base.length || !base.every((part, at) => same(part, whole[at]!))) return null;
   return whole.slice(base.length).join('/');
+}
+export type FolderOverlaps = { same: string[]; parents: string[]; inside: string[] };
+/** Added folders whose service-resolved primary root matches `path`, contains it (`parents`), or lies below it (`inside`). */
+export function folderOverlaps(path: string, folders: readonly Pick<Folder, 'name' | 'path'>[]): FolderOverlaps {
+  const same: string[] = [], parents: string[] = [], inside: string[] = [];
+  for (const folder of folders) {
+    const under = below(folder.path, path, false);
+    if (under === '') same.push(folder.name);
+    else if (under !== null) parents.push(folder.name);
+    else if (below(path, folder.path, false) !== null) inside.push(folder.name);
+  }
+  return { same, parents, inside };
 }
 /** The source root and relative path that an absolute path names in one folder. */
 export function locate(folder: string, sources: readonly Source[], path: string): Location | null {

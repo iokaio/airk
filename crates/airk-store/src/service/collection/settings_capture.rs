@@ -12,6 +12,9 @@ type CapturedSettingFile = (&'static str, Option<Vec<u8>>);
 /// are retained. Exact bytes and explicit absence are preserved. No deserializer
 /// turns a saved observation into native capture authority.
 ///
+/// `generated-files.json` is listed only when present: an index from before
+/// that setting keeps the digest that it had.
+///
 /// The catalog covers incarnation-local configuration envelopes only. Registry
 /// pause/watch choices, usage policy and source-policy capsules
 /// require their separate native readers. Applied Current configuration is
@@ -90,6 +93,9 @@ impl Collection {
                         .downcast_ref::<std::io::Error>()
                         .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
                 {
+                    if name == GeneratedFilesDefault::FILE {
+                        continue;
+                    }
                     None
                 }
                 Err(error) => return Err(error),
@@ -206,7 +212,9 @@ fn capture_files(source: &FileStore, root: &str) -> Result<Vec<CapturedSettingFi
                     .downcast_ref::<std::io::Error>()
                     .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
             {
-                result.push((name, None));
+                if name != GeneratedFilesDefault::FILE {
+                    result.push((name, None));
+                }
                 continue;
             }
             Err(error) => return Err(error),
@@ -274,6 +282,9 @@ fn validate_envelope(name: &str, bytes: &[u8], root: &str, collection: &str) -> 
                 value.limits.is_object(),
                 "invalid saved scan limits payload"
             );
+        }
+        GeneratedFilesDefault::FILE => {
+            GeneratedFilesDefault::read(bytes)?;
         }
         _ => {
             let value: Policy = serde_json::from_slice(bytes)?;

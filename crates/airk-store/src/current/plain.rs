@@ -26,6 +26,15 @@ pub const COLLECTION_STATE_KEY: &str = "collection_state";
 pub const RECONCILIATION_KEY: &str = "reconciliation";
 pub const LEXICAL_COMMIT_KEY: &str = "lexical_commit";
 
+/// A completed scan of a whole folder, as the index recorded it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FinishedScan {
+    pub check: airk_core::index_freshness::Reconciliation,
+    /// The digest of the exclusions that the scan used. Absent if it used none,
+    /// and if the index no longer tells which ones it used.
+    pub source_policy: Option<Sha256Digest>,
+}
+
 /// The digest of a publication's artifact root (contract: `airk-index/root/1`).
 pub fn artifact_root(scope: &CurrentScope, sequence: u64) -> Sha256Digest {
     framed_digest(
@@ -66,6 +75,17 @@ pub(super) fn stored_reconciliation(
         .transpose()
 }
 
+/// `verify_plain_snapshot_with_stop` was interrupted by its SQLite progress
+/// handler at a safe boundary; never misclassified as index damage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VerifySnapshotInterrupted;
+impl std::fmt::Display for VerifySnapshotInterrupted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("plain index verification interrupted at a safe boundary")
+    }
+}
+impl std::error::Error for VerifySnapshotInterrupted {}
+
 impl CurrentRead {
     /// Verify the exact pinned publication while the matching writer is held.
     pub fn verify_plain_snapshot(
@@ -73,6 +93,20 @@ impl CurrentRead {
         store: &crate::FileStore,
         writer: &crate::WriterLock,
     ) -> Result<u64> {
+        self.verify_plain_snapshot_with_stop(store, writer, || false)
+    }
+
+    /// Verify the exact pinned publication while polling `should_stop` via
+    /// SQLite's progress handler so long integrity checks stop promptly.
+    pub fn verify_plain_snapshot_with_stop<F>(
+        &self,
+        store: &crate::FileStore,
+        writer: &crate::WriterLock,
+        should_stop: F,
+    ) -> Result<u64>
+    where
+        F: FnMut() -> bool + Send + 'static,
+    {
         let directory = super::gate::check_writer(store, writer)?;
         ensure!(
             directory == self.native_directory().canonicalize()?,
@@ -80,7 +114,17 @@ impl CurrentRead {
         );
         self.live()?;
         let tail =
-            IndexWriter::verify_snapshot(&directory, self.head().sequence).map_err(|error| {
+            IndexWriter::verify_snapshot_with_stop(&directory, self.head().sequence, should_stop)
+                .map_err(|error| {
+                if error
+                    .downcast_ref::<rusqlite::Error>()
+                    .is_some_and(|sqlite| {
+                        sqlite.sqlite_error_code()
+                            == Some(rusqlite::ErrorCode::OperationInterrupted)
+                    })
+                {
+                    return anyhow::Error::new(VerifySnapshotInterrupted);
+                }
                 if error
                     .downcast_ref::<rusqlite::Error>()
                     .is_some_and(|sqlite| {
@@ -129,19 +173,30 @@ pub(super) fn scope_at(
 }
 
 fn stored_scope(index: &IndexReader) -> Result<CurrentScope> {
-    let bytes = index
-        .meta(SCOPE_KEY)?
-        .context("index scope missing; rebuild the index")?;
+    let bytes = index.meta(SCOPE_KEY)?.ok_or_else(|| {
+        anyhow::Error::new(crate::index::CorruptIndex(
+            "index scope missing; rebuild the index".into(),
+        ))
+    })?;
     decode_stored_scope(&bytes)
 }
 
 pub(super) fn decode_stored_scope(bytes: &[u8]) -> Result<CurrentScope> {
+    if let Err(error) = serde_json::from_slice::<serde_json::Value>(bytes)
+        && (error.is_syntax() || error.is_eof())
+    {
+        return Err(crate::index::CorruptIndex::proved_by(
+            "index scope JSON is corrupt",
+            error,
+        ));
+    }
     let scope: CurrentScope = serde_json::from_slice(bytes)?;
     scope.validate()?;
-    ensure!(
-        serde_json::to_vec(&scope)? == bytes,
-        "noncanonical index scope; rebuild the index"
-    );
+    if serde_json::to_vec(&scope)? != bytes {
+        return Err(anyhow::Error::new(crate::index::CorruptIndex(
+            "noncanonical index scope; rebuild the index".into(),
+        )));
+    }
     Ok(scope)
 }
 
@@ -151,6 +206,16 @@ pub(super) fn publication_state(index: &IndexReader) -> Result<Option<Collection
         .as_deref()
         .map(CollectionState::decode_plain)
         .transpose()
+        .map_err(|error| {
+            let damaged = error
+                .downcast_ref::<serde_json::Error>()
+                .is_some_and(|json| json.is_syntax() || json.is_eof());
+            if damaged {
+                crate::index::CorruptIndex::proved_by("index collection state is corrupt", error)
+            } else {
+                error
+            }
+        })
 }
 /// The head a reader reports for this snapshot, and its collection state.
 pub(super) fn synthesize_head(
@@ -163,11 +228,11 @@ pub(super) fn synthesize_head(
     );
     let sequence = index.sequence();
     let lexical = match index.meta(LEXICAL_COMMIT_KEY)? {
-        Some(bytes) => Sha256Digest::from_bytes(
-            bytes
-                .try_into()
-                .map_err(|_| anyhow::anyhow!("index lexical commit has the wrong length"))?,
-        ),
+        Some(bytes) => Sha256Digest::from_bytes(bytes.try_into().map_err(|_| {
+            anyhow::Error::new(crate::index::CorruptIndex(
+                "index lexical commit has the wrong length".into(),
+            ))
+        })?),
         // A new index before its first lexical publication.
         None => lexical_commit(scope, 0),
     };

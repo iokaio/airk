@@ -336,7 +336,9 @@ The authenticated `service.health` operation returns the native Health observati
   - **`review`** rows: apply and receipt rows. The body is a `ReviewedCall`
     `{method, review, confirm_text?}`. The handler fills the identity the
     token holds. A missing, unknown or other-session token is 400
-    `admin_review_unknown`.
+    `admin_review_unknown`. `catalog.index_setup_measure` and
+    `catalog.policy_measure` are review rows that
+    only read, so the token stays usable for the apply.
   - Repeated reviewed apply carries the original key. After a lost reply the
     caller uses the original review at `catalog.receipt` or
     `catalog.index_setup_receipt`, as appropriate. Pending tokens cannot

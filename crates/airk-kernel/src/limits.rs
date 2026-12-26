@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::{Read, Write},
+    path::Path,
 };
 
 #[derive(Serialize, Deserialize)]
@@ -51,6 +52,37 @@ pub fn automatic_scan_limits(memory_bytes: Option<u64>) -> ScanLimits {
     }
 }
 
+/// The limits of the index of `root` in `directory`: the saved ones, or the
+/// automatic ones if none are saved.
+pub(crate) fn effective_scan_limits(
+    directory: &Path,
+    root: &str,
+    collection: &str,
+) -> Result<ScanLimits> {
+    let path = directory.join("scan-limits.json");
+    let metadata = match path.symlink_metadata() {
+        Ok(value) => value,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(automatic_scan_limits(machine::memory_bytes()));
+        }
+        Err(error) => return Err(error.into()),
+    };
+    ensure!(
+        metadata.is_file() && !metadata.file_type().is_symlink(),
+        "linked/non-file scan configuration rejected"
+    );
+    let mut bytes = Vec::new();
+    fs::File::open(path)?.take(16_385).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= 16_384, "scan configuration exceeds 16 KiB");
+    let config: Config = serde_json::from_slice(&bytes)?;
+    ensure!(
+        config.schema == 1 && config.root == root && config.collection == collection,
+        "scan configuration belongs to another root/collection/schema"
+    );
+    config.limits.validate()?;
+    Ok(config.limits)
+}
+
 impl Kernel {
     /// Remove only this collection's explicit override. Existing evidence is retained.
     pub fn reset_scan_limits(&self) -> Result<ScanLimits> {
@@ -89,30 +121,7 @@ impl Kernel {
     }
 
     pub fn scan_limits(&self) -> Result<ScanLimits> {
-        let path = self.store.directory().join("scan-limits.json");
-        let metadata = match path.symlink_metadata() {
-            Ok(value) => value,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(automatic_scan_limits(machine::memory_bytes()));
-            }
-            Err(error) => return Err(error.into()),
-        };
-        ensure!(
-            metadata.is_file() && !metadata.file_type().is_symlink(),
-            "linked/non-file scan configuration rejected"
-        );
-        let mut bytes = Vec::new();
-        fs::File::open(path)?.take(16_385).read_to_end(&mut bytes)?;
-        ensure!(bytes.len() <= 16_384, "scan configuration exceeds 16 KiB");
-        let config: Config = serde_json::from_slice(&bytes)?;
-        ensure!(
-            config.schema == 1
-                && config.root == self.root_id()
-                && config.collection == self.collection,
-            "scan configuration belongs to another root/collection/schema"
-        );
-        config.limits.validate()?;
-        Ok(config.limits)
+        effective_scan_limits(self.store.directory(), &self.root_id(), &self.collection)
     }
 
     pub fn configure_scan_limits(&self, limits: ScanLimits) -> Result<ScanLimits> {

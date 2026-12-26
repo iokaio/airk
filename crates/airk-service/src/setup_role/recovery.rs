@@ -132,7 +132,10 @@ pub(super) fn authorize_newer_macos_removal(
     Ok(false)
 }
 
-pub(super) fn review(request: &SetupRequest, clock: Clock) -> Result<Setup> {
+pub(super) fn review(
+    request: &SetupRequest,
+    clock: Clock,
+) -> Result<(Setup, Option<transaction::PlacementRead>)> {
     let raw = files::read_operation(&request.operation)?;
     let digest = files::digest_bytes(&raw);
     let preview: SetupOperation = serde_json::from_slice(&raw)?;
@@ -147,6 +150,15 @@ pub(super) fn review(request: &SetupRequest, clock: Clock) -> Result<Setup> {
         || transaction::DetachedRemoval::find(&pointer, &preview)?.is_some()
     {
         None
+    } else if !plan::removes(preview.kind)
+        && transaction::read_active(&pointer)
+            .ok()
+            .flatten()
+            .is_some_and(|(active, _)| {
+                active.stage == Stage::Settled && active.operation != preview
+            })
+    {
+        transaction::Owner::observe_replacement(&pointer, &preview)?
     } else {
         transaction::Owner::observe(&pointer)?
     };
@@ -199,9 +211,28 @@ pub(super) fn review(request: &SetupRequest, clock: Clock) -> Result<Setup> {
                 .is_some_and(|owner| removal_copies::newer_macos_removal(&owner.active)),
         "recovery image/payload version mismatch"
     );
-    let existing = match &owner {
-        Some(owner) => owner.existing(&pointer)?,
-        None => files::read_installation()?,
+    let op_folder = request
+        .operation
+        .parent()
+        .context("operation parent missing")?;
+    let expected_orphan = if owner.is_some() {
+        in_place::read_orphaned_pointer(op_folder)?
+    } else {
+        None
+    };
+    let (existing, orphaned) = match &owner {
+        Some(owner) => (
+            owner.existing_with_orphan(&pointer, expected_orphan.as_ref())?,
+            None,
+        ),
+        None if !plan::removes(operation.kind) => match transaction::read_placement_installation()?
+        {
+            transaction::PlacementRead::Installed(installed) => (Some(*installed), None),
+            other @ (transaction::PlacementRead::Orphaned(_)
+            | transaction::PlacementRead::UnsettledKeepStorage(_)) => (None, Some(other)),
+            transaction::PlacementRead::None => (None, None),
+        },
+        None => (files::read_installation()?, None),
     };
     let own = own_image()?;
     let mode = if plan::removes(operation.kind) {
@@ -227,7 +258,7 @@ pub(super) fn review(request: &SetupRequest, clock: Clock) -> Result<Setup> {
         )?;
     }
     if owner.is_none() {
-        transaction::Owner::kept_removal(&pointer, &operation, clock())?;
+        transaction::Owner::kept_removal(&pointer, &operation, clock(), true)?;
     }
     let receipt = receipt.unwrap_or_else(|| SetupReceipt {
         schema: SETUP_RECEIPT_SCHEMA.into(),
@@ -241,21 +272,24 @@ pub(super) fn review(request: &SetupRequest, clock: Clock) -> Result<Setup> {
         failure: None,
         closed: false,
     });
-    Ok(Setup {
-        operation,
-        operation_path: request.operation.clone(),
-        mode: Mode::Complete,
-        inventory,
-        existing,
-        clock,
-        host: Host::current(),
-        readiness: None,
-        owner,
-        purge_control: None,
-        purged_data_root: None,
-        takeover: None,
-        receipt,
-    })
+    Ok((
+        Setup {
+            operation,
+            operation_path: request.operation.clone(),
+            mode: Mode::Complete,
+            inventory,
+            existing,
+            clock,
+            host: Host::current(),
+            readiness: None,
+            owner,
+            purge_control: None,
+            purged_data_root: None,
+            takeover: None,
+            receipt,
+        },
+        orphaned,
+    ))
 }
 
 fn completed(setup: &mut Setup) -> Result<bool> {
@@ -488,7 +522,7 @@ pub(super) fn emit(request: &SetupRequest, field: RecoveryField, clock: Clock) -
         #[cfg(not(windows))]
         bail!("Inno recovery requires Windows");
     }
-    let mut setup = review(request, clock)?;
+    let (mut setup, _orphaned) = review(request, clock)?;
     if matches!(
         field,
         RecoveryField::PlacementRequired | RecoveryField::CompletionRequired
@@ -521,10 +555,21 @@ pub(super) fn emit(request: &SetupRequest, field: RecoveryField, clock: Clock) -
             };
             let candidate = &publication.candidate.record;
             match &publication.prior {
-                Some(prior) => (in_place::current_state(&prior.record)
-                    && prior.record.locations == candidate.locations)
-                    .to_string(),
-                None if !kept::reuses_storage(&setup.operation, candidate.install_id) => {
+                Some(prior) => {
+                    if in_place::current_state(&prior.record)
+                        && prior.record.locations == candidate.locations
+                    {
+                        kept::index_outcome(&setup.receipt).into()
+                    } else {
+                        "false".into()
+                    }
+                }
+                None if !kept::reuses_storage(&setup.operation, candidate.install_id)
+                    && !matches!(
+                        owner.active.selected_roots.state.initial,
+                        airk_core::install_record::setup_recovery::RootObservation::Present { .. }
+                    ) =>
+                {
                     "false".into()
                 }
                 None => kept::index_outcome(&setup.receipt).into(),

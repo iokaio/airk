@@ -49,6 +49,7 @@ fn proof(generation: u64) -> Reconciliation {
         }),
         started_unix_ms: STARTED,
         completed_unix_ms: COMPLETED,
+        in_use_files: 0,
     }
 }
 fn succeeded(id: u8, generation: u64) -> SourceAttempt {
@@ -285,11 +286,7 @@ fn notices_still_on_their_way_hold_back_a_current_answer() {
 #[test]
 fn only_a_running_job_is_refreshing() {
     let mut source = unwatched();
-    source.active = Some(RefreshJob {
-        job_id: job(2),
-        processed: 4,
-        total: Some(9),
-    });
+    source.active = Some(RefreshJob::simple(job(2), 4, Some(9)));
     let mut running = input(source.clone());
     let report = expect(&running, State::Refreshing, None);
     assert_eq!(report.job, source.active);
@@ -309,11 +306,7 @@ fn only_a_running_job_is_refreshing() {
         assert_eq!(derive(&input(source.clone())).state, State::Unknown);
     }
     // A paused sample cannot claim a running job either.
-    source.active = Some(RefreshJob {
-        job_id: job(2),
-        processed: 4,
-        total: Some(9),
-    });
+    source.active = Some(RefreshJob::simple(job(2), 4, Some(9)));
     let report = expect(&input(source), State::Unknown, Some(Reason::Paused));
     assert_eq!(report.job, None);
 }
@@ -608,11 +601,7 @@ fn a_superseded_publication_is_never_current() {
     expect(&input(changed.clone()), State::ChangesDetected, None);
     expect(&superseded(changed), State::Unknown, interrupted);
     let mut running = watched();
-    running.active = Some(RefreshJob {
-        job_id: job(2),
-        processed: 0,
-        total: None,
-    });
+    running.active = Some(RefreshJob::simple(job(2), 0, None));
     expect(&superseded(running), State::Refreshing, None);
 }
 
@@ -631,11 +620,7 @@ fn an_old_sample_reports_facts_and_supports_nothing() {
         );
     }
     let mut running = watched();
-    running.active = Some(RefreshJob {
-        job_id: job(2),
-        processed: 0,
-        total: None,
-    });
+    running.active = Some(RefreshJob::simple(job(2), 0, None));
     let report = expect(
         &old(running),
         State::Unknown,
@@ -678,11 +663,7 @@ fn a_caller_without_the_whole_folder_sees_current_or_one_content_free_unknown() 
         }
     );
     let mut running = watched();
-    running.active = Some(RefreshJob {
-        job_id: job(2),
-        processed: 4,
-        total: Some(9),
-    });
+    running.active = Some(RefreshJob::simple(job(2), 4, Some(9)));
     let mut pending = watched();
     pending.pending = true;
     let mut paused = pending.clone();
@@ -724,6 +705,7 @@ fn a_failure_code_is_one_of_a_closed_list() -> Result<()> {
     for (code, public) in [
         ("source_unavailable", "source_unavailable"),
         ("source_root_changed", "source_changed"),
+        ("source_file_in_use", "source_file_in_use"),
         ("sqlite_storage_full", "storage_full"),
         ("storage_quota_collection", "storage_quota_reached"),
         ("index_old_format", "index_old_format"),
@@ -827,11 +809,7 @@ fn an_observation_with_a_code_for_a_success_or_impossible_progress_is_refused() 
     source.attempt.as_mut().unwrap().failure = Some(FailureCode::SourceUnavailable);
     assert!(source.validate().is_err());
     let mut source = watched();
-    source.active = Some(RefreshJob {
-        job_id: job(2),
-        processed: 3,
-        total: Some(2),
-    });
+    source.active = Some(RefreshJob::simple(job(2), 3, Some(2)));
     assert!(source.validate().is_err());
 }
 
@@ -875,11 +853,7 @@ fn a_narrowed_read_keeps_only_current_and_its_date() {
         checked_unix_ms: COMPLETED,
         last_reconciled_unix_ms: Some(COMPLETED),
         changes: Some(3),
-        job: Some(RefreshJob {
-            job_id: job(1),
-            processed: 1,
-            total: Some(2),
-        }),
+        job: Some(RefreshJob::simple(job(1), 1, Some(2))),
         failure: Some(FailureCode::RefreshFailed),
     };
     assert_eq!(
@@ -926,6 +900,7 @@ fn no_answer_is_longer_than_the_reserved_one() -> Result<()> {
         Some(FailureCode::SourceUnavailable),
         Some(FailureCode::SourceChanged),
         Some(FailureCode::SourceLimitExceeded),
+        Some(FailureCode::SourceFileInUse),
         Some(FailureCode::ProtectedSourceBoundary),
         Some(FailureCode::StorageFull),
         Some(FailureCode::StorageQuotaReached),
@@ -936,11 +911,7 @@ fn no_answer_is_longer_than_the_reserved_one() -> Result<()> {
         Some(FailureCode::WorkInterrupted),
         Some(FailureCode::RefreshFailed),
     ];
-    let running = RefreshJob {
-        job_id: job(2),
-        processed: u64::from(u32::MAX),
-        total: Some(u64::from(u32::MAX)),
-    };
+    let running = RefreshJob::simple(job(2), u64::from(u32::MAX), Some(u64::from(u32::MAX)));
     let mut seen = std::collections::BTreeSet::new();
     for source in [watched(), changed(), unwatched()] {
         for (active, pending, paused) in [
@@ -997,5 +968,139 @@ fn no_answer_is_longer_than_the_reserved_one() -> Result<()> {
             (State::Current, true),
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn non_reconcile_job_does_not_set_refreshing_and_evidence_reply_strips_status_only_fields()
+-> Result<()> {
+    use crate::service_progress::{WorkActivity, WorkPhase};
+    use crate::service_records::JobKind;
+
+    // Applying an exclusion (Configure) appears in airk_status without setting
+    // state to Refreshing, and is omitted entirely from evidence replies.
+    let mut source = watched();
+    source.active = Some(RefreshJob {
+        job_id: job(9),
+        kind: Some(JobKind::Configure),
+        work: None,
+        phase: Some(WorkPhase::Preparing),
+        activity: Some(WorkActivity::ApplyingExclusion),
+        unit: None,
+        can_stop: None,
+        retry: None,
+        processed: 120,
+        total: Some(500),
+        elapsed_ms: Some(15_000),
+        unpaused_idle_ms: Some(1_000),
+        stalled: false,
+    });
+    let status = derive(&input(source.clone()));
+    assert_eq!(status.state, State::Current);
+    assert_eq!(status.job, source.active);
+    let evidence = status.clone().for_evidence_reply();
+    assert_eq!(evidence.state, State::Current);
+    assert_eq!(evidence.job, None);
+    assert_eq!(evidence.failure, None);
+
+    // An indexing pass sets Refreshing; evidence replies keep counts only for
+    // files_read with a known total, and otherwise send (0, None) (Decision 196).
+    let mut indexing = watched();
+    indexing.active = Some(RefreshJob {
+        job_id: job(10),
+        kind: Some(JobKind::Reconcile),
+        work: Some(crate::service_progress::JobWork::Indexing),
+        phase: Some(WorkPhase::Extracting),
+        activity: None,
+        unit: Some(crate::service_progress::ProgressUnit::FilesRead),
+        can_stop: Some(true),
+        retry: Some(crate::service_progress::JobRetry::Automatic),
+        processed: 42,
+        total: Some(100),
+        elapsed_ms: Some(25_000),
+        unpaused_idle_ms: Some(500),
+        stalled: false,
+    });
+    let status = derive(&input(indexing));
+    assert_eq!(status.state, State::Refreshing);
+    assert_eq!(status.job.and_then(|j| j.elapsed_ms), Some(25_000));
+    let evidence = status.for_evidence_reply();
+    assert_eq!(evidence.state, State::Refreshing);
+    assert_eq!(
+        evidence.job,
+        Some(RefreshJob::simple(job(10), 42, Some(100)))
+    );
+    let encoded = serde_json::to_value(evidence.job.unwrap())?;
+    assert_eq!(
+        encoded,
+        serde_json::json!({"job_id": job(10).to_string(), "processed": 42, "total": 100})
+    );
+
+    // Discovering / unknown total keeps Refreshing state and job_id, but drops count in evidence replies.
+    let mut discovering = watched();
+    discovering.active = Some(RefreshJob {
+        job_id: job(11),
+        kind: Some(JobKind::Index),
+        work: Some(crate::service_progress::JobWork::Indexing),
+        phase: Some(WorkPhase::Discovering),
+        activity: None,
+        unit: Some(crate::service_progress::ProgressUnit::FilesFound),
+        can_stop: Some(true),
+        retry: Some(crate::service_progress::JobRetry::Automatic),
+        processed: 125,
+        total: None,
+        elapsed_ms: Some(4_000),
+        unpaused_idle_ms: Some(100),
+        stalled: false,
+    });
+    let disc_status = derive(&input(discovering));
+    assert_eq!(disc_status.state, State::Refreshing);
+    let disc_evidence = disc_status.for_evidence_reply();
+    assert_eq!(disc_evidence.state, State::Refreshing);
+    assert_eq!(
+        disc_evidence.job,
+        Some(RefreshJob::simple(job(11), 0, None))
+    );
+    Ok(())
+}
+
+#[test]
+fn reconciliation_with_in_use_files_never_reports_current_and_decodes_1_10_2() -> Result<()> {
+    // 1.10.2 JSON without `in_use_files` decodes cleanly and re-encodes identically.
+    let v1102 = proof(5);
+    let encoded = v1102.encode()?;
+    assert!(!std::str::from_utf8(&encoded)?.contains("in_use_files"));
+    assert_eq!(Reconciliation::decode(&encoded)?, v1102);
+
+    // Held files prevent Current under native, polled, and unwatched modes.
+    let mut held = proof(5);
+    held.in_use_files = 2;
+    let held_bytes = held.encode()?;
+    assert!(std::str::from_utf8(&held_bytes)?.contains("\"in_use_files\":2"));
+    assert_eq!(Reconciliation::decode(&held_bytes)?, held);
+
+    for watch in [
+        WatchEvidence::Native,
+        WatchEvidence::Polled,
+        WatchEvidence::Off,
+    ] {
+        let mut src = watched();
+        src.watch = watch;
+        let mut inp = input(src);
+        inp.reconciliation = Some(held.clone());
+        let report = derive(&inp);
+        assert_ne!(report.state, State::Current, "watch={watch:?}");
+        assert_eq!(report.state, State::Unknown, "watch={watch:?}");
+        assert_eq!(report.reason, Some(Reason::FilesInUse), "watch={watch:?}");
+    }
+
+    // Changes detected + held files stays ChangesDetected with FilesInUse reason.
+    let mut src = watched();
+    src.reading.as_mut().unwrap().mark.changes = 21;
+    let mut inp = input(src);
+    inp.reconciliation = Some(held);
+    let report = derive(&inp);
+    assert_eq!(report.state, State::ChangesDetected);
+    assert_eq!(report.reason, Some(Reason::FilesInUse));
     Ok(())
 }

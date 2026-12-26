@@ -1842,7 +1842,7 @@ async fn member_call(
 pub(super) enum Envelope {
     /// The session was admitted, and only then did its worker fail to start.
     Exhausted,
-    Retry(ManagementRetry),
+    Retry(ManagementRetry, Option<usize>),
     /// Anything else, whose text goes no further.
     Unavailable,
 }
@@ -1869,13 +1869,18 @@ pub(super) fn envelope(value: &Value) -> Envelope {
         return Envelope::Exhausted;
     }
     match busy["code"].as_str() {
-        Some(code) if busy["retryable"] == Value::Bool(true) => Envelope::Retry(ManagementRetry {
-            code: code.into(),
-            retry_after_ms: busy["retry_after_ms"]
+        Some(code) if busy["retryable"] == Value::Bool(true) => Envelope::Retry(
+            ManagementRetry {
+                code: code.into(),
+                retry_after_ms: busy["retry_after_ms"]
+                    .as_u64()
+                    .and_then(std::num::NonZeroU64::new)
+                    .unwrap_or(REGISTRY_BUSY_RETRY_MS),
+            },
+            busy["resident_limit"]
                 .as_u64()
-                .and_then(std::num::NonZeroU64::new)
-                .unwrap_or(REGISTRY_BUSY_RETRY_MS),
-        }),
+                .and_then(|limit| usize::try_from(limit).ok()),
+        ),
         _ => Envelope::Unavailable,
     }
 }
@@ -1890,7 +1895,13 @@ fn member_reply(value: Value) -> Result<Result<EvidenceMemberReply, Silence>, St
     }
     match envelope(&value) {
         Envelope::Exhausted => Ok(Err(Silence::Exhausted)),
-        Envelope::Retry(busy) => Err(retry(busy)),
+        Envelope::Retry(busy, resident_limit) => {
+            let mut error = retry(busy);
+            if let Some(limit) = resident_limit {
+                error.message = airk_core::service_resources::resident_capacity_message(limit);
+            }
+            Err(error)
+        }
         Envelope::Unavailable => Err(stop(EvidenceRefused::ScopedReadUnavailable)),
     }
 }
@@ -2405,8 +2416,9 @@ fn measured(reply: &EvidenceReadReply) -> Result<EvidenceReadReply, Stopped> {
     })
 }
 
-/// Hold a reply to its byte limit. Its named gaps give way to `size_budget`
-/// before any row does, and the first of them that fit stay. Only then does a
+/// Hold a reply to its byte limit. Its named gaps give way before any row does:
+/// first their details ([`CoverageGap::shorter`]), then the last gaps, for which
+/// `size_budget` stands. Only then does a
 /// search page end earlier, with a token where the shorter page ended, or with
 /// the size gap when it may not continue. `restricted` is never dropped, nor is
 /// the last gap that says why the summary freshness is unknown. Equal replies
@@ -2441,7 +2453,7 @@ fn trimmed(
         return Ok(Some(reply));
     }
     let whole = Uncut::take(&mut reply);
-    let named = whole.named.len();
+    let named = whole.named.len() + DETAILS;
     // The first in the declared order is a folder that gave no evidence.
     let floor = usize::from(whole.named.first().is_some_and(is_unavailable));
     let mut holds = |shown, kept| {
@@ -2493,6 +2505,9 @@ impl Rows {
         }
     }
 }
+
+/// The details that a named gap can lose while it stays.
+const DETAILS: usize = 2;
 
 /// What a reply held before [`fit`] cut it.
 struct Uncut {
@@ -2548,9 +2563,20 @@ impl Uncut {
         }
     }
 
-    /// Give `reply` the first `shown` rows and the first `kept` named gaps, and
-    /// what follows from them: the token, the total, the coverage and the size
-    /// gap.
+    /// The named gaps of step `kept`: the first `kept` in their shortest form,
+    /// then all of them with one detail more in each further step.
+    fn named(&self, kept: usize) -> Vec<CoverageGap> {
+        let lost = (self.named.len() + DETAILS - kept).min(DETAILS);
+        self.named
+            .iter()
+            .take(kept)
+            .map(|gap| (0..lost).fold(gap.clone(), |gap, _| gap.shorter().unwrap_or(gap)))
+            .collect()
+    }
+
+    /// Give `reply` the first `shown` rows and the named gaps of step `kept`,
+    /// and what follows from them: the token, the total, the coverage and the
+    /// size gap.
     fn cut(
         &self,
         reply: &mut EvidenceReadReply,
@@ -2575,8 +2601,8 @@ impl Uncut {
         let mut gaps: BTreeSet<CoverageGap> = self
             .anonymous
             .iter()
-            .chain(&self.named[..kept])
             .cloned()
+            .chain(self.named(kept))
             .collect();
         if ended || kept < self.named.len() {
             gaps.insert(CoverageGap::SizeBudget {});

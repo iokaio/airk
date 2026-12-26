@@ -164,7 +164,7 @@ pub fn qualify(root: &Path, relative: &str, directory: bool) -> Result<()> {
 }
 
 /// Qualify a pinned, nonredirected directory before reading a child name or bytes.
-pub(crate) fn qualify_directory_handle(file: &File) -> Result<()> {
+pub fn qualify_directory_handle(file: &File) -> Result<()> {
     if !file
         .metadata()
         .map_err(|_| unavailable("directory_metadata"))?

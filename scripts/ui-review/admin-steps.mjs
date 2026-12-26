@@ -10,7 +10,7 @@ export const named = (name, within = '') => `(() => {
   const part = ${JSON.stringify(within)}, all = selector => [...document.querySelectorAll(selector)].filter(shown);
   const areas = part === '' ? [document] : all('[aria-label], li, article, section').filter(node => called(node) === part || node.querySelector('h2, h3, h4, strong')?.firstChild?.textContent.trim() === part);
   const controls = (areas.at(-1) ?? document.createElement('p')).querySelectorAll('button, a, input, select, summary');
-  return [...controls].filter(shown).find(node => called(node) === ${JSON.stringify(name)} || (node.labels?.[0]?.querySelector('span') ?? node.labels?.[0])?.innerText.trim() === ${JSON.stringify(name)}) ?? null;
+  return [...controls].filter(shown).find(node => called(node) === ${JSON.stringify(name)} || [node.labels?.[0], node.labels?.[0]?.querySelector('span')].some(label => label?.innerText.trim() === ${JSON.stringify(name)})) ?? null;
 })()`;
 export const text = words => `document.body.innerText.replace(/\\s+/g, ' ').includes(${JSON.stringify(words)})`;
 

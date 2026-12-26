@@ -7,7 +7,7 @@ use airk_core::{
         AttemptOutcome, FailureCode, RefreshJob, SourceAttempt, SourceObservation, WatchEvidence,
         WatchOpening,
     },
-    service::{JobOutcome, ProjectBinding},
+    service::{JobKind, JobOutcome, ProjectBinding},
     service_watch::{
         NATIVE_WATCH_PROVES_CONTINUITY, WatchBackend, WatchFailure, WatchObservation, WatchReading,
     },
@@ -47,20 +47,51 @@ impl ServiceRegistry {
             .transpose()?;
         // A job that a departed worker left behind is waiting, not running.
         let fencing = i64::try_from(watched.project.fencing_generation)?;
-        let (outstanding, running): (bool, Option<String>) = tx.query_row(
+        let (outstanding, running_reconcile): (bool, Option<String>) = tx.query_row(
             &format!("SELECT coalesce(max(j.state IN('pending','running')),0),max(CASE WHEN j.state='running' AND j.epoch=?2 THEN j.id END) FROM service_jobs j LEFT JOIN service_job_source s ON s.job=j.id WHERE j.project=?1 AND {RECONCILES}"),
             rusqlite::params![project.to_string(), fencing],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
-        let running = running.map(|job| job.parse()).transpose()?;
+        let running: Option<(Sha256Digest, JobKind)> = if let Some(id) = running_reconcile {
+            let job_id: Sha256Digest = id.parse()?;
+            let kind: String =
+                tx.query_row("SELECT kind FROM service_jobs WHERE id=?1", [id], |row| {
+                    row.get(0)
+                })?;
+            Some((
+                job_id,
+                JobKind::from_code(&kind)
+                    .ok_or_else(|| anyhow::anyhow!("unknown running job kind: {kind}"))?,
+            ))
+        } else {
+            tx.query_row(
+                "SELECT id,kind FROM service_jobs WHERE project=?1 AND state='running' AND epoch=?2 ORDER BY seq DESC LIMIT 1",
+                rusqlite::params![project.to_string(), fencing],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()?
+            .map(|(id, kind)| {
+                Ok::<_, anyhow::Error>((
+                    id.parse()?,
+                    JobKind::from_code(&kind)
+                        .ok_or_else(|| anyhow::anyhow!("unknown running job kind: {kind}"))?,
+                ))
+            })
+            .transpose()?
+        };
         let paused = watched.project.paused
             || running
-                .map(|job| super::maintenance::job_control(&tx, job))
+                .map(|(job, _)| super::maintenance::job_control(&tx, job))
                 .transpose()?
                 .is_some_and(|(paused, _)| paused);
+        let runs_while_paused = running
+            .map(|(job, kind)| super::jobs::job_runs_while_paused_in(&tx, job, kind))
+            .transpose()?
+            .unwrap_or(false);
         let active = running
-            .filter(|_| !paused)
-            .map(|job| self.refresh_job(project, job));
+            .filter(|_| !paused || runs_while_paused)
+            .map(|(job, kind)| self.refresh_job(&tx, project, job, kind))
+            .transpose()?;
         let intent = &watched.observation;
         let watch = evidence(intent, NATIVE_WATCH_PROVES_CONTINUITY);
         let reading = supported(&watched, watch, reading);
@@ -81,6 +112,15 @@ impl ServiceRegistry {
         Ok(observation)
     }
 
+    /// Whether a scan of the folder's files waits or runs.
+    pub fn has_unsettled_scan(&self, project: ProjectBinding) -> Result<bool> {
+        Ok(self.connection.query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM service_jobs j LEFT JOIN service_job_source s ON s.job=j.id WHERE j.project=?1 AND j.state IN('pending','running') AND {RECONCILES})"),
+            [project.to_string()],
+            |row| row.get(0),
+        )?)
+    }
+
     /// How the folder is watched now, for a scan that is about to start. Read
     /// `reading` from the watcher before this call.
     pub fn watch_opening(
@@ -97,21 +137,56 @@ impl ServiceRegistry {
         })
     }
 
-    /// Counts appear only when this exact job reported both of them.
-    fn refresh_job(&self, project: ProjectBinding, job: Sha256Digest) -> RefreshJob {
-        let counts = self
+    /// Real progress for this exact running job across all phases (Decision 196).
+    fn refresh_job(
+        &self,
+        tx: &rusqlite::Connection,
+        project: ProjectBinding,
+        job: Sha256Digest,
+        kind: JobKind,
+    ) -> Result<RefreshJob> {
+        let record = super::jobs::record(tx, job)?;
+        let work = record.work;
+        let can_stop = record.can_stop;
+        let retry = record.retry;
+        let observed = self
             .progress_observation(project)
             .ok()
             .flatten()
-            .filter(|observed| observed.progress.job == job)
-            .map(|observed| observed.progress)
-            .and_then(|progress| progress.indexed_files.zip(progress.total_files))
-            .filter(|(processed, total)| processed <= total);
-        RefreshJob {
+            .filter(|observed| {
+                observed.progress.job == job
+                    && observed.job.state == airk_core::service::JobState::Running
+                    && observed.worker.fencing_generation == observed.current_fencing_generation
+                    && observed.job.fencing_generation == observed.worker.fencing_generation
+            })
+            .map(|observed| observed.progress);
+        let Some(progress) = observed else {
+            return Ok(RefreshJob {
+                kind: Some(kind),
+                work,
+                can_stop,
+                retry,
+                ..RefreshJob::simple(job, 0, None)
+            });
+        };
+        let effective_work = work.unwrap_or(airk_core::service_progress::JobWork::Recovering);
+        let (processed, total, unit) =
+            super::progress::progress_count_and_unit(effective_work, kind, &progress);
+        Ok(RefreshJob {
             job_id: job,
-            processed: counts.map_or(0, |(processed, _)| processed),
-            total: counts.map(|(_, total)| total),
-        }
+            kind: Some(kind),
+            work,
+            phase: Some(progress.phase),
+            activity: progress.activity,
+            unit,
+            can_stop,
+            retry,
+            processed,
+            total,
+            elapsed_ms: Some(progress.elapsed_ms),
+            unpaused_idle_ms: Some(progress.unpaused_idle_ms),
+            stalled: progress.stalled,
+        })
     }
 }
 

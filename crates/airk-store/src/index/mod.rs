@@ -17,8 +17,12 @@ pub use reader::{
     MAX_PAGE, PathLookup, PathPage,
 };
 pub use schema::IncompatibleIndex;
-pub(crate) use schema::is_legacy_database;
-pub use writer::{Batch, Commit, IndexStage, IndexWriter, Recorded};
+#[cfg(test)]
+pub(crate) use schema::classify_index_sqlite_error;
+pub(crate) use schema::{is_future_version, is_index_damage, is_legacy_database};
+#[cfg(any(test, feature = "test-support"))]
+pub use writer::set_verify_snapshot_sql_hook;
+pub use writer::{Batch, BatchProgress, Commit, IndexStage, IndexWriter, Recorded};
 pub(crate) use writer::{FTS_RESTORE_MAX_BYTES, FtsPublication, FtsRestore, FtsWitness};
 
 use airk_core::identity::Sha256Digest;
@@ -275,4 +279,37 @@ pub(crate) fn match_all(terms: &[String]) -> Result<String> {
         .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
         .collect::<Vec<_>>()
         .join(" AND "))
+}
+
+/// Typed error raised directly at an index file reader when one of an index's
+/// own files (`active.json` syntax/truncation, `index.sqlite3` corruption/
+/// truncation/missing required metadata, or an interrupted FTS5 rebuild marker)
+/// proves damage.
+///
+/// Never raised for service registry errors, adoption receipts, install
+/// pointers, locks, permissions, `SQLITE_SCHEMA`, symlinks, foreign ownership,
+/// valid-JSON unknown manifest schemas, or incompatible/future index versions.
+#[derive(Debug)]
+pub struct CorruptIndex(pub String);
+
+impl std::fmt::Display for CorruptIndex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for CorruptIndex {}
+
+impl CorruptIndex {
+    /// Mark `cause` as proof of damage. The cause stays below the mark, because
+    /// failure codes and the private failure detail are taken from it.
+    pub(crate) fn proved_by(what: &str, cause: impl Into<anyhow::Error>) -> anyhow::Error {
+        cause.into().context(Self(what.into()))
+    }
+}
+
+/// Whether `error` carries a typed [`CorruptIndex`] proved while reading one
+/// of an index's own files, as its own error or as the mark of a cause.
+pub fn is_corrupt_index_error(error: &anyhow::Error) -> bool {
+    error.is::<CorruptIndex>() || error.chain().any(|cause| cause.is::<CorruptIndex>())
 }

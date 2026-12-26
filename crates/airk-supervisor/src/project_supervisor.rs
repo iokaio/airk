@@ -14,6 +14,7 @@ use crate::worker_transport::StreamFrames;
 use airk_core::{
     identity::Incarnation,
     service::{ControlResponse, MAX_FRAME_BYTES, ProjectBinding, QueryAllowance, WorkerIdentity},
+    source_policy::OversizedIndex,
 };
 use airk_kernel::service_broker::{Broker, new_instance_id};
 use airk_store::service::{ProjectLease, registry::ServiceRegistry};
@@ -34,6 +35,9 @@ use std::{
 };
 use tokio::sync::oneshot;
 
+mod resident_pressure;
+pub use crate::resident_idle::{ResidentDemand, ResidentRead};
+use resident_pressure::Pressure;
 mod worker_resource_drains;
 use worker_resource_drains::WorkerResourceDrains;
 mod source_looks;
@@ -55,11 +59,15 @@ pub type NativeCatalogCoordinator =
 #[derive(Debug, Clone, Copy)]
 pub enum ConnectionSetupPending {
     Queue,
+    /// A free place is briefly held for an earlier foreground reader.
+    ResidentTurn,
     Draining,
     /// Memory pressure or policy refused another resident.
     ResidentCapacity,
     /// An open resident slot lacks the reservation needed to start a worker.
     ResidentMemoryBudget,
+    /// An idle resident is being considered for early exit.
+    ResidentMemoryReclaim,
     /// The resident-project cap is reached; others are resident. Same code as
     /// `ResidentCapacity`, plus the cap for the user-facing message.
     ResidentCap {
@@ -71,11 +79,12 @@ pub enum ConnectionSetupPending {
 impl ConnectionSetupPending {
     pub fn code(self) -> &'static str {
         match self {
-            Self::Queue => "catalog_connection_busy",
+            Self::Queue | Self::ResidentTurn => "catalog_connection_busy",
             Self::Draining => "previous_workers_draining",
-            Self::ResidentCapacity | Self::ResidentMemoryBudget | Self::ResidentCap { .. } => {
-                "project_capacity_busy"
-            }
+            Self::ResidentCapacity
+            | Self::ResidentMemoryBudget
+            | Self::ResidentMemoryReclaim
+            | Self::ResidentCap { .. } => "project_capacity_busy",
             Self::RestartBackoff => "project_restart_backoff",
             Self::RestartExhausted => airk_core::service_resources::WORKER_START_EXHAUSTED,
         }
@@ -546,6 +555,7 @@ impl ChildWorker {
         allowance: airk_core::service_resources::WorkAllowance,
         watch: Option<airk_core::index_freshness::WatchOpening>,
     ) -> Result<()> {
+        self.resume_resident()?;
         ensure!(
             self.read_settlement.is_none(),
             "native read worker is retiring"
@@ -724,6 +734,7 @@ enum Envelope {
     },
     Connect {
         project: ProjectBinding,
+        demand: ResidentDemand,
         reply: oneshot::Sender<ControlResponse>,
     },
     RestartProject {
@@ -731,13 +742,47 @@ enum Envelope {
         expected: Option<WorkerIdentity>,
         reply: oneshot::Sender<ControlResponse>,
     },
+    WakeWorkControl {
+        project: ProjectBinding,
+    },
 }
 
 pub enum ResourceUpdate {
     Replace(airk_core::service_resources::ResourceConfiguration),
 }
 
+/// Takes what a worker measured after its scan failed because the index was over
+/// a size limit. A full or closed queue gives it back, so that the supervisor
+/// can offer it again.
+pub trait OversizedIndexReporter: Send + Sync {
+    fn try_report(
+        &self,
+        project: ProjectBinding,
+        measured: Box<OversizedIndex>,
+    ) -> std::result::Result<(), Box<OversizedIndex>>;
+}
+type OversizedPort = Arc<Mutex<Option<Arc<dyn OversizedIndexReporter>>>>;
+
+/// Offer what is still waiting to the service. What it cannot take now stays.
+fn report_oversized(
+    port: &OversizedPort,
+    waiting: &mut BTreeMap<ProjectBinding, Box<OversizedIndex>>,
+) {
+    if waiting.is_empty() {
+        return;
+    }
+    let Some(reporter) = port.lock().ok().and_then(|port| port.clone()) else {
+        return;
+    };
+    for (project, measured) in std::mem::take(waiting) {
+        if let Err(measured) = reporter.try_report(project, measured) {
+            waiting.insert(project, measured);
+        }
+    }
+}
+
 pub struct Supervisor {
+    oversized: OversizedPort,
     checkpoint_closed: Arc<std::sync::atomic::AtomicBool>,
     resources: Arc<Mutex<ResourceCache>>,
     sender: Option<Arc<SyncSender<Envelope>>>,
@@ -761,8 +806,13 @@ fn checkpoint_workers(
     let until = Instant::now() + Duration::from_secs(10);
     let engine = airk_host::runtime_pair::engine_identity()?;
     let mut observed = Vec::new();
-    for worker in workers.values_mut() {
+    for worker in workers.values() {
         ensure!(worker.read_settlement.is_none(), CheckpointResourcesPending);
+        worker
+            .resume_resident()
+            .map_err(|_| CheckpointResourcesPending)?;
+    }
+    for worker in workers.values_mut() {
         ensure!(
             Instant::now() < until,
             "worker checkpoint observation budget expired"
@@ -972,6 +1022,8 @@ struct WorkerAdmission<'a> {
     policy: &'a Mutex<Broker>,
     resources: &'a mut airk_kernel::service_resources::Resources,
     drains: &'a mut WorkerResourceDrains,
+    pressure: &'a mut Pressure,
+    demand: Option<&'a ResidentDemand>,
 }
 
 fn begin_worker_exit(
@@ -999,6 +1051,49 @@ fn begin_worker_exit(
     drop(child);
     drains.child_reaped(identity)?;
     Ok(())
+}
+
+fn stop_idle_exits(
+    workers: &mut BTreeMap<ProjectBinding, ChildWorker>,
+    drains: &mut WorkerResourceDrains,
+    resources: &mut airk_kernel::service_resources::Resources,
+) {
+    let retiring: Vec<_> = workers
+        .iter()
+        .filter_map(|(project, worker)| worker.idle_retiring().then_some(*project))
+        .collect();
+    for project in retiring {
+        resources.forget_pending(project);
+        let _ = begin_worker_exit(workers, project, drains);
+    }
+}
+
+fn apply_resource_configuration(
+    root: &Path,
+    workers: &mut BTreeMap<ProjectBinding, ChildWorker>,
+    drains: &mut WorkerResourceDrains,
+    resources: &mut airk_kernel::service_resources::Resources,
+    policy: &Mutex<Broker>,
+    configuration: &airk_core::service_resources::ResourceConfiguration,
+) -> Result<()> {
+    configuration.validate()?;
+    for worker in workers.values() {
+        let _ = worker.resume_resident();
+    }
+    stop_idle_exits(workers, drains, resources);
+    for worker in workers
+        .values_mut()
+        .filter(|worker| !worker.exiting && !worker.idle_retiring())
+    {
+        let identity = worker.identity.context("project identity missing")?;
+        worker.configure_queries(configuration.query_concurrency)?;
+        policy
+            .lock()
+            .map_err(|_| anyhow::anyhow!("service policy unavailable"))?
+            .configure_queries(identity, configuration.query_concurrency, Instant::now())?;
+    }
+    resources.reconfigure(configuration.clone())?;
+    airk_host::service_resource_policy::save(root, configuration)
 }
 
 /// One in-process owner asked to stop. It stays here, with its admission,
@@ -1314,58 +1409,90 @@ fn start_worker(
         policy,
         resources,
         drains,
+        pressure,
+        demand,
     } = admission;
     let project = registration.binding;
-    if let Some(gate) = catalog_gate {
-        gate.require_worker_start(project)?;
-    }
-    if let Some(worker) = workers.get(&project) {
-        ensure!(!worker.exiting, ConnectionSetupPending::Draining);
+    let preflight: Result<Option<ServiceRegistry>> = (|| {
+        if let Some(gate) = catalog_gate {
+            gate.require_worker_start(project)?;
+        }
+        if let Some(worker) = workers.get(&project) {
+            ensure!(!worker.exiting, ConnectionSetupPending::Draining);
+            ensure!(
+                worker.read_settlement.is_none(),
+                ConnectionSetupPending::Draining
+            );
+            ensure!(worker.derived == derived, "project owner role is draining");
+            worker.resume_resident()?;
+            return Ok(None);
+        }
         ensure!(
-            worker.read_settlement.is_none(),
+            drains.for_project(project).is_empty(),
             ConnectionSetupPending::Draining
         );
-        ensure!(worker.derived == derived, "project owner role is draining");
+        // A previous owner keeps its lease until actual exit.
+        ensure!(!stopping_project(project), ConnectionSetupPending::Draining);
+        let saved = ServiceRegistry::open_saved(root)?;
+        let circuit = saved.recovery_budget(
+            &project.to_string(),
+            airk_host::runtime_pair::engine_identity()?,
+        )?;
+        reconcile_worker_circuit(backoff, project, circuit, Instant::now(), unix_ms()?);
+        if let Some((until, attempts)) = backoff.get(&project) {
+            if *attempts >= 3 {
+                settle_failed_start(root, instance, project);
+                return Err(ConnectionSetupPending::RestartExhausted.into());
+            }
+            ensure!(
+                Instant::now() >= *until,
+                ConnectionSetupPending::RestartBackoff
+            );
+        }
+        Ok(Some(saved))
+    })();
+    let Some(saved) = preflight.inspect_err(|_| pressure.admitted(project, workers))? else {
+        pressure.admitted(project, workers);
         return Ok(());
-    }
-    ensure!(
-        drains.for_project(project).is_empty(),
-        ConnectionSetupPending::Draining
-    );
-    // A previous in-process owner, including a quarantined one or one that
-    // failed to start, keeps this project until its exit is observed.
-    ensure!(!stopping_project(project), ConnectionSetupPending::Draining);
-    let saved = ServiceRegistry::open_saved(root)?.recovery_budget(
-        &project.to_string(),
-        airk_host::runtime_pair::engine_identity()?,
-    )?;
-    reconcile_worker_circuit(backoff, project, saved, Instant::now(), unix_ms()?);
-    if !resources.may_start_resident() {
-        use airk_core::service_resources::WaitReason;
-        let pending = match resources.resident_wait_reason() {
+    };
+    use airk_core::service_resources::WaitReason;
+    let now = Instant::now();
+    pressure.prune(now);
+    let free = resources.available_resident_places();
+    if free == 0 {
+        let reason = resources.resident_wait_reason();
+        let reclaiming = if let Some(demand) = demand
+            && matches!(
+                reason,
+                Some(WaitReason::ResidentCapacity | WaitReason::MemoryBudget)
+            ) {
+            pressure.wait(project, demand, now);
+            pressure.ask_for_exit(workers, resources, &saved, now)
+        } else {
+            false
+        };
+        let pending = match reason {
             Some(WaitReason::ResidentCapacity) => ConnectionSetupPending::ResidentCap {
                 resident_limit: resources.snapshot().resident_limit,
             },
+            Some(WaitReason::MemoryBudget) if reclaiming => {
+                ConnectionSetupPending::ResidentMemoryReclaim
+            }
             Some(WaitReason::MemoryBudget) => ConnectionSetupPending::ResidentMemoryBudget,
-            _ => ConnectionSetupPending::ResidentCapacity,
+            _ => {
+                pressure.admitted(project, workers);
+                ConnectionSetupPending::ResidentCapacity
+            }
         };
         return Err(pending.into());
     }
-    if backoff
-        .get(&project)
-        .is_some_and(|(_, attempts)| *attempts >= 3)
-    {
-        // New requests cannot remain pending behind an already exhausted circuit.
-        // This also covers an activated child that exited before accepting work.
-        settle_failed_start(root, instance, project);
+    if pressure.holds_place(project, free) {
+        if let Some(demand) = demand {
+            pressure.wait(project, demand, now);
+        }
+        return Err(ConnectionSetupPending::ResidentTurn.into());
     }
-    if let Some((until, attempts)) = backoff.get(&project) {
-        ensure!(*attempts < 3, ConnectionSetupPending::RestartExhausted);
-        ensure!(
-            Instant::now() >= *until,
-            ConnectionSetupPending::RestartBackoff
-        );
-    }
+    pressure.admitted(project, workers);
     let spawn = || -> Result<ChildWorker> {
         if !derived && ServiceRegistry::open_saved(root)?.project_setup_pending(project)? {
             airk_host::service_registration::prepare_storage(root, project)?;
@@ -1507,6 +1634,8 @@ impl Supervisor {
             waiting: BTreeMap::new(),
         }));
         let resource_cache = resources.clone();
+        let oversized = OversizedPort::default();
+        let oversized_port = oversized.clone();
         let thread = std::thread::Builder::new()
             .name("airk-project-supervisor".into())
             .spawn(move || {
@@ -1515,6 +1644,7 @@ impl Supervisor {
                 let mut catalog_gate: Option<airk_catalog_control::catalog_admission::NativeCatalogAdmission> = None;
                 let mut registry: Option<ServiceRegistry> = None;
                 let mut backoff = BTreeMap::<ProjectBinding, (Instant, u32)>::new();
+                let mut oversized = BTreeMap::<ProjectBinding, Box<OversizedIndex>>::new();
                 // Projects whose in-process owner is quarantined, with its reason.
                 let mut quarantined = BTreeMap::<ProjectBinding, &'static str>::new();
                 let mut waiting = BTreeMap::<ProjectBinding, WaitSample>::new();
@@ -1522,6 +1652,7 @@ impl Supervisor {
                 let mut predecessors: Option<Vec<ProjectBinding>> = None;
                 let mut resources = initial;
                 let mut resource_drains = WorkerResourceDrains::default();
+                let mut resident_pressure = Pressure::default();
                 let mut configuration_error = configuration_error;
                 let mut pending_after = None;
                 let mut source_after = None;
@@ -1531,6 +1662,7 @@ impl Supervisor {
                 let mut next_recovery_check=Instant::now();
                 let mut source_looks = SourceLooks::default();
                 let mut checkpoint_frozen = false;
+                let mut woken_work_control = std::collections::BTreeSet::<ProjectBinding>::new();
                 loop {
                     if checkpoint_frozen {
                         match receiver.recv_timeout(Duration::from_millis(250)) {
@@ -1541,6 +1673,7 @@ impl Supervisor {
                         }
                         continue;
                     }
+                    stop_idle_exits(&mut workers, &mut resource_drains, &mut resources);
                     // An owner that reported itself stuck is stopped now; the
                     // poll below quarantines it. Nothing here waits for it.
                     let stuck: Vec<_> = workers.iter().filter(|(_, worker)| worker.quarantine_reason().is_some()).map(|(project, _)| *project).collect();
@@ -1790,12 +1923,16 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks: 
                         );
                         let _ = begin_worker_exit(&mut workers, project, &mut resource_drains);
                     }
-                    match receiver.recv_timeout(Duration::from_millis(250)) {
+                    resident_pressure.observe_exit(&workers, &resource_drains);
+                    match receiver.recv_timeout(resident_pressure.poll_delay(Instant::now())) {
                         Ok(Envelope::SettleRead { identity, operation_id }) => {
                             if let Some(worker) = workers.get_mut(&identity.project)
                                 && worker.identity == Some(identity)
                                 && worker.read_settlement.is_none()
                             {
+                                // The lost read still owns its settlement. Stop a
+                                // provisional idle exit; an agreed exit settles by reap.
+                                let _ = worker.resume_resident();
                                 worker.read_settlement = Some(ReadSettlement::new(operation_id));
                                 resources.forget_pending(identity.project);
                             }
@@ -1812,7 +1949,8 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks: 
                         Ok(Envelope::Catalog { gate, operation, reply }) => {
                             let result = catalog::execute(&mut catalog_gate, gate, *operation, &mut workers,
                                 &mut registry, &root, instance, may_allocate, &mut backoff,
-                                WorkerAdmission { log: &log, policy: &policy, resources: &mut resources, drains: &mut resource_drains }, hooks.clone());
+                                WorkerAdmission { log: &log, policy: &policy, resources: &mut resources, drains: &mut resource_drains,
+                                    pressure: &mut resident_pressure, demand: None }, hooks.clone());
                             catalog::send_reply(&reply, result);
                         },
                         Ok(Envelope::ReuseOptional {reservation,warm_extra_bytes,reply})=> {
@@ -1830,21 +1968,13 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks: 
                         Ok(Envelope::ConfigureResources { update, reply }) => {
                             let previous = resources.snapshot().configuration;
                             let ResourceUpdate::Replace(configuration) = update;
-                            let result = (|| -> Result<()> {
-                                configuration.validate()?;
-                                for worker in workers.values_mut() {
-                                    let identity = worker.identity.context("project identity missing")?;
-                                    worker.configure_queries(configuration.query_concurrency)?;
-                                    policy.lock().map_err(|_| anyhow::anyhow!("service policy unavailable"))?
-                                        .configure_queries(identity, configuration.query_concurrency, Instant::now())?;
-                                }
-                                resources.reconfigure(configuration.clone())?;
-                                airk_host::service_resource_policy::save(&root, &configuration)
-                            })();
+                            let result = apply_resource_configuration(
+                                &root, &mut workers, &mut resource_drains, &mut resources, &policy, &configuration,
+                            );
                             if result.is_err() {
                                 // Never publish a setting before native owners acknowledge it.
                                 // Restore accepted policy; failed acknowledgements remain explicit.
-                                for worker in workers.values_mut() {
+                                for worker in workers.values_mut().filter(|worker| !worker.exiting && worker.resume_resident().is_ok()) {
                                     let _ = worker.configure_queries(previous.query_concurrency);
                                     if let (Some(identity), Ok(mut policy)) = (worker.identity, policy.lock()) {
                                         let _ = policy.configure_queries(identity, previous.query_concurrency, Instant::now());
@@ -1873,7 +2003,7 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks: 
                             }
                             let _ = reply.send(response);
                         }
-                        Ok(Envelope::Connect { project, reply }) => {
+                        Ok(Envelope::Connect { project, demand, reply }) => {
                             let unregistered = registry.as_ref().is_some_and(|registry| {
                                 matches!(registry.is_registered(project), Ok(false))
                             });
@@ -1895,6 +2025,8 @@ WorkerAdmission {
                                         policy: &policy,
                                         resources: &mut resources,
                                     drains: &mut resource_drains,
+                                    pressure: &mut resident_pressure,
+                                    demand: Some(&demand),
                                     })?;
                                 workers
                                     .get_mut(&project)
@@ -1902,8 +2034,8 @@ WorkerAdmission {
                                     .grant()
                             })()
                             .unwrap_or_else(|error: anyhow::Error| ControlResponse::Failure {
-                                code: if matches!(error.downcast_ref::<ConnectionSetupPending>(), Some(ConnectionSetupPending::RestartExhausted)) {
-                                    ConnectionSetupPending::RestartExhausted.code()
+                                code: if let Some(pending @ (ConnectionSetupPending::RestartExhausted | ConnectionSetupPending::Draining)) = error.downcast_ref::<ConnectionSetupPending>() {
+                                    pending.code()
                                 } else if unregistered {
                                     "project_unregistered"
                                 } else if may_allocate {
@@ -1961,6 +2093,9 @@ WorkerAdmission {
                                 }
                             };
                             let _ = reply.send(response);
+                        }
+                        Ok(Envelope::WakeWorkControl { project }) => {
+                            woken_work_control.insert(project);
                         }
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -2046,6 +2181,8 @@ WorkerAdmission {
                                     policy: &policy,
                                     resources: &mut resources,
                                 drains: &mut resource_drains,
+                                pressure: &mut resident_pressure,
+                                demand: None,
                                 });
                         }
                         // A quarantined previous owner ends the restart too:
@@ -2098,6 +2235,8 @@ WorkerAdmission {
                                     policy: &policy,
                                     resources: &mut resources,
                                 drains: &mut resource_drains,
+                                pressure: &mut resident_pressure,
+                                demand: None,
                                 });
                         }
                     }
@@ -2131,6 +2270,10 @@ WorkerAdmission {
                                         .is_none_or(|worker| worker.derived != derived)
                                     {
                                         sample_wait(&mut waiting, project, job.id, airk_core::service_resources::WaitReason::WorkerRoleChange);
+                                        resources.forget_pending(project);
+                                        continue;
+                                    }
+                                    if workers.get(&project).is_some_and(|worker| worker.resume_resident().is_err()) {
                                         resources.forget_pending(project);
                                         continue;
                                     }
@@ -2168,7 +2311,9 @@ WorkerAdmission {
                         // after the registry has recorded it. News from the
                         // watcher is passed on at once.
                         let watch = source_continuity.reading(*project);
-                        if worker.last_status.elapsed() < Duration::from_secs(1)
+                        let woken = woken_work_control.remove(project);
+                        if !woken
+                            && worker.last_status.elapsed() < Duration::from_secs(1)
                             && worker.last_reading == watch
                         {
                             continue;
@@ -2268,6 +2413,16 @@ WorkerAdmission {
                                         );
                                         }
                                     }
+                                    // The job is settled, so the service can judge
+                                    // whether it is still the last scan.
+                                    if let Some(measured) = observation.oversized
+                                        && resources
+                                            .running(*project)
+                                            .is_some_and(|grant| grant.job == measured.job)
+                                        && measured.validate().is_ok()
+                                    {
+                                        oversized.insert(*project, measured);
+                                    }
                                     let configuration_finished = resources.running(*project).is_some_and(|grant| registry.as_ref().is_some_and(|registry| registry.configuration_work(grant.job).ok().flatten().is_some()));
                                     let _ = resources.finished(identity, finished);
                                     if configuration_finished && let (Some(gate),Some(registry)) = (catalog_gate.as_ref(),registry.as_ref()) {
@@ -2285,6 +2440,16 @@ WorkerAdmission {
                             }
                         }
                     }
+                    report_oversized(&oversized_port, &mut oversized);
+                    woken_work_control.retain(|project| workers.contains_key(project));
+                    stop_idle_exits(&mut workers, &mut resource_drains, &mut resources);
+                    // An old scheduler entry must not send work to an owner
+                    // still considering a retirement offer.
+                    for (project, worker) in &workers {
+                        if worker.scope.as_ref().is_some_and(|scope| scope.idle.has_offer_or_exit()) {
+                            resources.forget_pending(*project);
+                        }
+                    }
                     loop {
                         let Ok(Some(grant)) = resources.next(Instant::now()) else {
                             break;
@@ -2296,6 +2461,10 @@ WorkerAdmission {
                                 .as_ref()
                                 .and_then(|registry| registry.watch_opening(project, reading).ok());
                             if let Err(error) = worker.run_job(grant, watch) {
+                                if worker.idle_retiring() {
+                                    let _ = begin_worker_exit(&mut workers, project, &mut resource_drains);
+                                    continue;
+                                }
                                 trace_worker_control_failure(project, "run job", &error);
                                 if clean_disconnected_exit(&mut worker.child, &error) {
                                     clean_exits.insert(project);
@@ -2348,6 +2517,7 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks: 
                 if let Ok(mut policy) = policy.lock() { policy.ownership_lost(); }
             })?;
         Ok(Self {
+            oversized,
             checkpoint_closed,
             resources,
             sender: Some(Arc::new(sender)),
@@ -2355,9 +2525,26 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks: 
         })
     }
 
+    pub fn set_oversized_reporter(&self, reporter: Arc<dyn OversizedIndexReporter>) -> Result<()> {
+        let mut port = self
+            .oversized
+            .lock()
+            .map_err(|_| anyhow::anyhow!("oversized-index port unavailable"))?;
+        ensure!(port.is_none(), "oversized-index port is already bound");
+        *port = Some(reporter);
+        Ok(())
+    }
+
     pub fn begin_checkpoint(&self) {
         self.checkpoint_closed
             .store(true, std::sync::atomic::Ordering::Release);
+    }
+    /// Deliver updated work control (such as cancellation) to `project`'s
+    /// worker without waiting for the 1-second status cadence.
+    pub fn wake_work_control(&self, project: ProjectBinding) {
+        if let Some(sender) = &self.sender {
+            let _ = sender.try_send(Envelope::WakeWorkControl { project });
+        }
     }
     pub async fn reuse_optional(
         &self,
@@ -2491,6 +2678,7 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks: 
             queue
                 .try_send(Envelope::Connect {
                     project,
+                    demand: ResidentDemand::one_shot(Instant::now()),
                     reply: sender,
                 })
                 .is_err()
@@ -2956,6 +3144,7 @@ mod tests {
         let mut resources =
             airk_kernel::service_resources::Resources::new(Default::default(), 8, Some(64 << 30))?;
         let mut drains = WorkerResourceDrains::default();
+        let mut pressure = Pressure::default();
         let (mut workers, mut backoff) = (BTreeMap::new(), BTreeMap::new());
         let context = || WorkerOwnerContext {
             root: &root,
@@ -2981,6 +3170,8 @@ mod tests {
                         policy: &policy,
                         resources: &mut resources,
                         drains,
+                        pressure: &mut pressure,
+                        demand: None,
                     },
                 )
             };
@@ -3206,6 +3397,511 @@ mod tests {
                 &mut child.0,
                 &anyhow::anyhow!("invalid protocol reply")
             ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn wake_work_control_delivers_cancellation_before_status_cadence() -> Result<()> {
+        use airk_core::service::{JobKind, JobState};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let owner = airk_host::test_support::tempdir()?;
+        let root = owner.path().join("runtime");
+        local_ipc::prepare_root(&root)?;
+        let root = root.canonicalize()?;
+        let source = owner.path().join("source");
+        let data = owner.path().join("data");
+        std::fs::create_dir(&source)?;
+        std::fs::create_dir(&data)?;
+        std::fs::write(source.join("memo.md"), "# Wake proof\n")?;
+
+        let service = new_instance_id()?;
+        let ownership = Arc::new(airk_store::service::ServiceLease::acquire(&root)?);
+        let mut registry = ServiceRegistry::open(&root, service)?;
+        airk_store::service::data_scope::bind(&data, &root, registry.incarnation()?)?;
+        let registration = airk_kernel::service_projects::registration(&source, &data, "wake")?;
+        registry.register(&registration)?;
+        let project = registration.binding;
+
+        // Build an initial index so a Verify job enters verify_database.
+        airk_kernel::Kernel::open_service_collection(&source, Some(data.clone()), "wake")?
+            .index()?;
+
+        let entered = Arc::new(AtomicBool::new(false));
+        let exited = Arc::new(AtomicBool::new(false));
+        let hook_entered = entered.clone();
+        let hook_exited = exited.clone();
+        struct ResetHook;
+        impl Drop for ResetHook {
+            fn drop(&mut self) {
+                airk_store::index::set_verify_snapshot_sql_hook(None);
+            }
+        }
+        let _hook = ResetHook;
+        airk_store::index::set_verify_snapshot_sql_hook(Some(Arc::new(
+            move |_connection: &rusqlite::Connection| {
+                hook_entered.store(true, Ordering::Release);
+                // Exercise the same in-memory cancellation check used by Index,
+                // Reconcile, Rebuild and Configure (`service_execution::checkpoint`),
+                // which observes `owner.canceled` only when the supervisor delivers
+                // `WorkStatus { control: Some(WorkControl { canceled: true, .. }) }`.
+                let guard_deadline = Instant::now() + Duration::from_secs(10);
+                let outcome = loop {
+                    if let Err(error) = airk_kernel::service_execution::checkpoint() {
+                        break Err(error);
+                    }
+                    if Instant::now() >= guard_deadline {
+                        break Ok(());
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                };
+                hook_exited.store(true, Ordering::Release);
+                outcome
+            },
+        )));
+
+        let (log, _guard) = airk_host::service_logs::Log::start(root.clone(), service);
+        let policy = Arc::new(Mutex::new(Broker::new(
+            service,
+            airk_kernel::service_broker::BrokerLimits::service(),
+        )?));
+        let source_telemetry = Arc::new(AtomicBool::new(false));
+        let source_continuity = crate::source_supervisor::ContinuityBoard::default();
+        let supervisor = Supervisor::start(
+            root.clone(),
+            service,
+            policy,
+            source_telemetry,
+            source_continuity,
+            log,
+            ownership,
+            crate::runtime_metadata::project_worker_hooks(),
+        )?;
+
+        // Enqueue a manual Verify job so the supervisor starts the worker and runs it.
+        let (namespace, epoch) = registry.request_epoch()?;
+        let job = registry.enqueue(
+            project,
+            service,
+            &airk_core::service::RequestKey {
+                namespace,
+                epoch,
+                nonce: new_instance_id()?,
+            },
+            JobKind::Verify,
+        )?;
+
+        // Wait until the worker enters SQLite verify_database.
+        let enter_deadline = Instant::now() + Duration::from_secs(15);
+        while !entered.load(Ordering::Acquire) {
+            ensure!(
+                Instant::now() < enter_deadline,
+                "Verify job did not enter SQLite verify_database"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        // Wait for one fresh WorkStatus observation so worker.last_status is < 25 ms old
+        // and the 1-second periodic status cadence will not fire for ~950 ms.
+        let initial_observed = registry
+            .progress_observation(project)?
+            .map(|obs| obs.observed_unix_ms);
+        let status_deadline = Instant::now() + Duration::from_secs(5);
+        while registry
+            .progress_observation(project)?
+            .map(|obs| obs.observed_unix_ms)
+            == initial_observed
+        {
+            ensure!(
+                Instant::now() < status_deadline,
+                "fresh WorkStatus observation did not arrive"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let after_fresh_status = Instant::now();
+
+        // Mark cancellation in the registry WITHOUT waking the supervisor first:
+        // verify_database only reads owner.canceled (set via WorkStatus), so the 1 s
+        // status gate must still hold for 300 ms without wake_work_control.
+        registry.request_cancellation(job.id)?;
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            !exited.load(Ordering::Acquire),
+            "cancellation arrived without wake_work_control during the 1 s status window"
+        );
+
+        // Now wake the supervisor: WorkControl { canceled: true } must arrive promptly
+        // and interrupt SQLite well before the 1-second status cadence elapses.
+        let wake_at = Instant::now();
+        supervisor.wake_work_control(project);
+        let wake_deadline = wake_at + Duration::from_millis(400);
+        while !exited.load(Ordering::Acquire) {
+            ensure!(
+                Instant::now() < wake_deadline,
+                "wake_work_control did not deliver cancellation promptly ({:?} after wake)",
+                wake_at.elapsed()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            after_fresh_status.elapsed() < Duration::from_millis(900),
+            "SQLite interrupt took {:?} after fresh status, exceeding the 1 s cadence proof",
+            after_fresh_status.elapsed()
+        );
+
+        let settle_deadline = Instant::now() + Duration::from_secs(10);
+        while registry.job(job.id)?.state != JobState::Canceled {
+            ensure!(
+                Instant::now() < settle_deadline,
+                "canceled Verify job did not settle: {:?}",
+                registry.job(job.id)?
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(supervisor);
+        Ok(())
+    }
+
+    #[test]
+    fn ruling6_worker_cleanup_pass_credits_policy_receipt_and_replays_clean_local_receipt()
+    -> Result<()> {
+        use airk_core::{
+            catalog_fences::{FencePlan, FencePreparation, WorkerDrainObligation},
+            catalog_management::{CatalogOperation, CatalogRequest, catalog_operation_id},
+            catalog_policy::SourcePolicyApplyReport,
+            identity::Sha256Digest,
+            index_catalog::{CatalogRevision, DenyId, PathScope, ScopeAtom},
+            service::{JobKind, JobOutcome, JobState, RequestKey},
+            service_configuration::{ConfigurationRequest, ProjectConfiguration},
+            source_policy::{DenyReason, DenyRule, PolicyChange, SourcePolicy, SourceRoot},
+        };
+        use std::sync::atomic::AtomicBool;
+
+        let owner = airk_host::test_support::tempdir()?;
+        let base = owner.path().canonicalize()?;
+        let root = base.join("runtime");
+        local_ipc::prepare_root(&root)?;
+        let service = new_instance_id()?;
+
+        // Bootstrap authority-1 catalog and one folder so `scopes_required == true`.
+        drop(airk_host::catalog_test_fixture::authority_one(
+            &root, service,
+        )?);
+        let (index_id, project, source_dir, data_dir, collection, op_id, policy) = {
+            let ownership = airk_store::service::ServiceLease::acquire(&root)?;
+            let mut registry = ServiceRegistry::open_for_service(&ownership, service)?;
+            registry.record_service_instance(&ownership, service)?;
+            let folder = airk_host::catalog_test_fixture::empty_folder(&mut registry, &base, 91)?;
+            let index_id = folder.index_id;
+            let root_id = folder.source_ids[0];
+            let sql = rusqlite::Connection::open(root.join("service-1.4.sqlite3"))?;
+            let (binding_str, collection, source_rev_u64): (String, String, u64) = sql.query_row(
+                "SELECT active_registration, collection, source_revision FROM index_definitions WHERE id=?1",
+                [index_id.to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)? as u64)),
+            )?;
+            let project: ProjectBinding = binding_str.parse()?;
+            let registered = registry.get(project)?;
+            let source_dir = std::path::PathBuf::from(&registered.registration.root);
+            let data_dir = std::path::PathBuf::from(&registered.registration.data_root);
+            std::fs::create_dir_all(source_dir.join("blocked"))?;
+            std::fs::write(source_dir.join("public.rs"), "pub fn public_keep() {}\n")?;
+            std::fs::write(
+                source_dir.join("blocked/secret.rs"),
+                "pub fn secret_drop() {}\n",
+            )?;
+            airk_store::service::data_scope::bind(&data_dir, &root, registry.incarnation()?)?;
+            airk_kernel::Kernel::open_service_collection(
+                &source_dir,
+                Some(data_dir.clone()),
+                &collection,
+            )?
+            .index()?;
+
+            let rule_id = DenyId::from_identity(Incarnation::from_bytes([161; 16]));
+            let selector = ScopeAtom {
+                source_root_id: root_id,
+                kind: PathScope::Subtree,
+                path: "blocked".into(),
+            };
+            let (ns, epoch) = registry.saved_request_epoch()?;
+            let catalog_rev = registry.catalog_state()?.unwrap().revision;
+            let caller = Incarnation::from_bytes([162; 16]);
+            let key = RequestKey {
+                namespace: ns,
+                epoch,
+                nonce: Incarnation::from_bytes([163; 16]),
+            };
+            let op_id = catalog_operation_id(caller, &key)?;
+            let policy = SourcePolicy {
+                schema: airk_core::source_policy::POLICY_SCHEMA.into(),
+                index_id,
+                owner_binding: project,
+                namespace: "collections-1.4".into(),
+                collection: collection.clone(),
+                epoch: CatalogRevision::INITIAL,
+                roots: vec![SourceRoot {
+                    id: root_id,
+                    canonical_path: registered.registration.root.clone(),
+                    aliases: Vec::new(),
+                    owner: true,
+                }],
+                positive_includes: None,
+                denies: vec![DenyRule {
+                    rule_id,
+                    source_root_id: root_id,
+                    kind: PathScope::Subtree,
+                    path: "blocked".into(),
+                    reason: DenyReason::Trim,
+                    created_epoch: CatalogRevision::INITIAL,
+                    size: None,
+                }],
+                generated_files: None,
+            };
+            let req = CatalogRequest {
+                caller,
+                key,
+                expected_catalog_revision: catalog_rev,
+                operation: CatalogOperation::ChangeIndexPolicy {
+                    id: index_id,
+                    expected_source_revision: CatalogRevision::try_from(source_rev_u64)?,
+                    expected_policy_epoch: 0,
+                    expected_policy_digest: None,
+                    change: PolicyChange::Trim { rule_id, selector },
+                    engine_identity: Sha256Digest::from_bytes([164; 32]),
+                    configuration: Box::new(ConfigurationRequest {
+                        prepare: false,
+                        incarnation: ns,
+                        settings: project,
+                        configuration: ProjectConfiguration::ApplySourcePolicy {
+                            policy: Box::new(policy.clone()),
+                            operation_id: op_id,
+                        },
+                    }),
+                },
+            };
+            let digest = registry.catalog_preview(&req)?.identity()?;
+            let plan = FencePlan::new(Incarnation::from_bytes([165; 16]), 1, vec![])?
+                .with_worker_obligation(WorkerDrainObligation {
+                    index_id,
+                    backing: project,
+                    workers: vec![],
+                    providers: vec![],
+                })?;
+            let FencePreparation::Prepared(intent) =
+                registry.catalog_prepare_fence(&req, digest, &plan)?
+            else {
+                anyhow::bail!("expected prepared fence");
+            };
+            registry.catalog_record_fence_confirmations(
+                req.caller,
+                &req.key,
+                intent.prepared_digest,
+                &[],
+            )?;
+            registry.catalog_apply_fenced(&req, digest, intent.prepared_digest)?;
+            (
+                index_id, project, source_dir, data_dir, collection, op_id, policy,
+            )
+        };
+
+        // Pin the first incarnation and rebuild onto a new one so `apply_source_policy`
+        // naturally leaves `physical_cleanup_pending == true` on a real retired incarnation.
+        let prep_kernel = airk_kernel::Kernel::open_service_collection(
+            &source_dir,
+            Some(data_dir.clone()),
+            &collection,
+        )?;
+        let held = prep_kernel.refresh_service_snapshot()?;
+        prep_kernel.rebuild_service(Sha256Digest::from_bytes([166; 32]))?;
+        let pending_report = prep_kernel
+            .with_expected_source_policy(Some(policy.clone()))?
+            .apply_source_policy(&policy, op_id)?;
+        assert!(
+            pending_report.physical_cleanup_pending,
+            "pinned retired incarnation must keep physical cleanup pending"
+        );
+        let initial_reclaimed = pending_report.reclaimed_files;
+        drop(held);
+        drop(prep_kernel);
+
+        {
+            let ownership = airk_store::service::ServiceLease::acquire(&root)?;
+            let mut registry = ServiceRegistry::open_for_service(&ownership, service)?;
+            let snap = registry.catalog_policy_status(index_id)?.unwrap();
+            let mut worker_lease = airk_store::service::ProjectLease::acquire(&root, project)?;
+            registry.admit_worker(&mut worker_lease)?;
+            registry.claim_job_id(&worker_lease, snap.job)?.unwrap();
+            registry.record_configuration_result(
+                &worker_lease,
+                snap.job,
+                &serde_json::to_value(&pending_report)?,
+            )?;
+            registry.complete_job(
+                &worker_lease,
+                snap.job,
+                JobOutcome::Succeeded { revision: None },
+            )?;
+            registry.catalog_record_policy_job(index_id, snap.operation_id)?;
+            assert!(
+                registry
+                    .catalog_policy_status(index_id)?
+                    .unwrap()
+                    .application
+                    .unwrap()
+                    .physical_cleanup_pending
+            );
+        }
+
+        // --- Part 1 (S9): Real Supervisor + project_worker runs one Maintain job; its single
+        // maintenance pass must credit the policy receipt in both local capsule and catalog! ---
+        {
+            let ownership = Arc::new(airk_store::service::ServiceLease::acquire(&root)?);
+            let mut registry = ServiceRegistry::open_for_service(&ownership, service)?;
+            let (ns, epoch) = registry.request_epoch()?;
+            let maintain = registry.enqueue(
+                project,
+                service,
+                &RequestKey {
+                    namespace: ns,
+                    epoch,
+                    nonce: new_instance_id()?,
+                },
+                JobKind::Maintain,
+            )?;
+            let (log, _guard) = airk_host::service_logs::Log::start(root.clone(), service);
+            let broker = Arc::new(Mutex::new(Broker::new(
+                service,
+                airk_kernel::service_broker::BrokerLimits::service(),
+            )?));
+            let supervisor = Supervisor::start(
+                root.clone(),
+                service,
+                broker,
+                Arc::new(AtomicBool::new(false)),
+                crate::source_supervisor::ContinuityBoard::default(),
+                log,
+                ownership,
+                crate::runtime_metadata::project_worker_hooks(),
+            )?;
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while registry.job(maintain.id)?.state != JobState::Succeeded {
+                ensure!(
+                    Instant::now() < deadline,
+                    "S9: Maintain job did not succeed: {:?}",
+                    registry.job(maintain.id)?
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            drop(supervisor);
+            let after_s9 = registry
+                .catalog_policy_status(index_id)?
+                .unwrap()
+                .application
+                .unwrap();
+            assert!(
+                !after_s9.physical_cleanup_pending,
+                "S9: worker maintenance pass must credit catalog policy cleanup receipt"
+            );
+            assert!(
+                after_s9.reclaimed_files > initial_reclaimed,
+                "S9: single maintenance pass must credit reclaimed files ({} > {initial_reclaimed})",
+                after_s9.reclaimed_files
+            );
+            let local_after_s9 = airk_kernel::Kernel::open_service_collection(
+                &source_dir,
+                Some(data_dir.clone()),
+                &collection,
+            )?
+            .applied_source_policy_report()?
+            .unwrap();
+            assert!(
+                !local_after_s9.physical_cleanup_pending,
+                "S9: local policy report must be cleared"
+            );
+        }
+
+        // --- Part 2 (S8): Local capsule is ALREADY clean (`physical_cleanup_pending == false`),
+        // but simulate a prior failed catalog write by setting `physical_cleanup_pending = true`
+        // ONLY in the catalog snapshot. Fresh worker must replay the clean local receipt! ---
+        {
+            let ownership = Arc::new(airk_store::service::ServiceLease::acquire(&root)?);
+            let mut registry = ServiceRegistry::open_for_service(&ownership, service)?;
+            {
+                let sql = rusqlite::Connection::open(root.join("service-1.4.sqlite3"))?;
+                sql.busy_timeout(Duration::from_secs(5))?;
+                let raw: Vec<u8> = sql.query_row(
+                    "SELECT payload FROM index_source_policies WHERE index_id=?1",
+                    [index_id.to_string()],
+                    |r| r.get(0),
+                )?;
+                let mut snap: airk_core::catalog_policy::PolicySnapshot =
+                    serde_json::from_slice(&raw)?;
+                snap.application = Some(SourcePolicyApplyReport {
+                    physical_cleanup_pending: true,
+                    cleanup_error: Some("catalog_write_failed_earlier".into()),
+                    ..pending_report
+                });
+                let encoded = serde_json::to_vec(&snap)?;
+                sql.execute(
+                    "UPDATE index_source_policies SET payload=?1, completion_reserve=zeroblob(4096) WHERE index_id=?2",
+                    rusqlite::params![encoded, index_id.to_string()],
+                )?;
+            }
+            assert!(
+                registry
+                    .catalog_policy_status(index_id)?
+                    .unwrap()
+                    .application
+                    .unwrap()
+                    .physical_cleanup_pending
+            );
+            let (ns, epoch) = registry.request_epoch()?;
+            let maintain2 = registry.enqueue(
+                project,
+                service,
+                &RequestKey {
+                    namespace: ns,
+                    epoch,
+                    nonce: new_instance_id()?,
+                },
+                JobKind::Maintain,
+            )?;
+            let (log, _guard) = airk_host::service_logs::Log::start(root.clone(), service);
+            let broker = Arc::new(Mutex::new(Broker::new(
+                service,
+                airk_kernel::service_broker::BrokerLimits::service(),
+            )?));
+            let supervisor = Supervisor::start(
+                root.clone(),
+                service,
+                broker,
+                Arc::new(AtomicBool::new(false)),
+                crate::source_supervisor::ContinuityBoard::default(),
+                log,
+                ownership,
+                crate::runtime_metadata::project_worker_hooks(),
+            )?;
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while registry.job(maintain2.id)?.state != JobState::Succeeded {
+                ensure!(
+                    Instant::now() < deadline,
+                    "S8: second Maintain job did not succeed: {:?}",
+                    registry.job(maintain2.id)?
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            drop(supervisor);
+            let after_s8 = registry
+                .catalog_policy_status(index_id)?
+                .unwrap()
+                .application
+                .unwrap();
+            assert!(
+                !after_s8.physical_cleanup_pending,
+                "S8: worker startup/maintenance must replay clean local receipt to catalog"
+            );
         }
         Ok(())
     }

@@ -11,8 +11,10 @@ use anyhow::Context;
 use rusqlite::{Connection, params};
 
 mod availability_looks;
+mod busy_registry;
 mod cached_clock_test;
 mod unprepared_reconciliation_tests;
+mod worker_confirmations;
 
 #[test]
 fn accepted_prepared_sql_failure_reports_full_unknown_then_exact_receipt_settles() -> Result<()> {
@@ -641,6 +643,7 @@ fn independent_pending_setup_does_not_wedge_unaffected_issuance_after_prepare_re
         setup_watch: false,
         exclusions: vec![],
         moves: None,
+        generated_files: None,
     };
     let reserved = registry.reserve_index_setup(&setup)?;
     assert_eq!(reserved.stage, SetupStage::Reserved);

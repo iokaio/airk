@@ -1,6 +1,6 @@
 # Known issues
 
-As of AIRK 1.10.2, published 24 December 2026 ([GitHub release](https://github.com/iokaio/airk/releases/tag/v1.10.2)). An entry affects 1.10.0 to 1.10.2 on every platform unless it says otherwise. "No change planned yet" means that no work on the issue is scheduled. To report a new problem, run `airk help report-a-problem` or [open an issue](https://github.com/iokaio/airk-feedback/issues/new). Report a security problem as [SECURITY.md](../../SECURITY.md) describes, not in a public issue.
+As of AIRK 1.10.3, released 26 December 2026 ([GitHub release](https://github.com/iokaio/airk/releases/tag/v1.10.3)). An entry applies on every platform unless it names a platform. Each entry states which versions it covers when its scope is known. "No change planned yet" means that no work on the issue is scheduled. To report a new problem, run `airk help report-a-problem` or [open an issue](https://github.com/iokaio/airk-feedback/issues/new). Report a security problem as [SECURITY.md](../../SECURITY.md) describes, not in a public issue.
 
 For maintainers: this page owns the list of open issues, and other pages link to it. Update it in the same pull request as each release note. Each status comes from the [1.10 delivery record](../campaigns/trim/ledger.md). The notes for [1.10.0](release-1.10.0.md#known-issues), [1.10.1](release-1.10.1.md#known-issues) and [1.10.2](release-1.10.2.md#known-issues) keep the lists as published.
 
@@ -22,6 +22,22 @@ For maintainers: this page owns the list of open issues, and other pages link to
 
 **Status.** Open. No change planned yet.
 
+### After Setup is refused, Install does not work in the same window
+
+**Affects:** 1.10.2 and 1.10.3 on Windows. If Setup stops before it changes anything, for example because an index is in use, **Back** and then **Install** end with "AIRK could not retain its setup recovery request."
+
+**Workaround.** Close Setup and start it again.
+
+**Status.** Open. Planned for 1.10.4.
+
+### Setup leaves the folder of a setup that failed and was continued
+
+**Affects:** 1.10.3 on Windows. If Setup fails after its changes began and you finish it with the retained request, its `airk-setup-recovery-*` folder can stay, with up to about 220 MB. The Setup report names it.
+
+**Workaround.** When AIRK runs and no Setup or removal is open, delete the folder that the report names.
+
+**Status.** Open. Planned for 1.10.4.
+
 ### On Linux and macOS, close AIRK before you repair it
 
 **Affects:** Linux and macOS. A repair stops the service before it looks for other AIRK programs, such as a command in another terminal. If one is open, the repair stops with `installation_files_in_use` and the service stays off. Uninstall also refuses while a program file is missing.
@@ -29,6 +45,25 @@ For maintainers: this page owns the list of open issues, and other pages link to
 **Workaround.** Close the listed programs, then run the command shown after `To finish it, run:`. Running the installer again only prints that command. Before an uninstall that refuses, run `airk service repair`.
 
 **Status.** Open. No change planned yet.
+
+### Setup does not reset a missing or damaged settings database
+
+**Affects:** 1.10.3. Setup can repair missing program files and request index rebuilds. It stops without changing anything when AIRK's settings database or state folder is missing or damaged. Follow the case that matches the message Setup shows:
+
+**Workaround.**
+- **Setup names `service-1.4.sqlite3` and tells you to move the registry files:** Restore `service-1.4.sqlite3` from a backup and run Setup again. Without a backup, stop AIRK, move `service-1.4.sqlite3`, `service-1.4.sqlite3-wal`, `service-1.4.sqlite3-shm`, `service-1.4.owner.json` and `index-catalog-genesis.json` out of the state folder while leaving its `setup` folder in place, move the data folder to another folder, and run Setup again. You will then have to add your folders again. This works whether the program folder is still there or was deleted.
+- **Setup tells you to move the state folder or data folder away:** Restore the state folder from a backup and run Setup again. Without a backup, move the folder or folders Setup names to another folder, then run Setup again to install AIRK fresh. You will then have to add your folders again.
+- **Setup asks you to restore the original state folder (`setup_owner_refused`):** Restore the state folder from a backup and run Setup again. Without a backup, neither repair nor uninstall works in 1.10.3.
+
+**Status.** Open. Automatic recovery for a missing or damaged settings database is planned for 1.10.4.
+
+### Rebuilding an unreadable index can fail after Setup
+
+**Affects.** AIRK 1.10.3. Setup keeps saved service settings and healthy indexes and requests rebuilds for indexes with unreadable or missing storage. A rebuild can fail if AIRK cannot read which index copy to use or that copy is gone.
+
+**Workaround.** Check the folder's status in AIRK Management. If the rebuild fails, open the Storage page for the folder in AIRK Management and choose Review removal, then Remove folder. Use Add folder with a new name and check its exclusions and other settings. The new name gives the folder new index storage. Your source files and the old storage stay in place.
+
+**Status.** Open. Automatic recovery is planned for 1.10.4.
 
 ### AIRK does not run inside a Docker container
 
@@ -66,11 +101,11 @@ For maintainers: this page owns the list of open issues, and other pages link to
 
 ### A portable copy counts its own data as program files
 
-**Affects:** portable copies. In **Admin**, under **Diagnostics**, **Storage**, the size of **Program files** already includes the indexes, settings, cache and logs listed below it. On Windows these paths start with `\\?\`.
+**Affects:** portable copies. In **Admin**, under **Diagnostics**, **Storage**, the size of **Program files** already includes the indexes, settings, cache and logs listed below it.
 
-**Workaround.** Do not add the rows together. Leave the `\\?\` prefix out when you type a path elsewhere.
+**Workaround.** Do not add the rows together.
 
-**Status.** Open. Listed for work after 1.10.
+**Status.** Open. Listed for work after 1.10. (The `\\?\` prefix on Windows storage paths was removed in 1.10.3.)
 
 ## Folders and indexes
 
@@ -94,7 +129,33 @@ When the folder is gone but the folder above it is still there, AIRK removes it 
 
 **Affects:** a folder that is itself a linked Git worktree or a submodule, added with an exclusion for a path inside it. The folder stays in the list with `Index: failed` and no files, and AIRK does not name the reason.
 
-**Workaround.** Remove the folder and add it again without the exclusion, or add an ordinary clone of the repository.
+From 1.10.3, the same happens when AIRK leaves out folders by itself because the source is over its size limit, and the folder can also lie inside the worktree or submodule.
+
+**Workaround.** Remove the folder and add it again without the exclusion, and leave files out with an ignore file (`airk help ignore-files`), or add an ordinary clone of the repository.
+
+**Status.** Open. Planned for 1.10.4.
+
+### An index with about 50 automatic exclusions cannot always move
+
+**Affects:** 1.10.3, an index out of which AIRK left about 50 subfolders because of the size, when the path of the source folder is long. AIRK refuses to move the index with `index_setup_too_many_exclusions` and changes nothing.
+
+**Workaround.** In Admin, open **Exclusions** and choose **Leave out all of** the folder that holds these subfolders, which replaces them with one exclusion, and then move the index.
+
+**Status.** Open. No change planned yet.
+
+### AIRK does not recognize every generated file
+
+**Affects:** 1.10.3, folders with logs or other files that a program wrote. AIRK knows them by a date and a time in their names together with a fraction of a second or a long ID, and leaves out only folders with at least 50 of them. Other logs, such as `server.log` or `2026-12-01.log`, stay in the index. A folder that always holds about 50 such files can be left out at one check and be indexed at the next. The rule can also take files that you want to search, if a program saved them with such names. Examples are the recorded sessions of an agent and notes that an automation saved.
+
+**Workaround.** To leave other files out, exclude their folder or use an ignore file (`airk help ignore-files`). To keep a folder in the index at all times, select **Keep in the index** in **Exclusions**.
+
+**Status.** Works as designed in 1.10.3. See [generated files](../product/indexing/ingestion-limits.md#generated-files).
+
+### A file limit above 100,000 does not work fully
+
+**Affects:** a folder with a saved file limit above 100,000. Its first index can succeed, but AIRK refuses later work on it, such as an exclusion.
+
+**Workaround.** Keep each folder at 100,000 files or fewer. Leave out subfolders, or add parts of it as separate folders.
 
 **Status.** Open. No change planned yet.
 
@@ -106,6 +167,22 @@ When a Word, Excel or PowerPoint file is damaged or too complex, AIRK leaves it 
 
 **Status.** Open. Listed for work after 1.10.
 
+### A declared header configuration file held by another program fails the pass until it is closed
+
+When a declared header configuration file (such as `compile_commands.json`) is held exclusively by another program during a scan, the pass fails and retries automatically with growing waits rather than skipping the file like an ordinary indexed file.
+
+**Workaround.** Close the program holding the configuration file. AIRK retries automatically, or you can run `airk index refresh --in <folder>`.
+
+**Status.** Open.
+
+### A file that changes while AIRK reads it fails the pass and retries with longer waits
+
+If a file (such as an actively growing log file) changes while AIRK reads it during a scan, the scan fails and retries automatically with growing waits rather than skipping the file.
+
+**Workaround.** Exclude fast-changing log or build output files in `.airkignore` or Admin **Exclusions**.
+
+**Status.** Open.
+
 ### Plain `airk index status` does not say why a refresh failed
 
 After a failed automatic refresh it shows only `unknown` or `changes detected`.
@@ -113,6 +190,22 @@ After a failed automatic refresh it shows only `unknown` or `changes detected`.
 **Workaround.** Open the folder in **Admin**, which names the reason when AIRK knows it, or add `--json` to the command.
 
 **Status.** Open. Listed for work after 1.10.
+
+### `airk index status` and `airk search` can report the service busy for a few minutes after a forced stop
+
+**Affects:** Windows. After adding about 3,000 files to a watched folder of about 2,000 files, forcing `airksvc` to stop and starting it again, `airk index status` and `airk search` returned a busy error (`selection_busy`) for a few minutes before AIRK recovered and search found the new files.
+
+**Workaround.** Wait a few minutes and run the command again.
+
+**Status.** Open. The cause of the prolonged busy period is unknown; `airk index status` now prints plain guidance while busy.
+
+### Folder reads can be refused for a few seconds while AIRK saves a folder change
+
+**Affects:** 1.10.3, on all platforms. While AIRK saves a change of the folder list or of an exclusion, also one that it makes by itself, status and search can be refused for a few seconds. The code can be `scoped_read_unavailable`, which does not say that trying again helps.
+
+**Workaround.** Run the command again after a few seconds.
+
+**Status.** Open. A clearer message is planned for 1.10.4.
 
 ### Map change can take seconds on a larger project
 
@@ -124,7 +217,7 @@ On a fast desktop it took 3 to 4 seconds in a project of 1,100 files and 9 secon
 
 ### Linux can report "Waiting for memory" when memory is free
 
-**Affects:** 1.9.0 to 1.10.2 on Linux, when a cgroup memory limit applies to the AIRK service. AIRK measures free memory as the limit minus the group's current use, and that use includes file cache that Linux can reclaim. After a lot of file reading, a new folder can wait with "Waiting for memory". It was seen only in a 1.9 test container limited to 7 GB. No 1.10 run has shown it, and the calculation is unchanged.
+**Affects:** 1.9.0 to 1.10.3 on Linux, when a cgroup memory limit applies to the AIRK service. AIRK measures free memory as the limit minus the group's current use, and that use includes file cache that Linux can reclaim. After a lot of file reading, a new folder can wait with "Waiting for memory". It was seen only in test containers limited to 7 GB, with 1.9 and with 1.10.3.
 
 **Workaround.** Restart the AIRK service, or raise the memory limit.
 

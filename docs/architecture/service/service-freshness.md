@@ -29,9 +29,10 @@ Index freshness says whether one indexed folder accounts for its saved files. It
 | `reconciliation_failed`, `reconciliation_interrupted` | A later attempt failed, or was canceled or did not cover the whole folder. |
 | `reconciliation_pending` | A needed scan, or the watcher report that closes the last one, is outstanding. |
 | `paused` | The folder is paused with a scan outstanding. |
+| `files_in_use` | One or more files in the folder were held in use by another program at the last scan. |
 | `evidence_unavailable` | The evidence could not be read, or this caller may not see it. |
 
-`failure` says why the newest attempt failed. It appears only in the whole folder's status, never in an evidence reply, and is one of `source_unavailable`, `source_changed`, `source_limit_exceeded`, `protected_source_boundary`, `storage_full`, `storage_quota_reached`, `index_old_format`, `index_damaged`, `index_busy`, `work_stalled`, `work_interrupted` and `refresh_failed`. Any other job failure code becomes `refresh_failed`.
+`failure` says why the newest attempt failed. It appears only in the whole folder's status, never in an evidence reply, and is one of `source_unavailable`, `source_changed`, `source_limit_exceeded`, `source_file_in_use`, `protected_source_boundary`, `storage_full`, `storage_quota_reached`, `index_old_format`, `index_damaged`, `index_busy`, `work_stalled`, `work_interrupted` and `refresh_failed`. Any other job failure code becomes `refresh_failed`.
 
 `index_id` is the catalog identity of the folder's index. It is absent only where the read carries no catalog identity.
 

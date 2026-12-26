@@ -83,6 +83,7 @@ pub(super) fn reserve(
         setup_watch: false,
         exclusions: vec![],
         moves: None,
+        generated_files: None,
     })
 }
 

@@ -3,28 +3,29 @@
 // and paging. Counts are the service's own.
 import { PAGE_SIZES, type PageSize } from './host';
 import { icon } from './icons';
-import { citationText, isRoot, positionText } from './locator';
+import { fileName, isRoot, positionText, writtenCitationText, writtenPath } from './locator';
 import type { EvidenceRow } from './rows';
 import { baseParts, baseScope, wholeFolders } from './selection';
 import { strayed, type ListPane } from './state';
 import { arrowKeys, button, message, notice, problemMessage, select, type Child, type Context } from './view';
 import type { ReadStatus } from './wire';
-import { CATEGORIES, checkText, emptyText, exclusions, filterChips, folderName, gapText, HITS, isCut, listingText, listOf, MAP_FOCUS, MATCHES, missingText, plural, ROLES, totalText } from './words';
+import { CATEGORIES, checkText, emptyText, exclusions, filterChips, folderName, gapText, HITS, isCut, lineOutOfRangeEmpty, listingText, listOf, MAP_FOCUS, MATCHES, missingText, plural, ROLES, totalText, wholeWordTipApplies } from './words';
 
 function rowView<N>(context: Context<N>, row: EvidenceRow, pane: ListPane): N {
-  const { h, c } = context, { source } = row, open = pane.preview?.row === row.key, search = row.role === null;
-  const position = source === null ? null : !search || source.location === null ? citationText(source)
+  const { h, c, s } = context, { source } = row, open = pane.preview?.row === row.key, search = row.role === null;
+  const shownPath = source ? writtenPath(source, s.scopes.list) : null;
+  const position = source === null ? null : !search || source.location === null ? writtenCitationText(source, s.scopes.list)
     : 'Lines' in source.location ? `${source.location.Lines.start === source.location.Lines.end ? 'Line' : 'Lines'} ${positionText(source.location)}` : positionText(source.location, source.cells);
-  const what = source ? citationText(source) : row.label;
+  const what = source ? writtenCitationText(source, s.scopes.list) : row.label;
   const body = [
     h('span', { class: 'ev-row-head' }, icon(h, row.icon), h('span', { class: `ev-role ev-tone-${row.tone}` }, row.label), position ? h('span', { class: 'ev-mono ev-locator' }, position) : null),
-    search && source?.at.path.includes('/') ? h('span', { class: 'ev-mono ev-path' }, source.at.path) : null,
+    search && source && shownPath && shownPath !== fileName(source.at.path) ? h('span', { class: 'ev-mono ev-path' }, shownPath) : null,
     h('span', { class: row.quoted ? 'ev-row-text ev-quoted' : 'ev-row-text' }, row.text),
     h('span', { class: 'ev-row-foot' }, h('span', null, row.folder), row.category ? h('span', { class: 'ev-sr' }, `, ${CATEGORIES[row.category]}`) : null, h('span', { class: 'ev-dot' }, '·'), h('span', null, row.reason),
-      source && checkText(row.check) ? h('span', { class: 'ev-warn' }, ` · ${checkText(row.check)}`) : null,
+      source && checkText(row.check, row.staleness ?? null) ? h('span', { class: 'ev-warn' }, ` · ${checkText(row.check, row.staleness ?? null)}`) : null,
       row.others.length ? h('span', null, ` · ${plural(row.others.length, 'more place')}`) : null),
     // The other ends have checks of their own. One that is not verified is named, so the row never looks better than its evidence.
-    ...row.others.map((other, index) => { const check = checkText(row.otherChecks[index] ?? null); return check && h('span', { class: 'ev-row-foot ev-warn' }, `${citationText(other)}: ${check}`); }),
+    ...row.others.map((other, index) => { const check = checkText(row.otherChecks[index] ?? null, row.otherStaleness?.[index] ?? null); return check && h('span', { class: 'ev-row-foot ev-warn' }, `${writtenCitationText(other, s.scopes.list)}: ${check}`); }),
   ];
   return h('li', { key: row.key, class: `ev-row${open ? ' ev-row-current' : ''}` },
     source ? h('button', { type: 'button', class: 'ev-row-open', 'aria-current': open ? 'true' : undefined, 'data-focus': `row:${row.key}`, onClick: () => c.openRow(row) }, ...body)
@@ -77,6 +78,11 @@ export function coverageNotice<N>(context: Context<N>, status: ReadStatus): Chil
     gaps.length > 1 ? button(context, `${plural(gaps.length - 1, 'more gap')}`, context.c.openDetails, { kind: 'link', focus: 'gaps' }) : null);
 }
 
+function asksLocation(pane: ListPane, status: ReadStatus): boolean {
+  const unsettled = pane.missing.filter(gap => gap.evidence === 'unique_definition'), several = unsettled.some(gap => gap.gap === 'ambiguous');
+  return (strayed(pane.origin, pane.targets) || unsettled.length > 0) && (status.members.length > 1 || !several);
+}
+
 function emptyView<N>(context: Context<N>, pane: ListPane, status: ReadStatus): N {
   const { c, h, s } = context, { include } = status.selection;
   if (pane.hidEveryMatch) return message(context, 'filter', 'No matches with these filters', 'Matches exist outside them.',
@@ -84,7 +90,7 @@ function emptyView<N>(context: Context<N>, pane: ListPane, status: ReadStatus): 
   // A map request cannot name a folder. So the user chooses one when several places hold the target, when the only one
   // is not in the folder where the user started, and when a limit ended the lookup before it could tell.
   const unsettled = pane.missing.filter(gap => gap.evidence === 'unique_definition'), stray = strayed(pane.origin, pane.targets), several = unsettled.some(gap => gap.gap === 'ambiguous');
-  if (s.tab === 'map' && (stray || unsettled.length > 0) && (status.members.length > 1 || !several)) {
+  if (s.tab === 'map' && asksLocation(pane, status)) {
     const { asked } = s.map, { origin } = pane, members = status.members.length > 1 ? status.members : [], from = members.filter(member => member.index_id === origin);
     const home = origin === null ? '' : s.scopes.list?.folders.find(folder => folder.id === origin)?.name ?? 'another folder', named = home ? ` The overview named the one in ${home}.` : '';
     const [title, text] = stray ? ['Which location do you mean?', `The overview named ${asked} in ${home}, but AIRK found it in ${listOf([...new Set(pane.targets.map(target => folderName(status, target.at.index_id)))])}. That answer is not shown here.`]
@@ -93,7 +99,10 @@ function emptyView<N>(context: Context<N>, pane: ListPane, status: ReadStatus): 
       ...[...from, ...members.filter(member => member.index_id !== origin)].slice(0, 12).map((member, index) => button(context, member.name, () => c.mapIn(member.index_id), { icon: 'folder', kind: index === 0 && from.length ? 'primary' : 'plain', focus: `map-in:${member.index_id}` })),
       button(context, 'Edit locations', () => c.openWhere(), { kind: 'link', focus: 'edit-locations' }));
   }
-  const { title, text } = emptyText(s.tab === 'find' ? 'match' : 'evidence', pane.total, { cut: isCut(status), searched: status.members.length > 0 });
+  const lineLimit = s.tab === 'map' ? lineOutOfRangeEmpty(pane.missing) : null;
+  if (lineLimit) return message(context, 'warning', lineLimit.title, lineLimit.text);
+  const wholeWords = wholeWordTipApplies(s.tab, s.findMode, pane.sent?.operation);
+  const { title, text } = emptyText(s.tab === 'find' ? 'match' : 'evidence', pane.total, { cut: isCut(status), searched: status.members.length > 0, wholeWords });
   const places = include.slice(0, 6).map(arm => `${folderName(status, arm.at.index_id)}${isRoot(arm.at) ? '' : `: ${arm.at.path}`}`);
   return message(context, 'search', title,
     status.members.length === 0 ? 'No folder of this selection answered.' : h('span', null, `Searched ${listOf(places)}${include.length > 6 ? ` and ${plural(include.length - 6, 'more location')}` : ''}. `, text),
@@ -118,7 +127,9 @@ export function resultsView<N>(context: Context<N>): N {
   // An opening can carry a page size of its own. It is shown as it is.
   const perPage: number = tab === 'map' ? s.preferences.per_page_map : s.find.limit ?? s.preferences.per_page_find;
   const { group } = baseScope(s.base, s.scopes.list), excluded = exclusions(status, pane.sent?.locations, s.scopes.list);
-  const open = tab === 'map' ? [...new Set(pane.missing.map(missingText))] : [];
+  const shownLineLimit = tab === 'map' && pane.rows.length === 0 && !pane.hidEveryMatch && !asksLocation(pane, status)
+    && lineOutOfRangeEmpty(pane.missing) !== null;
+  const open = tab === 'map' ? [...new Set(pane.missing.filter(item => !shownLineLimit || item.evidence !== 'line_out_of_range').map(item => missingText(item, status)))] : [];
   return wrap(chipRow(context), coverageNotice(context, status),
     ...(pane.rows.length ? rowList(context, pane) : [emptyView(context, pane, status)]),
     pane.problem ? h('div', { class: 'ev-notice', role: 'alert' }, icon(h, 'warning'), h('div', { class: 'ev-notice-text' }, `${pane.problem.title}. ${pane.problem.text}`),

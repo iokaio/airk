@@ -132,6 +132,10 @@ pub struct ScanObservation {
     /// caller to store. Never serialized.
     #[serde(skip)]
     pub checked: crate::file_checks::CheckedFiles,
+    /// Full indexed paths skipped as in use during this scan (`stale: bool`),
+    /// independent of examination bounds and path-scoped omissions. Never serialized.
+    #[serde(skip)]
+    pub in_use_paths: BTreeMap<String, bool>,
 }
 
 impl ScanObservation {
@@ -144,6 +148,60 @@ impl ScanObservation {
             .or_default()
             .omitted
             .record(path.strip_prefix(prefix).unwrap_or(path));
+    }
+
+    /// Record one admitted file that another program held during this scan.
+    /// Deduplicates by full indexed path so a held build input that was also
+    /// walked as a source file is never counted twice.
+    pub fn record_in_use(&mut self, prefix: &str, path: &str, stale: bool) {
+        if self.in_use_paths.contains_key(path) {
+            return;
+        }
+        self.in_use_paths.insert(path.to_owned(), stale);
+        self.examined
+            .entry(prefix.trim_start_matches('@').trim_end_matches('/').into())
+            .or_default()
+            .in_use
+            .record(path.strip_prefix(prefix).unwrap_or(path), stale);
+    }
+
+    /// True if any file or build input was held in use during this scan.
+    pub fn has_in_use(&self) -> bool {
+        !self.in_use_paths.is_empty()
+    }
+
+    /// Total number of distinct held files recorded during this scan.
+    pub fn in_use_total(&self) -> u64 {
+        self.in_use_paths.len() as u64
+    }
+
+    /// Record one admitted symbolic link or Windows junction skipped without
+    /// following. Returns `true` iff the link was newly named in the bounded
+    /// stored list.
+    pub(crate) fn record_skipped_link(
+        &mut self,
+        prefix: &str,
+        path: &str,
+        kind: airk_core::skipped_links::SkippedLinkKind,
+    ) -> bool {
+        self.examined
+            .entry(prefix.trim_start_matches('@').trim_end_matches('/').into())
+            .or_default()
+            .skipped_links
+            .record(path.strip_prefix(prefix).unwrap_or(path), kind)
+    }
+
+    /// Count one skipped link whose name cannot be represented as UTF-8.
+    pub(crate) fn record_skipped_link_unnamed(
+        &mut self,
+        prefix: &str,
+        kind: airk_core::skipped_links::SkippedLinkKind,
+    ) {
+        self.examined
+            .entry(prefix.trim_start_matches('@').trim_end_matches('/').into())
+            .or_default()
+            .skipped_links
+            .record_unnamed(kind);
     }
 }
 

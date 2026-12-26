@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Original positions, written the way a person would look them up, and the read
 // that shows the evidence around one of them.
+import { displayPath } from '../displayPath';
 import type { ScopeList } from './host';
 import type { DocumentLocation, EvidenceCitation, Location, ReadInput } from './wire';
+
+export { displayPath };
 
 /** A cited place, or a whole file when the match has no exact position. `spelled` is the reply's own name for the file in a request. */
 export type Source = Omit<EvidenceCitation, 'location'> & { location: DocumentLocation | null; spelled?: string };
@@ -37,8 +40,8 @@ export function mappedText(location: DocumentLocation | null): string | null {
 
 export const fileName = (path: string): string => path.slice(path.lastIndexOf('/') + 1) || path;
 
-/** `csv.rs:87–89` for lines, `Payments.xlsx · Payouts!D18` for everything else. */
-export function citationText(citation: Pick<Source, 'at' | 'location' | 'cells'>, full = false): string {
+/** `src/csv.rs:87–89` for lines, `Payments.xlsx · Payouts!D18` for everything else. */
+export function citationText(citation: Pick<Source, 'at' | 'location' | 'cells'>, full = true): string {
   const name = full ? citation.at.path : fileName(citation.at.path);
   if (citation.location === null) return name;
   const position = positionText(citation.location, citation.cells);
@@ -68,9 +71,28 @@ export function selectorPath(at: Location, scopes: ScopeList | null): string | n
   if (root.primary) return isRoot(at) ? '.' : at.path;
   return isRoot(at) ? `@${root.alias}` : `@${root.alias}/${at.path}`;
 }
-/** The path as it is written in a copy. A file of a root without a known name says so. */
-export const writtenPath = (source: Pick<Source, 'at' | 'spelled'>, scopes: ScopeList | null): string =>
-  source.spelled ?? selectorPath(source.at, scopes) ?? `${source.at.path} (in another source root)`;
+/** User-facing label for an additional root (`@alias` or `additional root N`), or null for a primary or unknown root. */
+export function additionalRootLabel(at: Location, scopes: ScopeList | null): string | null {
+  const folder = scopes?.folders.find(item => item.id === at.index_id);
+  const root = folder?.roots.find(item => item.id === at.source_root_id);
+  if (!folder || !root || root.primary) return null;
+  if (root.alias !== null) return `@${root.alias}`;
+  const index = folder.roots.filter(item => !item.primary).findIndex(item => item.id === root.id);
+  return `additional root ${index + 1}`;
+}
+/** The path as it is written in a copy or label. A file of a root without a known alias still gets a distinct label. */
+export function writtenPath(source: Pick<Source, 'at' | 'spelled'>, scopes: ScopeList | null): string {
+  if (source.spelled) return source.spelled;
+  const selected = selectorPath(source.at, scopes);
+  if (selected !== null) return selected;
+  const extra = additionalRootLabel(source.at, scopes);
+  if (extra !== null) return isRoot(source.at) ? extra : `${source.at.path} (${extra})`;
+  return `${source.at.path} (in another source root)`;
+}
+/** `citationText` using the root-qualified written path when a file belongs to an additional root. */
+export function writtenCitationText(citation: Pick<Source, 'at' | 'location' | 'cells' | 'spelled'>, scopes: ScopeList | null): string {
+  return citationText({ ...citation, at: { ...citation.at, path: writtenPath(citation, scopes) } }, true);
+}
 
 /** The absolute path on this computer, or null when the host did not name the root. */
 export function absolutePath(at: Location, scopes: ScopeList | null): string | null {
@@ -79,6 +101,12 @@ export function absolutePath(at: Location, scopes: ScopeList | null): string | n
   if (isRoot(at)) return root;
   const separator = root.includes('\\') ? '\\' : '/';
   return `${root.replace(/[\\/]+$/, '')}${separator}${at.path.split('/').join(separator)}`;
+}
+
+/** The absolute path on this computer in normal display form, without `\\?\` on drive or UNC roots. */
+export function displayAbsolutePath(at: Location, scopes: ScopeList | null): string | null {
+  const raw = absolutePath(at, scopes);
+  return raw === null ? null : displayPath(raw);
 }
 
 export type CellPosition = { column: number; row: number };

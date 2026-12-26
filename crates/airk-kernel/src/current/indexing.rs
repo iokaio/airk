@@ -537,6 +537,7 @@ impl Kernel {
         Ok(CollectionConfiguration {
             retained_profile: policy.retained_profile,
             source_policy_digest: self.source_policy_digest()?,
+            generated_files_digest: self.generated_files_setting()?.digest()?,
             roots: self.configured_roots()?,
             extractor_version: airk_core::EXTRACTOR_VERSION.into(),
             extraction_policy_digest: crate::extraction::policy_digest(policy)?,
@@ -610,9 +611,25 @@ impl Kernel {
         defer_completion: bool,
         request: RefreshRequest,
     ) -> Result<(airk_ingest::IndexReport, RefreshReceipt)> {
-        let (report, proof) = self.index_current_once(full, defer_completion, None, request)?;
+        let (report, receipt, _) =
+            self.index_current_requested_with_in_use(full, defer_completion, request)?;
+        Ok((report, receipt))
+    }
+
+    pub(crate) fn index_current_requested_with_in_use(
+        &self,
+        full: bool,
+        defer_completion: bool,
+        request: RefreshRequest,
+    ) -> Result<(
+        airk_ingest::IndexReport,
+        RefreshReceipt,
+        std::collections::BTreeSet<String>,
+    )> {
+        let (report, proof, held_paths) =
+            self.index_current_once_with_in_use(full, defer_completion, None, request)?;
         let proof = proof.context("a whole-folder scan ended without its check")?;
-        Ok((report, RefreshReceipt { proof }))
+        Ok((report, RefreshReceipt { proof }, held_paths))
     }
 
     /// Add what is still selected to the error of a refresh that did not
@@ -681,6 +698,28 @@ impl Kernel {
                 &self.collection,
             )
         })
+    }
+
+    /// What the selected index holds. It is empty if there is no index, and if
+    /// this build cannot read it.
+    pub(crate) fn stored_scan_projection(&self) -> Result<airk_core::Snapshot> {
+        let stored = || -> Result<Option<airk_core::Snapshot>> {
+            if self.current_scope()?.is_none() || !self.store.plain_index_present()? {
+                return Ok(None);
+            }
+            self.plain_scan_projection(&self.store.plain_read()?)
+                .map(Some)
+        };
+        match stored() {
+            Ok(stored) => Ok(stored.unwrap_or_else(|| self.empty_snapshot())),
+            Err(error)
+                if error.is::<airk_store::index::IncompatibleIndex>()
+                    || airk_store::index::is_corrupt_index_error(&error) =>
+            {
+                Ok(self.empty_snapshot())
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// The compact scan projection of the plain index: every stored record.
@@ -783,6 +822,22 @@ impl Kernel {
         paths: Option<&std::collections::BTreeSet<String>>,
         request: RefreshRequest,
     ) -> Result<(airk_ingest::IndexReport, Option<Reconciliation>)> {
+        let (report, proof, _) =
+            self.index_current_once_with_in_use(full, defer_completion, paths, request)?;
+        Ok((report, proof))
+    }
+
+    fn index_current_once_with_in_use(
+        &self,
+        full: bool,
+        defer_completion: bool,
+        paths: Option<&std::collections::BTreeSet<String>>,
+        request: RefreshRequest,
+    ) -> Result<(
+        airk_ingest::IndexReport,
+        Option<Reconciliation>,
+        std::collections::BTreeSet<String>,
+    )> {
         use crate::diagnostics::IndexFailureStage as Stage;
         self.source_policy_for_work()?;
         if self.is_service_collection() {
@@ -912,6 +967,10 @@ impl Kernel {
             .map(|s| serde_json::to_vec(&s.configuration))
             .transpose()?
             != Some(serde_json::to_vec(&configuration)?);
+        let permanent_policy = self.source_policy_for_work()?;
+        let source_rules = self
+            .source_rules(permanent_policy.as_deref())
+            .context(Stage("source_settings"))?;
         if full {
             previous.extractor_version.clear();
         }
@@ -920,6 +979,8 @@ impl Kernel {
         let paths = paths.filter(|paths| {
             existing.is_some()
                 && !configuration_changed
+                // One new file can make a whole folder a generated one.
+                && !source_rules.setting().is_on()
                 && previous.extractor_version == airk_core::EXTRACTOR_VERSION
                 && prior_scan_work.as_ref().is_none_or(|work| work.complete())
                 && !paths.iter().any(|path| {
@@ -970,6 +1031,11 @@ impl Kernel {
             && stored_files.checks.is_some();
         let (stored_entries, stored_refused) = if skipping {
             super::file_checks::scan_values(&stored_files)
+        } else if stored_files.checks.is_some() {
+            (
+                Default::default(),
+                super::file_checks::scan_refusals(&stored_files),
+            )
         } else {
             Default::default()
         };
@@ -992,6 +1058,12 @@ impl Kernel {
                         refused: &stored_refused,
                     }
                 }),
+                held_refusals: stored_files.checks.map(|checks| {
+                    airk_ingest::file_checks::StoredRefusals {
+                        inputs: checks.inputs,
+                        refused: &stored_refused,
+                    }
+                }),
             })
         } else {
             None
@@ -1010,7 +1082,17 @@ impl Kernel {
         let atomic = intermediate
             && request.explicit
             && (checked_before || (complete_before && !previous.artifacts.is_empty()));
-        let force_all = full || (configuration_changed && applied.is_some());
+        // Another setting for generated files changes which files are in the
+        // index, and nothing about a file that stays.
+        let mut before = applied.as_ref().map(|state| state.configuration.clone());
+        if let Some(before) = &mut before {
+            before.generated_files_digest = configuration.generated_files_digest;
+        }
+        let force_all = full
+            || match &before {
+                Some(before) => serde_json::to_vec(before)? != serde_json::to_vec(&configuration)?,
+                None => false,
+            };
         let publish_scan_start = intermediate
             && !atomic
             && defer_completion
@@ -1064,6 +1146,13 @@ impl Kernel {
         }
         let mut reusable = std::collections::BTreeMap::new();
         for artifact in previous.artifacts.values() {
+            if artifact
+                .retained
+                .as_ref()
+                .is_some_and(|r| r.older_extractor)
+            {
+                continue;
+            }
             let profile = artifact
                 .retained
                 .as_ref()
@@ -1078,7 +1167,6 @@ impl Kernel {
                 ))
                 .or_insert(artifact);
         }
-        let permanent_policy = self.source_policy_for_work()?;
         // Read before the first directory entry, and again after the last one. A
         // refresh that someone asked for needs both readings. An automatic scan
         // goes on without them, and its record then supports no `current`.
@@ -1092,91 +1180,102 @@ impl Kernel {
         };
         let scan_started_unix_ms = crate::unix_ms();
         let scan_started = std::time::Instant::now();
-        let scan_result = airk_ingest::scan_payloads_with_optional_control_snapshot(
-            &self.root,
-            &self.data_root,
-            &previous,
-            &roots,
-            self.scan_limits().context(Stage("scan_settings"))?,
-            &policy,
-            full,
-            execution.execution,
-            paths,
-            permanent_policy.as_deref(),
-            None,
-            file_checks,
-            |request| {
-                if !qualified {
-                    return Ok(None);
-                }
-                let same = previous
-                    .artifacts
-                    .get(request.path)
-                    .filter(|old| {
-                        old.content_hash == request.source_hash.to_string()
-                            && old.bytes == request.source_bytes
-                            && old.retained.as_ref().and_then(|r| r.profile.as_ref())
-                                == Some(request.profile)
-                    })
-                    .filter(|old| {
-                        airk_store::roots::source_location(
-                            &previous.root,
-                            &previous.roots,
-                            &old.path,
-                        )
-                        .is_ok_and(|l| l.root == request.canonical_root)
-                    });
-                let Some(old) = same.or_else(|| {
-                    reusable
-                        .get(&(
-                            request.source_hash.to_string(),
-                            request.source_bytes,
-                            request.profile.identity().ok()?,
-                        ))
-                        .copied()
-                }) else {
-                    return Ok(None);
-                };
-                // A stored record's payload row exists by construction: the
-                // index keeps every payload a file references.
-                let mut artifact = old.clone();
-                artifact.path = request.path.to_owned();
-                Ok(Some(airk_ingest::observations::VerifiedReuse {
-                    artifact,
-                    basis: if same.is_some() {
-                        airk_ingest::observations::ReuseBasis::SamePath
-                    } else {
-                        airk_ingest::observations::ReuseBasis::PriorContent
-                    },
-                }))
-            },
-            |profile, artifact, _bytes, payload| {
-                crate::service_execution::progress_capture();
-                if payload.is_some() {
-                    crate::service_execution::progress_extracted();
-                }
+        let scan_result = airk_ingest::with_discovery_progress(
+            |count| {
                 crate::service_execution::progress_phase(
-                    airk_core::service_progress::WorkPhase::Extracting,
+                    airk_core::service_progress::WorkPhase::Discovering,
                 );
-                let (compact, captured) = if artifact
-                    .retained
-                    .as_ref()
-                    .is_some_and(|r| r.profile.as_ref() == Some(profile))
-                {
-                    (artifact.clone(), None)
-                } else {
-                    let (compact, captured) = CapturedPayload::capture(
-                        artifact,
-                        payload.context("fresh extraction payload missing")?,
-                        profile,
-                    )?;
-                    (compact, Some(captured))
-                };
-                progressive.observe(&compact, captured)?;
-                Ok(compact)
+                crate::service_execution::progress_discovered(count);
+            },
+            || {
+                airk_ingest::scan_payloads_with_optional_control_snapshot(
+                    &self.root,
+                    &self.data_root,
+                    &previous,
+                    &roots,
+                    self.scan_limits().context(Stage("scan_settings"))?,
+                    &policy,
+                    full,
+                    execution.execution,
+                    paths,
+                    source_rules,
+                    None,
+                    file_checks,
+                    |request| {
+                        if !qualified {
+                            return Ok(None);
+                        }
+                        let same = previous
+                            .artifacts
+                            .get(request.path)
+                            .filter(|old| {
+                                !old.retained.as_ref().is_some_and(|r| r.older_extractor)
+                                    && old.content_hash == request.source_hash.to_string()
+                                    && old.bytes == request.source_bytes
+                                    && old.retained.as_ref().and_then(|r| r.profile.as_ref())
+                                        == Some(request.profile)
+                            })
+                            .filter(|old| {
+                                airk_store::roots::source_location(
+                                    &previous.root,
+                                    &previous.roots,
+                                    &old.path,
+                                )
+                                .is_ok_and(|l| l.root == request.canonical_root)
+                            });
+                        let Some(old) = same.or_else(|| {
+                            reusable
+                                .get(&(
+                                    request.source_hash.to_string(),
+                                    request.source_bytes,
+                                    request.profile.identity().ok()?,
+                                ))
+                                .copied()
+                        }) else {
+                            return Ok(None);
+                        };
+                        // A stored record's payload row exists by construction: the
+                        // index keeps every payload a file references.
+                        let mut artifact = old.clone();
+                        artifact.path = request.path.to_owned();
+                        Ok(Some(airk_ingest::observations::VerifiedReuse {
+                            artifact,
+                            basis: if same.is_some() {
+                                airk_ingest::observations::ReuseBasis::SamePath
+                            } else {
+                                airk_ingest::observations::ReuseBasis::PriorContent
+                            },
+                        }))
+                    },
+                    |profile, artifact, _bytes, payload| {
+                        crate::service_execution::progress_capture();
+                        if payload.is_some() {
+                            crate::service_execution::progress_extracted();
+                        }
+                        crate::service_execution::progress_phase(
+                            airk_core::service_progress::WorkPhase::Extracting,
+                        );
+                        let (compact, captured) = if artifact
+                            .retained
+                            .as_ref()
+                            .is_some_and(|r| r.profile.as_ref() == Some(profile))
+                        {
+                            (artifact.clone(), None)
+                        } else {
+                            let (compact, captured) = CapturedPayload::capture(
+                                artifact,
+                                payload.context("fresh extraction payload missing")?,
+                                profile,
+                            )?;
+                            (compact, Some(captured))
+                        };
+                        progressive.observe(&compact, captured)?;
+                        Ok(compact)
+                    },
+                )
             },
         );
-        let (snapshot, mut report, observation) = match scan_result {
+        let (mut snapshot, mut report, mut observation) = match scan_result {
             Ok(value) => value,
             Err(error) => {
                 return Err(
@@ -1184,6 +1283,16 @@ impl Kernel {
                 );
             }
         };
+        if !qualified {
+            for (path, &stale) in &observation.in_use_paths {
+                if stale
+                    && let Some(artifact) = snapshot.artifacts.get_mut(path)
+                    && let Some(retained) = artifact.retained.as_mut()
+                {
+                    retained.older_extractor = true;
+                }
+            }
+        }
         report.repaired_retained_artifacts = 0;
         report.path_scoped = paths.is_some();
         if let Err(error) = progressive.check_pause() {
@@ -1274,6 +1383,25 @@ impl Kernel {
             started_unix_ms: check_start.0,
             produced: qualified || complete,
         });
+        let analysis_expired = match previous.analysis.as_ref() {
+            Some(manifest) => {
+                match airk_ingest::semantic::check_build_inputs(&self.root, manifest) {
+                    airk_ingest::semantic::BuildInputsCheck::Valid => false,
+                    airk_ingest::semantic::BuildInputsCheck::InUse(held_inputs) => {
+                        for input in held_inputs {
+                            if observation.complete {
+                                observation.record_in_use("", &input, true);
+                            } else {
+                                observation.in_use_paths.entry(input).or_insert(true);
+                            }
+                        }
+                        false
+                    }
+                    airk_ingest::semantic::BuildInputsCheck::Changed => true,
+                }
+            }
+            None => false,
+        };
         // A path-scoped pass looked at its hinted paths only, so it never
         // vouches for the rest of the folder.
         let reconciled = (paths.is_none() && observation.complete).then(|| ReconciledScan {
@@ -1283,6 +1411,7 @@ impl Kernel {
             refresh: request.refresh,
             started_unix_ms: scan_started_unix_ms,
             completed_unix_ms: crate::unix_ms().max(scan_started_unix_ms),
+            in_use_files: observation.in_use_total(),
         });
         let mut final_scan_work = intermediate.then(|| progressive.scan_work.clone());
         if let Some(work) = final_scan_work.as_mut() {
@@ -1304,9 +1433,6 @@ impl Kernel {
             final_scan_work = Some(work);
         }
         let started = std::time::Instant::now();
-        let analysis_expired = previous.analysis.as_ref().is_some_and(|manifest| {
-            airk_ingest::semantic::validate_build_inputs(&self.root, manifest).is_err()
-        });
         let recount = force_all && progressive.published_any;
         // The earlier batches of this scan carry no examination, so what was
         // stored before the scan is still stored now.
@@ -1413,7 +1539,9 @@ impl Kernel {
             .and_then(|read| progress::plain_readiness(&read))
             .ok();
         report.publish_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
-        Ok((report, proof))
+        let held_paths: std::collections::BTreeSet<String> =
+            observation.in_use_paths.into_keys().collect();
+        Ok((report, proof, held_paths))
     }
 
     /// Which directories the primary and additional roots name now. If any of

@@ -221,8 +221,8 @@ pub fn setup_failure_with_message(
 
 /// A retryable setup failure because the resident-project cap is reached. The
 /// advisory `message` (Core's `resident_capacity_message`) and
-/// `resident_limit` are for people; retry decisions read only the code and
-/// retry fields, which are unchanged.
+/// `resident_limit` explain the current contention. The retry hint is advisory
+/// because the service cannot predict when a running query or job will finish.
 pub fn scoped_scope_resident_cap_failure(
     scope: &ScopedScope,
     code: &str,
@@ -233,6 +233,7 @@ pub fn scoped_scope_resident_cap_failure(
     body["error"]["message"] =
         airk_core::service_resources::resident_capacity_message(resident_limit).into();
     body["error"]["resident_limit"] = resident_limit.into();
+    body["error"]["retry_after_ms"] = 2_000.into();
     let text = body.to_string();
     envelope["content"][0]["text"] = text.into();
     envelope

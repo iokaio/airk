@@ -4,7 +4,7 @@
 import type { HostFailure, RefreshFolder, RefreshPhase, RefreshState, ScopeList } from './host';
 import { isRoot, positionText } from './locator';
 import type {
-  ChangeRole, Claim, ClaimBasis, ClaimGap, CoverageGap, FolderFreshness, FreshnessReason, HitKind, IndexFreshness,
+  ChangeRole, Claim, ClaimBasis, ClaimGap, ContentStaleness, CoverageGap, EvidenceOperation, FolderFreshness, FreshnessReason, HitKind, IndexFreshness,
   MatchMode, MissingEvidence, MissingKind, ProfileFocus, Property, ReadStatus, Relation, Relationship, RelationshipFocus,
   RelationTarget, ResolvingCheck, ResultCategory, ResultFilters, ResultOrder, ResultTotal, SearchResult, SourceCheckState,
   Subject, Support, UnavailableKind, LocationRequest,
@@ -54,21 +54,28 @@ export function listingText({ rows, total, more, cut, stale }: Listing): string 
   if (total?.kind === 'exact') return total.count === rows ? 'All results listed' : `${rows} of ${total.count.toLocaleString('en-US')} listed, no further pages`;
   return total?.kind === 'at_least' ? 'No further pages, but more may match' : 'No further pages, and the total is unknown';
 }
+export const WHOLE_WORD_TIP = 'Search matches whole words. Try the full word.';
+/** True when an empty Find result came from a plain terms or exact search (not phrase, expression or file names). */
+export function wholeWordTipApplies(tab: 'overview' | 'find' | 'map', findMode: 'plain' | 'expression', operation: EvidenceOperation | undefined): boolean {
+  if (tab !== 'find' || findMode === 'expression' || operation?.op !== 'search') return false;
+  const { kind, match } = operation.input;
+  return kind !== 'file' && (match === 'terms' || match === 'exact');
+}
 /** An empty list. Nothing searched, exact zero, a cut read, a lower bound and an unknown total are five different answers. */
-export function emptyText(what: 'match' | 'evidence', total: ResultTotal | null, { cut, searched }: { cut: boolean; searched: boolean }): { title: string; text: string } {
+export function emptyText(what: 'match' | 'evidence', total: ResultTotal | null, { cut, searched, wholeWords = false }: { cut: boolean; searched: boolean; wholeWords?: boolean }): { title: string; text: string } {
   if (!searched) return { title: 'Nothing was searched', text: '' };
   const [none, some, listed] = what === 'match' ? ['No matches', 'matches', 'No match is listed'] : ['No related evidence found', 'relationships', 'No relationship is listed'];
   if (total && total.kind !== 'unknown' && total.count > 0) return { title: listed, text: `AIRK counted ${total.kind === 'at_least' ? 'at least ' : ''}${total.count.toLocaleString('en-US')} ${some} but could list none here. Search fewer locations.` };
   if (cut) return { title: `${listed} so far`, text: 'Some of it was not examined, so there may be more.' };
   if (total?.kind !== 'exact') return { title: listed, text: 'AIRK does not know how many there are.' };
-  return { title: none, text: what === 'match' ? '' : 'This does not prove that nothing depends on it.' };
+  return { title: none, text: what === 'match' ? (wholeWords ? WHOLE_WORD_TIP : '') : 'This does not prove that nothing depends on it.' };
 }
 
 const REASONS: Record<FreshnessReason, string> = {
   never_indexed: 'never indexed', unwatched: 'not watched for changes', polled: 'checked at intervals',
   watch_gap: 'some change events were missed', reconciliation_failed: 'the last check failed',
   reconciliation_interrupted: 'the last check was interrupted', reconciliation_pending: 'the first check is still due',
-  paused: 'indexing is paused', evidence_unavailable: 'the last check cannot be read',
+  paused: 'indexing is paused', files_in_use: 'some files are in use by another program', evidence_unavailable: 'the last check cannot be read',
 };
 export function ago(then: number, now: number): string {
   const seconds = Math.max(0, Math.round((now - then) / 1000));
@@ -123,7 +130,10 @@ export function freshnessWords(status: ReadStatus, now: number, away = false): F
     parts.push(known ? `${plural(counts.reduce((sum, count) => sum + count, 0), 'change')} detected` : 'Changes detected');
   } else {
     parts.push('Freshness unknown');
-    if (limiting.length > 0 && limiting.every(folder => folder.reason === 'never_indexed')) parts.push('Never indexed');
+    if (limiting.length > 0 && limiting.every(folder => folder.reason === 'never_indexed')) {
+      const scanIncomplete = new Set((status.coverage_gaps ?? []).flatMap(gap => gap.reason === 'scan_incomplete' ? [gap.index_id] : []));
+      parts.push(limiting.every(folder => folder.index_id != null && scanIncomplete.has(folder.index_id)) ? 'Partial index' : 'Never indexed');
+    }
     else if (indexed) parts.push(indexed);
   }
   if (folders.length > 1 && limiting.length > 0 && limiting.length < folders.length) {
@@ -135,13 +145,56 @@ export function freshnessWords(status: ReadStatus, now: number, away = false): F
 const STATES: Record<IndexFreshness, string> = {
   current: 'Index current', changes_detected: 'Changes detected', refreshing: 'Refreshing', unknown: 'Freshness unknown',
 };
+function shortDuration(ms: number): string {
+  const secs = Math.max(0, Math.floor(ms / 1_000));
+  if (secs < 60) return `${secs}s`;
+  if (secs < 3_600) {
+    const mins = Math.floor(secs / 60), rem = secs % 60;
+    return rem === 0 ? `${mins}m` : `${mins}m ${rem}s`;
+  }
+  const hours = Math.floor(secs / 3_600), mins = Math.floor((secs % 3_600) / 60);
+  return mins === 0 ? `${hours}h` : `${hours}h ${mins}m`;
+}
+
 export function folderFreshnessText(folder: FolderFreshness, now: number): string {
   const parts = [typeof folder.changes !== 'number' ? STATES[folder.state] ?? 'Freshness unknown' : `${plural(folder.changes, 'change')} detected`];
   if (folder.reason) parts.push(REASONS[folder.reason] ?? 'reason unknown');
   if (typeof folder.last_reconciled_unix_ms === 'number') parts.push(`last indexed ${ago(folder.last_reconciled_unix_ms, now)}`);
   if (folder.job) {
-    parts.push(typeof folder.job.total !== 'number' ? `${plural(folder.job.processed, 'file')} done`
-      : `${folder.job.processed} of ${plural(folder.job.total, 'file')} done`);
+    const job = folder.job;
+    const work = job.work ?? null;
+    const unit = job.unit ?? null;
+    const activity = work === 'applying_exclusion' || job.activity === 'applying_exclusion' ? 'applying an exclusion'
+      : work === 'folder_settings' || (work === null && job.kind === 'configure') ? 'updating folder settings'
+      : work === 'checking' || (work === null && (job.kind === 'verify' || job.kind === 'inspect' || job.kind === 'plan_inspect')) ? 'checking the index'
+      : work === 'cleaning_up' || (work === null && job.kind === 'maintain') ? 'cleaning up'
+      : work === 'recovering' || (work === null && job.kind === 'recover') ? 'recovering the index'
+      : work === null && job.kind === 'repair' ? 'repairing the index'
+      : job.phase ? (PHASES[job.phase] ?? 'working') : null;
+    if (activity) parts.push(activity);
+    if (job.processed > 0 || typeof job.total === 'number') {
+      const unitPhrase = unit === 'files_found' ? 'file found'
+        : unit === 'files_read' ? 'file read'
+        : unit === 'changes_prepared' ? 'change prepared'
+        : unit === 'changes_committed' ? 'change saved'
+        : unit === 'excluded_files_removed' ? (job.phase === 'publishing' ? 'excluded file removed' : 'excluded file processed')
+        : unit === 'objects_checked' ? 'object checked'
+        : unit === 'objects_reclaimed' ? 'object reclaimed'
+        : job.activity === 'applying_exclusion'
+          ? (job.phase === 'publishing' ? 'excluded file removed' : 'excluded file processed')
+        : job.phase === 'discovering' ? 'file found'
+        : job.phase === 'extracting' ? 'file read'
+        : job.phase === 'verifying' ? 'file checked'
+        : job.phase === 'retiring' ? 'file cleaned up'
+        : 'file done';
+      const [noun, verb] = unitPhrase.split(/ (?=[^ ]+$)/) as [string, string];
+      parts.push(typeof job.total !== 'number' ? `${plural(job.processed, noun)} ${verb}`
+        : `${job.processed} of ${plural(job.total, noun)} ${verb}`);
+    }
+    if (typeof job.elapsed_ms === 'number') parts.push(`running for ${shortDuration(job.elapsed_ms)}`);
+    if (job.stalled || (typeof job.unpaused_idle_ms === 'number' && job.unpaused_idle_ms >= 30_000)) {
+      parts.push(`no progress for ${shortDuration(job.unpaused_idle_ms ?? 0)}`);
+    }
   }
   if (folder.failure) parts.push('the last refresh failed; see Diagnostics');
   return parts.join(' · ');
@@ -159,6 +212,38 @@ export function gapText(gap: CoverageGap, status: ReadStatus, scopes: ScopeList 
     case 'unsupported_format': return typeof gap.files !== 'number'
       ? `${named(gap.index_id)} may hold files in formats that AIRK does not read.`
       : `${plural(gap.files, 'file')} in ${named(gap.index_id)} ${gap.files === 1 ? 'has a format' : 'have formats'} that AIRK does not read.`;
+    case 'generated_files': return typeof gap.files !== 'number'
+      ? `Files in ${named(gap.index_id)} that a program wrote, such as logs or installed packages, are not in the index.`
+      : `${plural(gap.files, 'file')} in ${named(gap.index_id)} that a program wrote, such as logs or installed packages, ${gap.files === 1 ? 'is' : 'are'} not in the index.`;
+    case 'left_out_for_size': {
+      const paths = gap.paths ?? [];
+      const more = (gap.folders ?? 0) - paths.length;
+      const names = paths.length ? `: ${paths.join(', ')}${more > 0 ? ` and ${more} more` : ''}` : '';
+      return `${typeof gap.folders !== 'number' ? 'Some folders' : plural(gap.folders, 'folder')} in ${named(gap.index_id)} ${gap.folders === 1 ? 'was' : 'were'} left out because the index was over a size limit${names}.`;
+    }
+    case 'files_in_use': {
+      const folder = named(gap.index_id);
+      if (typeof gap.files !== 'number') return `${folder} has files in use by another program.`;
+      const verb = gap.files === 1 ? 'is' : 'are';
+      if (gap.stale_files === gap.files) return `${plural(gap.files, 'file')} in ${folder} ${verb} in use by another program (kept earlier content may be out of date).`;
+      if (gap.stale_files === 0) return `${plural(gap.files, 'file')} in ${folder} ${verb} in use by another program (not indexed yet).`;
+      if (typeof gap.stale_files === 'number') return `${plural(gap.files, 'file')} in ${folder} ${verb} in use by another program (${plural(gap.stale_files, 'file')} with kept earlier content that may be out of date).`;
+      return `${plural(gap.files, 'file')} in ${folder} ${verb} in use by another program.`;
+    }
+    case 'skipped_links': {
+      const folder = named(gap.index_id);
+      if (typeof gap.links !== 'number') return `AIRK does not follow links. Some links in ${folder} were skipped.`;
+      if (gap.links === 1) {
+        return gap.directories === 1
+          ? `AIRK does not follow links. 1 link to a folder in ${folder} was skipped.`
+          : `AIRK does not follow links. 1 link in ${folder} was skipped.`;
+      }
+      if (gap.directories === gap.links) return `AIRK does not follow links. ${plural(gap.links, 'link')} to folders in ${folder} were skipped.`;
+      if (gap.directories === 1) return `AIRK does not follow links. ${plural(gap.links, 'link')} in ${folder} were skipped, 1 of them to a folder.`;
+      if (typeof gap.directories === 'number' && gap.directories > 0) return `AIRK does not follow links. ${plural(gap.links, 'link')} in ${folder} were skipped, ${gap.directories.toLocaleString('en-US')} of them to folders.`;
+      return `AIRK does not follow links. ${plural(gap.links, 'link')} in ${folder} were skipped.`;
+    }
+    case 'renamed_import': return `A file in ${named(gap.index_id)} imports this name, or may import it, under another name. AIRK does not follow uses under that name.`;
     case 'time_budget': return 'The time limit ended the read before everything was examined.';
     case 'size_budget': return 'The size limit ended the read before everything was examined.';
     case 'depth_limit': return 'Only the strongest matches were ranked. More may exist.';
@@ -169,12 +254,20 @@ export function gapText(gap: CoverageGap, status: ReadStatus, scopes: ScopeList 
 
 export const CHECKS: Record<SourceCheckState, string> = {
   matched: 'Source verified', mismatch: 'Source changed since indexing', missing: 'Source file is missing',
-  unreadable: 'Source could not be read', out_of_scope: 'Source is no longer in this folder',
+  unreadable: 'Source could not be read', file_in_use: 'File in use; indexed content may be out of date',
+  out_of_scope: 'Source is no longer in this folder',
   changed_during_check: 'Source changed during the check', budget_exhausted: 'Not checked: a limit was reached',
   publication_expired: 'Not checked: the index moved on', unsupported: 'Not checked: format not supported',
 };
-/** What to say beside a place whose check is not "matched". Null when there is nothing to say. */
-export const checkText = (check: SourceCheckState | null): string | null => check === 'matched' ? null : check === null ? 'Source not checked' : CHECKS[check] ?? 'Source not checked';
+/** What to say beside a place whose check is not "matched", or whose indexed content may be out of date because the file is in use. Null when there is nothing to say. */
+export const checkText = (check: SourceCheckState | null, staleness?: ContentStaleness | null): string | null => {
+  if (check === 'matched') return null;
+  if (check === 'file_in_use') return CHECKS.file_in_use;
+  if (staleness === 'file_in_use' && check !== 'mismatch' && check !== 'missing' && check !== 'changed_during_check' && check !== 'publication_expired') {
+    return CHECKS.file_in_use;
+  }
+  return check === null ? 'Source not checked' : CHECKS[check] ?? 'Source not checked';
+};
 /** Counts only checks whose result is "matched", one for each distinct source. No check at all says so. */
 export function verifiedText(checks: readonly (SourceCheckState | null)[]): string {
   if (checks.every(check => check === null)) return 'Sources not checked';
@@ -236,12 +329,15 @@ const MISSING: Record<MissingKind, string> = {
   consumer: 'No consumer was found', end_to_end_test: 'No end-to-end test was found', test: 'No test was found',
   assertion: 'No assertion was found', requirement: 'No requirement was found', binding: 'The name could not be tied to one definition',
   condition: 'The condition is not settled', trace_step: 'A step of the trace is missing', coverage: 'Part of the selection was not examined',
+  line_out_of_range: 'The requested line is past the end of the file',
+  renamed_import: 'A file imports this name, or may import it, under another name. AIRK does not follow uses under that name',
 };
 const RESOLVE: Record<ResolvingCheck, string> = {
   qualify_target: 'Name the folder or file of the target.', widen_selection: 'Search more locations.', consumer_check: 'Check the consumer.',
-  end_to_end_test: 'Run an end-to-end test.', test_assertion: 'Read what the test asserts.', requirement_review: 'Review the requirement.',
+  end_to_end_test: 'Run an end-to-end test.', test_assertion: 'Consider adding a test before you change this code.',
+  requirement_review: 'Find the document that governs this code, or confirm there is none.',
   read_test: 'Read the test.', read_source: 'Read the source.', narrow_request: 'Search fewer locations.',
-  folder_status: 'See which folder gave no evidence.',
+  folder_status: 'See which folder gave no evidence.', choose_valid_line: 'Choose a line within the file.',
 };
 /** The gap says why the evidence is missing, and the same evidence can be missing for several reasons. */
 const UNREAD: Partial<Record<ClaimGap, string>> = {
@@ -250,16 +346,42 @@ const UNREAD: Partial<Record<ClaimGap, string>> = {
 const SOUGHT: Record<MissingKind, string> = {
   definition: 'A definition', unique_definition: 'The one definition', target_end: 'The other end', consumer: 'A consumer', end_to_end_test: 'An end-to-end test', test: 'A test',
   assertion: 'An assertion', requirement: 'A requirement', binding: 'What the name refers to', condition: 'The condition', trace_step: 'A step of the trace', coverage: 'Part of the selection',
+  line_out_of_range: 'The line', renamed_import: 'Uses under a renamed import',
 };
-export function missingText({ gap, evidence, check }: MissingEvidence): string {
+/** Title and body when an empty Map change result is due to a requested line past the end of the file. */
+function lineOutOfRangeParts(item: MissingEvidence): { title: string; text: string } {
+  if (item.line_limit) {
+    const { path, total_lines } = item.line_limit;
+    if (total_lines === 0) return { title: `The indexed copy of ${path} has no lines`, text: 'Choose another file or target, or refresh the index if the file changed.' };
+    if (total_lines === 1) return { title: `The indexed copy of ${path} has only 1 line`, text: 'Choose line 1, or refresh the index if the file changed.' };
+    return { title: `The indexed copy of ${path} has only ${total_lines} lines`, text: `Choose a line from 1 to ${total_lines}, or refresh the index if the file changed.` };
+  }
+  return { title: MISSING.line_out_of_range, text: RESOLVE[item.check] ?? '' };
+}
+export function missingText(item: MissingEvidence, status?: ReadStatus | null): string {
+  if (item.evidence === 'line_out_of_range') {
+    const { title, text } = lineOutOfRangeParts(item);
+    return text ? `${title}. ${text}` : `${title}.`;
+  }
+  if (item.evidence === 'renamed_import' && item.renamed_import) {
+    const place = status && status.members.length > 1
+      ? `${folderName(status, item.renamed_import.at.index_id)}:${item.renamed_import.at.path}`
+      : item.renamed_import.at.path;
+    return `${MISSING.renamed_import}. See ${place}, line ${item.renamed_import.line}.`;
+  }
+  const { gap, evidence, check } = item;
   const unread = UNREAD[gap], what = SOUGHT[evidence] ?? 'Some evidence';
   const said = unread ? `${what} was not settled. ${unread}` : gap === 'conflicting' ? `${what} is not settled: the sources disagree` : MISSING[evidence] ?? 'Some evidence is missing';
   return `${said}. ${RESOLVE[check] ?? ''}`.trim();
 }
+export function lineOutOfRangeEmpty(missing: readonly MissingEvidence[]): { title: string; text: string } | null {
+  const found = missing.find(item => item.evidence === 'line_out_of_range');
+  return found ? lineOutOfRangeParts(found) : null;
+}
 
 const PROPERTIES: Record<Property, string> = {
   language: 'Language', framework: 'Framework', sdk: 'SDK', declared_version: 'Declared version', resolved_version: 'Resolved version',
-  entry_point: 'Entry point', build_target: 'Build target', test_command: 'Test command', prerequisite: 'Prerequisite',
+  entry_point: 'Entry point', build_target: 'Build target', test_command: 'Test command', test_file: 'Test file', prerequisite: 'Prerequisite',
   guidance_status: 'Guidance', requirement_id: 'Requirement', requirement_location: 'Place to look',
 };
 export const propertyText = (property: Property): string => PROPERTIES[property] ?? 'Property';
@@ -327,6 +449,7 @@ const PLACES: Record<string, [string, string]> = {
   location_folder_required: ['More than one folder holds this path', 'Choose the folder you mean.'],
   location_malformed: ['AIRK cannot read these locations', 'Choose them again.'],
   location_not_found: ['A selected location is not in the index', 'It may have moved or been removed. Choose where to search.'],
+  left_out_for_size: ['A selected location was left out of the index', 'The index was over a size limit, so AIRK left out this folder. Choose where to search, or change the exclusions of the folder in Admin.'],
   repository_not_found: ['A selected folder is not a repository', 'Choose the whole folder instead, or another repository.'],
   repository_unresolved: ['AIRK cannot tell where this repository ends', 'Choose the whole folder instead, or refresh the index.'],
   selection_empty: ['Nothing is left to search', 'The exclusions remove every selected location.'],
@@ -409,19 +532,42 @@ const JOB_FAILURES: Record<string, string> = {
 };
 export const jobFailureText = (code: string | null): string | null => code === null ? null : JOB_FAILURES[code] ?? null;
 export const PHASES: Record<RefreshPhase, string> = {
-  starting: 'starting', discovering: 'looking for files', extracting: 'reading files', preparing: 'preparing the index', publishing: 'publishing',
-  embedding: 'preparing for search', verifying: 'checking', recovering: 'recovering', retiring: 'cleaning up', finished: 'finishing',
+  starting: 'starting', discovering: 'looking for files', extracting: 'reading files', preparing: 'preparing the index', publishing: 'saving the index',
+  embedding: 'preparing for search', verifying: 'checking the index', recovering: 'recovering the index', retiring: 'cleaning up', finished: 'finishing',
 };
 export const REFRESH_STATES: Record<RefreshState, string> = {
   waiting: 'Waiting', asked: 'Starting', queued: 'Queued', running: 'Refreshing', done: 'Finished', failed: 'Failed', cancelled: 'Cancelled', unknown: 'Not known whether it ran',
 };
 /** One folder of a refresh. A number that the service did not report is not filled in. */
-export function refreshText({ state, phase, processed, total, paused, stalled }: RefreshFolder): string {
+export function refreshText({ state, phase, processed, total, paused, stalled, work, unit, activity, elapsedMs, idleMs }: RefreshFolder): string {
   const parts = [REFRESH_STATES[state]];
+  if (state === 'queued' && (work === 'applying_exclusion' || activity === 'applying_exclusion')) {
+    parts.push('applying an exclusion');
+  }
   if (state === 'running') {
-    if (paused) parts.push('paused'); else if (stalled) parts.push('no progress for a while');
-    if (phase) parts.push(PHASES[phase] ?? 'working');
-    if (processed !== null) parts.push(total === null ? `${plural(processed, 'file')}, total not known yet` : `${processed.toLocaleString('en-US')} of ${plural(total, 'file')}`);
+    if (paused) parts.push('paused');
+    else if (stalled || (typeof idleMs === 'number' && idleMs >= 30_000)) {
+      parts.push(typeof idleMs === 'number' ? `no progress for ${shortDuration(idleMs)}` : 'no progress for a while');
+    }
+    if (work === 'applying_exclusion' || activity === 'applying_exclusion') parts.push('applying an exclusion');
+    else if (phase) parts.push(PHASES[phase] ?? 'working');
+    if (processed !== null && (processed > 0 || ((unit === 'files_read' || phase === 'extracting') && total !== null))) {
+      if (unit === 'changes_prepared') {
+        parts.push(`${plural(processed, 'change')} prepared`);
+      } else if (unit === 'changes_committed') {
+        parts.push(total === null ? `${plural(processed, 'change')} saved` : `${processed.toLocaleString('en-US')} of ${plural(total, 'change')} saved`);
+      } else if (unit === 'excluded_files_removed') {
+        const verb = phase === 'publishing' ? 'removed' : 'processed';
+        parts.push(total === null ? `${plural(processed, 'excluded file')} ${verb}` : `${processed.toLocaleString('en-US')} of ${plural(total, 'excluded file')} ${verb}`);
+      } else if (unit === 'objects_checked') {
+        parts.push(total === null ? `${plural(processed, 'object')} checked` : `${processed.toLocaleString('en-US')} of ${plural(total, 'object')} checked`);
+      } else if (unit === 'objects_reclaimed') {
+        parts.push(`${plural(processed, 'object')} reclaimed`);
+      } else {
+        parts.push(total === null ? `${plural(processed, 'file')}, total not known yet` : `${processed.toLocaleString('en-US')} of ${plural(total, 'file')}`);
+      }
+    }
+    if (typeof elapsedMs === 'number') parts.push(`running for ${shortDuration(elapsedMs)}`);
   }
   return parts.join(' · ');
 }

@@ -7,8 +7,8 @@ independently of alias spelling and ordinary extraction settings. Native source
 changes on policy-bearing indexes refuse until a qualified reconciliation adapter
 can preserve those bindings, including after the last deny is unblocked. A new
 alias or root setup cannot clear a recorded exclusion.
-After the first exclusion the source folders of that index are fixed, also when
-the exclusion is later removed: adding or removing one is refused with
+After the first exclusion, or the first choice about generated files, the source
+folders of that index are fixed, also when it is later taken back: adding or removing one is refused with
 `source_folders_fixed_by_exclusion`. Retire the index, then add the folder again
 with the source folders you want. Source files are not changed.
 

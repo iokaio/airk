@@ -847,6 +847,13 @@ fn a_partial_or_outdated_index_passes_with_its_own_code() {
         ),
         (
             "current",
+            gap(json!({"reason": "left_out_for_size", "index_id": INDEX,
+                "folders": 1, "paths": ["runs"]})),
+            "default_available",
+            "index_partial",
+        ),
+        (
+            "current",
             gap(json!({"reason": "restricted"})),
             "default_partial",
             "index_ready",

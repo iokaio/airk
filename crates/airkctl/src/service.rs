@@ -156,6 +156,17 @@ impl ServiceControl {
         }
     }
 
+    pub(crate) async fn owner_observation_before(
+        &self,
+        method: ControlMethod,
+        version: &str,
+        until: tokio::time::Instant,
+    ) -> Option<ControlResponse> {
+        airk_ipc::control::request_once_before(&self.root, method, version, self.instance, until)
+            .await
+            .ok()
+    }
+
     #[cfg(all(test, windows))]
     pub(crate) fn instance(&self) -> Option<Incarnation> {
         self.instance
@@ -289,10 +300,10 @@ pub fn refusal(response: &ControlResponse) -> ErrorLine {
             code,
             retry_after_ms,
         }) => {
-            let message = if code == "registry_busy" {
-                REGISTRY_BUSY_GUIDANCE
-            } else {
-                code
+            let message = match code.as_str() {
+                "registry_busy" => REGISTRY_BUSY_GUIDANCE,
+                "selection_busy" | "publication_busy" => "The service is busy. Try again soon.",
+                _ => code.as_str(),
             };
             let mut line = ErrorLine::new(ExitClass::Refused, code, true, message);
             line.retry_after_ms = Some(retry_after_ms.get());

@@ -2,6 +2,7 @@
 // The local service, the health of each index, and what a person needs for a report.
 import type { JSX } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
+import { displayPath } from '../../../ui/src/displayPath';
 import { call, observedInstance, onServiceReach, reviewedCall, serviceAnswers } from '../api';
 import { Icon } from '../icons';
 import { LOG_WORDS } from '../logWords';
@@ -9,7 +10,7 @@ import { body, CALLS } from '../operations';
 import { pageHost } from '../pageHost';
 import type { Catalog, Folder } from './catalog';
 import { NextStep } from './Folders';
-import { progressText, type Health } from './health';
+import { healthLine, type Health } from './health';
 import { ask, failureOf, num, pickReply, rec, recs, str, type Rec, type Reply } from './native';
 import { Button, Command, CopyButton, focusSoon, Notice, Pill, plural, size, Switch, Trouble, useAction, useRead } from './parts';
 
@@ -57,7 +58,7 @@ export function Diagnostics({ catalog, health, reload, reloadHealth, epoch, chec
       {catalog && catalog.folders.length > 0 && <ul class="card lines health">{catalog.folders.map(folder => {
         const state = health.get(folder.id);
         return <li key={folder.id}><strong class="name">{folder.name}</strong>{state ? <Pill tone={checked ? 'quiet' : state.tone}>{state.label}</Pill> : <Pill tone="quiet">Checking</Pill>}
-          <span class="mono revision">{state?.revision ?? ''}</span><span class="grow">{state?.text ?? 'Reading the state of this index…'}{state?.job && ` ${progressText(state.job)}.`}</span>
+          <span class="mono revision">{state?.revision ?? ''}</span><span class="grow">{state ? healthLine(state) : 'Reading the state of this index…'}</span>
           {state && <NextStep folder={folder} state={state} after={() => { reload(); reloadHealth(); }} />}</li>; })}</ul>}
     </section>
     <Logs />
@@ -145,10 +146,10 @@ function Space(): JSX.Element {
   const purge = (now: Purge) => void work.run<true>(async () => pickReply(await call(CALLS.storagePurge, reviewedCall(body.storagePurge(now.kind, now.digest), null, now.path)), 'deleting the files', () => true as const), () => { setPlan(null); places.again(); });
   return <section aria-label="Storage"><div class="section-head"><h2>Storage</h2><Button look="link" onClick={() => setOpen(now => !now)}>{open ? 'Hide' : 'Show what AIRK stores'}</Button></div>
     {open && <div class="card"><Trouble failure={places.failure ?? work.failure} again={places.failure ? places.again : undefined} />
-      {places.value && <ul class="lines">{places.value.map(place => <li key={place.kind + place.path}><strong class="name">{PLACES[place.kind] ?? place.kind}</strong><span class="mono grow">{place.path}</span><span>{place.complete ? '' : 'At least '}{size(place.bytes)}</span>
+      {places.value && <ul class="lines">{places.value.map(place => <li key={place.kind + place.path}><strong class="name">{PLACES[place.kind] ?? place.kind}</strong><span class="mono grow">{displayPath(place.path)}</span><span>{place.complete ? '' : 'At least '}{size(place.bytes)}</span>
         {(place.kind === 'cache' || place.kind === 'logs') && <Button look="link" disabled={work.busy} onClick={() => clear(place.kind as Purge['kind'], place.path)}>{place.kind === 'cache' ? 'Clear cache' : 'Delete old logs'}</Button>}</li>)}</ul>}
       {plan && <div class="ask" role="group" aria-label="Delete files">{plan.files === 0 ? <><p>There is nothing to delete.</p><Button look="link" onClick={() => setPlan(null)}>Close</Button></>
-        : <><p>AIRK deletes {plural(plan.files, 'file')} ({size(plan.bytes)}) in <span class="mono">{plan.path}</span>. Your indexes and your files stay.</p>
+        : <><p>AIRK deletes {plural(plan.files, 'file')} ({size(plan.bytes)}) in <span class="mono">{displayPath(plan.path)}</span>. Your indexes and your files stay.</p>
           <div class="actions"><Button look="primary" busy={work.busy} onClick={() => purge(plan)}>Delete</Button><Button look="link" disabled={work.busy} onClick={() => setPlan(null)}>Cancel</Button></div></>}</div>}</div>}
   </section>;
 }

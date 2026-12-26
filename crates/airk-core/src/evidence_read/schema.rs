@@ -61,9 +61,12 @@ fn checked_types_are_closed_in_the_schema() {
     for name in [
         "Claim",
         "EvidenceCitation",
+        "LineLimit",
+        "MissingEvidence",
         "ProfileReply",
         "ProfileRequest",
         "ReadStatus",
+        "RenamedImportSite",
         "SectionTotal",
     ] {
         assert_eq!(

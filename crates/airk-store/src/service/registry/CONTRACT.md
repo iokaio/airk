@@ -36,11 +36,13 @@ removed folder, and `index_setup_already_registered` means an existing identity 
 the requested binding. Draft retains its path and alias refusal codes.
 
 A source policy names the canonical source folders of its index and stays after
-its last exclusion is removed. Adding or removing a source folder of such an
+its last exclusion or choice about generated files is taken back. Adding or removing a source folder of such an
 index is refused with `source_folders_fixed_by_exclusion`, and nothing changes.
 Regression: the end of
 `native_unblock_review_recovers_terminal_pending_trim_without_requalifying_removed_selector`
-in `airk-catalog-control`.
+and `an_index_over_a_limit_turns_the_rule_for_generated_files_on` in
+`airk-catalog-control`. So no kept folder can name a source folder that has left
+its index.
 
 Installer rebuilds use the same reservation. If multiple saved registrations
 share a case-insensitive collection identifier, the installer adds the roster
@@ -75,6 +77,104 @@ Tests: `setup_with_exclusions_admits_its_policy_before_any_index_job`,
 `a_folder_starts_with_its_reviewed_exclusions` and
 `stored_exclusions_have_one_order_and_name_a_known_source`.
 
+### The setting for generated files of a new index (Decision 201)
+
+The storage step of Setup writes `generated-files.json` `{"schema":1,"rule":1}`
+beside `roots.json`, in the same recoverable step and with the same digest and
+byte count. A stopped Setup that continues ends with the same file. The adoption of
+older storage writes none. A new index with only this default has no source policy
+and no extra job. An installer rebuild gives the new index what the old one had
+(`service::collection::restore_generated_files_setting`). A clean break refuses an
+index whose policy holds choices about generated files, as it does for exclusions.
+A file that is there and is a link, too long, damaged or of another schema or rule
+is an error that names the setting.
+
+An index that moves keeps the rule as it was. The step that checks the move reads
+the file of the old storage and the object `generated_files` of the policy, in the
+same transaction, and the reservation keeps both in its optional field
+`generated_files` `{default, choices}`. No client sends them. The new storage gets
+that file, and the new policy that object, also if there are no exclusions. For a
+move, an absent field means that neither exists, so an older index keeps only its
+suggestion. All other reservations never have the field. If a choice changed
+between the reservation and the end of the move, the move ends with
+`stale_revision`. A damaged file ends the move with its error. Without readable old
+storage there is no file to carry, and the new index only gets the suggestion.
+
+Tests: `airk_store::generated_files::tests`,
+`an_index_that_moves_keeps_its_rule_for_generated_files`,
+`a_move_never_drops_a_newer_choice_about_generated_files_or_a_damaged_setting`,
+`a_stopped_setup_ends_with_the_setting_for_generated_files` and, in the installer,
+`a_rebuilt_index_has_the_setting_for_generated_files_of_the_old_one`.
+
+### Folders that AIRK leaves out for their size (Decision 194)
+
+An exclusion that AIRK made has the reason `size` and the object `size`
+(`airk_core::size_exclusions::SizeExclusion`): the limit that the index was over,
+its value, the size of the whole index against it, and what the folder held.
+`extracted_bytes` is there only for the limit on extracted text. Both are part of
+the policy digest. A policy without such an exclusion keeps its bytes and digest.
+
+`PolicyChange` has two operations for them, and a third one below. Both store the policy, its removal job
+and the refresh of the index in one transaction. The refresh waits for the
+removal, and the wait time and retry count of the failed scan end, the stored
+`source_backoff:` row included. Every other change of the exclusions queues no
+refresh. It ends only the wait (`recovery::end_source_wait`), so that the next
+automatic scan is due once the change is applied. The step of the wait goes back
+to 0, so that what this scan finds has its own first interval: 15 seconds for a
+file in use, 10 seconds for a failure that is not about size. A retry that the
+user canceled stays canceled. Without an exclusion, too, a file in use or another
+failure after a size failure starts at step 1.
+
+- `leave_out_for_size` adds one or more of these exclusions. Only the service
+  makes it, from what the worker measured. A request of a client is refused, and a
+  setup request may name the object `size` only for an index that moves.
+- `replace_size_exclusions` `{removed, added}` takes some of them back and adds
+  exclusions of the user. It cannot remove an exclusion that a user made.
+
+A third operation, `choose_generated_files` `{choices}`, stores what the user chose
+about generated files (Decision 201,
+[source policy](../../../../airk-core/src/source_policy/CONTRACT.md#generated-files-decision-201))
+with the same refresh. `leave_out_for_size` can turn that rule on in the same step,
+with one marker for both. A review names every source folder as changed where the
+rule is turned on or off, and otherwise the changed places with the exclusions that
+are taken back. Tests: `a_choice_about_generated_files_names_what_it_can_change`
+and `an_index_over_a_limit_turns_the_rule_for_generated_files_on`.
+
+An exclusion that a user makes at the path of an automatic one, or above it,
+takes its place in one step. An index keeps at most 128 exclusions. One change
+must fit the 16,384 bytes of a configuration job, which is enough for about 47
+automatic exclusions with short paths. More are refused as a whole. The fence and
+receipt of these two operations may have 56 KiB (`fence_bound`). Every reader of
+all receipts takes its bound from that one number (`receipt_body` and
+`is_whole_receipt`) and refuses a longer row.
+
+`PolicySnapshot.size_adjustment_open` says that AIRK left folders out and that no
+scan of the whole index has completed since. While it is set, a further
+`leave_out_for_size` is refused, so one failed scan leads to one change. A
+completed scan with exactly the present policy digest clears it, and so does a
+change by a user. It is private to the service, is not part of the policy digest
+and is absent when it is false. A failed, canceled or path-scoped scan does not
+clear it.
+
+If the service stops between the commit of a scan and the receipt of its job,
+recovery settles the job and clears the marker in the same transaction, under the
+same rule. The digest of the exclusions that the scan used comes from
+`PlainRead::finished_scan`. The proof of a finished scan holds a digest over the
+source folders and the exclusions. Recovery takes the exclusions from the stored
+collection configuration only if they give exactly that digest, so a change after
+the scan cannot stand in for them. A rebuild borrows the proof only of its own
+publication. A proof that does not tell the exclusions, and a rebuild receipt
+without a proof, settle the job and clear nothing. The marker then stays until
+the next complete scan or a change by a user. It goes along when the index moves to
+other storage. The transaction that switches the storage reads it.
+
+Tests: `catalog::policy::tests::size` (the wait:
+`an_exclusion_by_the_user_ends_the_wait_after_a_failure_for_size`),
+`airk_core::source_policy::tests`,
+`airk_catalog_control`
+`catalog_source_change_control::size_adjustment::tests`, and
+`a_move_takes_the_exclusions_along_and_waits_for_a_change_that_is_not_applied`.
+
 ### No group with a new folder
 
 A completed setup leaves one folder and no group. Every reader accepts the
@@ -95,7 +195,8 @@ caller chooses only the new storage folder.
   `index_move_same_storage`. An unfinished setup, an exclusion change
   that is not applied yet, or files of the last move that AIRK has not deleted
   refuse it with `index_move_busy`, so an index leaves one storage at a time.
-  More than 64 exclusions are refused with `index_setup_too_many_exclusions`. The storage
+  More than 64 exclusions are refused with `index_setup_too_many_exclusions`.
+  Exclusions that AIRK made for size keep that reason and their sizes. The storage
   refusals of an ordinary setup apply.
 - **Completion.** One transaction gives the index its new registration and a new
   source revision, admits the exclusions as a policy job before any index job,
@@ -307,7 +408,9 @@ check the activated catalog and retained index formats. The check reads
 metadata without capturing history, provisioning storage, or opening source
 files. A registered binding or a backing with a live catalog index must pass
 the publication check. A refusal names the index, or the collection for a
-registration without a catalog index. An inactive binding with no live index
+registration without a catalog index. A lock refusal carries the name and the
+native contention cause so Setup can retry inside the original deadline.
+An inactive binding with no live index
 has no publication to inspect, even during cleanup. The checkpoint records
 its retained registry metadata and unavailable publication without touching
 its storage. HTTP and request-context status and grant waiters signal the same
@@ -513,6 +616,15 @@ service decides what is looked at, when, and for how long
 (`crates/airk-service/src/service_runtime/CONTRACT.md`).
 Tests: `root_witness::tests::a_look_says_what_is_there_now_and_ends_with_its_reader`
 and, in the `airk-cli` tests, `combined_reads::deleted_source_recovery`.
+
+The owner lookup for missing exclusions can use the root witness and spelling
+from the required group lookup. The registry reads these with the same
+catalog revision as the membership page and releases the transaction before
+the optional disk check. The full rule set determines whether an exclusion
+exists, including rules beyond the first page. For a folder, the lookup
+reads the saved source policy and uses the last recorded scan's root digest
+for the current index incarnation. A later partial scan keeps that proof.
+These observations write no registry or index data.
 
 A repository rule reads the roster of its folder's publication. When that
 folder's own lock is held, the failure is `SelectionContention`, and
@@ -799,3 +911,78 @@ still match. SQLite protects that commit atomically. The service bounds
 SQLite busy waits for each management or maintenance turn
 and inherits the earlier deadline through nested saved opens. Outside a
 bounded turn, the registry uses the two-second per-wait cap.
+
+### Automatic integrity check yield and suspension for folder changes
+
+Under [decision 194](../../../../../docs/campaigns/workbench-v2/decisions.md),
+automatic integrity checks (`service_background_audit.manual = 0`) yield to
+reviewed folder changes (`ChangeIndexPolicy`, `BeginIndexSourceChange`, and
+`catalog_resume_policy_job`) while keeping registry schema 15 unchanged:
+
+- **Optional intent metadata.** The private `Intent` JSON gains two optional
+  fields (`suspend_until_ms` and `yield_job`, omitted when `None`). Retained
+  schema 15 intents without those fields deserialize cleanly and round-trip to
+  identical bytes.
+- **Bounded suspension.** A successful folder-change review or draft suspends
+  starting new automatic checks for `REVIEW_AUDIT_SUSPEND_MS` (120 s); a
+  pre-apply yield suspends for `APPLY_SUSPEND_MS` (15 s). Live suspension also
+  blocks selection and exact claim (`claim_job` and `claim_job_id`) of any
+  automatic check that is already waiting (`manual = 0`), while manual checks
+  (`manual = 1`) remain eligible. Suspension works for folders with an existing
+  intent, with `intent IS NULL` (when not user-stopped), and with no audit row
+  yet, without touching user-stopped cohorts (`next_ms == i64::MAX`). Re-arming
+  (`arm_existing_lexical_audit`), head advances (`retain_lexical_repair_head`),
+  and intent rewrites (`observe_retained_audit_index`, `finished_query`)
+  preserve active suspension and yield state. A fresh worker joining a live
+  running service preserves live suspension; `recover_committed_jobs` clears an
+  in-flight suspension only when a running automatic check was actually
+  interrupted by worker loss, and service startup (`record_service_instance`)
+  clears stale suspensions across healthy projects while isolating and
+  diagnosing any damaged/undecodable schedule row without rewriting its bytes
+  or blocking startup or healthy `due_automatic_audits` selection.
+- **Waiting and running automatic checks.** Before yielding a running automatic
+  check, `CatalogApply` checks saved replays and refuses stale
+  `expected_catalog_revision` with `catalog_revision_changed` without canceling
+  the running check. Waiting automatic checks are canceled inside the
+  folder-change commit transaction while leaving the audit cohort enabled and
+  due. Running automatic checks are asked to yield for that exact job
+  (`yield_job` + `service_job_cancellation`), woken immediately in the
+  supervisor, and interrupted inside SQLite's `verify_snapshot` via
+  `progress_handler` with `AuditDrainProof` (never `PrivateIntegrityFailure`).
+  Every stop-wait registry poll and suspension cleanup is bounded by the
+  remaining wait budget; on timeout, `SourceChangeBusy` uses the last observed
+  job without reopening the registry, while a check observed as settled still
+  allows the change to proceed (the fence and apply transactions recheck).
+  Promoting that exact job revokes its yield cancellation and blocks the change;
+  if the job finishes or fails on its own during the wait, the change proceeds
+  and the schedule stays due.
+- **Exclusion job cancellation (Decision 197).** User and agent cancellation
+  requests (`ControlMethod::Cancel` and `ControlMethod::CancelPending`, via
+  `request_user_cancellation` and `cancel_user_pending`) atomically inspect job
+  state inside one `Immediate` transaction and refuse waiting or running
+  `ApplySourcePolicy` jobs with `exclusion_job_not_cancelable` without modifying
+  job state or `service_job_cancellation`. Already-ended exclusion jobs and all
+  other `Configure` jobs keep their present behavior. Service stop, worker loss
+  (`recover_committed_jobs` resets interrupted exclusions to `pending` up to 3
+  attempts, then `failed` with `configuration_outcome_unknown_reinspect`),
+  watchdog drain, and folder removal (`RetireIndex`) remain unaffected.
+- **Blocking work.** User-started checks (`manual = 1`), indexing, rebuilds,
+  configuration changes, and other accepted work still refuse folder changes
+  with `SourceChangeBusy`, carrying bounded optional `jobs` (up to 16),
+  `jobs_truncated`, and `automatic_check_stop_timed_out`.
+- **Tests.** `schema_15_intent_without_optional_fields_round_trips_byte_identically`,
+  `suspension_blocks_audit_start_with_intent_null_intent_or_missing_row_and_expires_after_review`,
+  `rearm_new_head_and_intent_rewrites_preserve_active_suspension_and_yield`,
+  `yield_is_tied_to_exact_job_for_promote_finish_and_fail`,
+  `process_stop_between_yield_and_apply_recovers_reopened_store_and_keeps_check_due`,
+  `automatic_verify_interrupts_inside_sqlite_integrity_step_with_drain_proof_and_no_damage`,
+  `live_suspension_blocks_waiting_automatic_check_claim_and_survives_worker_join`,
+  `damaged_audit_row_does_not_block_service_start_or_healthy_due_audits`,
+  `waiting_automatic_check_yields_in_policy_apply_and_resume_while_manual_check_blocks`,
+  `waiting_automatic_check_yields_in_source_change_while_manual_verify_blocks`,
+  `service_restart_continues_interrupted_exclusion_until_retry_limit_and_retire_succeeds`,
+  `source_and_policy_preview_succeed_while_collection_writer_lock_is_held`,
+  `folder_change_preempt_waits_for_running_automatic_check_and_reports_timeout_when_stuck`,
+  `stale_folder_change_refuses_before_canceling_running_automatic_check`,
+  `stop_wait_bounds_registry_reads_uses_last_seen_job_and_settled_allows_apply`, and
+  `cancel_and_cancel_pending_refuse_exclusion_job_until_ended`.

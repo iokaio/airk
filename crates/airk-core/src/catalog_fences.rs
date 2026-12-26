@@ -17,13 +17,16 @@ const MAX_TARGETS: usize = 128;
 /// A fenced rule set is stored complete with its receipt.
 pub const MAX_FENCE_BYTES: usize = 56 * 1024;
 
-/// The encoded bound of one fence record. Only the two operations that carry a
-/// complete rule set may exceed the ordinary receipt bound.
+/// The encoded bound of one fence record. Only operations that carry a complete
+/// rule set may exceed the ordinary receipt bound.
 pub fn fence_bound(operation: &CatalogOperation) -> usize {
     match operation {
         CatalogOperation::SetGroupRules { .. } | CatalogOperation::SetAgentAvailability { .. } => {
             MAX_FENCE_BYTES
         }
+        // These name each folder in the change and again in the whole policy.
+        // The policy job keeps its own bound.
+        CatalogOperation::ChangeIndexPolicy { change, .. } if change.refreshes() => MAX_FENCE_BYTES,
         _ => MAX_RECEIPT_BYTES,
     }
 }
@@ -83,6 +86,8 @@ pub enum FencePrepareRejected {
     Capacity,
     StaleReview,
     SourceBusy,
+    /// The registry gave no write transaction, for example because it was busy.
+    NotStarted,
 }
 impl std::fmt::Display for FencePrepareRejected {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -90,6 +95,7 @@ impl std::fmt::Display for FencePrepareRejected {
             Self::Capacity => "catalog receipt capacity exceeded",
             Self::StaleReview => "catalog review stale",
             Self::SourceBusy => "source change requires accepted jobs to settle",
+            Self::NotStarted => "catalog preparation could not start",
         })
     }
 }

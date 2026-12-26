@@ -2,9 +2,87 @@
 //! Fenced bounded work snapshots. Reads use ledger metadata, never collection state.
 use super::ServiceRegistry;
 use airk_core::{
-    service::{JobState, ProjectBinding, WorkerIdentity},
-    service_progress::{ProgressObservation, WorkProgress},
+    service::{JobKind, JobState, ProjectBinding, WorkerIdentity},
+    service_progress::{
+        JobWork, ProgressObservation, ProgressUnit, WorkActivity, WorkPhase, WorkProgress,
+    },
 };
+
+/// Shared native conversion of `(work, kind, progress)` into `(count, same_unit_total, unit)`
+/// (Decision 196 / S5). Totals are emitted only when they have the exact same unit as `count`.
+pub(super) fn progress_count_and_unit(
+    work: JobWork,
+    kind: JobKind,
+    progress: &WorkProgress,
+) -> (u64, Option<u64>, Option<ProgressUnit>) {
+    let exclusion = work == JobWork::ApplyingExclusion
+        || progress.activity == Some(WorkActivity::ApplyingExclusion);
+    match progress.phase {
+        WorkPhase::Discovering => (
+            progress.discovered_files.unwrap_or(0),
+            None,
+            Some(ProgressUnit::FilesFound),
+        ),
+        WorkPhase::Extracting => {
+            let processed = progress
+                .captured_files
+                .max(progress.indexed_files.unwrap_or(0));
+            let total = progress.total_files.filter(|t| *t > 0 && processed <= *t);
+            (processed, total, Some(ProgressUnit::FilesRead))
+        }
+        WorkPhase::Preparing if exclusion => {
+            let processed = progress.prepared_changes;
+            let total = progress.total_files.filter(|t| *t > 0 && processed <= *t);
+            (processed, total, Some(ProgressUnit::ExcludedFilesRemoved))
+        }
+        WorkPhase::Preparing => (
+            progress.prepared_changes,
+            None,
+            Some(ProgressUnit::ChangesPrepared),
+        ),
+        WorkPhase::Publishing if exclusion => {
+            let processed = progress.committed_changes;
+            let total = progress.total_files.filter(|t| *t > 0 && processed <= *t);
+            (processed, total, Some(ProgressUnit::ExcludedFilesRemoved))
+        }
+        WorkPhase::Publishing => {
+            let processed = progress.committed_changes;
+            let total = (progress.prepared_changes > 0 && processed <= progress.prepared_changes)
+                .then_some(progress.prepared_changes);
+            (processed, total, Some(ProgressUnit::ChangesCommitted))
+        }
+        WorkPhase::Retiring if exclusion => (
+            progress.verified_objects,
+            None,
+            Some(ProgressUnit::ObjectsChecked),
+        ),
+        WorkPhase::Retiring => (
+            progress.verified_objects,
+            None,
+            Some(ProgressUnit::ObjectsReclaimed),
+        ),
+        WorkPhase::Verifying => {
+            let processed = progress.verified_objects;
+            let total = if matches!(kind, JobKind::Inspect | JobKind::PlanInspect) {
+                None
+            } else {
+                progress.total_files.filter(|t| *t > 0 && processed <= *t)
+            };
+            (processed, total, Some(ProgressUnit::ObjectsChecked))
+        }
+        WorkPhase::Embedding => (progress.completed_semantic_units.unwrap_or(0), None, None),
+        WorkPhase::Starting | WorkPhase::Recovering | WorkPhase::Finished => {
+            if work == JobWork::Indexing
+                && let Some(indexed) = progress.indexed_files
+            {
+                let total = progress.total_files.filter(|t| *t > 0 && indexed <= *t);
+                (indexed, total, Some(ProgressUnit::FilesRead))
+            } else {
+                (0, None, None)
+            }
+        }
+    }
+}
 use anyhow::{Result, ensure};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 #[cfg(test)]
@@ -72,12 +150,21 @@ impl ServiceRegistry {
                 ensure!(newer, "old job cannot replace newer progress");
             }
         }
+        let mut persisted_progress = progress.clone();
+        persisted_progress.work = None;
+        persisted_progress.unit = None;
+        persisted_progress.can_stop = None;
+        persisted_progress.retry = None;
+        let mut persisted_job = job;
+        persisted_job.work = None;
+        persisted_job.can_stop = None;
+        persisted_job.retry = None;
         let observation = ProgressObservation {
             worker: identity,
             current_fencing_generation: identity.fencing_generation,
-            progress: progress.clone(),
+            progress: persisted_progress,
             observed_unix_ms: now_ms,
-            job,
+            job: persisted_job,
         };
         let bytes = serde_json::to_vec(&observation)?;
         ensure!(bytes.len() <= 4096, "work observation exceeds byte budget");
@@ -99,19 +186,37 @@ impl ServiceRegistry {
                 |row| row.get(0),
             )
             .optional()?;
-        bytes
-            .map(|bytes| {
-                ensure!(bytes.len() <= 4096, "oversized work observation");
-                let mut observation: ProgressObservation = serde_json::from_slice(&bytes)?;
-                observation.current_fencing_generation = registered.fencing_generation;
-                observation.progress.validate()?;
-                observation.job = self.job(observation.progress.job)?;
-                ensure!(
-                    observation.worker.project == project && observation.job.project == project,
-                    "work observation binding changed"
-                );
-                Ok(observation)
-            })
-            .transpose()
+        let Some(bytes) = bytes else {
+            return Ok(None);
+        };
+        ensure!(bytes.len() <= 4096, "oversized work observation");
+        let mut observation: ProgressObservation = serde_json::from_slice(&bytes)?;
+        observation.current_fencing_generation = registered.fencing_generation;
+        observation.progress.validate()?;
+        let current_job = self.job(observation.progress.job)?;
+        ensure!(
+            observation.worker.project == project && current_job.project == project,
+            "work observation binding changed"
+        );
+        // B3 / C4: Never lend a saved progress sample from an earlier worker
+        // generation or from a prior running attempt to a Pending or re-claimed
+        // current job.
+        if current_job.state == JobState::Pending
+            || observation.worker.fencing_generation != current_job.fencing_generation
+            || (current_job.state == JobState::Running
+                && observation.worker.fencing_generation != registered.fencing_generation)
+        {
+            return Ok(None);
+        }
+        observation.job = current_job;
+        if let Some(work) = observation.job.work {
+            let (_, _, unit) =
+                progress_count_and_unit(work, observation.job.kind, &observation.progress);
+            observation.progress.work = Some(work);
+            observation.progress.unit = unit;
+            observation.progress.can_stop = observation.job.can_stop;
+            observation.progress.retry = observation.job.retry;
+        }
+        Ok(Some(observation))
     }
 }

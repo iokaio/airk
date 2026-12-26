@@ -17,7 +17,7 @@ use airk_core::{
         member::{
             Binding, CitedCells, CitedFile, ComponentOwner, DefinitionSite, Definitions, Found,
             Guard, LineSite, MAX_CHECKED_FILES, MAX_LOOKUPS, MapEvidence, MapLookup, MemberMap,
-            MemberMapAsk, PathMatch, PlacesOutside, Reference, UseKind,
+            MemberMapAsk, MemberRenamedImport, PathMatch, PlacesOutside, Reference, UseKind,
         },
         names_symbol,
     },
@@ -27,7 +27,7 @@ use airk_core::{
     index_catalog::SourceRootId,
     location_selection::Location,
     location_tree::split,
-    project_profile::{CitedSource, Subject, SubjectKind},
+    project_profile::{CitedSource, MAX_CLAIM_TEXT, Subject, SubjectKind},
     read_scope::ReadAudience,
     scoped_reads::CompiledReadScope,
 };
@@ -207,9 +207,10 @@ impl<'a> Maps<'a> {
             let path = own_spelling(&self.member.roots, at)
                 .filter(|path| self.admits(path))
                 .ok_or(EvidenceRefused::LocationNotFound)?;
+            let check = source_check(self.read, &path, self.deadline, &mut budget);
             answered.verification.push(CitedSource {
                 at: at.clone(),
-                check: source_check(self.read, &path, self.deadline, &mut budget),
+                check,
             });
         }
         Ok(answered)
@@ -310,6 +311,28 @@ impl<'a> Maps<'a> {
         self.held.insert(path.to_owned(), artifact.clone());
         self.held_bytes += bytes;
         Ok(Some(artifact))
+    }
+
+    /// Total lines of an admitted line-based file, or `None` when the file is
+    /// not line-based or reading it would exceed the batch's byte budget.
+    fn line_count(&mut self, path: &str) -> Result<Option<usize>> {
+        self.check()?;
+        let Some(compact) = self.read.artifact(path)? else {
+            return Ok(None);
+        };
+        if !self.take(compact.bytes as u64) {
+            return Ok(None);
+        }
+        let stopped = self.stopped.clone();
+        let source = self
+            .kernel
+            .current_code_lines(self.read, path, 1..=1, &|| stopped())?;
+        if source.lines.iter().any(|line| line.native.is_some())
+            || (source.lines.is_empty() && compact.extraction_method != "utf8")
+        {
+            return Ok(None);
+        }
+        Ok(Some(source.total))
     }
 
     /// The indexed text of a file that is cited by its lines.
@@ -790,6 +813,20 @@ impl<'a> Maps<'a> {
             Some(line) => on_line(&artifact, line).named(),
             None => outermost(&artifact),
         };
+        if defined.is_empty()
+            && let Some(requested) = line
+            && !file.at.path.trim().is_empty()
+            && let Some(total_lines) = self.line_count(path)?
+            && requested > total_lines
+        {
+            if file.at.path.len() > MAX_CLAIM_TEXT {
+                return Ok(PathMatch::Cut);
+            }
+            return Ok(PathMatch::LineOutOfRange {
+                path: file.at.path,
+                total_lines: total_lines as u64,
+            });
+        }
         let mut items = Vec::new();
         for at in defined.into_iter().take(max) {
             items.push(self.other_site(&file, &artifact, at)?);
@@ -842,6 +879,9 @@ impl<'a> Maps<'a> {
         }
         ordered.sort_by(|one, two| one.0.at.cmp(&two.0.at));
         let mut found: Vec<Reference> = Vec::new();
+        let mut renamed_import = false;
+        let mut renamed_import_in_test = false;
+        let mut renamed_import_site: Option<MemberRenamedImport> = None;
         for (read, (file, places)) in ordered.iter().enumerate() {
             self.check()?;
             if read == self.bounds.read_files {
@@ -853,7 +893,16 @@ impl<'a> Maps<'a> {
             } else if phrase {
                 self.phrase_uses(file, places, target, &term, max + 1 - found.len())?
             } else {
-                self.code_uses(file, places, target, name, max + 1 - found.len())?
+                let (uses, alias_site) =
+                    self.code_uses(file, places, target, name, max + 1 - found.len())?;
+                if let Some(site) = alias_site {
+                    renamed_import = true;
+                    if file.role == FileRole::Test {
+                        renamed_import_in_test = true;
+                    }
+                    MemberRenamedImport::keep_earlier(&mut renamed_import_site, site);
+                }
+                uses
             };
             if let Some(own) = own.as_deref().filter(|_| text_tests.contains(&file.path)) {
                 let checks = self.text_checks(file, own, target)?;
@@ -895,6 +944,9 @@ impl<'a> Maps<'a> {
                 complete: self.complete,
             },
             cited,
+            renamed_import,
+            renamed_import_in_test,
+            renamed_import_site,
         })
     }
 
@@ -957,7 +1009,9 @@ impl<'a> Maps<'a> {
     }
 
     /// The first uses of a target's name in one file that is not a document, at
-    /// most `room`.
+    /// most `room`, plus the best renamed import (or local export alias in the
+    /// target's defining file) found in this file, preferring a bound import
+    /// over an unproven one, then earliest line.
     fn code_uses(
         &mut self,
         file: &File,
@@ -965,9 +1019,9 @@ impl<'a> Maps<'a> {
         target: &DefinitionSite,
         name: &str,
         room: usize,
-    ) -> Result<Vec<Reference>> {
+    ) -> Result<(Vec<Reference>, Option<MemberRenamedImport>)> {
         let Some(artifact) = self.artifact(&file.path)? else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), None));
         };
         let own = (target.citation.at == file.at)
             .then(|| line_span(&target.citation.location))
@@ -980,16 +1034,47 @@ impl<'a> Maps<'a> {
                 step(used, &mut found, room, &mut failed)
             });
             failed?;
+            let mut best_alias: Option<MemberRenamedImport> = None;
+            for aliased in facts.renamed_imports(name) {
+                maps.check()?;
+                let synthetic = WrittenUse {
+                    line: aliased.line,
+                    kind: UseKind::Import,
+                    written: aliased.original,
+                    tie: aliased.tie,
+                    field: None,
+                    guards: WrittenGuards::default(),
+                };
+                let matched_bound =
+                    match maps.bind(file, &artifact, facts, &synthetic, Some(target))? {
+                        Binding::Bound(bound) if bound.as_ref() == target => Some(true),
+                        Binding::Unproven => Some(false),
+                        _ => None,
+                    };
+                if let Some(bound) = matched_bound {
+                    MemberRenamedImport::keep_earlier(
+                        &mut best_alias,
+                        MemberRenamedImport {
+                            bound,
+                            at: file.at.clone(),
+                            line: aliased.line as u64,
+                        },
+                    );
+                }
+            }
             // A scan ends early when the time is up.
             maps.check()?;
-            Ok(found)
+            Ok((found, best_alias))
         })?;
         match read {
             Some(found) => Ok(found),
             // Text without a grammar only mentions the name.
-            None => self.plain_uses(file, &artifact, places, target, &|line| {
-                identifiers(line).any(|word| word == name)
-            }),
+            None => Ok((
+                self.plain_uses(file, &artifact, places, target, &|line| {
+                    identifiers(line).any(|word| word == name)
+                })?,
+                None,
+            )),
         }
     }
 
@@ -1322,6 +1407,18 @@ impl<'a> Maps<'a> {
             }
             Tie::Module { origin, name } => (origin, name),
         };
+        self.bind_module(file, origin, name, target)
+    }
+
+    /// Resolve a module origin and imported name inside `file` to its positive
+    /// binding (shared by ordinary imports and renamed-import detection).
+    fn bind_module(
+        &mut self,
+        file: &File,
+        origin: &Origin,
+        name: &str,
+        target: Option<&DefinitionSite>,
+    ) -> Result<Binding> {
         let selected = &mut Reach {
             maps: self,
             whole: false,
@@ -1628,6 +1725,9 @@ fn cut_answer(lookup: &MapLookup) -> MapEvidence {
         MapLookup::References { .. } => MapEvidence::References {
             found: Found::cut(),
             cited: Vec::new(),
+            renamed_import: false,
+            renamed_import_in_test: false,
+            renamed_import_site: None,
         },
         MapLookup::Calls { .. } => MapEvidence::Calls(Found::cut()),
         MapLookup::Component { .. } => MapEvidence::Component(ComponentOwner::Cut),

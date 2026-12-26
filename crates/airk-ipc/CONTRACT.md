@@ -137,6 +137,10 @@ delivery. A typed `registry_busy` response includes the minimum retry delay.
 The optional control retry loop honors that delay and the original deadline.
 A legacy `registry_busy` failure keeps its existing retry schedule.
 
+The response budget for `CatalogIndexSetupMeasure` and
+`CatalogPolicyMeasure` is 35 seconds, because the
+service measures a folder for up to 25 seconds and waits up to 27.
+
 The retired Workbench scoring method is an unknown variant at I1 request
 decoding. It is refused before dispatch. [Decision 177](../../docs/campaigns/workbench-v2/decisions.md#decision-177--remove-gte-scoring-local-inference-and-vector-search-in-trim)
 
@@ -506,6 +510,16 @@ existing shorter caps and request/reply frame bounds apply. An unknown
 response, a timeout or a closed-reader refusal never creates a fallback
 request. Service, frontend and private worker status use the original
 parent context and existing accepted-work settlement guards.
+
+## Missing exclusions
+
+The authenticated owner pipe accepts `CatalogMissingExclusions` with an
+index ID, catalog namespace and expected revision. Its response gives the
+policy digest checked and, when there is a confirmed miss, the optional
+report. The usual response frame bound applies. This is a separate lookup
+from `IndexStatus` and `CatalogPolicyStatus`. The first owner membership
+page for a single group can carry the optional report within its existing
+page and frame bounds. See the [service contract](../airk-service/src/service_runtime/CONTRACT.md#missing-exclusions).
 
 ## Final-plan D04 endpoint presentation
 

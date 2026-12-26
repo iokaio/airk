@@ -3,18 +3,20 @@
 //! operation survives waiter cancellation; source files are never modified.
 use crate::{
     catalog_index_setup::{IndexSetupReviewRejected, NativeSetupReview},
-    catalog_source_change_control::{SelectorKindDiffers, resolved_selector},
+    catalog_source_change_control::{SelectorKindDiffers, resolved_place, resolved_selector},
 };
 use airk_core::{
-    catalog_management::MAX_RECEIPT_BYTES,
     catalog_setup::{
-        IndexSetupDraft, IndexSetupRequest, MAX_SETUP_EXCLUSIONS, SetupCompletion, SetupExclusion,
-        SetupExclusionSelection, SetupMove, SetupPolicyAdmission, SetupSource, SetupStage,
-        canonical_setup_exclusions, setup_policy_configuration, setup_source_ids,
+        IndexSetupDraft, IndexSetupReceipt, IndexSetupRequest, MAX_SETUP_EXCLUSIONS,
+        MovedGeneratedFiles, SetupCompletion, SetupExclusion, SetupExclusionSelection,
+        SetupGeneratedFiles, SetupGeneratedFilesSelection, SetupKept, SetupMove,
+        SetupPolicyAdmission, SetupSource, SetupStage, canonical_setup_exclusions,
+        kept_places_can_move, setup_exclusions_fit, setup_policy, setup_source_ids,
     },
     catalog_source_change::source_job_id,
-    identity::{Incarnation, Sha256Digest},
-    index_catalog::{CatalogRevision, SourceRootId, encoded_size, relative_path},
+    generated_files::{GeneratedFilesRefused, MAX_KEPT},
+    identity::Sha256Digest,
+    index_catalog::{CatalogRevision, SourceRootId, relative_path},
     service::{ControlMethod, ControlResponse, RequestKey},
     service_configuration::{ConfigurationWork, ProjectConfiguration},
 };
@@ -158,6 +160,17 @@ pub fn execute(
     }
 }
 
+/// The source with this alias, or the primary one.
+fn selected_source<'a>(
+    sources: &'a [SetupSource],
+    alias: Option<&String>,
+) -> Result<&'a SetupSource> {
+    sources
+        .iter()
+        .find(|source| alias.map_or(source.owner, |alias| source.aliases.contains(alias)))
+        .context("setup names an unknown source")
+}
+
 /// The exclusions of a review in the spelling of their sources. Every error
 /// here is one that the user can fix.
 fn reviewed_exclusions(
@@ -171,13 +184,7 @@ fn reviewed_exclusions(
     selected
         .iter()
         .map(|exclusion| {
-            let source = sources
-                .iter()
-                .find(|source| match &exclusion.root {
-                    None => source.owner,
-                    Some(alias) => source.aliases.contains(alias),
-                })
-                .context("setup exclusion names an unknown source")?;
+            let source = selected_source(sources, exclusion.root.as_ref())?;
             // A wildcard would be a literal name here. That is never what the
             // user means, so it is refused instead of matching nothing.
             ensure!(
@@ -194,6 +201,7 @@ fn reviewed_exclusions(
                     exclusion.kind,
                     &exclusion.path,
                 )?,
+                size: None,
             })
         })
         .collect::<Result<Vec<_>>>()
@@ -209,40 +217,68 @@ fn reviewed_exclusions(
 }
 const TOO_MANY_EXCLUSIONS: &str = "index_setup_too_many_exclusions";
 
-/// The policy job and the largest receipt have fixed budgets. Long paths can
-/// use them up with fewer exclusions than the count allows. `moved` are the
-/// source IDs that an index keeps when it moves.
+/// The choice about generated files with its places in the spelling of their
+/// sources. `None` if it changes nothing.
+fn reviewed_generated_files(
+    selected: &SetupGeneratedFilesSelection,
+    sources: &[SetupSource],
+) -> Result<Option<SetupGeneratedFiles>> {
+    ensure!(
+        selected.kept.len() <= MAX_KEPT,
+        GeneratedFilesRefused::TooManyPlaces
+    );
+    let kept = selected
+        .kept
+        .iter()
+        .map(|kept| {
+            let source = selected_source(sources, kept.root.as_ref())?;
+            Ok(SetupKept {
+                source: source.canonical_path.clone(),
+                place: resolved_place(Path::new(&source.canonical_path), &kept.place)?,
+            })
+        })
+        .collect::<Result<_>>()
+        .map_err(|error: anyhow::Error| error.context(GeneratedFilesRefused::InvalidPlace))?;
+    Ok(SetupGeneratedFiles::chosen(selected.on, kept))
+}
+
 fn require_exclusions_fit(
     request: &IndexSetupRequest,
     moved: Option<&[SourceRootId]>,
+    generated_files: Option<&MovedGeneratedFiles>,
 ) -> Result<()> {
-    if request.exclusions.is_empty() {
+    let Err(error) = setup_exclusions_fit(request, moved, generated_files) else {
+        if request.generated_files.is_some()
+            && let Some(policy) = setup_policy(request, &setup_source_ids(request)?, None)?
+            && let Some(choices) = &policy.generated_files
+        {
+            kept_places_can_move(request, choices)
+                .map_err(|error| error.context(GeneratedFilesRefused::TooManyPlaces))?;
+        }
         return Ok(());
-    }
-    encoded_size(request, MAX_RECEIPT_BYTES - 2048)
-        .and_then(|_| {
-            let ids = moved.map_or_else(|| setup_source_ids(request), |ids| Ok(ids.to_vec()))?;
-            setup_policy_configuration(
-                request,
-                &ids,
-                Incarnation::from_bytes([255; 16]),
-                Sha256Digest::from_bytes([255; 32]),
-            )
-        })
-        .map(|_| ())
-        .map_err(|error| error.context(IndexSetupRefused(TOO_MANY_EXCLUSIONS)))
+    };
+    // Without the places it says whose fault it is.
+    let mut without = request.clone();
+    let chosen = without.generated_files.take();
+    let brought = generated_files.and_then(|moved| moved.choices.as_ref());
+    let keeps = chosen.is_some_and(|chosen| !chosen.kept.is_empty())
+        || brought.is_some_and(|choices| !choices.kept.is_empty());
+    Err(
+        if keeps && setup_exclusions_fit(&without, moved, None).is_ok() {
+            error.context(GeneratedFilesRefused::TooManyPlaces)
+        } else {
+            error.context(IndexSetupRefused(TOO_MANY_EXCLUSIONS))
+        },
+    )
 }
 
-/// The job that applies the reviewed exclusions, bound to the storage that
-/// this setup has just prepared.
-fn exclusion_work(
-    request: &IndexSetupRequest,
-    ids: &[SourceRootId],
-) -> Result<Option<ConfigurationWork>> {
-    if request.exclusions.is_empty() {
+/// The job that applies the first source policy, bound to the storage that this
+/// setup has just prepared.
+fn policy_work(receipt: &IndexSetupReceipt) -> Result<Option<ConfigurationWork>> {
+    if receipt.policy()?.is_none() {
         return Ok(None);
     }
-    let registration = &request.registration;
+    let registration = &receipt.request.registration;
     let selected = Collection::existing(
         Path::new(&registration.data_root),
         &registration.root,
@@ -254,7 +290,8 @@ fn exclusion_work(
         .service_incarnation()?
         .context("prepared collection has no incarnation")?;
     let settings = settings_digest(&selected.store, &registration.root)?;
-    setup_policy_configuration(request, ids, incarnation, settings)?
+    receipt
+        .policy_configuration(incarnation, settings)?
         .map(|request| {
             Ok(ConfigurationWork {
                 engine: airk_host::runtime_pair::engine_identity()?,
@@ -265,12 +302,12 @@ fn exclusion_work(
 }
 
 /// What the completed setup records about that job.
-fn exclusion_admission(
+fn policy_admission(
     request: &IndexSetupRequest,
     work: &ConfigurationWork,
 ) -> Result<SetupPolicyAdmission> {
     let ProjectConfiguration::ApplySourcePolicy { policy, .. } = &work.request.configuration else {
-        anyhow::bail!("setup exclusions need a policy job");
+        anyhow::bail!("a setup policy needs a policy job");
     };
     Ok(SetupPolicyAdmission {
         job: source_job_id(request.registration.binding, request.caller, &request.key)?,
@@ -317,12 +354,12 @@ fn apply(
     let state = registry
         .catalog_state()?
         .context("setup catalog disappeared")?;
-    let policy = exclusion_work(request, &prepared.source_ids)?;
+    let policy = policy_work(&prepared)?;
     let completion = SetupCompletion {
         legacy_adoption: None,
         exclusions: policy
             .as_ref()
-            .map(|work| exclusion_admission(request, work))
+            .map(|work| policy_admission(request, work))
             .transpose()?,
         prepared_digest: prepared
             .preparation
@@ -416,6 +453,7 @@ fn execute_inner(
     let caller = match method {
         ControlMethod::CatalogIndexSetupDraft { .. }
         | ControlMethod::CatalogIndexMoveDraft { .. }
+        | ControlMethod::CatalogIndexSetupMeasure { .. }
         | ControlMethod::CatalogIndexSetupReceipt { .. } => crate::local_ipc::caller_identity()?,
         _ => return Ok(None),
     };
@@ -426,7 +464,15 @@ fn execute_inner(
             if selection.exclusions.len() > MAX_SETUP_EXCLUSIONS {
                 reviewed_exclusions(&selection.exclusions, &[])?;
             }
-            selection.validate()?;
+            if let Err(error) = selection.validate() {
+                let mut without = selection.clone();
+                without.generated_files = None;
+                return Err(if without.validate().is_ok() {
+                    error.context(GeneratedFilesRefused::TooManyPlaces)
+                } else {
+                    error
+                });
+            }
             let registration = airk_host::service_registration::prepare(
                 Path::new(&selection.primary_root),
                 Path::new(&selection.data_root),
@@ -457,6 +503,12 @@ fn execute_inner(
                 });
             }
             let exclusions = reviewed_exclusions(&selection.exclusions, &sources)?;
+            let generated_files = selection
+                .generated_files
+                .as_ref()
+                .map(|chosen| reviewed_generated_files(chosen, &sources))
+                .transpose()?
+                .flatten();
             let request = IndexSetupRequest {
                 caller,
                 key: selection.key.clone(),
@@ -467,8 +519,9 @@ fn execute_inner(
                 setup_watch: selection.setup_watch,
                 exclusions,
                 moves: None,
+                generated_files,
             };
-            require_exclusions_fit(&request, None)?;
+            require_exclusions_fit(&request, None, None)?;
             require_revision(
                 registry,
                 &selection.key,
@@ -511,9 +564,33 @@ fn execute_inner(
                     definition_revision: index.definition_revision,
                     source_revision: index.source_revision,
                 }),
+                generated_files: None,
             };
-            require_exclusions_fit(&request, Some(&index.source_ids))?;
+            let generated_files = index.generated_files.as_ref();
+            require_exclusions_fit(&request, Some(&index.source_ids), generated_files)?;
             draft(registry, control, request)?
+        }
+        // This decides only whether the folders may be measured. The service
+        // measures them afterwards, without the registry.
+        ControlMethod::CatalogIndexSetupMeasure { draft } => {
+            draft.validate()?;
+            let request = &draft.request;
+            ensure!(request.caller == caller, "foreign setup caller");
+            ensure!(
+                request.moves.is_none(),
+                "an index that moves keeps its folders"
+            );
+            let review = crate::catalog_index_setup::review_in_registry(control, request, registry)
+                .map_err(refused)?;
+            ensure!(
+                review.review_digest()? == draft.review_digest,
+                "setup filesystem review changed; review again before measuring"
+            );
+            ControlResponse::CatalogIndexSetupMeasured {
+                request_digest: request.identity()?,
+                size_check: airk_core::size_exclusions::SizeCheck::Unavailable {},
+                generated_files: None,
+            }
         }
         ControlMethod::CatalogIndexSetupReceipt {
             caller: requested,

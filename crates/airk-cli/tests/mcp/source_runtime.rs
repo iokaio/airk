@@ -223,6 +223,9 @@ mod tests {
                 fencing_generation: 1,
                 attempts: 1,
                 outcome: None,
+                work: None,
+                can_stop: None,
+                retry: None,
             };
             let mut active = progress(project, Some(false), Some(false));
             if let ControlResponse::Progress { pending_job, .. } = &mut active {

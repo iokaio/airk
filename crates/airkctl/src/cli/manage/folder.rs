@@ -6,7 +6,9 @@ use super::{
         printed::{Shell, next_page},
         reads,
     },
-    Answer, Catalog, JsonOutput, Native, Outcome, Pages, connect, finish, index, internal, refused,
+    Answer, Catalog, JsonOutput, Native, Outcome, Pages, connect, finish,
+    generated::{GeneratedEdit, GeneratedOptions},
+    index, internal, refused,
     review::{self, Change, Edit, ReviewOptions, SetupChange, Step, Terminal},
     shown_path, value,
 };
@@ -21,7 +23,7 @@ use airk_core::{
     catalog_management::{CatalogOperation, CatalogSource},
     catalog_setup::{IndexMoveSelection, IndexSetupSelection, SetupExclusionSelection},
     catalog_source_draft::SourceMutationSelection,
-    index_catalog::{IndexDefinition, PathScope, SourceRootId, label},
+    index_catalog::{IndexDefinition, PathScope, ScopeAtom, SourceRootId, label},
     location_selection::Location,
     location_tree::{
         LocationKind, LocationTreeInput, LocationTreeReply, MAX_TREE_DEPTH, MAX_TREE_ROWS,
@@ -52,8 +54,8 @@ pub(in crate::cli) enum FolderCommand {
     ///
     /// AIRK keeps the index current after edits unless --watch is off.
     Add(AddFolder),
-    /// Change one thing about a folder: its name, watching, an excluded path, the
-    /// storage of its index or MCP access.
+    /// Change one thing about a folder: its name, watching, an excluded path,
+    /// generated files, the storage of its index or MCP access.
     Edit(Box<EditFolder>),
     /// Remove a folder from the library. Your files and the stored index stay on disk.
     Remove {
@@ -81,6 +83,8 @@ pub(in crate::cli) struct AddFolder {
     /// Leave this path of the folder out of the index (repeatable). End it with / for a directory.
     #[arg(long, value_name = "PATH")]
     exclude: Vec<String>,
+    #[command(flatten)]
+    generated: GeneratedOptions,
     /// Keep the index current after edits.
     #[arg(long, value_parser = ["on", "off"], default_value = "on")]
     watch: String,
@@ -111,9 +115,17 @@ pub(in crate::cli) struct EditFolder {
     /// Give the folder a new name.
     #[arg(long, value_name = "NAME")]
     rename: Option<String>,
-    /// Leave this path out of the index. End it with / for a directory.
+    /// Leave this path out of the index. End it with / for a directory. Repeatable only with --replace-size-exclusion.
     #[arg(long, value_name = "PATH")]
-    exclude: Option<String>,
+    exclude: Vec<String>,
+    /// Index this folder again, which AIRK left out because of a size limit, and leave out the --exclude paths instead (repeatable). A folder above several of them stands for all of them.
+    #[arg(long, value_name = "DIRECTORY", requires = "exclude")]
+    replace_size_exclusion: Vec<String>,
+    #[command(flatten)]
+    generated: GeneratedOptions,
+    /// Leave out the generated files of this directory again (repeatable). Write it as the index status shows it.
+    #[arg(long, value_name = "DIRECTORY")]
+    stop_keeping_generated: Vec<String>,
     /// Keep the index in this empty or new folder. AIRK builds it again there.
     #[arg(long, value_name = "PATH")]
     storage: Option<PathBuf>,
@@ -361,12 +373,13 @@ fn add(cx: &mut Context, selection: &Selection, command: AddFolder) -> Outcome {
         .iter()
         .map(|path| setup_exclusion(path))
         .collect::<Result<Vec<_>, _>>()?;
+    let generated_files = command.generated.setup()?;
     let step = command.review.step(super::can_ask(cx, command.output))?;
     let change = Change {
         command: "folder add",
         typed: json!({
             "path": root, "name": command.name, "storage": storage, "watch": command.watch,
-            "exclude": command.exclude,
+            "exclude": command.exclude, "generated": command.generated.typed(),
         }),
     };
     let (native, data_root) = match storage {
@@ -398,6 +411,7 @@ fn add(cx: &mut Context, selection: &Selection, command: AddFolder) -> Outcome {
                     additional_roots: Vec::new(),
                     setup_watch: command.watch == "on",
                     exclusions,
+                    generated_files,
                 },
             },
             from: None,
@@ -407,7 +421,7 @@ fn add(cx: &mut Context, selection: &Selection, command: AddFolder) -> Outcome {
 
 /// A path that a new folder leaves out from the start. The service checks it
 /// against the folder on disk.
-fn setup_exclusion(path: &str) -> Result<SetupExclusionSelection, CliFailure> {
+pub(super) fn setup_exclusion(path: &str) -> Result<SetupExclusionSelection, CliFailure> {
     let below = spelled("--exclude", path)?;
     if below.contains(['*', '?']) {
         return Err(CliFailure::usage(
@@ -436,6 +450,12 @@ fn reach(path: &str) -> PathScope {
 enum FolderEdit {
     Rename(String),
     Exclude(String),
+    /// Take back what AIRK left out for size, and leave out these paths.
+    Replace {
+        removed: Vec<String>,
+        added: Vec<String>,
+    },
+    Generated(GeneratedEdit),
     /// The absolute path of the new storage.
     Storage(String),
     Watch(bool),
@@ -451,15 +471,17 @@ impl EditFolder {
         let mcp = self.mcp.is_some()
             || !self.mcp_exclude.is_empty()
             || !self.mcp_remove_exclusion.is_empty();
+        let generated = self.generated.given() || !self.stop_keeping_generated.is_empty();
         let kinds = usize::from(self.rename.is_some())
-            + usize::from(self.exclude.is_some())
+            + usize::from(!self.exclude.is_empty())
+            + usize::from(generated)
             + usize::from(self.storage.is_some())
             + usize::from(self.watch.is_some())
             + usize::from(mcp);
         if kinds != 1 {
             return Err(CliFailure::usage(
                 "invalid_argument",
-                "Make one change at a time: --rename, --exclude, --storage, --watch, or the --mcp options together.",
+                "Make one change at a time: --rename, --exclude, --storage, --watch, the options for generated files together, or the --mcp options together.",
             )
             .with_hint("airk folder edit <folder> --rename <name> --preview"));
         }
@@ -467,9 +489,32 @@ impl EditFolder {
             named("--rename", name)?;
             return Ok(FolderEdit::Rename(name.clone()));
         }
-        if let Some(path) = &self.exclude {
+        for path in &self.exclude {
             spelled("--exclude", path)?;
-            return Ok(FolderEdit::Exclude(path.clone()));
+        }
+        for path in &self.replace_size_exclusion {
+            spelled("--replace-size-exclusion", path)?;
+        }
+        match self.exclude.as_slice() {
+            [] => {}
+            added if !self.replace_size_exclusion.is_empty() => {
+                return Ok(FolderEdit::Replace {
+                    removed: self.replace_size_exclusion.clone(),
+                    added: added.to_vec(),
+                });
+            }
+            [path] => return Ok(FolderEdit::Exclude(path.clone())),
+            _ => {
+                return Err(CliFailure::usage(
+                    "invalid_argument",
+                    "Leave out one path at a time. Only --replace-size-exclusion takes several --exclude options.",
+                ));
+            }
+        }
+        if generated {
+            return (self.generated)
+                .edit(&self.stop_keeping_generated)
+                .map(FolderEdit::Generated);
         }
         if let Some(path) = &self.storage {
             return absolute("--storage", path).map(FolderEdit::Storage);
@@ -496,7 +541,7 @@ impl EditFolder {
 
 /// A path as the index spells it, without the `/` that marks a directory.
 /// `.` is the folder itself.
-fn spelled<'a>(option: &str, value: &'a str) -> Result<&'a str, CliFailure> {
+pub(super) fn spelled<'a>(option: &str, value: &'a str) -> Result<&'a str, CliFailure> {
     let path = value.strip_suffix('/').unwrap_or(value);
     match location_selector(path) {
         Ok(selector) if selector.folder.is_none() => Ok(path),
@@ -558,6 +603,9 @@ fn edit(cx: &mut Context, selection: &Selection, command: EditFolder) -> Outcome
             "folder": command.folder,
             "rename": command.rename,
             "exclude": command.exclude,
+            "replace_size_exclusion": command.replace_size_exclusion,
+            "generated": command.generated.typed(),
+            "stop_keeping_generated": command.stop_keeping_generated,
             "storage": storage,
             "mcp": command.mcp,
             "mcp_exclude": command.mcp_exclude,
@@ -644,6 +692,67 @@ fn folder_edit(
                 },
             )
         }
+        FolderEdit::Replace { removed, added } => {
+            let sources = pages.sources(folder.id)?;
+            let response = native.ask(ControlMethod::CatalogPolicyStatus {
+                index_id: folder.id,
+            })?;
+            let ControlResponse::CatalogPolicyStatus { snapshot, .. } = &response else {
+                return Err(super::refusal(&response));
+            };
+            let rules: Vec<_> = (snapshot.iter())
+                .flat_map(|snapshot| &snapshot.policy.denies)
+                .filter(|rule| rule.size.is_some())
+                .collect();
+            let mut taken = Vec::new();
+            for path in &removed {
+                let (source_root_id, below) =
+                    place(&sources, spelled("--replace-size-exclusion", path)?)?;
+                let named = ScopeAtom {
+                    source_root_id,
+                    kind: PathScope::Subtree,
+                    path: below,
+                };
+                let before = taken.len();
+                for rule in &rules {
+                    if named.matches_canonical(rule.source_root_id, &rule.path)
+                        && !taken.contains(&rule.rule_id)
+                    {
+                        taken.push(rule.rule_id);
+                    }
+                }
+                if taken.len() == before {
+                    return Err(refused(
+                        "location_not_found",
+                        "A folder given with --replace-size-exclusion is not one that AIRK left out because of a size limit, and holds none.",
+                    )
+                    .with_hint(&format!("airk index status --in {}", folder.id)));
+                }
+            }
+            let mut atoms = Vec::new();
+            for path in &added {
+                let (source_root_id, below) = place(&sources, spelled("--exclude", path)?)?;
+                let atom = ScopeAtom {
+                    source_root_id,
+                    kind: reach(path),
+                    path: below,
+                };
+                if !atoms.contains(&atom) {
+                    atoms.push(atom);
+                }
+            }
+            Edit::Source(
+                folder.id,
+                SourceMutationSelection::ReplaceSizeExclusions {
+                    removed: taken,
+                    added: atoms,
+                },
+            )
+        }
+        FolderEdit::Generated(change) => Edit::Source(
+            folder.id,
+            change.selection(native, &library.entry(folder), &pages.sources(folder.id)?)?,
+        ),
         FolderEdit::Mcp {
             enabled,
             add,

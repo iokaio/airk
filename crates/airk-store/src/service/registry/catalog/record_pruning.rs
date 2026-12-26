@@ -97,9 +97,10 @@ pub(in crate::service::registry) fn prune(db: &Connection) -> Result<bool> {
 /// Delete all but the newest `keep` prunable terminal receipts.
 pub(in crate::service::registry) fn prune_receipts(db: &Connection, keep: usize) -> Result<usize> {
     let protected = protected_by_readers(db)?;
-    let mut statement = db.prepare(
-        "SELECT id,kind,stage,revision,length(payload),substr(payload,1,16385) FROM index_operation_receipts ORDER BY revision DESC,id DESC LIMIT 1025",
-    )?;
+    let mut statement = db.prepare(&format!(
+        "SELECT id,kind,stage,revision,length(payload),{} FROM index_operation_receipts ORDER BY revision DESC,id DESC LIMIT 1025",
+        super::receipt_body()
+    ))?;
     let rows = statement
         .query_map([], |row| {
             Ok((
@@ -121,7 +122,7 @@ pub(in crate::service::registry) fn prune_receipts(db: &Connection, keep: usize)
     let mut doomed = Vec::new();
     for (id, kind, stage, revision, length, payload) in rows {
         ensure!(
-            usize::try_from(length)? == payload.len(),
+            super::is_whole_receipt(length, &payload),
             "catalog receipt exceeds bound"
         );
         if !PRUNABLE_KINDS.contains(&kind.as_str())

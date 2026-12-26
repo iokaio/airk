@@ -4,7 +4,7 @@ Run `airk open admin` to open browser Admin on loopback. In VS Code, use **AIRK:
 
 ## Opening the pages
 
-- **Folders** adds and removes indexed folders and sets which paths are available to agents. **Groups** saves named selections over folders and subtrees.
+- **Folders** adds and removes indexed folders and sets which paths are available to agents. **Review exclusions** on a folder shows what is left out: your exclusions, folders left out because of the size, and [generated files](../indexing/ingestion-limits.md#generated-files) such as logs. **Groups** saves named selections over folders and subtrees.
 - **Agent setup** reviews the AIRK MCP entry, tests it against AIRK and manages optional skills. It works in browser Admin and VS Code Management. [Agent setup](agent-integration.md)
 - **Usage** shows agent calls and failures by program, tool and indexed folder. Select a date window and copy the selected view as CSV. [Usage](../usage/usage-reporting.md)
 - **Folders → Removed folders** lets you review and purge a removed folder's stored index. [Folder removal and purge](service-project-retirement.md)

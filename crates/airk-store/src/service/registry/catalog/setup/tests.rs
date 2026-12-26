@@ -56,6 +56,7 @@ pub(super) fn fixture() -> Result<(tempfile::TempDir, ServiceRegistry, IndexSetu
         setup_watch: true,
         exclusions: vec![],
         moves: None,
+        generated_files: None,
     };
     Ok((temp, registry, request))
 }
@@ -874,6 +875,7 @@ fn terminal_receipt_budget_is_reserved_before_setup_acceptance() -> Result<()> {
     let prepared_digest = Sha256Digest::from_bytes([255; 32]);
     let terminal = IndexSetupReceipt {
         legacy_adoption: None,
+        generated_files: None,
         schema: 1,
         operation_id: catalog_operation_id(request.caller, &request.key)?,
         request: request.clone(),
@@ -1010,7 +1012,6 @@ fn setup_leaves_the_folder_and_no_group() -> Result<()> {
 #[test]
 fn setup_with_exclusions_admits_its_policy_before_any_index_job() -> Result<()> {
     use airk_core::{
-        catalog_setup::{SetupExclusion, setup_policy_configuration},
         catalog_source_change::source_job_id,
         index_catalog::PathScope,
         service::{JobKind, JobState},
@@ -1022,6 +1023,7 @@ fn setup_with_exclusions_admits_its_policy_before_any_index_job() -> Result<()> 
         source: source.clone(),
         kind: PathScope::Subtree,
         path: "private".into(),
+        size: None,
     }];
     let binding = request.registration.binding;
     let reserved = registry.reserve_index_setup(&request)?;
@@ -1032,19 +1034,17 @@ fn setup_with_exclusions_admits_its_policy_before_any_index_job() -> Result<()> 
         reserved.request_digest,
         &native(&reserved, reserved.catalog_revision)?,
     )?;
-    let configuration = setup_policy_configuration(
-        &request,
-        &reserved.source_ids,
-        Incarnation::from_bytes([80; 16]),
-        Sha256Digest::from_bytes([81; 32]),
-    )?
-    .context("policy configuration")?;
+    let configuration = reserved
+        .policy_configuration(
+            Incarnation::from_bytes([80; 16]),
+            Sha256Digest::from_bytes([81; 32]),
+        )?
+        .context("policy configuration")?;
     let work = ConfigurationWork {
         engine: Sha256Digest::from_bytes([82; 32]),
         request: configuration,
     };
-    let policy = airk_core::catalog_setup::setup_policy(&request, &reserved.source_ids)?
-        .context("policy")?;
+    let policy = reserved.policy()?.context("policy")?;
     let job = source_job_id(binding, request.caller, &request.key)?;
     let mut finish = completion(&prepared, prepared.catalog_revision);
 
@@ -1235,6 +1235,7 @@ fn publication_index(
     let configuration = crate::current::collection::CollectionConfiguration {
         retained_profile: None,
         source_policy_digest: None,
+        generated_files_digest: None,
         roots: Default::default(),
         extractor_version: "fixture/1".into(),
         extraction_policy_digest: Sha256Digest::from_bytes([201; 32]),
@@ -1261,6 +1262,32 @@ fn publication_index(
         None,
     )?;
     Ok((temp, registry, ready))
+}
+
+#[test]
+fn checkpoint_busy_retained_index_names_the_locked_index_and_preserves_the_cause() -> Result<()> {
+    use crate::service::registry::checkpoint;
+
+    let (_temp, registry, ready) = publication_index(true)?;
+    let backing = &ready.request.registration;
+    let collection = Path::new(&backing.data_root)
+        .join("collections-1.4")
+        .join(&backing.collection);
+    let hold = crate::service::acquire_existing_file(&collection, "manifest.lock")?;
+    let error = checkpoint::inspect_recoverable_publications(&registry.root).unwrap_err();
+    assert!(checkpoint::is_read_contention(&error), "{error:#}");
+    assert_eq!(
+        checkpoint::busy_retained_index(&error),
+        Some(ready.request.name.as_str())
+    );
+    let message = format!("{error:#}");
+    assert!(
+        !message.contains("restore") && !message.contains("airk folder remove"),
+        "{message}"
+    );
+    drop(hold);
+    checkpoint::inspect_recoverable_publications(&registry.root)?;
+    Ok(())
 }
 
 #[test]
@@ -1504,6 +1531,399 @@ fn kept_publications_list_an_index_in_an_older_format_and_refuse_damage() -> Res
 }
 
 #[test]
+fn inspect_recoverable_publications_lists_corrupt_and_refuses_future_schema() -> Result<()> {
+    use crate::{index::IncompatibleIndex, service::registry::checkpoint};
+
+    // 1. Corrupt SQLite file -> listed in unreadable (while strict readers still refuse).
+    {
+        let (_temp, registry, ready) = publication_index(true)?;
+        let backing = ready.request.registration;
+        let directory = Path::new(&backing.data_root)
+            .join("collections-1.4")
+            .join(&backing.collection);
+        let mut db = None;
+        for entry in std::fs::read_dir(directory.join("incarnations"))? {
+            let candidate = entry?.path().join(crate::index::DATABASE_FILE);
+            if candidate.is_file() {
+                db = Some(candidate);
+                break;
+            }
+        }
+        let db = db.context("fixture index database missing")?;
+        std::fs::write(&db, b"not a valid sqlite database at all")?;
+
+        assert!(checkpoint::verify_retained_publication_formats(&registry.root).is_err());
+        assert!(checkpoint::inspect_kept_publications(&registry.root).is_err());
+        let found = checkpoint::inspect_recoverable_publications(&registry.root)?;
+        assert_eq!(found.unreadable.len(), 1);
+        assert_eq!(found.unreadable[0].name, ready.request.name);
+        assert_eq!(found.unreadable[0].binding, backing.binding);
+    }
+
+    // 2. Future schema (user_version = 32767) -> STILL refuses with IncompatibleIndex!
+    {
+        let (_temp, registry, ready) = publication_index(true)?;
+        let backing = ready.request.registration;
+        let directory = Path::new(&backing.data_root)
+            .join("collections-1.4")
+            .join(&backing.collection);
+        let mut db = None;
+        for entry in std::fs::read_dir(directory.join("incarnations"))? {
+            let candidate = entry?.path().join(crate::index::DATABASE_FILE);
+            if candidate.is_file() {
+                db = Some(candidate);
+                break;
+            }
+        }
+        let db = db.context("fixture index database missing")?;
+        Connection::open(&db)?.pragma_update(None, "user_version", 32767)?;
+        let err = checkpoint::inspect_recoverable_publications(&registry.root).unwrap_err();
+        assert!(
+            err.is::<IncompatibleIndex>(),
+            "future schema must still refuse with IncompatibleIndex: {err:#}"
+        );
+    }
+    Ok(())
+}
+
+fn setup_two_publications() -> Result<(
+    tempfile::TempDir,
+    ServiceRegistry,
+    IndexSetupReceipt,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    Vec<u8>,
+)> {
+    use crate::service::collection::Collection;
+
+    let (temp, mut registry, ready_a) = publication_index(true)?;
+    let caller = Incarnation::from_bytes([17; 16]);
+    let (namespace, epoch) = registry.request_epoch()?;
+    let source_b = temp.path().canonicalize()?.join("source-healthy");
+    std::fs::create_dir_all(&source_b)?;
+    let source_b_str = source_b.to_str().context("utf-8 source_b")?.to_owned();
+    let data_root = ready_a.request.registration.data_root.clone();
+    let req_b = IndexSetupRequest {
+        caller,
+        key: RequestKey {
+            namespace,
+            epoch,
+            nonce: Incarnation::from_bytes([18; 16]),
+        },
+        expected_catalog_revision: registry.catalog_state()?.context("catalog")?.revision,
+        name: "healthy-sibling".into(),
+        moves: None,
+        generated_files: None,
+        registration: ProjectRegistration::new(
+            source_b_str.clone(),
+            data_root.clone(),
+            "healthy-sibling".into(),
+        )?,
+        sources: vec![SetupSource {
+            canonical_path: source_b_str,
+            aliases: vec![],
+            owner: true,
+        }],
+        setup_watch: false,
+        exclusions: vec![],
+    };
+    let reserved = registry.reserve_index_setup(&req_b)?;
+    let prepared = registry.record_index_preparation(
+        req_b.caller,
+        &req_b.key,
+        reserved.request_digest,
+        &native(&reserved, reserved.catalog_revision)?,
+    )?;
+    let ready_b = registry.complete_index_setup(
+        req_b.caller,
+        &req_b.key,
+        reserved.request_digest,
+        &completion(&prepared, prepared.catalog_revision),
+        None,
+    )?;
+    let inc_b = Incarnation::from_bytes([19; 16]);
+    let col_b = Collection::initialize(
+        Path::new(&data_root),
+        &ready_b.request.registration.root,
+        &ready_b.request.registration.collection,
+        inc_b,
+    )?;
+    let scope_b = crate::current::CurrentScope {
+        root: ready_b.request.registration.root.clone(),
+        collection: ready_b.request.registration.collection.clone(),
+        incarnation: inc_b,
+    };
+    let config_b = crate::current::collection::CollectionConfiguration {
+        retained_profile: None,
+        source_policy_digest: None,
+        generated_files_digest: None,
+        roots: Default::default(),
+        extractor_version: "fixture/1".into(),
+        extraction_policy_digest: Sha256Digest::from_bytes([202; 32]),
+        index_detail: airk_core::extraction::IndexDetail::Balanced,
+        vector_selection: Default::default(),
+        model: None,
+    };
+    col_b.with_selected_writer(|store, writer| store.plain_create(writer, &scope_b, &config_b))?;
+    let store_b = col_b.selected_store()?;
+    let healthy_db = store_b.directory().join(crate::index::DATABASE_FILE);
+    let healthy_bytes = std::fs::read(&healthy_db)?;
+    let target_dir = Path::new(&data_root)
+        .join("collections-1.4")
+        .join(&ready_a.request.registration.collection);
+    Ok((
+        temp,
+        registry,
+        ready_a,
+        target_dir,
+        healthy_db,
+        healthy_bytes,
+    ))
+}
+
+#[test]
+fn inspect_recoverable_publications_point4_typed_damage_and_refusals() -> Result<()> {
+    use crate::service::registry::checkpoint;
+    let setup_pair = setup_two_publications;
+
+    // 1. active.json empty, truncated, or invalid JSON -> damage (listed in unreadable), healthy sibling untouched.
+    for (label, bad_bytes) in [
+        ("empty", b"".as_slice()),
+        ("truncated", b"{\"version\":140".as_slice()),
+        ("invalid_json", b"not json at all".as_slice()),
+    ] {
+        let (_temp, registry, ready_a, target_dir, healthy_db, healthy_bytes) = setup_pair()?;
+        std::fs::write(target_dir.join("active.json"), bad_bytes)?;
+        let found = checkpoint::inspect_recoverable_publications(&registry.root)
+            .with_context(|| format!("{label} active.json should classify as unreadable"))?;
+        assert_eq!(found.unreadable.len(), 1, "{label}");
+        assert_eq!(found.unreadable[0].name, ready_a.request.name, "{label}");
+        assert!(
+            found.unavailable.is_empty() && found.old_format.is_empty(),
+            "{label}"
+        );
+        assert_eq!(
+            std::fs::read(&healthy_db)?,
+            healthy_bytes,
+            "{label}: healthy sibling bytes changed"
+        );
+    }
+
+    // 2. active.json valid JSON that this build does not understand -> REFUSE, healthy sibling untouched.
+    for (label, make_json) in [
+        (
+            "unknown_version_json",
+            Box::new(|_orig: &str| br#"{"version":999,"future_feature":true}"#.to_vec())
+                as Box<dyn Fn(&str) -> Vec<u8>>,
+        ),
+        (
+            "unknown_extra_field_json",
+            Box::new(|orig: &str| {
+                let mut value: serde_json::Value = serde_json::from_str(orig).unwrap();
+                value
+                    .as_object_mut()
+                    .unwrap()
+                    .insert("future_field".into(), serde_json::Value::Bool(true));
+                serde_json::to_vec(&value).unwrap()
+            }) as Box<dyn Fn(&str) -> Vec<u8>>,
+        ),
+    ] {
+        let (_temp, registry, _ready_a, target_dir, healthy_db, healthy_bytes) = setup_pair()?;
+        let orig = std::fs::read_to_string(target_dir.join("active.json"))?;
+        std::fs::write(target_dir.join("active.json"), make_json(&orig))?;
+        let err = checkpoint::inspect_recoverable_publications(&registry.root).expect_err(
+            &format!("{label}: valid unknown JSON active.json must refuse"),
+        );
+        assert!(
+            !crate::index::is_corrupt_index_error(&err),
+            "{label}: must not classify valid unknown JSON as CorruptIndex: {err:#}"
+        );
+        assert_eq!(
+            std::fs::read(&healthy_db)?,
+            healthy_bytes,
+            "{label}: healthy sibling bytes changed"
+        );
+    }
+
+    // 3. Unparseable adoption receipt in service registry -> REFUSE (names adoption receipt), healthy sibling untouched.
+    {
+        let (_temp, registry, ready_a, _target_dir, healthy_db, healthy_bytes) = setup_pair()?;
+        registry.connection.execute(
+            "UPDATE index_definitions SET source_import_state='pending_metadata' WHERE id=?1",
+            [ready_a.index_id.to_string()],
+        )?;
+        // Valid JSON wrapper that matches json_extract but fails IndexSetupReceipt deserialization.
+        let unparseable_receipt = format!(
+            "{{\"request\":{{\"registration\":{{\"binding\":\"{}\"}}}},\"stage\":\"prepared\",\"unexpected\":1}}",
+            ready_a.request.registration.binding
+        );
+        registry.connection.execute(
+            "INSERT INTO index_operation_receipts VALUES(?1,?2,'prepared',1,?3)",
+            rusqlite::params![
+                Incarnation::from_bytes([91; 16]).to_string(),
+                KIND,
+                unparseable_receipt.as_bytes(),
+            ],
+        )?;
+        let err = checkpoint::inspect_recoverable_publications(&registry.root)
+            .expect_err("unparseable adoption receipt must refuse inspection");
+        assert!(
+            format!("{err:#}").contains("adoption receipt"),
+            "error must name adoption receipt: {err:#}"
+        );
+        assert_eq!(std::fs::read(&healthy_db)?, healthy_bytes);
+    }
+
+    // 4. Service registry SQL/table error -> REFUSE (never index damage), healthy sibling untouched.
+    {
+        let (_temp, registry, _ready_a, _target_dir, healthy_db, healthy_bytes) = setup_pair()?;
+        registry
+            .connection
+            .execute("DROP TABLE index_operation_receipts", [])?;
+        registry.connection.execute(
+            "UPDATE index_definitions SET source_import_state='pending_metadata'",
+            [],
+        )?;
+        let err = checkpoint::inspect_recoverable_publications(&registry.root)
+            .expect_err("service registry error must refuse inspection");
+        assert!(
+            !crate::index::is_corrupt_index_error(&err),
+            "registry error must never classify as CorruptIndex: {err:#}"
+        );
+        assert_eq!(std::fs::read(&healthy_db)?, healthy_bytes);
+    }
+
+    // 5. Empty 0-byte index.sqlite3 -> damage (listed in unreadable), healthy sibling untouched.
+    {
+        let (_temp, registry, ready_a, target_dir, healthy_db, healthy_bytes) = setup_pair()?;
+        let mut db = None;
+        for entry in std::fs::read_dir(target_dir.join("incarnations"))? {
+            let candidate = entry?.path().join(crate::index::DATABASE_FILE);
+            if candidate.is_file() {
+                db = Some(candidate);
+                break;
+            }
+        }
+        std::fs::write(db.context("target db missing")?, b"")?;
+        let found = checkpoint::inspect_recoverable_publications(&registry.root)?;
+        assert_eq!(found.unreadable.len(), 1);
+        assert_eq!(found.unreadable[0].name, ready_a.request.name);
+        assert_eq!(std::fs::read(&healthy_db)?, healthy_bytes);
+    }
+
+    Ok(())
+}
+
+#[test]
+fn inspect_recoverable_publications_deleted_database_and_incarnation_slot() -> Result<()> {
+    use crate::service::registry::checkpoint;
+
+    let setup_finished = || -> Result<_> {
+        let (temp, registry, ready_a, target_dir, healthy_db, healthy_bytes) =
+            setup_two_publications()?;
+        crate::service::registry::background::set(
+            &registry.connection,
+            ready_a.request.registration.binding,
+            false,
+        )?;
+        assert!(!registry.project_setup_pending(ready_a.request.registration.binding)?);
+        Ok((
+            temp,
+            registry,
+            ready_a,
+            target_dir,
+            healthy_db,
+            healthy_bytes,
+        ))
+    };
+
+    // 1. Finished build with index.sqlite3 deleted (both without and with leftover -wal/-shm):
+    //    named in `unavailable`, healthy sibling keeps exact bytes.
+    for with_sidecars in [false, true] {
+        let (_temp, registry, ready_a, target_dir, healthy_db, healthy_bytes) = setup_finished()?;
+        let mut slot_dir = None;
+        for entry in std::fs::read_dir(target_dir.join("incarnations"))? {
+            let dir = entry?.path();
+            if dir.join(crate::index::DATABASE_FILE).is_file() {
+                slot_dir = Some(dir);
+                break;
+            }
+        }
+        let slot_dir = slot_dir.context("active slot missing")?;
+        std::fs::remove_file(slot_dir.join(crate::index::DATABASE_FILE))?;
+        if with_sidecars {
+            std::fs::write(slot_dir.join("index.sqlite3-wal"), b"stale wal bytes")?;
+            std::fs::write(slot_dir.join("index.sqlite3-shm"), b"stale shm bytes")?;
+        }
+        let found = checkpoint::inspect_recoverable_publications(&registry.root)?;
+        assert_eq!(
+            found.unavailable.len(),
+            1,
+            "with_sidecars={with_sidecars}: deleted index.sqlite3 after finished build must be unavailable: {found:?}"
+        );
+        assert_eq!(found.unavailable[0].name, ready_a.request.name);
+        assert!(found.unreadable.is_empty());
+        assert_eq!(std::fs::read(&healthy_db)?, healthy_bytes);
+    }
+
+    // 2. New index before its first build (`project_setup_pending == true`, collection folder +
+    //    active.json present, index.sqlite3 absent, with and without -wal/-shm): stays Empty,
+    //    NOT reported as unavailable or unreadable, healthy sibling keeps exact bytes.
+    for with_sidecars in [false, true] {
+        let (_temp, registry, ready_a, target_dir, healthy_db, healthy_bytes) =
+            setup_two_publications()?;
+        let mut slot_dir = None;
+        for entry in std::fs::read_dir(target_dir.join("incarnations"))? {
+            let dir = entry?.path();
+            if dir.join(crate::index::DATABASE_FILE).is_file() {
+                slot_dir = Some(dir);
+                break;
+            }
+        }
+        let slot_dir = slot_dir.context("active slot missing")?;
+        std::fs::remove_file(slot_dir.join(crate::index::DATABASE_FILE))?;
+        if with_sidecars {
+            std::fs::write(slot_dir.join("index.sqlite3-wal"), b"stale wal bytes")?;
+            std::fs::write(slot_dir.join("index.sqlite3-shm"), b"stale shm bytes")?;
+        }
+        crate::service::registry::background::set(
+            &registry.connection,
+            ready_a.request.registration.binding,
+            true,
+        )?;
+        assert!(registry.project_setup_pending(ready_a.request.registration.binding)?);
+        let found = checkpoint::inspect_recoverable_publications(&registry.root)?;
+        assert!(
+            found.unavailable.is_empty()
+                && found.unreadable.is_empty()
+                && found.old_format.is_empty(),
+            "with_sidecars={with_sidecars}: unbuilt pending index must stay Empty: {found:?}"
+        );
+        assert_eq!(std::fs::read(&healthy_db)?, healthy_bytes);
+    }
+
+    // 3. Deleted active `incarnations/<slot>` directory while `active.json` stays:
+    //    named in `unreadable` (does NOT stop review), healthy sibling keeps exact bytes.
+    {
+        let (_temp, registry, ready_a, target_dir, healthy_db, healthy_bytes) = setup_finished()?;
+        for entry in std::fs::read_dir(target_dir.join("incarnations"))? {
+            std::fs::remove_dir_all(entry?.path())?;
+        }
+        let found = checkpoint::inspect_recoverable_publications(&registry.root)?;
+        assert_eq!(
+            found.unreadable.len(),
+            1,
+            "deleted active incarnation slot must be reported as unreadable: {found:?}"
+        );
+        assert_eq!(found.unreadable[0].name, ready_a.request.name);
+        assert!(found.unavailable.is_empty());
+        assert_eq!(std::fs::read(&healthy_db)?, healthy_bytes);
+    }
+
+    Ok(())
+}
+
+#[test]
 fn retained_publication_starting_states() -> Result<()> {
     use crate::service::registry::checkpoint;
     let mut failures = Vec::new();
@@ -1597,6 +2017,7 @@ fn move_to(
             definition_revision: current.definition_revision,
             source_revision: current.source_revision,
         }),
+        generated_files: None,
         registration: ProjectRegistration::new(
             current.registration.root,
             data_root.into(),
@@ -1788,8 +2209,16 @@ fn build(
                 }),
                 started_unix_ms: 100,
                 completed_unix_ms: 200,
+                in_use_files: 0,
             };
-            registry.recover_committed_jobs(&lease, None, CommittedScan::Read(Some(&proof)))?;
+            registry.recover_committed_jobs(
+                &lease,
+                None,
+                CommittedScan::Read(Some(&crate::current::plain::FinishedScan {
+                    check: proof,
+                    source_policy: None,
+                })),
+            )?;
         }
         Settled::CommittedRebuild => {
             let receipt = crate::service::collection::RebuildReceipt {
@@ -2213,8 +2642,11 @@ fn a_folder_removed_before_its_moved_index_is_built_keeps_both_storages_until_th
 #[test]
 fn a_move_takes_the_exclusions_along_and_waits_for_a_change_that_is_not_applied() -> Result<()> {
     use airk_core::{
-        catalog_policy::SourcePolicyApplyReport, catalog_setup::setup_policy_configuration,
-        catalog_source_change::source_job_id, index_catalog::PathScope,
+        catalog_policy::SourcePolicyApplyReport,
+        catalog_source_change::source_job_id,
+        index_catalog::{DenyId, PathScope},
+        size_exclusions::{SizeExclusion, SizeLimit},
+        source_policy::{DenyReason, DenyRule, SourcePolicy},
     };
 
     let (temp, mut registry, mut request) = fixture()?;
@@ -2223,6 +2655,7 @@ fn a_move_takes_the_exclusions_along_and_waits_for_a_change_that_is_not_applied(
         source: root.clone(),
         kind: PathScope::Subtree,
         path: "private".into(),
+        size: None,
     }];
     let finish = |registry: &mut ServiceRegistry, request: &IndexSetupRequest| {
         let reserved = registry.reserve_index_setup(request)?;
@@ -2234,20 +2667,17 @@ fn a_move_takes_the_exclusions_along_and_waits_for_a_change_that_is_not_applied(
         )?;
         let work = ConfigurationWork {
             engine: Sha256Digest::from_bytes([82; 32]),
-            request: setup_policy_configuration(
-                request,
-                &reserved.source_ids,
-                Incarnation::from_bytes([80; 16]),
-                Sha256Digest::from_bytes([81; 32]),
-            )?
-            .context("policy")?,
+            request: reserved
+                .policy_configuration(
+                    Incarnation::from_bytes([80; 16]),
+                    Sha256Digest::from_bytes([81; 32]),
+                )?
+                .context("policy")?,
         };
         let mut completion = completion(&prepared, prepared.catalog_revision);
         completion.exclusions = Some(SetupPolicyAdmission {
             job: source_job_id(request.registration.binding, request.caller, &request.key)?,
-            policy_digest: setup_policy(request, &reserved.source_ids)?
-                .context("policy")?
-                .identity()?,
+            policy_digest: reserved.policy()?.context("policy")?.identity()?,
         });
         registry.complete_index_setup(
             request.caller,
@@ -2269,6 +2699,29 @@ fn a_move_takes_the_exclusions_along_and_waits_for_a_change_that_is_not_applied(
 
     let mut policy =
         super::super::policy::snapshot(&registry.connection, ready.index_id)?.context("policy")?;
+    // AIRK left out another folder for its size since.
+    let size = SizeExclusion {
+        limit: SizeLimit::Files,
+        allowed: 10,
+        measured: 14,
+        source_bytes: 700,
+        files: 8,
+        extracted_bytes: None,
+    };
+    policy.policy.denies.push(DenyRule {
+        path: "runs".into(),
+        rule_id: DenyId::from_identity(Incarnation::from_bytes([84; 16])),
+        reason: DenyReason::Size,
+        size: Some(size),
+        ..policy.policy.denies[0].clone()
+    });
+    registry.connection.execute(
+        "UPDATE index_definitions SET policy_digest=?1 WHERE id=?2",
+        params![
+            policy.policy.identity()?.to_string(),
+            ready.index_id.to_string()
+        ],
+    )?;
     policy.application = Some(SourcePolicyApplyReport {
         observed_unix_ms: 1,
         policy_digest: policy.policy.identity()?,
@@ -2314,16 +2767,48 @@ fn a_move_takes_the_exclusions_along_and_waits_for_a_change_that_is_not_applied(
         other.to_str().context("UTF-8")?,
         215,
     )?;
-    assert_eq!(moving.exclusions, request.exclusions);
-    let mut changed = moving.clone();
-    changed.exclusions.clear();
-    assert_eq!(
-        move_refusal(&mut registry, &changed)?,
-        IndexSetupConflict::StaleRevision
-    );
+    let mut kept = request.exclusions.clone();
+    kept.push(SetupExclusion {
+        path: "runs".into(),
+        size: Some(size),
+        ..kept[0].clone()
+    });
+    assert_eq!(moving.exclusions, kept);
+    // The request can neither drop an exclusion nor say that AIRK made one, or
+    // that it was for another size.
+    let without = vec![];
+    let mut by_airk = kept.clone();
+    by_airk[0].size = Some(size);
+    let mut by_user = kept.clone();
+    by_user[1].size = None;
+    let mut other_size = kept.clone();
+    other_size[1].size = Some(SizeExclusion { files: 9, ..size });
+    for exclusions in [without, by_airk, by_user, other_size] {
+        let changed = IndexSetupRequest {
+            exclusions,
+            ..moving.clone()
+        };
+        assert_eq!(
+            move_refusal(&mut registry, &changed)?,
+            IndexSetupConflict::StaleRevision
+        );
+    }
     let moved = finish(&mut registry, &moving)?;
     let after = super::super::policy::snapshot(&registry.connection, ready.index_id)?
         .context("the moved index keeps its policy")?;
+    let rules = |policy: &SourcePolicy| {
+        let denies = policy.denies.iter();
+        denies
+            .map(|rule| (rule.path.clone(), rule.reason, rule.size))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        rules(&after.policy),
+        [
+            ("private".into(), DenyReason::Trim, None),
+            ("runs".into(), DenyReason::Size, Some(size)),
+        ]
+    );
     assert_eq!(after.policy.owner_binding, moving.registration.binding);
     assert_eq!(after.operation_id, moved.operation_id);
     assert!(after.application.is_none());

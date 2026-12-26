@@ -1578,6 +1578,34 @@ fn coverage_gaps_say_what_is_missing_in_plain_words() {
             json!({"reason": "unsupported_format", "index_id": "idx_01010101010101010101010101010101"}),
             "files in unsupported formats in Payments".into(),
         ),
+        (
+            json!({"reason": "left_out_for_size", "index_id": "idx_01010101010101010101010101010101", "folders": 1, "paths": ["old"]}),
+            "1 folder left out because of the size limit (`old`) in Payments".into(),
+        ),
+        (
+            json!({"reason": "left_out_for_size", "index_id": "idx_01010101010101010101010101010101", "folders": 5, "paths": ["old", "runs/a"]}),
+            "5 folders left out because of the size limit (`old`, `runs/a` and 3 more) in Payments"
+                .into(),
+        ),
+        (
+            json!({"reason": "left_out_for_size", "index_id": "idx_01010101010101010101010101010101"}),
+            "some folders left out because of the size limit in Payments".into(),
+        ),
+        (
+            json!({"reason": "generated_files", "index_id": "idx_01010101010101010101010101010101", "files": 60}),
+            "60 files that a program wrote, such as logs or installed packages, left out in Payments"
+                .into(),
+        ),
+        (
+            json!({"reason": "generated_files", "index_id": "idx_01010101010101010101010101010101", "files": 1}),
+            "1 file that a program wrote, such as logs or installed packages, left out in Payments"
+                .into(),
+        ),
+        (
+            json!({"reason": "generated_files", "index_id": "idx_01010101010101010101010101010101"}),
+            "files that a program wrote, such as logs or installed packages, left out in Payments"
+                .into(),
+        ),
     ] {
         let mut status: Value = serde_json::from_str(PARTIAL_STATUS).unwrap();
         status["coverage_gaps"] = json!([gap]);

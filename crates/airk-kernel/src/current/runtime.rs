@@ -189,6 +189,7 @@ fn health(
         }
         (_, Some(Reason::Paused)) => "paused",
         (State::ChangesDetected, _) | (_, Some(Reason::ReconciliationPending)) => "updating",
+        (State::Unknown, Some(Reason::FilesInUse)) => "needs_attention",
         (
             State::Unknown,
             Some(Reason::NeverIndexed | Reason::WatchGap | Reason::EvidenceUnavailable) | None,
@@ -272,6 +273,12 @@ impl Kernel {
         }
         if let Some(omissions) = self.index_omissions(&read, &state.configuration.roots) {
             result["omissions"] = serde_json::to_value(omissions)?;
+        }
+        if let Some(left_out) = self.left_out_for_size()? {
+            result["left_out_for_size"] = serde_json::to_value(left_out)?;
+        }
+        if let Some(generated) = self.generated_files_status(&read, &state.configuration)? {
+            result["generated_files"] = serde_json::to_value(generated)?;
         }
         if let Some(legacy) = crate::legacy_adoption::current_observation(&self.store, &read)? {
             result["legacy_adoption"] = legacy.observation;
@@ -461,6 +468,8 @@ impl Kernel {
             indexing: c.index_coverage(),
             freshness: self.read_freshness(Some(&read), None, None),
             omissions: self.index_omissions(&read, &c.roots),
+            left_out_for_size: self.left_out_for_size()?,
+            generated_files: self.generated_files_status(&read, c)?,
             retention: crate::maintenance::RetentionObservation {
                 policy: None,
                 last_maintenance: None,

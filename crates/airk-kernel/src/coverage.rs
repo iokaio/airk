@@ -66,6 +66,8 @@ struct CachedCoverage {
     roots: std::collections::BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_policy_digest: Option<airk_core::identity::Sha256Digest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generated_files_digest: Option<airk_core::identity::Sha256Digest>,
 }
 
 impl Kernel {
@@ -80,6 +82,15 @@ impl Kernel {
         refresh: bool,
         limits: InventoryLimits,
     ) -> Result<CoverageReport> {
+        self.coverage_with_in_use(refresh, limits)
+            .map(|(report, _)| report)
+    }
+
+    pub(crate) fn coverage_with_in_use(
+        &self,
+        refresh: bool,
+        limits: InventoryLimits,
+    ) -> Result<(CoverageReport, usize)> {
         self.require_unrestricted_read()?;
         let policy_epoch = self.source_policy_input_epoch()?;
         let source_policy = self.source_policy_for_work()?;
@@ -87,6 +98,8 @@ impl Kernel {
             .as_deref()
             .map(airk_core::source_policy::SourcePolicy::identity)
             .transpose()?;
+        let source_rules = self.source_rules(source_policy.as_deref())?;
+        let generated_files_digest = source_rules.setting().digest()?;
         let snapshot = self.load_optional()?;
         let configured_roots = self.configured_roots()?;
         let scan_limits = self.scan_limits()?;
@@ -109,6 +122,7 @@ impl Kernel {
                     && cache.report.extractor_version == EXTRACTOR_VERSION
                     && cache.roots == configured_roots
                     && cache.source_policy_digest == source_policy_digest
+                    && cache.generated_files_digest == generated_files_digest
                     && cache.report.scan_limits == scan_limits
             });
         if !refresh && let Some(cache) = &cached {
@@ -118,7 +132,7 @@ impl Kernel {
                 report.percent = None;
             }
             policy_epoch.validate()?;
-            return Ok(report);
+            return Ok((report, 0));
         }
         let mut report = CoverageReport {
             collection: self.collection.clone(),
@@ -157,7 +171,7 @@ impl Kernel {
         };
         if !refresh {
             policy_epoch.validate()?;
-            return Ok(report);
+            return Ok((report, 0));
         }
         // Establish and validate the managed directory; release the writer before hashing.
         {
@@ -177,7 +191,7 @@ impl Kernel {
             limits,
             airk_ingest::inventory::InventoryPolicy {
                 scan_limits,
-                source_policy: source_policy.as_deref(),
+                source_rules,
                 checkpoint: &|| {
                     policy_epoch.validate()?;
                     crate::service_execution::checkpoint()
@@ -284,11 +298,13 @@ impl Kernel {
                 );
             }
         }
+        let in_use_unreadable = inventory.in_use_unreadable;
         let bytes = serde_json::to_vec(&CachedCoverage {
             report: report.clone(),
             inventory,
             roots: configured_roots,
             source_policy_digest,
+            generated_files_digest,
         })?;
         policy_epoch.validate()?;
         ensure!(
@@ -320,7 +336,7 @@ impl Kernel {
         }
         persisted?;
         policy_epoch.validate()?;
-        Ok(report)
+        Ok((report, in_use_unreadable))
     }
 }
 

@@ -24,10 +24,16 @@ const LEFT_OTHER_VERSION: &str =
     "kept after uninstall in a format this AIRK does not use; left in place";
 pub(super) const INDEX_OLD: &str =
     "index uses an older format; Setup has not queued its new index yet";
-const INDEX_AGAIN: &str = "index uses an older format; AIRK indexes it again";
+const INDEX_AGAIN: &str = "index uses an older format; AIRK queued it for rebuilding";
+const INDEX_UNREADABLE_AGAIN: &str = "index was unreadable; AIRK queued it for rebuilding";
+const INDEX_MISSING_AGAIN: &str = "index storage was missing; AIRK queued it for rebuilding";
+pub(super) const REBUILD_REQUEST: &str = "Setup will request a rebuild for these indexes.";
+const REBUILD_QUEUED: &str =
+    "AIRK queued these indexes for rebuilding. Check their status in AIRK Management.";
+const REBUILD_RECOVERY: &str = "If the rebuild fails, open the Storage page for the folder in AIRK Management and choose Review removal, then Remove folder. Use Add folder with a new name and check its exclusions and other settings.";
 const INDEX_REFUSED: &str = "AIRK could not queue the new index";
 
-const START_SEPARATE: &str = "To start empty and leave the kept files untouched, choose other data folders: go back in Setup, or pass /DATA and /CACHE";
+pub(super) const START_SEPARATE: &str = "To start empty and leave the kept files untouched, choose other data folders: go back in Setup, or pass /DATA and /CACHE";
 /// The most indexes, or kept folders, that one text names.
 const MAX_NAMED: usize = 20;
 
@@ -191,6 +197,39 @@ fn ambiguous() -> anyhow::Error {
     )
 }
 
+/// The same storage grouping and recency used for a Setup review and for
+/// retiring the history of a finished removal.
+pub(super) fn newest_by_storage(records: Vec<ActiveSetup>) -> Vec<(ActiveSetup, bool)> {
+    let mut newest: BTreeMap<Storage, (ActiveSetup, bool)> = BTreeMap::new();
+    for setup in records {
+        match newest.entry(storage(&setup.operation.locations)) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert((setup, false));
+            }
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                let (saved, tied) = entry.get_mut();
+                match setup.admitted_unix_ms.cmp(&saved.admitted_unix_ms) {
+                    std::cmp::Ordering::Less => {}
+                    std::cmp::Ordering::Equal => {
+                        *tied |= install_reader::keep_locations(&setup).is_some()
+                            || install_reader::keep_locations(saved).is_some();
+                    }
+                    std::cmp::Ordering::Greater => {
+                        entry.insert((setup, false));
+                    }
+                }
+            }
+        }
+    }
+    let mut newest: Vec<_> = newest.into_values().collect();
+    newest.sort_by_key(|(setup, _)| std::cmp::Reverse(setup.admitted_unix_ms));
+    newest
+}
+
+pub(super) fn same_storage(left: &Locations, right: &Locations) -> bool {
+    storage(left) == storage(right)
+}
+
 /// Find the data that a new installation uses again. The newest settled setup of
 /// the same storage decides whether its data is still kept, so a later
 /// installation or "Remove everything" there ends an earlier Keep. The newest
@@ -213,29 +252,7 @@ pub(super) fn select(
         // This request, or a setup that is still at work, owns the choice.
         return Ok(Selection::default());
     }
-    let mut newest: BTreeMap<Storage, (ActiveSetup, bool)> = BTreeMap::new();
-    for setup in install_reader::settled_setups(&pointer, active.as_ref())? {
-        match newest.entry(storage(&setup.operation.locations)) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert((setup, false));
-            }
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                let (saved, tied) = entry.get_mut();
-                match setup.admitted_unix_ms.cmp(&saved.admitted_unix_ms) {
-                    std::cmp::Ordering::Less => {}
-                    std::cmp::Ordering::Equal => {
-                        *tied |= install_reader::keep_locations(&setup).is_some()
-                            || install_reader::keep_locations(saved).is_some();
-                    }
-                    std::cmp::Ordering::Greater => {
-                        entry.insert((setup, false));
-                    }
-                }
-            }
-        }
-    }
-    let mut newest: Vec<_> = newest.into_values().collect();
-    newest.sort_by_key(|(setup, _)| std::cmp::Reverse(setup.admitted_unix_ms));
+    let newest = newest_by_storage(install_reader::settled_setups(&pointer, active.as_ref())?);
 
     let mut found = Selection::default();
     let mut decided = None;
@@ -308,16 +325,17 @@ pub(super) fn select(
             program: program.to_owned(),
             ..setup.operation.locations.clone()
         };
-        match transaction::Owner::kept_removal(&pointer, &candidate, now_unix_ms) {
+        match transaction::Owner::kept_removal(&pointer, &candidate, now_unix_ms, true) {
             Ok(Some(kept)) => {
                 found.others.pop();
                 found.reused = Some(Reused {
                     locations: candidate.locations,
                     bases,
-                    reindex: !kept.old_indexes.is_empty(),
+                    reindex: !kept.old_indexes.is_empty() || !kept.rebuild_indexes.is_empty(),
                 });
             }
             Ok(None) => leave(Why::Gone),
+            Err(error) if error.is::<super::in_place::SetupStateBusy>() => return Err(error),
             Err(error) if is_other_version(&error) => leave(Why::OtherVersion),
             Err(error) => {
                 let message = format!("{error:#}");
@@ -327,6 +345,9 @@ pub(super) fn select(
                             .bytes()
                             .all(|byte| byte == b'_' || byte.is_ascii_lowercase())
                 });
+                if coded && message.contains(START_SEPARATE) {
+                    return Err(anyhow::anyhow!("{message}"));
+                }
                 return Err(stopped(if coded {
                     message
                 } else {
@@ -343,7 +364,10 @@ pub(super) fn select(
 /// resumed setup and its result need no saved choice.
 pub(super) fn reuses_storage(operation: &SetupOperation, install_id: Incarnation) -> bool {
     operation.kind == OperationKind::Install
-        && operation.requested_by == "inno"
+        && matches!(
+            operation.requested_by.as_str(),
+            "inno" | "install-sh" | "dmg"
+        )
         && plan::managed_storage(&operation.locations).is_some_and(|(_, id)| id != install_id)
 }
 
@@ -420,35 +444,45 @@ const ADD_AGAIN: &str =
 /// What a review says about kept data.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Review<'a> {
-    /// The indexes in an older format, when this setup uses kept data.
-    pub reused: Option<&'a [String]>,
+    /// The indexes in an older format and any missing/unreadable indexes, when
+    /// this setup uses kept data.
+    pub reused: Option<(&'a [String], &'a [String])>,
     pub left: &'a [Left],
 }
 
 impl Review<'_> {
     pub(super) fn text(self, locations: &Locations) -> String {
-        review_text(self.reused.map(|old| (locations, old)), self.left)
+        review_text(
+            self.reused.map(|(old, rebuild)| (locations, old, rebuild)),
+            self.left,
+        )
     }
 }
 
-/// The text before approval. `reused` holds the kept folders and the
-/// indexes in an older format.
-pub(super) fn review_text(reused: Option<(&Locations, &[String])>, left: &[Left]) -> String {
+/// The text before approval. `reused` holds the kept folders, the indexes in
+/// an older format, and any missing/unreadable indexes to rebuild.
+pub(super) fn review_text(
+    reused: Option<(&Locations, &[String], &[String])>,
+    left: &[Left],
+) -> String {
     let mut text = String::new();
-    if let Some((locations, old)) = reused {
-        text.push_str(
-            "Setup will use the kept indexes and settings in these folders. \
-             Your folders, groups, settings and agent availability stay as they were:\r\n",
-        );
-        text.push_str(&folders(locations.retained_paths()));
-        if old.is_empty() {
+    if let Some((locations, old, rebuild)) = reused {
+        if old.is_empty() && rebuild.is_empty() {
+            text.push_str(
+                "Setup will use the kept indexes and settings in these folders. \
+                 Your saved service settings are kept:\r\n",
+            );
+            text.push_str(&folders(locations.retained_paths()));
             text.push_str("Nothing is indexed again.\r\n");
         } else {
+            text.push_str(
+                "Setup will use the kept settings and any healthy indexes in these folders. \
+                 Your saved service settings are kept:\r\n",
+            );
+            text.push_str(&folders(locations.retained_paths()));
             text.push_str(&format!(
-                "These indexes have an older format and will be indexed again: {}. \
-                 That replaces their old index files. AIRK cannot search them until it is \
-                 finished.\r\n",
-                names(old.iter().map(String::as_str))
+                "{REBUILD_REQUEST} Indexes: {}. Healthy indexes are kept untouched.\r\n",
+                names(old.iter().chain(rebuild).map(String::as_str))
             ));
         }
         text.push_str(
@@ -495,6 +529,27 @@ pub(super) fn review_text(reused: Option<(&Locations, &[String])>, left: &[Left]
     text
 }
 
+/// Canonical wording shared across Rust completion summaries, Unix direct
+/// completion, and `installers/unix-finish.sh.in`.
+pub(super) const KEPT_INDEXES_AND_SETTINGS: &str =
+    "Your indexes and saved service settings were kept.";
+pub(super) const KEPT_SETTINGS_AND_HEALTHY_INDEXES: &str =
+    "Your saved service settings and any healthy indexes were kept.";
+#[cfg(test)]
+const KEPT_SETTINGS_CHECK_MANAGEMENT: &str =
+    "Your saved service settings were kept. Open AIRK Management to see your indexes.";
+#[cfg(test)]
+const KEPT_REBUILD_REFUSED_GENERIC: &str =
+    "AIRK could not queue a rebuild for every index. Try Rebuild index in AIRK Management.";
+
+pub(super) fn kept_status_sentence(has_rebuilds_or_refusals: bool) -> &'static str {
+    if has_rebuilds_or_refusals {
+        KEPT_SETTINGS_AND_HEALTHY_INDEXES
+    } else {
+        KEPT_INDEXES_AND_SETTINGS
+    }
+}
+
 /// What a completed setup did, for the installer result. It reads the settled
 /// operation, the published pair and the receipt, not the review.
 pub(super) fn completed_text(
@@ -506,22 +561,27 @@ pub(super) fn completed_text(
     let version = &record.version;
     if let Some(prior) = prior {
         let old = &prior.record;
-        return if !in_place::current_state(old) {
-            format!(
+        if !in_place::current_state(old) {
+            return format!(
                 "AIRK {version} replaced AIRK {} and uses new, empty storage. The files of AIRK {} \
                  stay in these folders:\r\n{}{ADD_AGAIN}",
                 old.version,
                 old.version,
                 folders(old.locations.retained_paths())
-            )
-        } else if operation.kind == OperationKind::Upgrade {
+            );
+        }
+        let rebuilds = repair_rebuild_completed_text(receipt, "\r\n");
+        let kept_sentence = kept_status_sentence(!rebuilds.is_empty());
+        let mut text = if operation.kind == OperationKind::Upgrade {
             format!(
-                "AIRK {version} replaced AIRK {}. Your indexes and settings were kept.\r\n",
+                "AIRK {version} replaced AIRK {}. {kept_sentence}\r\n",
                 old.version
             )
         } else {
-            format!("AIRK {version} was repaired. Your indexes and settings were kept.\r\n")
+            format!("AIRK {version} was repaired. {kept_sentence}\r\n")
         };
+        text.push_str(&rebuilds);
+        return text;
     }
     let left = |reason: &str| -> Vec<&str> {
         receipt
@@ -533,30 +593,24 @@ pub(super) fn completed_text(
     };
     let reused = reuses_storage(operation, record.install_id);
     let mut text = if reused {
-        let (again, refused) = (left(INDEX_AGAIN), refused_indexes(receipt));
-        let mut indexed = String::new();
-        if !again.is_empty() {
-            indexed.push_str(&format!(
-                "These indexes had an older format and are being indexed again: {}.\r\n",
-                names(again)
-            ));
-        }
-        if !refused.is_empty() {
-            indexed.push_str(&format!(
-                "These indexes have an older format, and AIRK could not queue a new index for \
-                 them: {}. Rebuild them in AIRK Management. AIRK cannot search them until \
-                 then.\r\n",
-                names(refused)
-            ));
-        }
-        if indexed.is_empty() {
+        let mut indexed = repair_rebuild_completed_text(receipt, "\r\n");
+        let all_kept = indexed.is_empty();
+        if all_kept {
             indexed.push_str("Nothing is indexed again.\r\n");
         }
-        format!(
-            "AIRK {version} is installed and uses the kept indexes and settings in these \
-             folders:\r\n{}{indexed}",
-            folders(operation.locations.retained_paths())
-        )
+        if all_kept {
+            format!(
+                "AIRK {version} is installed and uses the kept indexes and saved service settings in these \
+                 folders:\r\n{}{indexed}",
+                folders(operation.locations.retained_paths())
+            )
+        } else {
+            format!(
+                "AIRK {version} is installed and uses the saved service settings and any healthy indexes \
+                 in these folders:\r\n{}{indexed}",
+                folders(operation.locations.retained_paths())
+            )
+        }
     } else {
         format!("AIRK {version} is installed with new, empty storage.\r\n")
     };
@@ -580,9 +634,67 @@ pub(super) fn completed_text(
     text
 }
 
-/// A note about a kept index in an older format.
+/// Use the current wording when a receipt from an earlier Setup is reopened.
+pub(super) fn display_index_reason(reason: &str) -> &str {
+    match reason {
+        "index uses an older format; AIRK indexes it again" => INDEX_AGAIN,
+        "index was unreadable; AIRK will rebuild it" => INDEX_UNREADABLE_AGAIN,
+        "index storage was missing; AIRK will rebuild it" => INDEX_MISSING_AGAIN,
+        _ if reason.starts_with(INDEX_REFUSED) => reason
+            .strip_suffix(". Rebuild this index in AIRK Management")
+            .unwrap_or(reason),
+        _ => reason,
+    }
+}
+
+/// A note about a kept/rebuilt index whose rebuild queue outcome is recorded.
 pub(super) fn is_index_note(reason: &str) -> bool {
-    [INDEX_OLD, INDEX_AGAIN].contains(&reason) || reason.starts_with(INDEX_REFUSED)
+    [
+        INDEX_OLD,
+        INDEX_AGAIN,
+        INDEX_UNREADABLE_AGAIN,
+        INDEX_MISSING_AGAIN,
+    ]
+    .contains(&display_index_reason(reason))
+        || reason.starts_with(INDEX_REFUSED)
+}
+
+fn is_provisional_index_notice(reason: &str) -> bool {
+    reason.starts_with("index storage is unavailable at ")
+        || (reason.starts_with("index at ") && reason.ends_with(" is unreadable"))
+}
+
+pub(super) fn repair_rebuild_completed_text(receipt: &SetupReceipt, newline: &str) -> String {
+    let queued: Vec<&str> = receipt
+        .leftovers
+        .iter()
+        .filter(|item| {
+            matches!(
+                display_index_reason(&item.reason),
+                INDEX_AGAIN | INDEX_UNREADABLE_AGAIN | INDEX_MISSING_AGAIN
+            )
+        })
+        .map(|item| item.item.as_str())
+        .collect();
+    let refused = refused_indexes(receipt);
+    let mut text = String::new();
+    if !queued.is_empty() {
+        text.push_str(&format!(
+            "{REBUILD_QUEUED}{newline}Indexes: {}.{newline}",
+            names(queued)
+        ));
+    }
+    if !refused.is_empty() {
+        text.push_str(&format!(
+            "AIRK could not queue a rebuild for these indexes: {}. Try Rebuild index in AIRK Management.{newline}",
+            names(refused)
+        ));
+    }
+    if !text.is_empty() {
+        text.push_str(REBUILD_RECOVERY);
+        text.push_str(newline);
+    }
+    text
 }
 
 fn refused_indexes(receipt: &SetupReceipt) -> Vec<&str> {
@@ -602,7 +714,7 @@ pub(super) fn index_outcome(receipt: &SetupReceipt) -> &'static str {
     } else if receipt
         .leftovers
         .iter()
-        .any(|item| is_index_note(&item.reason))
+        .any(|item| is_index_note(&item.reason) || is_provisional_index_notice(&item.reason))
     {
         "reindex"
     } else {
@@ -610,29 +722,102 @@ pub(super) fn index_outcome(receipt: &SetupReceipt) -> &'static str {
     }
 }
 
-/// Queue one explicit rebuild for every kept index in an older format. Setup
-/// calls it after admission and before the first service start. The request key
-/// follows from the operation and the index, so a resumed setup queues nothing
-/// twice.
+/// Plain-language review disclosure for missing, unreadable, or older-format
+/// indexes on an in-place repair/upgrade or orphaned-pointer recovery.
+pub(super) fn repair_rebuild_plan_text(
+    found: &airk_store::service::registry::checkpoint::RetainedPublications,
+) -> String {
+    let mut names_list: Vec<&str> = Vec::new();
+    for entry in &found.unavailable {
+        if !names_list.contains(&entry.name.as_str()) {
+            names_list.push(&entry.name);
+        }
+    }
+    for entry in &found.unreadable {
+        if !names_list.contains(&entry.name.as_str()) {
+            names_list.push(&entry.name);
+        }
+    }
+    for entry in &found.old_format {
+        if !names_list.contains(&entry.name.as_str()) {
+            names_list.push(&entry.name);
+        }
+    }
+    if names_list.is_empty() {
+        return String::new();
+    }
+    format!(
+        "{REBUILD_REQUEST} Indexes: {}. Healthy indexes are kept untouched.\r\n",
+        names(names_list)
+    )
+}
+
+/// Queue one explicit rebuild for every missing, unreadable, or older-format
+/// retained index. Setup calls it after admission and before the first service
+/// start. The request key follows from the operation and the index, so a
+/// resumed setup queues nothing twice.
 pub(super) fn index_again(setup: &mut Setup) -> Result<()> {
-    use airk_core::service::{JobKind, RequestKey};
+    use airk_core::service::{JobKind, ProjectBinding, RequestKey};
     use airk_store::service::{
         ServiceLease,
         registry::{ServiceRegistry, retained_namespace},
     };
-    if setup.existing.is_some() || !reuses_storage(&setup.operation, setup.install_id()) {
+    let retains_storage = setup
+        .existing
+        .as_ref()
+        .is_some_and(|installed| in_place::current_state(&installed.record))
+        || (setup.existing.is_none()
+            && (reuses_storage(&setup.operation, setup.install_id())
+                || setup.owner.as_ref().is_some_and(|owner| {
+                    matches!(
+                        owner.active.selected_roots.state.initial,
+                        airk_core::install_record::setup_recovery::RootObservation::Present { .. }
+                    )
+                })));
+    if !retains_storage {
         return Ok(());
     }
     let state = setup.state();
-    let found = in_place::kept_publications(&state)?;
-    let old = found.old_format;
+    let found = in_place::recoverable_publications(
+        &state,
+        Some(Path::new(&setup.operation.locations.data)),
+        false,
+    )?;
     let refusal =
-        |why: &str| format!("{INDEX_REFUSED}: {why}. Rebuild this index in AIRK Management");
-    // The indexes can have changed since the review. An index that is current
-    // by now had its rebuild; one without its storage cannot get one.
-    for item in &mut setup.receipt.leftovers {
-        if !is_index_note(&item.reason) || old.iter().any(|index| index.name == item.item) {
-            continue;
+        |why: &str| format!("{INDEX_REFUSED}: {why}. Try Rebuild index in AIRK Management.");
+    let mut targets: Vec<(ProjectBinding, String, &'static str)> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for index in &found.old_format {
+        if seen.insert(index.binding) {
+            targets.push((index.binding, index.name.clone(), INDEX_AGAIN));
+        }
+    }
+    for index in &found.unreadable {
+        if seen.insert(index.binding) {
+            targets.push((index.binding, index.name.clone(), INDEX_UNREADABLE_AGAIN));
+        }
+    }
+    let is_in_place = setup.existing.is_some();
+    for index in &found.unavailable {
+        // On a resumed Keep-data install, an older-format index whose storage
+        // disappeared between Prepare and Complete reports reindex_refused.
+        let vanished_kept_old = !is_in_place
+            && setup
+                .receipt
+                .leftovers
+                .iter()
+                .any(|item| item.item == index.name && item.reason == INDEX_OLD);
+        if !vanished_kept_old && seen.insert(index.binding) {
+            targets.push((index.binding, index.name.clone(), INDEX_MISSING_AGAIN));
+        }
+    }
+    // The indexes can have changed since the review. A kept old-format index
+    // whose storage vanished mid-resume reports reindex_refused. An index that
+    // is already current by now was not enqueued by this call, so remove its
+    // provisional INDEX_OLD notice rather than claiming a rebuild.
+    setup.receipt.leftovers.retain_mut(|item| {
+        if !is_index_note(&item.reason) || targets.iter().any(|(_, name, _)| *name == item.item) {
+            return true;
         }
         let gone = found
             .unavailable
@@ -643,11 +828,12 @@ pub(super) fn index_again(setup: &mut Setup) -> Result<()> {
                 "its storage is unavailable at {}",
                 index.storage.display()
             ));
-        } else if item.reason == INDEX_OLD {
-            INDEX_AGAIN.clone_into(&mut item.reason);
+            true
+        } else {
+            item.reason != INDEX_OLD
         }
-    }
-    if old.is_empty() {
+    });
+    if targets.is_empty() {
         return Ok(());
     }
     let nonce = |purpose: &[u8]| {
@@ -665,16 +851,16 @@ pub(super) fn index_again(setup: &mut Setup) -> Result<()> {
     let namespace = retained_namespace(&state)?;
     let refused = ServiceRegistry::with_existing_maintenance(&lease, namespace, |registry| {
         let (namespace, epoch) = registry.saved_request_epoch()?;
-        Ok(old
+        Ok(targets
             .iter()
-            .map(|index| {
+            .map(|(binding, _, _)| {
                 let key = RequestKey {
                     namespace,
                     epoch,
-                    nonce: nonce(index.binding.to_string().as_bytes()),
+                    nonce: nonce(binding.to_string().as_bytes()),
                 };
                 registry
-                    .enqueue(index.binding, caller, &key, JobKind::Rebuild)
+                    .enqueue(*binding, caller, &key, JobKind::Rebuild)
                     .err()
             })
             .collect::<Vec<_>>())
@@ -682,15 +868,80 @@ pub(super) fn index_again(setup: &mut Setup) -> Result<()> {
     drop(lease);
     effects::checkpoint_stopped_registry(&state)?;
     // Only this answer decides what the texts say about an index.
+    // Remove both earlier index notes and provisional Prepare notices so a
+    // refused queue never leaves an earlier claim behind.
     setup.receipt.leftovers.retain(|item| {
-        !(is_index_note(&item.reason) && old.iter().any(|index| index.name == item.item))
+        !((is_index_note(&item.reason) || is_provisional_index_notice(&item.reason))
+            && targets.iter().any(|(_, name, _)| *name == item.item))
     });
-    for (index, refused) in old.into_iter().zip(refused) {
+    for ((_, name, queued_reason), refused) in targets.into_iter().zip(refused) {
         let reason = refused.map_or_else(
-            || INDEX_AGAIN.to_owned(),
+            || queued_reason.to_owned(),
             |error| refusal(&format!("{error:#}")),
         );
-        setup.leave_once(index.name, reason);
+        setup.leave_once(name, reason);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn earlier_kept_index_receipts_display_queue_acceptance() {
+    for (old, label) in [
+        (
+            "index uses an older format; AIRK indexes it again",
+            "index uses an older format",
+        ),
+        (
+            "index was unreadable; AIRK will rebuild it",
+            "index was unreadable",
+        ),
+        (
+            "index storage was missing; AIRK will rebuild it",
+            "index storage was missing",
+        ),
+    ] {
+        assert!(is_index_note(old));
+        assert_eq!(
+            display_index_reason(old),
+            format!("{label}; AIRK queued it for rebuilding")
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn kept_wording_constants_match_installer_finish_scripts() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .context("repo root missing")?;
+    let unix_finish = std::fs::read_to_string(root.join("installers/unix-finish.sh.in"))?;
+    for phrase in [
+        KEPT_INDEXES_AND_SETTINGS,
+        KEPT_SETTINGS_AND_HEALTHY_INDEXES,
+        KEPT_SETTINGS_CHECK_MANAGEMENT,
+        REBUILD_QUEUED,
+        KEPT_REBUILD_REFUSED_GENERIC,
+        REBUILD_RECOVERY,
+    ] {
+        assert!(
+            unix_finish.contains(phrase),
+            "installers/unix-finish.sh.in drifted from kept.rs wording: missing {phrase:?}"
+        );
+    }
+    let windows_iss = std::fs::read_to_string(root.join("installers/windows/airk-service.iss"))?;
+    for phrase in [
+        KEPT_INDEXES_AND_SETTINGS,
+        KEPT_SETTINGS_AND_HEALTHY_INDEXES,
+        REBUILD_QUEUED,
+        KEPT_REBUILD_REFUSED_GENERIC,
+        REBUILD_RECOVERY,
+    ] {
+        assert!(
+            windows_iss.contains(phrase),
+            "Windows FinishText is missing {phrase:?}"
+        );
     }
     Ok(())
 }

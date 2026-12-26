@@ -38,11 +38,20 @@ The ordinary query reserve count is the memory limit less the service and one jo
 | 30 GiB to below 60 GiB (32 GiB class) | 4 | 8 |
 | 60 GiB or more (64 GiB class and larger) | 8 | 16 |
 
-The thresholds sit 1 GiB per 16 GiB below each class's nominal size. Firmware reserves memory before the OS reports its total, so Windows reports a 16 GiB machine as about 15.7 GiB. Throughput doubles the cap from the 16 GiB class upward. An explicit memory override (`memory_bytes`) keeps its configured byte limit and uses the budget-derived slot count with the two-slot minimum. A result below two slots is raised to two and reported in Service resources. There is no independent worker-count setting.
+The thresholds sit 1 GiB per 16 GiB below each class's nominal size. Firmware reserves memory before the OS reports its total, so Windows reports a 16 GiB machine as about 15.7 GiB. Throughput doubles the cap from the 16 GiB class upward. An explicit memory override (`memory_bytes`) keeps its configured byte limit and uses the budget-derived slot count with the two-slot minimum. A result below two slots is raised to two in the service resource snapshot. There is no independent worker-count setting.
 
 ## Cap refusal message
 
-**Contract decision (user decision, 6 December 2026).** The supervisor reports a full cap as `ConnectionSetupPending::ResidentCap { resident_limit }`, only when admission's wait reason is `resident_capacity`. A refusal caused by memory budget, pressure or policy stays `ResidentCapacity`. Both carry the code `project_capacity_busy`. The text comes from one Rust function, `airk_core::service_resources::resident_capacity_message`. For a cap, the MCP scoped setup-failure envelope adds the advisory `error.message` and `error.resident_limit`. Its code, `retryable`, `retry_after_ms` and `fresh_brokerage_required` are unchanged, so retry decisions do not change. VS Code, Admin and the CLI show the bare code until 1.9.x ([known issue](../../../../docs/campaigns/workbench-v2/known-issues.md)). The bundled Help topic "Recover from an error" explains the caps in the same words.
+**Contract decision (user decision, 6 December 2026).** The supervisor reports a full cap as `ConnectionSetupPending::ResidentCap { resident_limit }`, only when admission's wait reason is `resident_capacity`. Memory-budget waits keep their separate setup observation. Pressure and policy refusals use `ResidentCapacity`. These use the existing code `project_capacity_busy`. The text comes from one Rust function, `airk_core::service_resources::resident_capacity_message`. The scoped setup failure carries the existing advisory `error.message` and `error.resident_limit` fields, and advises waiting at least two seconds before trying again. This is a retry hint, since AIRK cannot predict when active work will finish. The bundled Help topic "Solve a problem" explains the caps.
+
+## Foreground reads at the limit
+
+A waiting foreground read can reclaim a resident charge by asking an idle
+owner to exit when resident capacity or the memory budget prevents the new
+admission. The regular policy and memory-pressure gates still apply. The
+supervisor counts the old charge until actual exit and reap, and then checks
+admission again. Background work uses the same resource limits and cannot
+displace an idle owner.
 
 ## Safety properties
 

@@ -813,3 +813,33 @@ fn anchored_owner_replace_refuses_changed_target_then_publishes_exact_owned_file
     );
     Ok(())
 }
+
+#[test]
+fn a_stopped_setup_ends_with_the_setting_for_generated_files() -> Result<()> {
+    let (_temporary, mut registry, request) = super::super::super::tests::fixture()?;
+    let control = registry.root.clone();
+    let reserved = registry.reserve_index_setup(&request)?;
+    let first = prepare_index_storage(&registry, &control, &reserved, pins(&request)?)?;
+    let directory = Path::new(&request.registration.data_root)
+        .join("collections-1.4")
+        .join(&request.registration.collection)
+        .join("incarnations")
+        .join(reserved.operation_id.to_string());
+    let setting = directory.join("generated-files.json");
+    let expected = br#"{"schema":1,"rule":1}"#;
+    assert_eq!(std::fs::read(&setting)?, expected);
+    drop(first);
+    // It stopped between the two files, as one that an earlier version began.
+    std::fs::remove_file(&setting)?;
+    assert!(directory.join("roots.json").exists());
+    let resumed = prepare_index_storage(&registry, &control, &reserved, pins(&request)?)?;
+    assert_eq!(std::fs::read(&setting)?, expected);
+    drop(resumed);
+    // Another content is not this Setup's own.
+    std::fs::write(&setting, br#"{"schema":1,"rule":2}"#)?;
+    assert!(prepare_index_storage(&registry, &control, &reserved, pins(&request)?).is_err());
+    std::fs::write(&setting, expected)?;
+    prepare_index_storage(&registry, &control, &reserved, pins(&request)?)?
+        .record(&mut registry)?;
+    no_jobs(&registry)
+}

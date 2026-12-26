@@ -331,10 +331,12 @@ impl crate::FileStore {
     /// A missing owner is empty only if no current database/bootstrap exists;
     /// malformed or interrupted ownership is never silently reset.
     pub fn current_scope(&self, root: &str, collection: &str) -> Result<Option<CurrentScope>> {
-        ensure!(
-            !self.directory().join(rebuild::MARKER).try_exists()?,
-            "FTS5 rebuild was interrupted; rebuild this index in AIRK Management to resume"
-        );
+        if self.directory().join(rebuild::MARKER).try_exists()? {
+            return Err(anyhow::Error::new(crate::index::CorruptIndex(
+                "FTS5 rebuild was interrupted; rebuild this index in AIRK Management to resume"
+                    .into(),
+            )));
+        }
         crate::validate_collection(collection)?;
         ensure!(
             self.collection_id()? == collection,

@@ -26,7 +26,7 @@ const SERVICE = ['check', 'start', 'trust', 'enable-native', 'admin'] as const;
 export const ALLOWED: Readonly<Record<ViewName, Allowed>> = {
     folders: {
         messages: ALWAYS, asks: [], actions: [...SERVICE, 'appearance', 'workbench'],
-        operations: named('catalogPage', 'indexStatus', 'indexProgress', 'indexWatchState'),
+        operations: named('catalogPage', 'indexStatus', 'indexProgress', 'indexWatchState', 'policyStatus'),
     },
     /** Its reads, a refresh and a saved group. */
     workbench: {

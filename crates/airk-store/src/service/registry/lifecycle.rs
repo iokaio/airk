@@ -158,6 +158,18 @@ impl ServiceRegistry {
         lease: &crate::service::ServiceLease,
         instance: airk_core::identity::Incarnation,
     ) -> Result<()> {
+        let _ = self.record_service_instance_with_audit_diagnostics(lease, instance)?;
+        Ok(())
+    }
+    /// Record the running service instance and clear stale automatic-check
+    /// suspensions across healthy projects. Returns any damaged audit schedule
+    /// rows `(project, reason)` that were isolated without rewriting them so
+    /// the caller can diagnose them without blocking startup (R7).
+    pub fn record_service_instance_with_audit_diagnostics(
+        &mut self,
+        lease: &crate::service::ServiceLease,
+        instance: airk_core::identity::Incarnation,
+    ) -> Result<Vec<(String, String)>> {
         ensure!(
             lease.root() == self.root,
             "service instance ownership differs"
@@ -170,7 +182,13 @@ impl ServiceRegistry {
             &self.connection,
             "UPDATE service_lifecycle_state SET instance=?1 WHERE id=1",
             [instance.to_string()],
-        )
+        )?;
+        let mut damaged = super::background::audit::automatic::clear_all_suspensions(
+            &self.connection,
+            super::maintenance::clock_ms()?,
+        )?;
+        damaged.extend(super::recovery::damaged_source_backoffs(&self.connection)?);
+        Ok(damaged)
     }
     pub fn recorded_service_instance(&self) -> Result<Option<airk_core::identity::Incarnation>> {
         let value: Option<String> = self.connection.query_row(

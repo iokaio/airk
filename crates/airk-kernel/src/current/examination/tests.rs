@@ -47,9 +47,11 @@ fn policy(rows: &[(u8, &str)], excluded: Option<u8>) -> SourcePolicy {
                 rule_id: DenyId::from_identity(Incarnation::from_bytes([3; 16])),
                 reason: DenyReason::Trim,
                 created_epoch: CatalogRevision::INITIAL,
+                size: None,
             })
             .into_iter()
             .collect(),
+        generated_files: None,
     }
 }
 

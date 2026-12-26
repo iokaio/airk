@@ -2,7 +2,7 @@
 
 ## Create an index
 
-In browser Admin or VS Code Management, open **Folders** and choose **Add folder**. Review the source, name, storage, exclusions and watching before applying. Opening a workspace alone does not add it. The source and AIRK's private storage must be separate.
+In browser Admin or VS Code Management, open **Folders** and choose **Add folder**. Review the source, name, storage, exclusions and watching before applying. If the resolved folder matches, contains or sits inside an already-added folder's primary root, the review names it while still letting you approve it (additional source roots stay outside this note). Opening a workspace alone does not add it. The source and AIRK's private storage must be separate.
 
 In a terminal, use `airk folder add <path> --name <name>`. A script can print a review with `--preview --json` and apply it by passing the same arguments with `--apply <request-id>`. If the reply is lost, use `airk doctor --request <request-id>` to check the original request. Check readiness with `airk index status --in <name>`.
 

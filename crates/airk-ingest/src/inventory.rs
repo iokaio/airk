@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded coverage inventory using exactly the indexer's discovery and extraction policy.
-use crate::documents::is_pdf_input;
+use crate::{
+    documents::{is_office_input, is_pdf_input},
+    generated_files::{self, SourceRules},
+};
 use airk_core::{EXTRACTOR_VERSION, Snapshot};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -23,7 +26,7 @@ pub struct InventoryLimits {
 /// Native policy and liveness remain independent from ordinary scan budgets.
 pub struct InventoryPolicy<'a> {
     pub scan_limits: super::ScanLimits,
-    pub source_policy: Option<&'a airk_core::source_policy::SourcePolicy>,
+    pub source_rules: SourceRules<'a>,
     pub checkpoint: &'a dyn Fn() -> Result<()>,
 }
 impl Default for InventoryLimits {
@@ -60,6 +63,8 @@ pub struct Inventory {
     pub entries: BTreeMap<String, Entry>,
     pub complete: bool,
     pub unreadable: usize,
+    #[serde(skip)]
+    pub in_use_unreadable: usize,
     pub excluded: usize,
     pub budget_exhausted: bool,
 }
@@ -113,7 +118,7 @@ pub fn scan_roots_with_policy(
         limits,
         InventoryPolicy {
             scan_limits: policy,
-            source_policy: None,
+            source_rules: SourceRules::default(),
             checkpoint: &|| Ok(()),
         },
     )
@@ -148,6 +153,8 @@ pub fn scan_roots_with_source_policy(
         complete: true,
         ..Inventory::default()
     };
+    let setting = options.source_rules.setting();
+    let source_policy = options.source_rules.policy;
     let mut read_bytes = 0usize;
     let mut candidates = 0usize;
     let sources = std::iter::once((String::new(), root.clone())).chain(
@@ -163,26 +170,28 @@ pub fn scan_roots_with_source_policy(
             "source root identity changed during inventory"
         );
         let examiner = crate::repository_discovery::Examiner::branches(&source_root);
+        let mut entries = Vec::new();
+        let (mut whole, mut ended) = (true, false);
         for entry in super::discovery_selected_with_controls(
             &source_root,
             &data_dir,
             None,
-            options.source_policy.cloned(),
+            source_policy.cloned(),
             None,
             Some(examiner.clone()),
         ) {
             (options.checkpoint)()?;
-            if candidates >= limits.candidates
-                || read_bytes >= limits.read_bytes
-                || start.elapsed() >= limits.duration
-            {
-                result.complete = false;
-                result.budget_exhausted = true;
-                break 'sources;
+            if candidates >= limits.candidates || start.elapsed() >= limits.duration {
+                ended = true;
+                break;
             }
             candidates += 1;
-            let entry = match entry {
-                Ok(entry) => entry,
+            match entry {
+                Ok(entry) => {
+                    if entry.file_type().is_some_and(|kind| kind.is_file()) {
+                        entries.push(entry);
+                    }
+                }
                 Err(error)
                     if error.is::<crate::native_name_boundary::NativeNameBoundaryUnavailable>() =>
                 {
@@ -190,12 +199,35 @@ pub fn scan_roots_with_source_policy(
                 }
                 Err(_) => {
                     result.unreadable += 1;
-                    result.complete = false;
-                    continue;
+                    whole = false;
                 }
-            };
-            if !entry.file_type().is_some_and(|kind| kind.is_file()) {
-                continue;
+            }
+        }
+        result.budget_exhausted |= ended;
+        result.complete &= whole && !ended;
+        let mut judged = generated_files::Judgment::default();
+        if setting.is_on() {
+            if whole && !ended {
+                judged = generated_files::judge(
+                    &setting,
+                    source_policy,
+                    &source_root,
+                    prefix.len(),
+                    policy.file_bytes as u64,
+                    entries.iter(),
+                )?;
+            } else {
+                // The scan judges all files of a folder together. From a part of
+                // them nobody can say which ones it leaves out.
+                entries.clear();
+            }
+        }
+        for entry in entries {
+            (options.checkpoint)()?;
+            if read_bytes >= limits.read_bytes || start.elapsed() >= limits.duration {
+                result.complete = false;
+                result.budget_exhausted = true;
+                break 'sources;
             }
             let Some(path) = entry
                 .path()
@@ -207,7 +239,12 @@ pub fn scan_roots_with_source_policy(
                 result.complete = false;
                 continue;
             };
-            let path = format!("{prefix}{}", path.replace('\\', "/"));
+            let path = path.replace('\\', "/");
+            if judged.leaves_out(&path) {
+                result.excluded += 1;
+                continue;
+            }
+            let path = format!("{prefix}{path}");
             if path.len() > 4096 {
                 result.excluded += 1;
                 continue;
@@ -238,6 +275,13 @@ pub fn scan_roots_with_source_policy(
             let bytes = match super::read_source_with_budget(&source_root, entry.path(), allowance)
             {
                 Ok(bytes) => bytes,
+                Err(error) if super::source_read::is_source_file_in_use(&error) => {
+                    read_bytes -= allowance;
+                    result.unreadable += 1;
+                    result.in_use_unreadable += 1;
+                    result.complete = false;
+                    continue;
+                }
                 Err(_) => {
                     result.unreadable += 1;
                     result.complete = false;
@@ -274,15 +318,7 @@ pub fn scan_roots_with_source_policy(
                     old.budget_exceeded,
                 )
             } else {
-                let supported_document = Path::new(&path)
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .is_some_and(|ext| {
-                        ["docx", "pptx", "xlsx"]
-                            .iter()
-                            .any(|supported| ext.eq_ignore_ascii_case(supported))
-                    });
-                if !supported_document
+                if !is_office_input(&path)
                     && (std::str::from_utf8(&bytes).is_err() || bytes.contains(&0))
                 {
                     (Eligibility::Unsupported, 0, false)
@@ -316,6 +352,9 @@ pub fn scan_roots_with_source_policy(
         // not make the rest of the measurement unreadable or incomplete.
         let (withheld, unnamed) = crate::repository_discovery::lock(&examiner).take_withheld();
         result.excluded += withheld.len() + unnamed;
+        if ended {
+            break;
+        }
     }
     (options.checkpoint)()?;
     Ok(result)

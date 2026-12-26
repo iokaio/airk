@@ -16,7 +16,7 @@ import type { Failure } from './native';
 import { Sharing } from './Sharing';
 import { Usage } from './Usage';
 import type { UsageMemory } from './usageData';
-import { Button, Notice, Trouble, useRead } from './parts';
+import { Button, Notice, StaleCatalogContext, Trouble, useRead } from './parts';
 
 /** What a page shows below its tab. It lives in the browser's history, so Back works, and never in the address. */
 export type View = { name: 'list' } | { name: 'add' } | { name: 'exclusions' | 'storage' | 'move'; folder: string } | { name: 'sharing'; folder: string; fromUsage?: boolean } | { name: 'group'; group: string | null } | SkillsView;
@@ -56,7 +56,7 @@ function useHealth(folders: readonly Folder[] | null): { health: ReadonlyMap<str
         setHealth(now => { const next = new Map(now); part.forEach((folder, index) => next.set(folder.binding, found[index]!)); return next; });
         part.forEach((folder, index) => {
           const { job, paused, label } = found[index]!;
-          if (!paused && job) busy.push(folder); else if (!paused && label !== 'Ready' && label !== 'Failed') open.push(folder);
+          if (job && (!paused || job.running || job.work === 'applying_exclusion')) busy.push(folder); else if ((!paused && label !== 'Ready' && label !== 'Failed') || label === 'Unknown') open.push(folder);
         });
       }
       later(busy, POLL_MS);
@@ -100,7 +100,7 @@ export function AdminPage({ page, view, show, go, epoch, doubted: since = 0, sig
     return () => clearTimeout(timer);
   }, [deleting, catalog.busy]);
   const props: PageProps | null = listed && { catalog: listed, purging: id => setPurges(now => new Set(now).add(id)), health: health.health, view, go, show, reload: catalog.again, reloadHealth: health.again, checked };
-  return <div class={page === 'usage' ? 'page usage-page' : 'page'}>
+  return <StaleCatalogContext.Provider value={catalog.again}><div class={page === 'usage' ? 'page usage-page' : 'page'}>
     <div class="page-title"><h1 tabIndex={-1}>Admin</h1><span class="muted" role="status">{!hasOwnCatalog && checked && `${checked}.${catalog.failure ? '' : ' Checking again…'}`}</span></div>
     <nav class="tabs" aria-label="Admin">{ADMIN_TABS.map(([name, label]) => <Link key={name} to={pathOf(name)} go={go} current={name === page}>{label}</Link>)}</nav>
     <LeftChanges after={() => { catalog.again(); health.again(); refreshSkills(now => now + 1); }} />
@@ -110,7 +110,7 @@ export function AdminPage({ page, view, show, go, epoch, doubted: since = 0, sig
       : page === 'agents' ? <AgentSetup view={view} show={show} go={go} epoch={epoch + skillsRefresh} /> : page === 'diagnostics' ? <Diagnostics catalog={catalog.value} health={health.health} reload={catalog.again} reloadHealth={health.again} epoch={epoch} checked={checked} signOut={signOut} />
       : props === null ? catalog.failure ? null : <p class="muted" role="status">Reading your folders…</p>
       : page === 'folders' ? <Folders {...props} /> : <Groups {...props} />}
-  </div>;
+  </div></StaleCatalogContext.Provider>;
 }
 
 /** A Usage link must confirm that the exact folder still exists before opening its switch. */
@@ -120,8 +120,8 @@ function UsageSharing({ fresh, view, go, show }: { fresh: number; view: Extract<
   if (catalog.failure) return <>{back}<Trouble failure={catalog.failure} again={catalog.again} /></>;
   if (!catalog.value) return <>{back}<p role="status">Reading your folders…</p></>;
   if (!catalog.value.folders.some(folder => folder.id === view.folder)) return <Notice action={back}>This folder was removed.</Notice>;
-  return <Sharing catalog={catalog.value} view={view} go={go} show={next => show(next.name === 'sharing' ? { ...next, fromUsage: true } : next)}
-    folder={view.folder} fromUsage health={new Map()} checked={null} reload={catalog.again} reloadHealth={() => {}} purging={() => {}} />;
+  return <StaleCatalogContext.Provider value={catalog.again}><Sharing catalog={catalog.value} view={view} go={go} show={next => show(next.name === 'sharing' ? { ...next, fromUsage: true } : next)}
+    folder={view.folder} fromUsage health={new Map()} checked={null} reload={catalog.again} reloadHealth={() => {}} purging={() => {}} /></StaleCatalogContext.Provider>;
 }
 
 /** Changes that Admin follows: their page was left, or AIRK still works on them. */

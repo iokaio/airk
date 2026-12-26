@@ -10,7 +10,10 @@ use airk_core::service::{JobKind, JobState, ProjectBinding};
 use anyhow::{Result, ensure};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 pub(crate) mod automatic;
-pub use automatic::AutomaticAuditContext;
+pub use automatic::{
+    APPLY_SUSPEND_MS, AutomaticAuditContext, AutomaticAuditPreempt, REVIEW_AUDIT_SUSPEND_MS,
+    YieldAuditObservation,
+};
 const MAX_STATE: usize = 4096;
 impl ServiceRegistry {
     /// Record actual retained-data coverage while the same fenced Verify still

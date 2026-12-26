@@ -142,6 +142,12 @@ pub(in crate::setup_role) fn probe(
         Err(error) => return Err(error.into()),
     };
     let slot_exists = occupied(&wanted.launcher_path)?;
+    #[cfg(unix)]
+    let orphan_slot = slot_exists
+        && !context.allow_owned
+        && super::is_orphaned_launcher(&context.home, &context.target, alias)?;
+    #[cfg(not(unix))]
+    let orphan_slot = false;
     let owned = if slot_exists && context.allow_owned {
         match &program {
             Some(program) => available(
@@ -154,7 +160,7 @@ pub(in crate::setup_role) fn probe(
             None => false,
         }
     } else {
-        false
+        orphan_slot
     };
     if slot_exists && !owned {
         return Ok("collision");
@@ -275,16 +281,26 @@ pub(in crate::setup_role) fn select(
     let alias = match choice {
         CliAliasSelection::None => None,
         CliAliasSelection::Named(name) => {
-            ensure!(
-                probe(
-                    context,
-                    name,
-                    search_path,
-                    &path_extensions,
-                    &mut skipped_paths
-                )? != "collision",
-                "cli_alias_collision: selected alias is occupied"
-            );
+            if probe(
+                context,
+                name,
+                search_path,
+                &path_extensions,
+                &mut skipped_paths,
+            )? == "collision"
+            {
+                #[cfg(unix)]
+                if let Some((launcher, old_target, reason)) =
+                    super::unverified_orphaned_launcher(&context.home, &context.target, name)
+                {
+                    anyhow::bail!(
+                        "cli_alias_collision: selected alias is occupied (left {} in place because {} could not be confirmed deleted: {reason})",
+                        launcher.display(),
+                        old_target.display()
+                    );
+                }
+                anyhow::bail!("cli_alias_collision: selected alias is occupied");
+            }
             Some(name.clone())
         }
         CliAliasSelection::Auto if retained.is_some() => {

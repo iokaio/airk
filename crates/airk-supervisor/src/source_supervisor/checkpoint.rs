@@ -96,7 +96,7 @@ fn retain_reconciliations(
             .requested_revision
             .checked_add(1)
             .context("source checkpoint revision exhausted")?;
-        registry.source_changed(project, watch.configuration_epoch)?;
+        registry.checkpoint_source_catchup(project, watch.configuration_epoch)?;
         let reference = ReconcileReference {
             project,
             configuration_epoch: watch.configuration_epoch,

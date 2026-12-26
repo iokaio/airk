@@ -35,8 +35,30 @@ bind their validators to the version 2 file-info representation.
 ## Document extraction
 
 Ingest reports admitted PDF paths as unsupported before choosing an adapter or
-reusing an artifact. Office extraction keeps its file and parser budgets and
-reports malformed packages as extraction failures. A failed text or composite analysis retains eligible UTF-8 under the existing lexical limits, with `partial-text-only` status and no structural facts. The index report's bounded selection diagnostics describe the fallback. Overview does not read structure from lexical-only files. The `office-facts/1` adapter
+reusing an artifact. For every other file that is opened, the protected scan
+reader (`source_read::read_scan_source`) first reads at most 4,096 bytes
+(`SCAN_PREFIX_BYTES`) for adapter selection using one no-follow handle, and
+completes full before/after metadata, value, and reopen identity checks before
+returning. Only the bytes actually read count toward `read_bytes`.
+
+- If the selected adapter is an Office format (`docx`, `xlsx`, `pptx`), the
+  reader verifies the remaining `read_bytes` budget covers the file's full size
+  and reads the whole package. Office extraction keeps its file and parser
+  budgets and reports malformed packages as extraction failures.
+- If the selected adapter is not an Office format and the file exceeds the
+  32 MiB text extraction limit (`documents::MAX_EXTRACTED`), the reader stops
+  after the 4,096-byte prefix and refuses the file by length without reading
+  further.
+- If the selected adapter is not an Office format and the file is at most
+  32 MiB, the reader checks UTF-8 validity and absence of NUL bytes in
+  64 KiB steps (`SCAN_STEP_BYTES`), carrying incomplete trailing multi-byte
+  UTF-8 sequences across step boundaries, and stops at the first NUL byte,
+  invalid UTF-8 sequence, or incomplete sequence at EOF. Early stops return no
+  partial bytes or content hash, report `"binary or non-UTF-8; extractor
+  unavailable"` (`extraction_failed`), count the file as omitted, and record a
+  `RefusalCause::Format` refusal when no selection ambiguity warning applies.
+
+A failed text or composite analysis retains eligible UTF-8 under the existing lexical limits, with `partial-text-only` status and no structural facts. The index report's bounded selection diagnostics describe the fallback. Overview does not read structure from lexical-only files. The `office-facts/1` adapter
 version covers worksheet table ranges, header rows and hidden columns, DOCX
 row paragraph numbers, and the slide content that extraction leaves out. Every
 detail level, Search Only included, keeps the `hidden_cells`, `unknown_cells` and
@@ -166,6 +188,29 @@ status views omit the whole field, for example after a root is added or removed
 and before a scan publishes it, and the stored bodies stay for the next complete
 scan. Tests: `changes::tests::examinations`.
 
+**Generated files** (Decision 201). `Kernel::source_rules` adds the default of the
+index to the source policy, and every scan, count and status takes the two
+together. A default that is there and cannot be read fails all of them with a
+message that names the setting. It never counts as "only suggested".
+
+- The stored configuration holds the digest of the setting, or nothing while the
+  rule is only suggested, so an older index keeps its configuration. When only this
+  digest differs, the next check reads every file, but unchanged files keep their
+  stored output.
+- A complete scan stores its result per source root with the lists above. A scan
+  that ends early leaves the old one. No scan reads it.
+- One new file can decide about a whole folder. So while the rule is on, a scan of
+  named paths looks at the whole index.
+- `Status.generated_files` and the same field of the status summary come from
+  `GeneratedFilesStatus::of`: rule, state, the kept places (at most 64), complete
+  totals and at most 16 places with at most 4,096 bytes of paths, with `truncated`
+  if there are more. If the setting, the exclusions or the source folders
+  changed since the scan, or the stored result cannot be read, it has
+  `pending: true` and no number. An evidence read fails on such a damaged result,
+  as for files in use.
+
+Tests: `changes::tests::generated_files`.
+
 ## Automatic checks open only files that look changed (Decision 186)
 
 `index_current_once` gives the scan stored file values only for an automatic
@@ -256,6 +301,23 @@ check a day.
   on both the final publication and the unchanged record; a refusal leaves
   the previous token, reconciliation and refusals as they were. A record that
   cannot be read counts as absent.
+- **Held files with a stored format refusal.** Every service scan passes the
+  stored refusals under the current `inputs` separately (`held_refusals`), so
+  full reads (explicit refresh, first check after restart, daily full read)
+  still open every readable file while recognizing files that another program
+  holds open (`SourceFileInUse`). A held file without an indexed entry keeps
+  its stored `Format` refusal and stays left out only if its size and modified
+  time still equal the stored values, or if its extension is in
+  `KNOWN_BINARY_EXTENSIONS` (for example `.sqlite`). Otherwise it is reported
+  as in use and its stored refusal is dropped.
+- **A rebuild with files in use** is refused with `source_file_in_use` if one of
+  them has readable content in the present index (`PlainRead::holds_content`), or
+  if that index cannot tell, for example because it is locked. Only the held
+  files are read for this. An index whose scope or state is damaged, one with an
+  interrupted rebuild, one of another format, and a file whose stored record or
+  content is damaged have nothing to keep. The index is then replaced, and the
+  file is reported as not indexed yet. Test:
+  `a_damaged_index_rebuilds_while_one_of_its_files_is_in_use`.
 - **Freshness.** The reconciliation record of a check that left files unopened
   says what it says after any complete scan: the check accounts for what was
   saved before it began. An unopened file proves that, because its stored

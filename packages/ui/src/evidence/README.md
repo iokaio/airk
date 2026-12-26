@@ -37,6 +37,7 @@ The service does all ranking, filtering, counting and checking. The views show i
 - The state line says nothing about the present while the service is away. It gives the time of the last check. The results stay. "Away" from the host holds until the host takes it back or a request that began later succeeds. A reply that ends access clears the page before anything else is drawn.
 - A finished refresh reads again only an answer that used the refreshed folder. A refresh whose answer was lost is unknown, not failed.
 - The copied command asks for the request that was sent. Before the first one there is no command. When a shell cannot carry it exactly, the page says so and offers no command.
+- Citations and Map change rows show the file path (not only the bare file name) in visible text and screen-reader labels, so files that share a name stay distinct.
 - Two relationships are the same row only when everything about them is the same, with their guard, rule and citations.
 - An end of a relationship without a check says so in the row. A map request cannot name a folder, so the page asks which location is meant when several folders hold the target, and when the answer is for another folder than the one where the user started. That answer is not shown. A lookup that a limit ended is called incomplete, never ambiguous.
 - The overview keeps the service's order. It never picks a stronger claim and never joins a second page to the briefing.

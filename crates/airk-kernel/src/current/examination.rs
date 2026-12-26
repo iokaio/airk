@@ -24,7 +24,7 @@ pub(crate) type CatalogSources = Arc<std::sync::Mutex<Arc<[SourceDescriptor]>>>;
 
 /// The ID of the root at exactly this path. The catalog and the source policy
 /// both know it, and no root is guessed where they disagree.
-fn source_id(
+pub(crate) fn source_id(
     root: &str,
     sources: &[SourceDescriptor],
     policy: Option<&SourcePolicy>,
@@ -69,6 +69,9 @@ pub(super) fn examined_sources<'a>(
             examined.entry(id).or_insert(Examined {
                 boundaries: &value.boundaries,
                 omitted: &value.omitted,
+                in_use: Some(&value.in_use),
+                skipped_links: Some(&value.skipped_links),
+                generated_files: value.generated_files.as_ref(),
             });
         }
     }
@@ -103,7 +106,7 @@ impl Kernel {
         Ok(())
     }
 
-    pub(super) fn catalog_sources(&self) -> Arc<[SourceDescriptor]> {
+    pub(crate) fn catalog_sources(&self) -> Arc<[SourceDescriptor]> {
         self.catalog_sources
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -137,6 +140,8 @@ impl Kernel {
         }
         let boundaries = read.source_boundaries().ok()?;
         let omitted = read.omitted_files().ok()?;
+        let in_use = read.in_use_files().ok()?;
+        let skipped_links = read.skipped_links().ok()?;
         let policy = self.source_policy_for_work().ok()?;
         let policy = policy.as_deref();
         let catalog = self.catalog_sources();
@@ -153,11 +158,13 @@ impl Kernel {
             if id.is_some_and(|id| !seen.insert(id) || wholly_excluded(policy, id)) {
                 continue;
             }
-            match id.and_then(|id| Some((boundaries.get(&id)?, omitted.get(&id)?))) {
-                Some((boundaries, omitted)) => examined.push(ExaminedRoot {
+            match id.and_then(|id| Some((id, boundaries.get(&id)?, omitted.get(&id)?))) {
+                Some((id, boundaries, omitted)) => examined.push(ExaminedRoot {
                     alias,
                     boundaries,
                     omitted,
+                    in_use: in_use.get(&id),
+                    skipped_links: skipped_links.get(&id),
                 }),
                 None => unexamined += 1,
             }

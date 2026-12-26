@@ -98,6 +98,9 @@ fn scoped_clean_break_cleanup_redacts_sibling_paths_and_keeps_administrative_pro
             fencing_generation: 1,
             attempts: 1,
             outcome: Some(JobOutcome::Succeeded { revision: None }),
+            work: None,
+            can_stop: None,
+            retry: None,
         });
     }
     let private = "/private/sibling-cleanup-path";
@@ -208,6 +211,9 @@ fn selected_rebuild_stage_does_not_inherit_sibling_failure_or_pause() -> Result<
         fencing_generation: 1,
         attempts: 1,
         outcome: None,
+        work: None,
+        can_stop: None,
+        retry: None,
     });
     value.stage = RebuildStage::Indexing;
     assert_eq!(
