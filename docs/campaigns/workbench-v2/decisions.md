@@ -616,3 +616,14 @@ The present rule that a file notification cannot renew the failure limit was mad
 - **Smaller faults for 1.10.4.** A damaged wait record keeps its folder out of automatic updates. An interrupted rebuild loses the early retry for a file in use. An interrupted cleanup can leave one small marker file. Setup can call the index of a folder missing if its first indexing failed before the index existed.
 - **Shorter checks.** The second part of the final review covers what F8 leaves out by itself and the places where the fixes meet. The installed checks are the upgrade of the owner's computer, a silent installation, one repair and a full removal. The Linux tests run in a container with 2 processors and 7 GB.
 - **Release.** The owner authorized push, pull request, merge and publication once the owner's own checklist has passed.
+
+## Decision 204 · A signed installer app for the Mac
+
+**26 December 2026.** The owner decided that a signed installer goes into 1.10.4. macOS refuses `Install AIRK.command`, because a script cannot carry a signature that macOS accepts on first open. Astra 6.3 designed the app, Fable 5.2 checked it, and the coordinator settled the points below.
+
+- **App.** `Install AIRK.app` lies on the disk image next to the old command. It has one window, a separate bundle identifier (`io.iokaio.airk.install`) and the same Developer ID as `AIRK.app`. It is a small Swift program that uses only system frameworks. There is no new crate, helper, login item or administrator prompt, and nothing of it is installed.
+- **One owner.** The app runs the existing script in place from the mounted image, as `airk service repair` does. It first compares the script with a digest sealed in its own bundle. The script and Setup still decide and do everything. The app shows their results and has no authority of its own.
+- **Consent.** The app runs the script once for the review and once for the change. The second run gets the reviewed action and, for a new installation, the reviewed folders. The app compares the final locations with the review and says so if they differ. It never passes `--acknowledge-reset`, so it cannot approve the removal of an earlier installation.
+- **Rejected.** A package for Apple's Installer would bring a second installation owner. A copy of the payload in a temporary folder is not needed. A launcher that hands the script to Terminal is smaller, but keeps a newcomer in Terminal. It stays the fallback if macOS stops the window from reading its own image.
+- **Records.** The outer image inventory lists the files of the app and their hashes. The payload inventory, the installed files and the result format `airk-installer-result/1` do not change.
+- **Reads after a pause.** Decided in the same review: the service tells a newly started folder worker what it knows about the source before it admits the first read. This uses the existing status message. The age limit for that knowledge stays.
