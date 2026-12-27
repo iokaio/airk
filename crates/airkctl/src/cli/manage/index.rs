@@ -1404,18 +1404,21 @@ pub(super) fn refresh_with_status(
     let mut text = String::new();
     for Queued { folder, job, nonce } in &queued {
         let mut fields = json!({"job": value(job)?, "request_nonce": nonce});
-        text.push_str(&format!(
-            "{}: {} {}\n",
-            folder.name,
-            job.id,
-            job::state(job)
-        ));
-        if wait.is_some()
-            && job.state == JobState::Succeeded
-            && let Some(attempt_fn) = make_attempt.as_deref_mut()
-        {
+        // A refresh that this command waited for and that succeeded is told in
+        // words. Every other job keeps its ID: `airk job wait` takes it.
+        let finished = wait.is_some() && job.state == JobState::Succeeded;
+        if !finished {
+            text.push_str(&format!(
+                "{}: {} {}\n",
+                folder.name,
+                job.id,
+                job::state(job)
+            ));
+        }
+        if finished && let Some(attempt_fn) = make_attempt.as_deref_mut() {
             match attempt_fn().and_then(|budget| index_status(native, folder, &budget)) {
                 Ok(status) => {
+                    text.push_str(&refreshed_text(&folder.name, files_after(job, &status)));
                     if let Some(in_use) = status.pointer("/omissions/in_use_files")
                         && let Some(in_use_obj) = in_use.as_object()
                     {
@@ -1425,16 +1428,49 @@ pub(super) fn refresh_with_status(
                 }
                 Err(_) => {
                     fields["in_use_check_failed"] = json!(true);
+                    text.push_str(&refreshed_text(&folder.name, None));
                     text.push_str(&format!(
                         "  Could not check for files in use. Run airk index status --in {}\n",
                         crate::contract::literal::literal(&folder.name)
                     ));
                 }
             }
+        } else if finished {
+            text.push_str(&refreshed_text(&folder.name, None));
         }
         json_rows.push(folder.row(fields));
     }
     Answer::new(json!({"folders": json_rows}), text)
+}
+
+/// The number of files in the index that this job's refresh left. It is given
+/// only when the status read after the wait is the service's own answer, not a
+/// cached one, and names the publication that the job reported. A later
+/// refresh may have replaced that publication: then nothing is attributed.
+fn files_after(job: &JobRecord, status: &Value) -> Option<u64> {
+    let airk_core::service::JobOutcome::Succeeded {
+        revision: Some(revision),
+    } = job.outcome.as_ref()?
+    else {
+        return None;
+    };
+    let token = status.pointer("/publication/token")?.as_str()?;
+    (status["cached"] == false && token == revision.to_string())
+        .then_some(status["files"].as_u64())
+        .flatten()
+}
+
+/// What a finished refresh can say from the facts the service gives: that it
+/// finished and how many files the index has now. The service does not report
+/// how many files a refresh read again, added or removed, and a refresh that
+/// found nothing new keeps the publication it had. So the words never say
+/// that something changed or that nothing did. The job ID stays in the JSON.
+fn refreshed_text(name: &str, files: Option<u64>) -> String {
+    match files {
+        Some(1) => format!("{name}: refresh finished. 1 file in the index.\n"),
+        Some(files) => format!("{name}: refresh finished. {files} files in the index.\n"),
+        None => format!("{name}: refresh finished.\n"),
+    }
 }
 
 /// One folder's index job and the request that started it.

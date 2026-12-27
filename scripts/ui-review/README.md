@@ -60,3 +60,5 @@ These scripts need `npm run compile` in `packages/vscode` first, and `AIRK_BROWS
 ## Signed portable browser evidence
 
 `portable-evidence.mjs` is used by `check-package-installs.py` for the private-storage and two-copy cases. Supply `--portable-browser-profile` naming a dedicated Chromium profile started with `--remote-debugging-port=0`, `--enable-automation` and its explicit `--user-data-dir`. The test desktop must route the normal `rk open admin` browser entry to that profile. The driver checks the browser command line and the exact copy's local address before using the page. It approves only the private fixture, checks an actual Workbench citation, and compares it after restarting or stopping another copy. The helper never reads or emits the browser entry credential.
+
+For the G4–G6 review, run `node scripts/ui-review/feedback-1104-captures.mjs <empty directory> before` on the base and run it with `after` on the candidate. Compile the extension first. The script drives the browser and compiled editor pages with fictional replies and writes light and dark PNGs of the preview, freshness, refresh, and Help screens.

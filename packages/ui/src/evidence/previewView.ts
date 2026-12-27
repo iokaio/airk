@@ -106,6 +106,12 @@ function sourceState(preview: Preview): { pill: string; warn: boolean; check: So
   if (staleness === 'file_in_use' || check === 'file_in_use') return { pill: 'May be out of date', warn: true, check, staleness: staleness ?? 'file_in_use' };
   return { pill: 'Read only', warn: false, check, staleness };
 }
+/** What "Copy location" did, where a person sees it. When the clipboard refused, the location is there to select. */
+function copiedLine<N>({ h, c }: Context<N>, { copied, source }: Preview): Child<N> {
+  if (copied === null) return null;
+  return copied ? h('p', { class: 'ev-copied ev-good' }, icon(h, 'check'), 'Copied the location to the clipboard')
+    : h('p', { class: 'ev-original ev-warn' }, 'The location could not be copied. Select it and copy it yourself: ', h('code', null, c.locationText(source)));
+}
 export function previewView<N>(context: Context<N>, preview: Preview): N {
   const { h, c, s } = context, pane = s.panes[s.tab], { source, pages, problem } = preview;
   const status = preview.status ?? pane.status, folder = status ? folderName(status, source.at.index_id) : '', state = sourceState(preview);
@@ -125,7 +131,7 @@ export function previewView<N>(context: Context<N>, preview: Preview): N {
       : problem.action === 'where' ? button(context, 'Choose locations', () => c.openWhere(), { focus: 'preview-retry' })
         : problem.action === 'refresh' ? button(context, 'Refresh index', c.requestRefresh, { kind: 'primary', icon: 'refresh', focus: 'preview-retry' })
           : problem.action === 'locate' ? h('div', { class: 'ev-actions' }, button(context, 'Copy location', () => { void c.copyLocation(source); }, { kind: 'primary', icon: 'copy', focus: 'copy-location' }),
-            button(context, 'Refresh index', c.requestRefresh, { icon: 'refresh', focus: 'preview-retry' })) : null;
+            button(context, 'Refresh index', c.requestRefresh, { icon: 'refresh', focus: 'preview-retry' }), copiedLine(context, preview)) : null;
   return h('section', { class: 'ev-preview', 'aria-labelledby': 'ev-preview-title', 'aria-busy': String(preview.phase === 'loading') },
     h('header', { class: 'ev-preview-head' },
       h('button', { type: 'button', class: 'ev-button ev-link ev-back', onClick: c.backToList, 'data-focus': 'back' }, icon(h, 'back'), h('span', null, s.tab === 'overview' ? 'Back to overview' : 'Back to results')),
@@ -151,6 +157,7 @@ export function previewView<N>(context: Context<N>, preview: Preview): N {
       check === 'matched' ? null : h('span', { class: check === null ? 'ev-muted' : 'ev-warn' }, checkText(check))))) : null),
     problem?.action === 'locate' ? null : h('footer', { class: 'ev-preview-foot' },
       preview.original ? h('p', { class: 'ev-original' }, preview.original) : null,
+      copiedLine(context, preview),
       button(context, 'Copy location', () => { void c.copyLocation(source); }, { icon: 'copy', kind: 'link', focus: 'copy-location' }),
       button(context, 'Open original', () => { void c.openOriginal(source); }, { icon: 'open', focus: 'open-original' })));
 }

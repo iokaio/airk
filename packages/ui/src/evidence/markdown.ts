@@ -5,7 +5,7 @@ import type { ScopeList } from './host';
 import type { EvidenceRow } from './rows';
 import { selectorPath, writtenCitationText, type Source } from './locator';
 import type { Claim, ContentStaleness, IndexFreshness, Location, ProfileReply, ReadStatus, SourceCheckState } from './wire';
-import { BASES, checkText, CHECKS, CLAIM_GAPS, claimText, folderName, gapText, listOf, plural, SECTIONS, shortRevision, subjectText } from './words';
+import { BASES, checkText, CHECKS, CLAIM_GAPS, claimText, datedSince, folderName, gapText, listOf, plural, SECTIONS, shortRevision, subjectText } from './words';
 
 const visible = (text: string): string => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g,
   character => `\\u{${character.codePointAt(0)!.toString(16)}}`);
@@ -47,6 +47,17 @@ const FRESH: Record<IndexFreshness, string> = {
   current: 'The index is current.', changes_detected: 'Files changed after indexing.', refreshing: 'A refresh was running. These are the earlier results.',
   unknown: 'It is not known whether the index is current.',
 };
+/**
+ * The freshness sentences. A folder with a dated check gets the time of that check, in UTC, and no claim about now.
+ * The text never says that later changes are ignored: a watched folder is checked again when a change is noticed.
+ */
+function freshSentence(status: ReadStatus): string | null {
+  if (!status.index_freshness) return null;
+  const since = datedSince(status);
+  if (since === null) return FRESH[status.index_freshness] ?? FRESH.unknown;
+  const at = `${new Date(since.at).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+  return `${since.several ? `The oldest check of these folders was on ${at}` : `AIRK last checked this folder on ${at}`}${since.off && !since.several ? ', and watching is off' : ''}. Later changes may be missing.`;
+}
 export function citationsMarkdown({ title, where, status, scopes, rows, filters, listing, listed, open }: CitationSet): string {
   const facts = [plain(where), `${rows.length} selected of ${listed} listed`, filters.length ? plain(filters.join(', ')) : 'no filters', plain(listing.charAt(0).toLowerCase() + listing.slice(1))];
   const cited = [...new Set(rows.flatMap(row => [...row.source ? [row.source] : [], ...row.others].map(source => source.at.index_id)))];
@@ -63,7 +74,7 @@ export function citationsMarkdown({ title, where, status, scopes, rows, filters,
         return `  - Supported by ${reference(other, folder, scopes)} in ${plain(folder)} · revision ${shortRevision(other.revision)}. ${checked(row.otherChecks[index] ?? null, row.otherStaleness?.[index] ?? null)}.`; }),
     ]),
     '',
-    ...(status.index_freshness ? [`**Freshness** ${FRESH[status.index_freshness] ?? FRESH.unknown}`, ''] : []),
+    ...(status.index_freshness ? [`**Freshness** ${freshSentence(status)}`, ''] : []),
     ...(gaps.length ? ['**Not examined**', '', ...gaps.map(gap => `- ${plain(gap)}`), ''] : []),
     ...(open.length ? ['**Open questions**', '', ...open.map(line => `- ${plain(line)}`), ''] : []),
     ...(cited.length ? ['**Revisions**', '', ...cited.map(index => {
@@ -100,7 +111,7 @@ export function briefingMarkdown({ status, reply, more, where, scopes }: {
       lines.push(claimLine(claim, scopes));
     }
     return [`## Project briefing: ${plain(where)}`, '',
-      `${listOf(named < names.length ? [...names.slice(0, named), plural(names.length - named, 'more folder')] : names)} · ${status.index_freshness ? FRESH[status.index_freshness] ?? FRESH.unknown : 'Freshness not reported.'}`,
+      `${listOf(named < names.length ? [...names.slice(0, named), plural(names.length - named, 'more folder')] : names)} · ${freshSentence(status) ?? 'Freshness not reported.'}`,
       ...lines, ...(reply.claims.length ? [] : ['', 'The service gave no facts for this briefing.']), '',
       ...(gaps.length ? [`**Not examined** ${[...gaps.slice(0, told), ...(told < gaps.length ? [`${plural(gaps.length - told, told ? 'more gap' : 'gap')} did not fit. Details on the page names every one.`] : [])].join(' ')}`, ''] : []), ...(unsettled.length ? [`**Not settled** ${listOf(unsettled)}.`, ''] : []),
       ...(left ? [`${plural(left, 'more fact')} of this briefing did not fit.`, ''] : []),

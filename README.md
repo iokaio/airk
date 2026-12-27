@@ -32,7 +32,7 @@ airk read trip.txt --lines 1:1 --in Trip
 3. `search` finds passages that contain every word and prints each with its file and place. This example shows the layout; it is not a captured run:
 
    ```text
-   folder:Trip   1 folder   Index current   Coverage complete
+   folder:Trip   1 folder   Index last checked 2 min ago, later changes may be missing   Coverage complete
 
      1  trip.txt  line 1  [misc, text]
         The orchard opens at nine.

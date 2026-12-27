@@ -116,6 +116,14 @@ origin, `/mcp` and `/api/v1` are refused.
   complete native error is in `error.native`. Closing the request cancels the
   read.
 
+## Folder refresh in Admin
+
+The page follows the job ID returned by its own `jobs.enqueue` request
+via `jobs.get`, while the session and folder binding match. Changing either
+ends the follow. The page shows **Refresh finished.** after that job succeeds
+and removes the message when it sees a different job for the folder. The
+folder's health and progress continue to come from regular status reads.
+
 ## Agent setup
 
 The seven Agent setup operations are `Served::Local` and need a current

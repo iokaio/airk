@@ -223,8 +223,7 @@ manage folders and the service.
 3. Choose **Review folder → Approve and index** if the details are right. Select
    **Follow progress in Folders**. Run `airk index status --in Trip`.
 
-Expect Trip in **Folders** with a file count once indexing finishes. Did the terminal and page agree about
-its progress?
+Expect Trip in **Folders** with a file count once indexing finishes. With watching off, the terminal and Workbench give the age of the last completed check and say that watching is off.
 
 ### 2. Compare two views of your folder
 
@@ -243,8 +242,7 @@ look at first to understand the project?
    private note.
 3. Run `airk read trip.txt --lines 1:1 --in Trip`. Compare it with the preview and the saved file.
 
-The browser should explain why it can't open a local file. The location should identify `trip.txt` and the
-line should say the orchard opens at nine. Did you have enough information to find the passage?
+The browser should explain why it can't open a local file. **Copy location** should confirm the copy in the preview. If the clipboard is refused, the preview should show the selectable location. Check that the location identifies `trip.txt` and the line says the orchard opens at nine.
 
 ### 4. Compare a filter with an expression (Preview)
 
@@ -270,7 +268,7 @@ Expect `trail_pass_fee` and its caller, `pair_pass_fee`, in `fees.rs`. Did both 
 2. Run `airk search lantern --in Trip`. With watching off, the index may still have the earlier text.
 3. Run `airk index refresh --in Trip --wait`. Repeat the search, then try `lantern` in **Find**.
 
-Both searches should now find your new line. Was it clear when the refresh finished?
+The terminal should say `Trip: refresh finished.` and give the file count when it can confirm the publication. Both searches should find your new line. Repeat with **Refresh** in Workbench and **Refresh now** in Admin. Workbench shows **Refresh finished for Trip.** while it reloads the search. Admin shows **Refresh finished.** after that request's job succeeds.
 
 ### 7. Search just the notes
 

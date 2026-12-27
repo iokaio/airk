@@ -338,6 +338,7 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
             vec![
                 "**Freshness unknown.**",
                 "That check dates the results for one minute after it ends.",
+                "In a watched folder on macOS, saved changes can still prompt scans.",
             ],
         ),
         (

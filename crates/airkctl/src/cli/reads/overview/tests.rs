@@ -2525,6 +2525,149 @@ fn freshness_says_what_it_describes_and_how_many_files_changed() {
     }
 }
 
+/// A folder with watching off, or one whose watcher cannot prove that it saw
+/// every save, has a dated index: the line gives the age of its last finished
+/// check. It never says current without the proof, and never that later
+/// changes are ignored. A folder that is unknown for another reason keeps the
+/// word unknown, with the date when there is one.
+#[test]
+fn freshness_of_a_folder_with_a_dated_check_gives_its_age() {
+    use airk_core::index_freshness::FreshnessReason::{
+        self, EvidenceUnavailable, Polled, Unwatched, WatchGap,
+    };
+    const NOW: u64 = 1_700_000_000_000;
+    let folder = |folder: Folder, state, reason: Option<FreshnessReason>, age_s: Option<u64>| {
+        FolderFreshness {
+            index_id: Some(folder.index_id().parse().unwrap()),
+            describes: FreshnessCoverage::Folder,
+            state,
+            reason,
+            checked_unix_ms: NOW,
+            last_reconciled_unix_ms: age_s.map(|age| NOW - age * 1_000),
+            changes: None,
+            job: None,
+            failure: None,
+        }
+    };
+    use IndexFreshness::{Current, Unknown};
+    let mut reply = Reply::new(at_least(2));
+    reply.sections = vec![section(ProfileFocus::Stack, 0, at_least(0))];
+    let reply = reply.build();
+    for (members, folders, least, expected) in [
+        (
+            &[EXPORTER][..],
+            vec![folder(EXPORTER, Unknown, Some(Unwatched), Some(20))],
+            Unknown,
+            "last checked just now, watching off",
+        ),
+        (
+            &[EXPORTER],
+            vec![folder(EXPORTER, Unknown, Some(Unwatched), Some(150))],
+            Unknown,
+            "last checked 2 min ago, watching off",
+        ),
+        (
+            &[EXPORTER],
+            vec![folder(
+                EXPORTER,
+                Unknown,
+                Some(Polled),
+                Some(3 * 86_400 + 5),
+            )],
+            Unknown,
+            "last checked 3 days ago, later changes may be missing",
+        ),
+        // No finished check: nothing to date.
+        (
+            &[EXPORTER],
+            vec![folder(EXPORTER, Unknown, Some(Unwatched), None)],
+            Unknown,
+            "unknown",
+        ),
+        // Unknown for another reason: the word stays, and the date is given.
+        (
+            &[EXPORTER],
+            vec![folder(EXPORTER, Unknown, Some(WatchGap), Some(150))],
+            Unknown,
+            "unknown, last checked 2 min ago",
+        ),
+        // The first read after a pause, when the service had no sample yet.
+        (
+            &[EXPORTER],
+            vec![folder(
+                EXPORTER,
+                Unknown,
+                Some(EvidenceUnavailable),
+                Some(150),
+            )],
+            Unknown,
+            "unknown, last checked 2 min ago",
+        ),
+        // A part of a folder: the date of the whole folder's check is not inferred.
+        (
+            &[EXPORTER],
+            vec![FolderFreshness {
+                describes: FreshnessCoverage::Selection,
+                ..folder(EXPORTER, Unknown, Some(Unwatched), Some(150))
+            }],
+            Unknown,
+            "unknown, for the selected part only",
+        ),
+        // The reader holds the proof of a refresh: current stays current.
+        (
+            &[EXPORTER],
+            vec![folder(EXPORTER, Current, Some(Unwatched), Some(0))],
+            Current,
+            "current",
+        ),
+        (
+            &[EXPORTER, SPECS],
+            vec![
+                folder(EXPORTER, Unknown, Some(Unwatched), Some(7_300)),
+                folder(SPECS, Current, None, Some(0)),
+            ],
+            Unknown,
+            "as of the last checks (<Exporter> last checked 2 hours ago, watching off; <Specs> current)",
+        ),
+        // Different limits and different dates: each folder has its own.
+        (
+            &[EXPORTER, SPECS],
+            vec![
+                folder(EXPORTER, Unknown, Some(Unwatched), Some(7_300)),
+                folder(SPECS, Unknown, Some(Polled), Some(150)),
+            ],
+            Unknown,
+            "as of the last checks (<Exporter> last checked 2 hours ago, watching off; <Specs> last checked 2 min ago, later changes may be missing)",
+        ),
+        (
+            &[EXPORTER, SPECS],
+            vec![
+                folder(EXPORTER, Unknown, Some(Unwatched), Some(3_700)),
+                folder(SPECS, Unknown, Some(WatchGap), Some(3_700)),
+            ],
+            Unknown,
+            "unknown (<Exporter> last checked 1 hour ago, watching off; <Specs> unknown, last checked 1 hour ago)",
+        ),
+    ] {
+        let mut status = status("group:Payments", members, Vec::new(), Vec::new());
+        status.folders = folders;
+        let (text, markdown) = both(
+            &command(&["--in", "group:Payments"]),
+            &status,
+            Some(least),
+            &reply,
+            None,
+        );
+        let plain = expected.replace(['<', '>'], "");
+        assert!(text.contains(&format!("\nFreshness   {plain}\n")), "{text}");
+        let spans = expected.replace(['<', '>'], "`");
+        assert!(
+            markdown.contains(&format!("\n- Freshness: {spans}\n")),
+            "{markdown}"
+        );
+    }
+}
+
 #[test]
 fn locators_keep_every_part_of_the_original_location() {
     let span = |start, end| ByteSpan { start, end };

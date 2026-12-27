@@ -250,10 +250,10 @@ Munarium's extraction and provenance work and VCP's coding-agent retrieval exper
 action: Index a folder
 words: index, index a folder, add folder, folder add, approve, first index, index my code, storage, what gets indexed, file types, skipped files, pdf, languages, progress, indexing status, refresh, rebuild, keep current
 
-An index is a private, searchable copy of the text in one folder. AIRK creates it only after you approve the folder.
+An index is a private, searchable copy of approved text.
 
 1. Open **Admin**, then **Folders**, and select **Add folder**.
-2. Choose the folder. Check its location, what to leave out, where the index is stored and whether AIRK watches it.
+2. Choose the folder. Review its location, exclusions, storage and watching.
 3. Select **Review folder**, read it, then select **Approve and index**. The review notes overlapping folders and generated files (`airk help generated-files`). Too large? See `airk help folder-size`.
 
 In a terminal, `airk folder add` shows the same review and asks first. Add `--exclude docs/old/` to leave paths out:
@@ -271,17 +271,19 @@ To see your folders, use `airk folder list`. `airk folder show Exporter` gives t
 - Text and Markdown
 - Word, Excel and PowerPoint files
 
-PDF files are not indexed. Diagnostics and search results say when a folder holds formats that AIRK does not read, so a missing PDF does not look like an empty result. Scans and pictures have no searchable text.
+PDF files are not indexed. Diagnostics and search results name unreadable formats. Scans and pictures have no searchable text.
 
 To leave something out, see `airk help index-exclude`.
 
 ### Keep it current
 
-Watching is on for a new folder unless you turn it off. You can always update a folder yourself. A refresh reads only what changed. The earlier index stays in use until the new one is ready.
+New folders start with watching on. A refresh checks for saved changes. The earlier index stays available until the refresh finishes.
 
 ```
 airk index refresh --in Exporter --wait
 ```
+
+A waited refresh reports completion and gives the file count if it confirms the publication. In **Folders**, **Refresh now** shows **Refresh finished.** when the job succeeds.
 
 Use `airk index rebuild --in Exporter` only when AIRK says so. It reads every file again. To see first how much disk space the new index needs, without changing anything:
 
@@ -408,7 +410,7 @@ airk index watch off --in Exporter
 airk index watch on --in Exporter
 ```
 
-With watching off, the index is a snapshot. Results show when it was last indexed. Update it yourself when you need to:
+With watching off, results show when AIRK last checked the folder. In a watched folder on macOS, saved changes can still prompt scans. A plain search shows the age of the last completed check when the watcher cannot account for every later change. Update a folder when you need to:
 
 ```
 airk index refresh --in Exporter --wait
@@ -422,7 +424,8 @@ airk search "settlement date" --in Exporter --refresh
 - **Index current.** At the time shown, the index accounted for every saved file in the folder.
 - **Changes detected.** AIRK knows of saved changes that are not in the index yet.
 - **Refreshing.** An update is running. The earlier results stay available.
-- **Freshness unknown.** AIRK cannot say what changed since the last check. Refresh the folder.
+- **Last checked.** The date is for a completed check. **Watching off** or **Later changes may be missing** explains the limit. **Oldest check** gives the earliest of several different check times.
+- **Freshness unknown.** AIRK could not establish freshness. Details give the reason and, for a whole folder with a completed check, its age if available.
 
 Unsaved text in an editor is never part of an index.
 
@@ -994,14 +997,14 @@ Results come from the last finished index. Two different things can be old.
 
 **One citation changed.** The preview says **Source changed since indexing** when the saved file no longer matches. The rest of the index can still be current. Refresh the folder to read the new text.
 
-**The index is behind.** The status above the results says **Changes detected** or **Freshness unknown**. A new file can be missing even when every citation on the page is verified.
+**The index may be behind.** The status above the results may say **Changes detected**, **Freshness unknown**, or **Last checked** with a limit on later changes. A new file can be missing even when every citation on the page is verified.
 
 ```
 airk index status --in Exporter
 airk index refresh --in Exporter --wait
 ```
 
-In **Workbench** select **Refresh** beside the status. The search runs again when the update is ready.
+In **Workbench** select **Refresh** beside the status. `Refresh finished for Exporter.` confirms the update. The search result may still be reloading.
 
 If it happens often:
 

@@ -300,7 +300,19 @@ pub fn freshness_text(status: &ReadStatus, name: impl Fn(IndexId) -> String) -> 
     {
         return Some(folder_freshness_text(folder));
     }
-    let state = state_text(least);
+    // When every folder that limits the answer has a dated index, the summary
+    // says so, and each folder then gives its own date: there is no single
+    // check of the group. One folder that is unknown for another reason keeps
+    // "unknown".
+    let mut limiting = folders
+        .iter()
+        .filter(|folder| folder.state == least)
+        .peekable();
+    let state = if limiting.peek().is_some() && limiting.all(|folder| dated(folder).is_some()) {
+        "as of the last checks"
+    } else {
+        state_text(least)
+    };
     let plain = folders.iter().all(|folder| {
         folder.state == IndexFreshness::Current
             && folder.describes == FreshnessCoverage::Folder
@@ -322,7 +334,17 @@ pub fn freshness_text(status: &ReadStatus, name: impl Fn(IndexId) -> String) -> 
 /// One folder's state, how many files changed when that was measured, and
 /// whether it describes only the part of the folder that this read may see.
 pub fn folder_freshness_text(folder: &FolderFreshness) -> String {
-    let mut text = state_text(folder.state).to_owned();
+    let mut text = dated(folder).unwrap_or_else(|| {
+        let mut text = state_text(folder.state).to_owned();
+        // Unknown for another reason, such as a first read that the service
+        // had no sample for: the date of the last check is still a fact.
+        if folder.state == IndexFreshness::Unknown
+            && let Some(age) = check_age(folder)
+        {
+            let _ = write!(text, ", last checked {age}");
+        }
+        text
+    });
     match folder.changes {
         Some(1) => text.push_str(", 1 changed file"),
         Some(files) => {
@@ -402,6 +424,45 @@ pub fn folder_freshness_text(folder: &FolderFreshness) -> String {
         text.push_str(", for the selected part only");
     }
     text
+}
+
+/// The words for a folder whose last finished check is all that AIRK can vouch
+/// for: watching is off, or the watcher cannot prove that it saw every later
+/// save (`polled`, as for every watched folder on a Mac). The service calls
+/// the state `unknown`, because nothing accounts for the time since that
+/// check. For a reader that is a dated index and no fault: the words give the
+/// age of the check. They never say that the index is current, and never that
+/// later changes are ignored. Every other state, a folder without a finished
+/// check and a restricted selection have `None` and keep their own word.
+fn dated(folder: &FolderFreshness) -> Option<String> {
+    use airk_core::index_freshness::FreshnessReason;
+    let how = match (folder.state, folder.reason?) {
+        (IndexFreshness::Unknown, FreshnessReason::Unwatched) => "watching off",
+        (IndexFreshness::Unknown, FreshnessReason::Polled) => "later changes may be missing",
+        _ => return None,
+    };
+    Some(format!("last checked {}, {how}", check_age(folder)?))
+}
+
+/// How long before this report the folder's last check finished. `None` when
+/// no check finished, or when the report is about a part of the folder: the
+/// date of the whole folder's check is not inferred for a selection.
+fn check_age(folder: &FolderFreshness) -> Option<String> {
+    if folder.describes != FreshnessCoverage::Folder {
+        return None;
+    }
+    // For a state that is not current, `checked_unix_ms` is the time of this report.
+    let seconds = folder
+        .checked_unix_ms
+        .saturating_sub(folder.last_reconciled_unix_ms?)
+        / 1_000;
+    Some(match seconds {
+        0..60 => "just now".to_owned(),
+        60..3_600 => format!("{} min ago", seconds / 60),
+        3_600..7_200 => "1 hour ago".to_owned(),
+        7_200..172_800 => format!("{} hours ago", seconds / 3_600),
+        _ => format!("{} days ago", seconds / 86_400),
+    })
 }
 
 const fn state_text(freshness: IndexFreshness) -> &'static str {

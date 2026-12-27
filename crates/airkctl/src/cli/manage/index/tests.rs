@@ -2963,6 +2963,15 @@ fn cli_status_and_refresh_wait_report_in_use_files_in_text_and_json() {
         "refresh --wait text must name held files:\n{}",
         answer.text
     );
+    // Issue 29: a refresh that was waited for is told in words, without the
+    // job ID. This job reports no publication, so no number is attributed.
+    assert!(
+        answer.text.starts_with("Docs: refresh finished.\n"),
+        "{}",
+        answer.text
+    );
+    assert!(!answer.text.contains(&"01".repeat(32)), "{}", answer.text);
+    assert_eq!(data["folders"][0]["job"]["id"], "01".repeat(32));
     assert!(
         !answer.text.contains("AIRK will retry automatically."),
         "refresh --wait must not unconditionally promise automatic retry:\n{}",
@@ -3002,6 +3011,90 @@ fn cli_status_and_refresh_wait_report_in_use_files_in_text_and_json() {
             .contains("Could not check for files in use. Run airk index status --in Docs"),
         "refused post-wait status must print fallback line:\n{}",
         refused_answer.text
+    );
+    assert!(
+        refused_answer.text.starts_with("Docs: refresh finished.\n"),
+        "{}",
+        refused_answer.text
+    );
+}
+
+/// A waited refresh attributes a count only to the publication it reported.
+#[test]
+fn a_finished_refresh_gives_the_number_of_files_it_can_attribute() {
+    use airk_core::service::JobOutcome;
+
+    const TOKEN: &str = "airk-r1:408859a68825d59698923d663c50f0ba:4:0000000000000000000000000000000000000000000000000000000000001e87";
+    let format = |revision: Option<&str>, status| {
+        let mut finished = job(1, DOCS, JobState::Succeeded);
+        finished.outcome = Some(JobOutcome::Succeeded {
+            revision: revision.map(|token| token.parse().unwrap()),
+        });
+        let native = Library::new()
+            .script("client_request_prepare", [prepared(1, DOCS)])
+            .script(
+                "client_request_submit",
+                [queued(1, DOCS, JobState::Pending)],
+            )
+            .script("client_request_forget", [forgotten()])
+            .script("job", [Ok(ControlResponse::Job { job: finished })])
+            .script("index_status", [tool(status)]);
+        let mut make_attempt = || Ok(attempt());
+        refresh_with_status(
+            &native,
+            &folders_of(&native, "Docs"),
+            Some(None),
+            Some(&mut make_attempt),
+            &mut |_| {},
+        )
+        .unwrap()
+        .text
+    };
+    let status = |cached, token, files| json!({"cached": cached, "publication": {"token": token}, "files": files});
+    assert_eq!(
+        format(Some(TOKEN), status(false, TOKEN, json!(4))),
+        "Docs: refresh finished. 4 files in the index.\n"
+    );
+    assert_eq!(
+        format(Some(TOKEN), status(false, TOKEN, json!(1))),
+        "Docs: refresh finished. 1 file in the index.\n"
+    );
+    for (revision, reply) in [
+        (Some(TOKEN), status(true, TOKEN, json!(4))),
+        (Some(TOKEN), status(false, "another-publication", json!(4))),
+        (Some(TOKEN), status(false, TOKEN, Value::Null)),
+        (
+            Some(TOKEN),
+            json!({"files": 4, "publication": {"token": TOKEN}}),
+        ),
+        (None, status(false, TOKEN, json!(4))),
+    ] {
+        assert_eq!(format(revision, reply), "Docs: refresh finished.\n");
+    }
+}
+
+/// Issue 29, preserved: a refresh that was not waited for keeps its job ID in
+/// the text, whatever its state, because `airk job wait` takes it.
+#[test]
+fn a_refresh_that_was_not_waited_for_keeps_its_job_id() {
+    let native = Library::new()
+        .script("client_request_prepare", [prepared(1, DOCS)])
+        .script(
+            "client_request_submit",
+            [queued(1, DOCS, JobState::Succeeded)],
+        )
+        .script("client_request_forget", [forgotten()]);
+    let answer = refresh_with_status(
+        &native,
+        &folders_of(&native, "Docs"),
+        None,
+        None,
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(
+        answer.text,
+        format!("Docs: {} succeeded\n", "01".repeat(32))
     );
 }
 

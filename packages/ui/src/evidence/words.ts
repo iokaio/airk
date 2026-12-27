@@ -78,13 +78,11 @@ const REASONS: Record<FreshnessReason, string> = {
   paused: 'indexing is paused', files_in_use: 'some files are in use by another program', evidence_unavailable: 'the last check cannot be read',
 };
 export function ago(then: number, now: number): string {
-  const seconds = Math.max(0, Math.round((now - then) / 1000));
+  const seconds = Math.floor((now - then) / 1000);
   if (seconds < 60) return 'just now';
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 48) return `${plural(hours, 'hour')} ago`;
-  return `${plural(Math.round(hours / 24), 'day')} ago`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+  if (seconds < 172_800) return `${plural(Math.floor(seconds / 3600), 'hour')} ago`;
+  return `${plural(Math.floor(seconds / 86_400), 'day')} ago`;
 }
 
 export const folderName = (status: ReadStatus, index: string | null | undefined): string =>
@@ -104,6 +102,26 @@ export function clockTime(at: number, now: number): string {
   const then = new Date(at), time = then.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
   return then.toDateString() === new Date(now).toDateString() ? time : `${then.toLocaleDateString()} ${time}`;
 }
+/**
+ * A folder whose last finished check is all that AIRK can vouch for: watching is off (`unwatched`), or the watcher cannot
+ * prove that it saw every later save (`polled`, as for every watched folder on a Mac). The service calls the state
+ * `unknown`, because nothing accounts for the time since that check. For a reader that is a dated index and no fault:
+ * the words give the age of the check. They never say that the index is current, and never that later changes are
+ * ignored: a watched folder is checked again when a change is noticed.
+ */
+const dated = (folder: FolderFreshness): boolean =>
+  // A report about a part of a folder gets no date: the check that is dated was of the whole folder.
+  folder.state === 'unknown' && folder.describes === 'folder' && (folder.reason === 'unwatched' || folder.reason === 'polled') && typeof folder.last_reconciled_unix_ms === 'number';
+const DATED = { unwatched: 'Watching off', polled: 'Later changes may be missing' } as const;
+/**
+ * The oldest finished check when every folder in the answer is dated. Copied text gives an absolute time.
+ * `several` says that it is the oldest of more than one, and `off` that watching is off for each.
+ */
+export function datedSince(status: ReadStatus): { at: number; several: boolean; off: boolean } | null {
+  const folders = status.folders ?? [];
+  if (isCut(status) || status.index_freshness !== 'unknown' || folders.length === 0 || !folders.every(dated)) return null;
+  return { at: Math.min(...folders.map(folder => folder.last_reconciled_unix_ms!)), several: folders.length > 1, off: folders.every(folder => folder.reason === 'unwatched') };
+}
 export type FreshnessWords = { state: IndexFreshness; tone: 'good' | 'warn' | 'none'; parts: string[] };
 /**
  * The freshness line. Mixed folders name the folder that limits the answer, never an average. A read that left something
@@ -115,10 +133,17 @@ export function freshnessWords(status: ReadStatus, now: number, away = false): F
   const cut = isCut(status);
   const folders = status.folders ?? [];
   const limiting = folders.filter(folder => folder.state === state);
-  const last = limiting.map(folder => folder.last_reconciled_unix_ms).filter(at => typeof at === 'number');
-  const indexed = last.length ? `Indexed ${ago(Math.min(...last), now)}` : null;
-  const parts: string[] = [], checked = folders.map(folder => folder.checked_unix_ms);
-  if (away) parts.push(checked.length ? `Last check ${clockTime(Math.min(...checked), now)}` : 'From the last check');
+  const last = limiting.every(folder => folder.describes === 'folder' && typeof folder.last_reconciled_unix_ms === 'number')
+    ? limiting.map(folder => folder.last_reconciled_unix_ms!)
+    : [];
+  // The time of the last finished check. A check can finish without replacing the index, so this is not "indexed".
+  const indexed = last.length ? `${last.length > 1 && new Set(last).size > 1 ? 'Oldest check' : 'Last checked'} ${ago(Math.min(...last), now)}` : null;
+  const parts: string[] = [], checked = folders.every(folder => folder.describes === 'folder') ? folders.map(folder => folder.checked_unix_ms) : [];
+  const calm = !cut && state === 'unknown' && indexed !== null && limiting.length > 0 && limiting.every(dated);
+  if (away) {
+    const times = calm ? last : checked;
+    parts.push(times.length ? `Last check ${clockTime(Math.min(...times), now)}` : 'From the last check');
+  }
   if (state === 'current') {
     parts.push('Index current');
     if (checked.length && !away) parts.push(`checked ${ago(Math.min(...checked), now)}`);
@@ -126,21 +151,27 @@ export function freshnessWords(status: ReadStatus, now: number, away = false): F
   else if (state === 'changes_detected') {
     const counts = limiting.map(folder => folder.changes);
     const known = counts.length > 0 && counts.every(count => typeof count === 'number');
-    if (indexed) parts.push(indexed);
+    if (!away && indexed) parts.push(indexed);
     parts.push(known ? `${plural(counts.reduce((sum, count) => sum + count, 0), 'change')} detected` : 'Changes detected');
+  } else if (calm) {
+    // Several folders with different limits get the weaker statement, which holds for each of them.
+    const off = limiting.every(folder => folder.reason === 'unwatched');
+    if (!away) parts.push(indexed!);
+    if (!off || new Set(last).size > 1) parts.push(DATED.polled);
+    if (off) parts.push(DATED.unwatched);
   } else {
     parts.push('Freshness unknown');
     if (limiting.length > 0 && limiting.every(folder => folder.reason === 'never_indexed')) {
       const scanIncomplete = new Set((status.coverage_gaps ?? []).flatMap(gap => gap.reason === 'scan_incomplete' ? [gap.index_id] : []));
       parts.push(limiting.every(folder => folder.index_id != null && scanIncomplete.has(folder.index_id)) ? 'Partial index' : 'Never indexed');
     }
-    else if (indexed) parts.push(indexed);
+    else if (!away && indexed) parts.push(indexed);
   }
   if (folders.length > 1 && limiting.length > 0 && limiting.length < folders.length) {
     parts.push(listOf(limiting.map(folder => folderName(status, folder.index_id))));
   }
   if (cut) parts.unshift('Partly searched');
-  return { state, tone: state !== 'current' || cut ? 'warn' : away ? 'none' : 'good', parts };
+  return { state, tone: calm && !cut ? 'none' : state !== 'current' || cut ? 'warn' : away ? 'none' : 'good', parts };
 }
 const STATES: Record<IndexFreshness, string> = {
   current: 'Index current', changes_detected: 'Changes detected', refreshing: 'Refreshing', unknown: 'Freshness unknown',
@@ -157,9 +188,10 @@ function shortDuration(ms: number): string {
 }
 
 export function folderFreshnessText(folder: FolderFreshness, now: number): string {
-  const parts = [typeof folder.changes !== 'number' ? STATES[folder.state] ?? 'Freshness unknown' : `${plural(folder.changes, 'change')} detected`];
-  if (folder.reason) parts.push(REASONS[folder.reason] ?? 'reason unknown');
-  if (typeof folder.last_reconciled_unix_ms === 'number') parts.push(`last indexed ${ago(folder.last_reconciled_unix_ms, now)}`);
+  const parts = dated(folder) ? [DATED[folder.reason as keyof typeof DATED]]
+    : [typeof folder.changes !== 'number' ? STATES[folder.state] ?? 'Freshness unknown' : `${plural(folder.changes, 'change')} detected`];
+  if (folder.reason && !dated(folder)) parts.push(REASONS[folder.reason] ?? 'reason unknown');
+  if (folder.describes === 'folder' && typeof folder.last_reconciled_unix_ms === 'number') parts.push(`last checked ${ago(folder.last_reconciled_unix_ms, now)}`);
   if (folder.job) {
     const job = folder.job;
     const work = job.work ?? null;

@@ -445,7 +445,7 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
     const pane = state.panes[tab];
     if (pane.sent === null || pane.status === null || pane.context === null) return;
     const read = begin(`preview:${tab}`);
-    const blank: Preview = { source, others: [...others], row, phase: 'loading', pages: [], status: null, continuation: null, problem: null, original: null };
+    const blank: Preview = { source, others: [...others], row, phase: 'loading', pages: [], status: null, continuation: null, problem: null, original: null, copied: null };
     setPreview(tab, blank, show ? { showing: 'preview' } : {});
     await loadPreview(tab, blank, read);
   }
@@ -456,7 +456,11 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
   async function loadPreview(tab: Tab, preview: Preview, read: AbortController) {
     const { sent, status, context } = state.panes[tab], { source, continuation } = preview;
     if (sent === null || context === null) return;
-    const fail = (problem: Problem) => setPreview(tab, { ...preview, phase: preview.pages.length ? 'ready' : 'failed', problem, continuation: null },
+    const update = (patch: Partial<Preview>, more?: Partial<State>) => {
+      const current = state.panes[tab].preview;
+      if (current) setPreview(tab, { ...current, ...patch }, more);
+    };
+    const fail = (problem: Problem) => update({ phase: preview.pages.length ? 'ready' : 'failed', problem, continuation: null },
       tab === state.tab ? { announcement: `${problem.title}. ${problem.text}` } : {});
     const input = previewInput(source, status && folderName(status, source.at.index_id), state.scopes.list);
     if (input === null) { fail(UNNAMED); return; }
@@ -465,7 +469,7 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
     if ('problem' in reply) { fail(reply.failure && previewProblem(reply.failure) || reply.problem); return; }
     const { result, status: own, continuation: next = null } = reply.value;
     if (result.op !== 'read' || !answersFor(result.output, reply.value, context, input, source)) { fail(CHANGED); return; }
-    setPreview(tab, { ...preview, phase: 'ready', pages: [...preview.pages, result.output], status: own, continuation: next, problem: null });
+    update({ phase: 'ready', pages: [...preview.pages, result.output], status: own, continuation: next, problem: null });
   }
   function morePreview() {
     const { tab } = state, { preview } = state.panes[tab];
@@ -1090,9 +1094,14 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
     const position = positionText(source.location, source.cells);
     return position ? `${file} (${position})` : file;
   }
+  /** The preview says what happened, for a person who sees the page. The announcement says it to a screen reader. */
   async function copyLocation(source: Source): Promise<void> {
+    const { tab } = state, opened = reads.get(`preview:${tab}`);
     const done = await copied(locationText(source));
-    if (done !== null) set({ announcement: done ? 'Location copied.' : 'The location could not be copied.' });
+    if (done === null || reads.get(`preview:${tab}`) !== opened) return;
+    const announcement = done ? 'Location copied.' : 'The location could not be copied.', { preview } = state.panes[tab];
+    if (preview && citationKey(preview.source) === citationKey(source)) setPreview(tab, { ...preview, copied: done, original: null }, { announcement });
+    else set({ announcement });
   }
   async function openOriginal(source: Source): Promise<void> {
     if (state.access !== 'open') return;
@@ -1101,7 +1110,7 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
       : await host.openOriginal({ at: source.at, path, location: source.location }, read.signal).catch(() => ({ opened: false as const, reason: 'The original could not be opened.' }));
     const { preview } = state.panes[tab];
     if (disposed || read.signal.aborted || !preview || citationKey(preview.source) !== citationKey(source)) return;
-    setPreview(tab, { ...preview, original: outcome.opened ? null : outcome.reason }, { announcement: outcome.opened ? 'Original opened.' : outcome.reason });
+    setPreview(tab, { ...preview, original: outcome.opened ? null : outcome.reason, copied: null }, { announcement: outcome.opened ? 'Original opened.' : outcome.reason });
   }
 
   // Refresh
@@ -1119,7 +1128,7 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
   function refresh(folders: readonly string[]) {
     if (refreshing()) return;
     refreshCancel = new AbortController();
-    set({ dialog: state.dialog?.kind === 'refresh' ? null : state.dialog, announcement: 'Refresh started. The earlier results stay on screen.',
+    set({ dialog: state.dialog?.kind === 'refresh' ? null : state.dialog, note: null, announcement: 'Refresh started. The earlier results stay on screen.',
       refresh: { phase: 'running', message: null, progress: { cancel: 'none', folders: folders.map(id => ({ id, job_id: null, state: 'waiting', phase: null, processed: null, total: null, paused: false, stalled: false })) } } });
     void follow(folders);
   }
@@ -1137,11 +1146,17 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
       set({ refresh: { ...state.refresh, phase: 'failed', message: `${problem.title}. ${problem.text} These are the earlier results.` }, announcement: `${problem.title}. ${problem.text}` });
       return;
     }
-    const message = refreshMessage(reply.value);
-    set({ refresh: message === null ? null : { ...state.refresh, phase: 'failed', message }, announcement: message ?? 'Refresh finished.' });
+    const message = refreshMessage(reply.value), done = message === null && reply.value.finished.length > 0 ? refreshedText(reply.value) : null;
+    // A finished refresh says so on the page, and not only to a screen reader. The note stays until the next question
+    // or the next refresh. It says nothing about the results on screen: their reload starts below and may still fail.
+    set({ refresh: message === null ? null : { ...state.refresh, phase: 'failed', message }, ...(done === null ? {} : { note: done }), announcement: message ?? done ?? '' });
     // Without a published index the same question would get the same answer, except an applied exclusion
     // can remove files or lift a policy block without naming a new publication revision on the job outcome.
     await reloadFrom(reply.value.finished.filter(item => item.publication !== null || item.work === 'applying_exclusion'));
+  }
+  /** Which folders were read again. The page has no count of changed files, and no time: it may hear of the end long after it. */
+  function refreshedText({ finished }: RefreshOutcome): string {
+    return `Refresh finished for ${listOf([...new Set(finished.map(item => state.scopes.list?.folders.find(folder => folder.id === item.index_id)?.name ?? 'a folder'))])}.`;
   }
   /** Names every folder that has no new index, and why. Null when each one published (or applied an exclusion). */
   function refreshMessage({ finished, failed }: RefreshOutcome): string | null {

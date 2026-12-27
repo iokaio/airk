@@ -340,3 +340,40 @@ test('#11 showing the Admin tab again reloads the catalog and surfaces Needs rev
   await f.until(() => f.sent('catalog.page').length > before);
   await f.says('Needs review');
 });
+
+for (const moment of ['between looks', 'during a look']) {
+  test(`Admin in the editor can refresh again after a restart ${moment}`, options, async t => {
+    const state = administration(payments()), first = '1'.repeat(64), second = '2'.repeat(64);
+    const old = held(), next = held();
+    let enqueued = 0;
+    const reply = (id, status) => ({ status: 'job', job: { id, project: state.folders[0].binding, kind: 'index', state: status } });
+    const { f, browser } = await open(t, 'admin', { state, path: '/admin/manage/folders', exchange(operation, body) {
+      if (operation === 'jobs.enqueue') return reply(++enqueued === 1 ? first : second, 'pending');
+      if (operation === 'jobs.get') return (body.job.id === first ? old : next).reply;
+    } });
+    t.after(() => { old.release(); next.release(); });
+    await f.says('214 files');
+    await f.user.press(control('Refresh now'));
+    await f.until(() => f.sent('jobs.get').length === 1);
+    if (moment === 'between looks') {
+      old.release(reply(first, 'running'));
+      await f.user.see('true');
+      await f.user.see('true');
+    }
+    state.folders[0].files++;
+    state.revision++;
+    f.change(away('stopped', 'The AIRK service is stopped.'));
+    f.change({ service: { ...RUNNING, instance: NEXT } });
+    await f.says('215 files');
+    assert.equal(await browser.evaluate(`(${control('Refresh now')})?.disabled`), false,
+      'the preceding session still holds Refresh now busy');
+    old.release(reply(first, 'succeeded'));
+    await f.user.see('true');
+    assert.doesNotMatch(await f.text(), /Refresh finished/);
+    await f.user.press(control('Refresh now'));
+    await f.until(() => f.sent('jobs.get').length === 2);
+    assert.deepEqual(f.sent('jobs.get'), [{ job: { id: first } }, { job: { id: second } }]);
+    next.release(reply(second, 'succeeded'));
+    await f.says('Refresh finished.');
+  });
+}

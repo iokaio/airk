@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Approved folders: their state, their index and what AI agents may read.
 import type { JSX } from 'preact';
-import { useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { pathOf, topicPath } from '../address';
 import { Icon } from '../icons';
 import { Link } from '../navigation';
 import { pageHost } from '../pageHost';
+import { currentSession } from '../session';
 import { AddFolder } from './AddFolder';
 import { LIST, type PageProps } from './AdminPage';
 import * as actions from './actions';
@@ -72,16 +73,60 @@ function List(props: PageProps): JSX.Element {
   </>;
 }
 
+type FollowedRefresh = { id: string; binding: string; session: ReturnType<typeof currentSession> };
+
 /** What a person can do next about the state of an index. */
 export function NextStep({ folder, state, after }: { folder: Folder; state: Health; after(): void }): JSX.Element {
-  const work = useAction(), run = (action: () => ReturnType<typeof actions.refresh>) => void work.run(action, after);
+  const work = useAction();
+  const [submitted, setSubmitted] = useState<FollowedRefresh | null>(null);
+  const [finished, setFinished] = useState<FollowedRefresh | null>(null);
+  const session = currentSession();
+  const sameFolder = (job: FollowedRefresh | null) => job && job.binding === folder.binding && job.session === session ? job : null;
+  const following = sameFolder(submitted);
+  const completed = sameFolder(finished);
+  const showFinished = completed !== null && (!state.job || state.job.id === completed.id);
+  const run = (action: () => ReturnType<typeof actions.pause>) => void work.run(action, after);
+  const refresh = () => {
+    const session = currentSession();
+    setSubmitted(null);
+    setFinished(null);
+    void work.run(() => actions.refresh(folder), id => {
+      if (currentSession() === session) setSubmitted({ id, binding: folder.binding, session });
+      after();
+    });
+  };
+
+  useEffect(() => {
+    if (submitted && !following) setSubmitted(null);
+    if (finished && !showFinished) setFinished(null);
+  }, [submitted, following, finished, showFinished]);
+
+  useEffect(() => {
+    if (!following) return;
+    const cancel = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const follow = async () => {
+      if (following.session !== currentSession()) return;
+      const reply = await actions.refreshState(folder, following.id, cancel.signal);
+      if (cancel.signal.aborted || following.session !== currentSession()) return;
+      if (reply.ok && (reply.value === 'pending' || reply.value === 'running')) {
+        timer = setTimeout(() => void follow(), 2_000);
+        return;
+      }
+      if (reply.ok && reply.value === 'succeeded') setFinished(following);
+      setSubmitted(null);
+    };
+    void follow();
+    return () => { cancel.abort(); clearTimeout(timer); };
+  }, [following]);
   return <>
     {state.job?.stoppable ? <Button look="link" icon="close" busy={work.busy} onClick={() => run(() => actions.stopJob(state.job!.id))}>Stop indexing</Button>
       : state.job ? null
-      : state.policyFailed ? <Button look="link" icon="refresh" busy={work.busy} onClick={() => run(() => actions.refresh(folder))}>Refresh now</Button>
+      : state.policyFailed ? <Button look="link" icon="refresh" busy={work.busy || following !== null} onClick={refresh}>Refresh now</Button>
       : state.paused ? <Button look="link" icon="refresh" busy={work.busy} onClick={() => run(() => actions.pause(folder, false))}>Resume indexing</Button>
       : state.needsRebuild ? <Button look="link" icon="refresh" busy={work.busy} onClick={() => run(() => actions.rebuild(folder))}>Rebuild</Button>
-      : <Button look="link" icon="refresh" busy={work.busy} onClick={() => run(() => actions.refresh(folder))}>Refresh now</Button>}
+      : <Button look="link" icon="refresh" busy={work.busy || following !== null} onClick={refresh}>Refresh now</Button>}
+    <span class={showFinished ? 'muted' : 'hidden-text'} role="status" aria-live="polite">{showFinished ? 'Refresh finished.' : ''}</span>
     <Trouble failure={work.failure} />
   </>;
 }
