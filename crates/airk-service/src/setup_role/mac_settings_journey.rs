@@ -7,7 +7,10 @@ use airk_core::install_record::{
     payload_inventory::INVENTORY_SCHEMA,
     setup_recovery::{InstallationImage, active::Stage},
 };
-use airk_store::service::{ServiceLease, data_scope, registry::ServiceRegistry};
+use airk_store::service::{
+    ServiceLease, data_scope,
+    registry::{ServiceRegistry, catalog::genesis::CatalogGenesis},
+};
 use std::{
     ffi::OsStr,
     fs,
@@ -345,6 +348,9 @@ struct Prepared {
 struct Stand {
     wrapper: bool,
     compiled_client: bool,
+    /// Healthy settings, which Setup accepts only with an activated catalog.
+    /// The other journeys damage theirs before Setup reads them.
+    settled_catalog: bool,
 }
 
 fn install(version: &str, stand: Stand) -> Result<Prepared> {
@@ -501,7 +507,21 @@ fn install(version: &str, stand: Stand) -> Result<Prepared> {
     owner.advance(Stage::Settled)?;
     drop(owner);
 
-    let namespace = {
+    let namespace = if stand.settled_catalog {
+        let mut genesis = CatalogGenesis::begin(
+            ServiceLease::acquire(&state)?,
+            Sha256Digest::from_bytes([0x63; 32]),
+            Incarnation::from_bytes([7; 16]),
+        )?;
+        genesis.initialize()?;
+        genesis.record_authority_v1_readiness(
+            Incarnation::from_bytes([0x65; 16]),
+            &transaction::tests::MetadataReadiness,
+        )?;
+        genesis.settle_authority_v1()?;
+        drop(genesis);
+        ServiceRegistry::open_saved(&state)?.incarnation()?
+    } else {
         let lease = ServiceLease::acquire(&state)?;
         ServiceRegistry::open_for_service(&lease, Incarnation::from_bytes([7; 16]))?
             .incarnation()?
@@ -564,6 +584,7 @@ fn settings_journey(
         Stand {
             wrapper: through_wrapper.is_some(),
             compiled_client: remove_after_reset,
+            settled_catalog: false,
         },
     )?;
     let Prepared {
@@ -796,6 +817,7 @@ fn prepared_upgrade() -> Result<Upgrade> {
         Stand {
             wrapper: false,
             compiled_client: false,
+            settled_catalog: true,
         },
     )?;
     let login = installation.root.join("login-home");

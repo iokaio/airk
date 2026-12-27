@@ -142,14 +142,22 @@ struct InstallerViewChecks {
             let kept = missingPlan.components(separatedBy: "\n").dropFirst().joined(separator: "\n")
                 .replacingOccurrences(of: "Setup keeps", with: "Setup kept")
             let warning = "AIRK Service stays stopped, as you chose."
-            let completion = try page(status: 0, fields: [
-                "state": "complete", "action": "repair",
-                "installed": ["version": version, "program": program, "cli": program + "/AIRK.app/Contents/MacOS/airk"],
-                "summary": "AIRK \(version) is installed and uses new settings.\n" + kept
-            ], errors: "AIRK uses new settings.\n\(kept)\n\(warning)", after: missingReview)
-            let visible = strings(in: InstallerView(page: completion) { _ in }.make()).joined(separator: "\n")
-            if visible.components(separatedBy: kept).count != 2 || !visible.contains(warning) {
-                missing.append("A missing-settings finish shows the saved folders once and keeps other warnings.")
+            let summary = "AIRK \(version) is installed and uses new settings.\n" + kept
+            let ready = "New Terminal windows know the airk command. If Terminal is open, open a new window."
+            // Native Setup leaves a blank line before the Terminal result.
+            let native = summary.replacingOccurrences(of: "\n", with: "\r\n") + "\r\n\r\n" + ready + "\r\n"
+            for (text, notices) in [(summary, 0), (native, 1)] {
+                let completion = try page(status: 0, fields: [
+                    "state": "complete", "action": "repair",
+                    "installed": ["version": version, "program": program, "cli": program + "/AIRK.app/Contents/MacOS/airk"],
+                    "summary": text
+                ], errors: "AIRK uses new settings.\n\(kept)\n\(warning)", after: missingReview)
+                let visible = strings(in: InstallerView(page: completion) { _ in }.make()).joined(separator: "\n")
+                    .replacingOccurrences(of: "\r\n", with: "\n")
+                if visible.components(separatedBy: kept).count != 2 || !visible.contains(warning) ||
+                    visible.components(separatedBy: ready).count != notices + 1 {
+                    missing.append("A missing-settings finish shows the saved folders and Terminal result once and keeps other warnings.")
+                }
             }
         }
         let interrupted = try page(status: 1, fields: ["state": "failed", "code": "settings_reset_interrupted"])

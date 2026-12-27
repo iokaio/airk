@@ -1488,6 +1488,8 @@ airkctl_relative=AIRK.app/Contents/MacOS/airk
                     image.parent.mkdir(parents=True)
                     image.write_text("#!/bin/sh\nexit 81\n", encoding="utf-8", newline="\n")
                     image.chmod(0o700)
+                    home = f"{case_root}/Pat's home" if requested_by == "dmg" else case_root
+                    (root / "Pat's home").mkdir()
                     fields = {"kind": kind, "requested-by": requested_by, "inventory-sha256": "5" * 64,
                               "wrapper-lease-held": "true", "start": start, "completion-required": completion,
                               "placement-required": "false", "operation-id": "0e" * 16, "program": program}
@@ -1498,7 +1500,7 @@ airkctl_relative=AIRK.app/Contents/MacOS/airk
                     script = (
                         "set -eu\n"
                         'fail() { printf "%s\\n" "$*" >&2; exit 83; }\n'
-                        'home="$CASE_ROOT"; work="$CASE_ROOT"; resume="$CASE_ROOT/operation-request.json"\n'
+                        'home="$CASE_HOME"; work="$CASE_ROOT"; resume="$CASE_ROOT/operation-request.json"\n'
                         'image=native; initial_handoff=false\n'
                         "native() { if [ \"$5\" = --report-complete ]; then "
                         "printf '%s' \"$start\" > \"$CASE_ROOT/reported\"; "
@@ -1511,7 +1513,7 @@ airkctl_relative=AIRK.app/Contents/MacOS/airk
                     )
                     observed = subprocess.run(
                         [shell, "-s"], input=script, cwd=root, capture_output=True, text=True, timeout=20,
-                        env={**os.environ, "CASE_ROOT": case_root,
+                        env={**os.environ, "CASE_ROOT": case_root, "CASE_HOME": home,
                              "CASE_PATH": f"{program}/{client.rsplit('/', 1)[0]}" if on_path else "/bin"},
                     )
                     self.assertEqual(observed.returncode, 0, observed.stderr)
@@ -1519,10 +1521,25 @@ airkctl_relative=AIRK.app/Contents/MacOS/airk
                     quoted = program.replace("'", "'\\''")
                     absolute = f"'{quoted}/{client}'"
                     if requested_by == "dmg":
+                        shown = absolute
+                        link = root / "Pat's home/.local/bin/airk"
+                        receipt = root / "Pat's AIRK/airkctl-link-owner.txt"
+                        if os.name == "nt":
+                            # Git Bash cannot make the private folder for the link.
+                            self.assertFalse(os.path.lexists(link))
+                            self.assertFalse(receipt.exists())
+                        else:
+                            # A repair or an update creates a missing link too.
+                            self.assertEqual(os.readlink(link), f"{program}/{client}")
+                            self.assertEqual(
+                                receipt.read_text(encoding="utf-8"),
+                                f"airk-airkctl-link/1\n{home}/.local/bin/airk\n{program}/{client}\n",
+                            )
+                            shown = "'" + f"{home}/.local/bin/airk".replace("'", "'\\''") + "'"
                         commands = [line[2:] for line in observed.stdout.splitlines() if line.startswith("  '")]
                         self.assertEqual(commands, [
-                            f"{absolute} service status", f"{absolute} service start",
-                            f"{absolute} open", f"{absolute} open workbench",
+                            f"{shown} service status", f"{shown} service start",
+                            f"{shown} open", f"{shown} open workbench",
                         ])
                         continue
                     command = "airk" if on_path else absolute

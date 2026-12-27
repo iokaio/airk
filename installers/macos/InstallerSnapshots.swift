@@ -206,8 +206,10 @@ private func scenes() throws -> [Scene] {
     func finished(_ plan: Review, paths: [String: String] = stored, summary: String = report,
                   transcript: Transcript = completion) throws -> Completed {
         let terminalReady = "New Terminal windows know the airk command. If Terminal is open, open a new window."
+        // Native Setup leaves a blank line before the Terminal result.
+        let native = summary.trimmingCharacters(in: .newlines).replacingOccurrences(of: "\n", with: "\r\n")
         return try Completed(result: result(plan.resultAction, state: "complete", paths: paths,
-                                            summary: summary + "\n" + terminalReady),
+                                            summary: native + "\r\n\r\n" + terminalReady + "\r\n"),
                              review: plan, transcript: transcript)
     }
 
