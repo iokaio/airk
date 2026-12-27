@@ -145,6 +145,40 @@ class StandaloneMacInstaller(unittest.TestCase):
 
 
 class InstallerAppMountChecks(unittest.TestCase):
+    def test_candidate_keychain_timeout_is_checked_without_accessing_a_keychain(self):
+        bash = shutil.which("bash")
+        windows_bash = Path("C:/Program Files/Git/bin/bash.exe")
+        if os.name == "nt" and windows_bash.is_file():
+            bash = str(windows_bash)
+        if not bash:
+            self.skipTest("Bash is needed to exercise the POSIX shell timeout check")
+        script = (ROOT / "scripts/sign-macos-installer-candidate.sh").read_text(encoding="utf-8")
+        guard = script[script.index("check_keychain_timeout()"):script.index('\n\n[ "$#"')]
+        guard = guard.replace("/usr/bin/security", "fixture_security")
+        fixture = (
+            'set -eu\nkeychain=fixture.keychain-db\n'
+            'fail() { printf "%s\\n" "$*" >&2; exit 1; }\n'
+            'fixture_security() { test "$1" = show-keychain-info && test "$2" = "$keychain" || exit 9; '
+            'printf "%s\\n" "$report" >&2; return "$status"; }\n'
+            'report=$1; status=$2\n' + guard + '\ncheck_keychain_timeout\nprintf "allowed\\n"\n'
+        )
+        prefix = 'Keychain "fixture.keychain-db" '
+        for report, status, allowed in (
+            (prefix + "lock-on-sleep use-lock-interval timeout=3599s", 0, False),
+            (prefix + "use-lock-interval timeout=3600s", 0, True),
+            (prefix + "lock-on-sleep no-timeout", 0, True),
+            (prefix + "timeout=maybe", 0, False),
+            (prefix + "timeout=9999s", 1, False),
+            ('Keychain "other.keychain-db" timeout=9999s', 0, False),
+        ):
+            with self.subTest(report=report, status=status):
+                result = subprocess.run([bash, "-s", "--", report, str(status)], input=fixture,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0 if allowed else 1, result.stderr)
+                self.assertIn(report, result.stdout + result.stderr)
+                self.assertEqual("allowed" in result.stdout, allowed)
+        self.assertLess(script.index("check_keychain_timeout\n"), script.index("scripts/sign-native.py"))
+
     def test_signs_hardened_app_and_staples_only_an_accepted_app_archive(self):
         app = Path("fixture/Install AIRK.app")
         scratch = Path("fixture")
@@ -207,6 +241,10 @@ class InstallerAppMountChecks(unittest.TestCase):
                         self.assertRaisesRegex((RuntimeError, ValueError), expected):
                     package.verify_signed_mounted_app(mount, "a" * 40, package.TEAM)
 
+    def test_snapshot_build_marker_matches_the_swift_diagnostic(self):
+        snapshots = ROOT / "installers/macos/InstallerSnapshots.swift"
+        self.assertIn(b'code: "' + package.SNAPSHOT_MARKER + b'"', snapshots.read_bytes())
+
     def test_app_build_refuses_a_changed_file_mode_architecture_or_snapshot(self):
         for change, diagnostic in (
             ("resource", "differs from reviewed source"), ("mode", "execute permission"),
@@ -225,7 +263,7 @@ class InstallerAppMountChecks(unittest.TestCase):
                     (app / "Contents/Resources/AIRK.png").write_bytes(b"not the reviewed icon")
                 executable = app / "Contents/MacOS/Install AIRK"
                 executable.parent.mkdir()
-                executable.write_bytes(b"airk_installer_snapshot_directory_unavailable" if change == "snapshot" else b"production")
+                executable.write_bytes(package.SNAPSHOT_MARKER if change == "snapshot" else b"production")
                 original_stat = Path.stat
 
                 def modes(path, **options):
@@ -339,7 +377,7 @@ class InstallerAppMountChecks(unittest.TestCase):
 
     def test_packager_checks_runtime_source_mounted_identity_and_receipt(self):
         version, target, identity = "1.10.4", "aarch64-apple-darwin", "a" * 40
-        for change in ("runtime source", "receipt"):
+        for change in ("runtime source", "receipt", "Gatekeeper"):
             with self.subTest(change=change), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 runtime, signed = root / "runtime", root / "signed"
@@ -370,15 +408,25 @@ class InstallerAppMountChecks(unittest.TestCase):
                         patch.object(package, "sign_installer_app", return_value={}), \
                         patch.object(package, "notarize", return_value={}), \
                         patch.object(package, "verify_image_signature", return_value={}), \
-                        patch.object(package, "assess_gatekeeper"), \
+                        patch.object(package, "assess_gatekeeper", side_effect=ValueError("image Gatekeeper refused")
+                                     if change == "Gatekeeper" else None) as gatekeeper, \
                         patch.object(package, "verify_mounted_payload") as mounted:
-                    with self.assertRaisesRegex(ValueError, "runtime source" if change == "runtime source" else "app roster"):
+                    expected = {"runtime source": "runtime source", "receipt": "app roster",
+                                "Gatekeeper": "image Gatekeeper refused"}[change]
+                    with self.assertRaisesRegex(ValueError, expected):
                         package.package_installer(args)
                 if change == "runtime source":
                     mounted.assert_not_called()
                     self.assertFalse(args.output.exists())
+                    gatekeeper.assert_not_called()
                 else:
-                    self.assertEqual(mounted.call_args.kwargs["identity"], identity)
+                    gatekeeper.assert_called_once_with(
+                        args.output / "publish" / f"airk-{version}-{target}-installer.dmg",
+                        "open", "--context", "context:primary-signature")
+                    if change == "Gatekeeper":
+                        mounted.assert_not_called()
+                    else:
+                        self.assertEqual(mounted.call_args.kwargs["identity"], identity)
 
     def test_unsigned_image_build_refusal_stops_before_image_creation(self):
         version, target = "1.10.4", "aarch64-apple-darwin"

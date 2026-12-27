@@ -147,6 +147,26 @@ struct InstallerViewChecks {
             }
             if !details.contains(realErrors) { missing.append("\(action): lost native diagnostics in Details") }
         }
+        let heading = "Files kept in place and other setup observations"
+        let warning = "Setup could not verify that the service is ready."
+        let full = "Summary only. Full details: /Users/Example/leftovers.txt"
+        let hint = "\(heading)\n  - Other setup observations in the report: 1.\n\(full)"
+        let item = "  - 1 item in /Users/Example/Previous AIRK — kept for its original owner and safe to leave."
+        let observation = "\n\(warning)"
+        let fullList = "\(observation)\n  restarts_old_service: false"
+        let expectedWarningRows = [
+            ("heading before warning", "\(heading)\n\(warning)\n\(fullList)", "\(heading)\n\(warning)\n\(observation)"),
+            ("list of files", "\(heading)\n\(item)\n\(full)\(fullList)", "\(heading)\n\(item)\n\(full)\(observation)"),
+            ("summary only", hint, hint),
+            ("partial list of programs", "\(hint)\n  - and 3 more\(fullList)", "\(hint)\n  - and 3 more\(observation)"),
+            ("partial list of folders", "\(hint)\n  - and 2 more folders\(fullList)", "\(hint)\n  - and 2 more folders\(observation)"),
+        ]
+        for (name, input, expected) in expectedWarningRows {
+            let visible = completedSetupWarnings(input)
+            if visible != expected {
+                missing.append("\(name): the recovery report hint or warning was lost")
+            }
+        }
         var copied: String?
         let failureWindow = InstallerView(page: failure) { action in
             if case .copy(let value) = action { copied = value }

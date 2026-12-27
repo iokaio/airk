@@ -61,6 +61,10 @@ func recoveryInstruction(_ line: String) -> (command: String, canCopy: Bool)? {
 
 func completedSetupWarnings(_ text: String) -> String {
     let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+    let detailFields: Set = ["  restarts_old_service: true", "  restarts_old_service: false"]
+    let hasFullList = lines.contains(where: detailFields.contains) && !lines.contains {
+        $0.range(of: #"^  - and [0-9]+ more(?: folders)?$"#, options: .regularExpression) != nil
+    }
     var visible: [String] = []
     var startupObservations: Set<String> = []
     var index = 0
@@ -72,7 +76,7 @@ func completedSetupWarnings(_ text: String) -> String {
             index += 2
             continue
         }
-        if line == "Files kept in place and other setup observations",
+        if hasFullList, line == "Files kept in place and other setup observations",
            next.range(of: #"^  - Other setup observations in the report: [0-9]+\.$"#,
                       options: .regularExpression) != nil, index + 2 < lines.count,
            lines[index + 2].hasPrefix("Summary only. Full details: /") {
@@ -80,7 +84,7 @@ func completedSetupWarnings(_ text: String) -> String {
             continue
         }
         switch line {
-        case "  restarts_old_service: true", "  restarts_old_service: false": break
+        case _ where detailFields.contains(line): break
         case "":
             if visible.last != "" { visible.append(line) }
         default:

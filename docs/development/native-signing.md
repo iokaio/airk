@@ -79,7 +79,13 @@ python3 scripts/package-native.py --target aarch64-apple-darwin \
   --output artifacts/native/mac-arm64-signed-candidate
 ```
 
-For a standalone Mac candidate, run `scripts/check-macos-installer-app.py` with the native target and an approved temporary parent before unlocking the signing keychain. Use the exact tested pair from `$lane/runtime` in the [Mac build guide](macos-build.md#build-and-check-the-airk-110-runtime-on-mac-neo). The packager compares the runtime source receipt with the checkout. After signing and stapling the tickets, Gatekeeper must report `source=Notarized Developer ID`.
+For a standalone Mac candidate, use the tested lane from the Mac build guide. Once signing is released, run this from the clean, frozen checkout in Terminal on the target Mac or over SSH with a terminal allocated.
+
+```sh
+caffeinate -i /bin/sh scripts/sign-macos-installer-candidate.sh 1.10.4 "$lane"
+```
+
+Pass the reviewed release version and the lane holding its tested pair. The script verifies the pair's source, copies `$lane/runtime` into a fresh directory under `artifacts/`, and checks the app before unlocking the signing keychain. It displays the keychain's lock settings and requires at least one hour before auto-lock, or no timeout. It leaves the lock settings in place. `caffeinate -i` keeps the Mac awake during the waits for Apple, because sleep can lock the keychain. The completed candidate and SHA-256 checksums go under `artifacts/airk-<version>-signed-candidate-<target>/dmg/publish`. Use a native Intel host for the Intel candidate and its start check. [Mac build guide](macos-build.md#build-and-check-the-airk-110-runtime-on-mac-neo) · [Apple keychain command](https://github.com/apple-oss-distributions/Security/blob/main/SecurityTool/macOS/security.1)
 
 Use `x86_64-apple-darwin` on the Intel native runner. The signer enables hardened runtime and a trusted timestamp, verifies the Developer ID certificate/team, and uploads only when `--notarize` is supplied. It waits for Apple's explicit `Accepted` result and records the submission ID. Modern runtime signing staples and validates the app ticket; a historical standalone CLI cannot carry a stapled app ticket. Neither outcome alone establishes offline extracted Gatekeeper acceptance. See [Apple's notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
 
