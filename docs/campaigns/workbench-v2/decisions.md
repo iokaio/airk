@@ -627,3 +627,11 @@ The present rule that a file notification cannot renew the failure limit was mad
 - **Rejected.** A package for Apple's Installer would bring a second installation owner. A copy of the payload in a temporary folder is not needed. A launcher that hands the script to Terminal is smaller, but keeps a newcomer in Terminal. It stays the fallback if macOS stops the window from reading its own image.
 - **Records.** The outer image inventory lists the files of the app and their hashes. The payload inventory, the installed files and the result format `airk-installer-result/1` do not change.
 - **Reads after a pause.** Decided in the same review: a newly started folder worker reads what the service knows about the source while it starts, before the first read is admitted. It never waits for that knowledge: if the registry cannot answer at once, the read is admitted as before. A worker does not use this first reading while work is waiting, because it could report a state that is already out of date. The age limit for the knowledge stays.
+
+## Decision 205 · The six known issues go into 1.10.4
+
+**26 December 2026.** The public list of known issues says for six faults that a correction is planned for 1.10.4. The owner decided that all six go in and accepted the delay. They are G9 to G14 in the [plan](../1.10.4/plan.md). GPT-6.2 Sol writes and Opus 5.6 reviews.
+
+- **Included with them.** The four smaller faults of Decision 203 (G15), because they lie in the same code. They come last.
+- **Left out.** Taking over an installation that has no record at all. It was planned together with the settings database, but was never announced.
+- **Open.** What happens to the old data folder when Setup starts with new settings. The owner decides before that part is written.

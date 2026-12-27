@@ -22,6 +22,13 @@ GPT-6.3 Astra and Fable 5.2 investigated the reports, tried solutions and checke
 | G6 | [#29](https://github.com/iokaio/airk-feedback/issues/29) | A refresh does not say what it did | 2 | Committed. Accepted by its reviewer; the owner approved the pictures and words. The installed check is open. The Map change part was fixed in 1.10.3 |
 | G7 | Every 1.10 release so far | The Marketplace check fails although the release succeeds | 2 | Committed. Accepted by its reviewer. The next publication will show it at work |
 | G8 | Seen on 26 December 2026 | On the downloads page it is easy to take the installer for the wrong system | 2 | Committed. Accepted by its reviewer after small corrections. The owner approved the pictures |
+| G9 | [Known issue](../../releases/known-issues.md) of 1.10.3 | Windows: **Back** and then **Install** fail after Setup was refused | 1 | Planned |
+| G10 | Known issue of 1.10.3 | Windows: the folder of a setup that failed and was continued stays | 1 | Planned |
+| G11 | Known issue of 1.10.3 | Setup stops when the settings database is missing or damaged | 1 | Planned. The owner decides what happens to the old data folder |
+| G12 | Known issue of 1.10.3 | The rebuild of an unreadable index can fail | 2 | Planned |
+| G13 | Known issue, older than 1.10.3 | A Git worktree or submodule cannot be indexed with an exclusion | 2 | Planned |
+| G14 | Known issue of 1.10.3 | The message for reads during a folder change does not say that trying again helps | 2 | Planned |
+| G15 | [Decision 203](../workbench-v2/decisions.md#decision-203--what-1103-leaves-for-1104) | Four small faults of the 1.10.3 review | 1 and 2 | Planned, last |
 
 ## G1: A signed installer app for the Mac
 
@@ -107,6 +114,28 @@ The full table of words is in [words.md](words.md). JSON, agent replies and stor
 - The page works without scripts, and then highlights nothing. It sends nothing and asks no other server. All downloads stay visible on every computer.
 - An unknown system, a phone or a wrong guess hides nothing and says nothing false.
 - The owner sees pictures for Windows, Mac and Linux before it is done. The page goes live when the release pull request is merged, shortly before the new files are published. It must therefore be right for the release published before it as well.
+
+## G9 to G15: What 1.10.3 promised for 1.10.4
+
+The known issues of 1.10.3 name six faults that are planned for 1.10.4. On 26 December 2026 the owner decided that all six go in, although this delays the release ([Decision 205](../workbench-v2/decisions.md#decision-205--the-six-known-issues-go-into-1104)). Pair 1 takes Setup, pair 2 the index and its reads. Within a pair the order is that of the table.
+
+- **G9.** After a refusal that changed nothing, **Back** and then **Install** in the same window start a new attempt. A setup that did change something still keeps its recovery request.
+- **G10.** When a continued setup has finished, Setup removes the recovery folder of the failed attempt. If it cannot prove that the folder belongs to that finished setup, or a file is in use, the folder stays and the report names it, as today.
+- **G11.** Setup recognizes a missing or damaged settings database and starts with new settings. It renames the old state folder and deletes no index. For a damaged database a person must confirm this. A silent run stops instead. A database that is locked, unreadable for lack of permission, on a disconnected drive or from a newer version never counts as damaged.
+- **G12.** A rebuild of an index whose selected copy is gone or whose selection cannot be read runs through the folder's worker and ends in a searchable index. Additional source folders, exclusions, limits and the setting for generated files come from the registry or another verified record. What cannot be recovered is named. AIRK never continues with silent defaults.
+- **G13.** A linked worktree or a submodule can be indexed with an exclusion, also when AIRK leaves folders out by itself and when the indexed folder lies inside the worktree or submodule. A failure names its reason.
+- **G14.** A read that meets a folder change says so and says that it can be tried again after a few seconds. CLI, MCP, Workbench, Admin and VS Code agree.
+- **G15.** A damaged wait record no longer keeps its folder out of automatic updates. An interrupted rebuild keeps the early retry for a file in use. An interrupted cleanup leaves no marker file. Setup no longer calls an index missing when its first indexing failed before the index existed. A fault that turns out to be large is reported before work continues.
+
+**Acceptance**
+
+- Every fault has a test that fails without its correction. For G9 to G11 the real compiled Windows Setup shows the result, with private folders and a private registry location where the test needs them.
+- G11 and G12 also pass on Linux and on the Mac. A healthy second index keeps its exact bytes.
+- G12 runs through Setup and the real worker, once for each form of the damage, with a search at the end. Locks, unsupported formats, settings errors and other kinds of jobs are refused as before.
+- G13 is tested with a real linked worktree and a real submodule. The protection of Git's own files and of folders outside the source stays.
+- The owner sees new windows and texts. The known issues, Help and contracts follow each correction.
+
+**Not in 1.10.4:** taking over an installation without any record of it, which was planned together with G11 but was never announced.
 
 ## Before a release
 
