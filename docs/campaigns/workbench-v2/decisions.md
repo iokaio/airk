@@ -635,3 +635,24 @@ The present rule that a file notification cannot renew the failure limit was mad
 - **Included with them.** The four smaller faults of Decision 203 (G15), because they lie in the same code. They come last.
 - **Left out.** Taking over an installation that has no record at all. It was planned together with the settings database, but was never announced.
 - **Old data folder.** When Setup starts with new settings, it also renames the old data folder, because that folder still belongs to the old settings, and creates a new one. It deletes nothing. The review and the report name both renamed folders. Rejected: new folders in another place, because a repair would then move the installation, and leaving the data folder as it is, because AIRK could not add a folder afterward.
+- **Recovery record.** Setup keeps a private, versioned record of the two renames under its existing lock, before it admits the setup. After a stop, the next Setup continues or undoes the renames. A record that is damaged, foreign or of an unknown version stops Setup and is named.
+
+## Decision 206 · A read says that a change is being saved
+
+**26 December 2026.** The coordinator decided this for G13 and G14 of the [plan](../1.10.4/plan.md) after an independent review. The owner approved the new words in advance and sees them before the release.
+
+- **A code of its own.** `catalog_admission_pending` means that AIRK is saving a change to folders or access. `catalog_connection_busy` keeps its meaning, a full queue or a wait for a turn. Before, both cases had the same code, so a sentence about saving would sometimes have been untrue.
+- **Agents.** An agent may receive the code, because this state names no folder and is checked before any folder is looked up. A hidden, a missing and an allowed folder give the same answer. The state of a single folder stays hidden from agents.
+- **Combined reads.** The optional cause of a `member_unavailable` gap gets the value `policy_applying`. Only replies to people carry it. The reply to an agent does not change.
+- **Git links.** A worktree of a bare repository, a bare repository beside its worktrees and a submodule in a linked worktree are supported too. The proof is Git's link back to the folder, never the name of the Git folder. A failure says whether the link is broken, the layout is not supported, or the files could not be read at that moment.
+
+## Decision 207 · Repair the selection before an unreadable index is rebuilt
+
+**26 December 2026.** The coordinator decided this for G12 after an independent review with damaged private indexes. The registry holds a checksum of all settings of an index, also of a fresh one.
+
+- **One step before the index is opened.** For a waiting, explicit rebuild and a proven damage, AIRK selects a new, empty slot with the proven settings. The normal rebuild then fills it. Until it is finished, searches say that the folder is not indexed yet. The old slots stay until the rebuild has succeeded.
+- **Proof.** The settings come from the slot that the inspection record names or from the registry, and must match the saved checksum. AIRK does not use other old copies, because they can hold older settings.
+- **No defaults.** If the settings cannot be proven, the job stops, changes nothing and names them.
+- **Missing selection file.** Existing slots without `active.json` are damage. Before, a rebuild reported success, but lost additional folders and limits, and no search worked.
+- **Failed starts.** An explicit rebuild clears the limit on failed starts. Otherwise it would never reach the worker.
+- **Rejected.** Opening the damaged index with exceptions in at least seven places of the worker's start.
