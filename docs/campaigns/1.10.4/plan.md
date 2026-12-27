@@ -20,6 +20,7 @@ GPT-6.3 Astra and Fable 5.2 investigated the reports, tried solutions and checke
 | G4 | [#27](https://github.com/iokaio/airk-feedback/issues/27) | **Copy location** gives no confirmation | 2 | Trial exists |
 | G5 | [#28](https://github.com/iokaio/airk-feedback/issues/28) | "Unknown" after a refresh | 2 | Trial exists |
 | G6 | [#29](https://github.com/iokaio/airk-feedback/issues/29) | A refresh does not say what it did | 2 | Trial exists. The Map change part was fixed in 1.10.3 |
+| G7 | Every 1.10 release so far | The Marketplace check fails although the release succeeds | 2 | Added by the owner on 26 December 2026 |
 
 ## G1: A signed installer app for the Mac
 
@@ -79,6 +80,19 @@ The full table of words is in [words.md](words.md). JSON, agent replies and stor
 - CLI, Workbench, Admin and VS Code agree. Contract texts, Help, README and the testing guide follow.
 
 **Not in 1.10.4:** the number of changed files. It needs new fields in the stored job record.
+
+## G7: The Marketplace check waits long enough
+
+**Cause.** After the upload the check gives up after about one minute. The Marketplace needed 10 to 13 minutes for each 1.10 release until the last of the four packages was listed. It has no option to wait, and none is planned ([vscode-vsce #975](https://github.com/microsoft/vscode-vsce/issues/975)).
+
+**Result.** The check asks every 30 seconds for up to 30 minutes and names the packages that are still missing. It runs as its own job after the upload, without the Marketplace login.
+
+**Acceptance**
+
+- A package that appears after 12 minutes passes, tested with an injected clock. A package that never appears still fails at the limit.
+- A wrong package, a wrong channel or a refused download fails at once.
+- The upload job is green when the upload succeeded. Running the failed check again uploads nothing and opens no pull request.
+- [The release procedure](../../development/release-workflow.md) says what to do when the check fails.
 
 ## Before a release
 

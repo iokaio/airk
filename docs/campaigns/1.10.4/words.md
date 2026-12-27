@@ -1,6 +1,6 @@
 # Words for G4 to G6
 
-Agreed on 26 December 2026 after Astra and Fable checked each other's texts. The owner has not approved them yet.
+Agreed on 26 December 2026 after Astra and Fable checked each other's texts. The owner approved them the same day.
 
 ## Copy location (G4)
 
