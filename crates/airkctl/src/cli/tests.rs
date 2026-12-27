@@ -399,9 +399,12 @@ fn unix_purge_flushes_its_json_before_cleanup_and_keeps_the_removal_status() -> 
     use std::io;
     use std::os::unix::fs::PermissionsExt;
 
+    use sha2::{Digest, Sha256};
+
     struct Delivery {
         result: PathBuf,
         queued: Vec<u8>,
+        broken: bool,
     }
 
     impl io::Write for Delivery {
@@ -411,59 +414,108 @@ fn unix_purge_flushes_its_json_before_cleanup_and_keeps_the_removal_status() -> 
         }
 
         fn flush(&mut self) -> io::Result<()> {
+            if self.broken {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
             std::fs::write(&self.result, &self.queued)
         }
     }
 
-    let temp = tempfile::tempdir()?;
-    let root = temp.path();
-    let image = root.join("airk-setup");
-    let receipt = root.join("receipt.json");
-    let delivered = root.join("result.json");
-    std::fs::write(&receipt, b"confirmed receipt")?;
-    let script = b"#!/bin/sh\n[ \"$5\" = --retire-finished-setup ] || exit 87\nbase=${4%/*}\ngrep -Fq '\"started\":true' \"$base/result.json\" || exit 88\nrm \"$base/receipt.json\" || exit 89\nprintf 'cleanup reached the delivered result\\n' >&2\nexit 19\n";
-    std::fs::write(&image, script)?;
-    std::fs::set_permissions(&image, std::fs::Permissions::from_mode(0o700))?;
-    use sha2::{Digest, Sha256};
-    let value = serde_json::json!({"started": true, "delete_indexes": "purge", "receipt": receipt});
-    let result = crate::uninstall::UninstallResult::new(
-        value.clone(),
-        &image,
-        airk_core::identity::Sha256Digest::from_bytes(Sha256::digest(script).into()),
-        &root.join("operation-request.json"),
-    );
+    let script = br#"#!/bin/sh
+[ "$5" = --retire-finished-setup ] || exit 87
+base=${0%/*}
+[ "$4" = "$base/operation-request.json" ] || exit 88
+[ ! -e "$base/operation.json" ] || exit 89
+grep -Fq '"started":true' "$base/result.json" || exit 90
+if ! grep -Fxq 'confirmed original request' "$4" 2>/dev/null; then
+    printf 'original removal request could not be verified\n' >&2
+    exit 91
+fi
+rm "$4" "$base/receipt.json"
+"#;
+    let confirmed = "confirmed original request\n";
+    for (original, broken) in [
+        (Some(confirmed), false),
+        (Some("changed\n"), false),
+        (None, false),
+        (Some(confirmed), true),
+    ] {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let image = root.join("airk-setup");
+        let receipt = root.join("receipt.json");
+        let delivered = root.join("result.json");
+        let request = root.join("operation-request.json");
+        let admission = root.join("operation.json");
+        std::fs::write(&receipt, b"confirmed receipt")?;
+        if let Some(original) = original {
+            std::fs::write(&request, original)?;
+        }
+        std::fs::write(&image, script)?;
+        std::fs::set_permissions(&image, std::fs::Permissions::from_mode(0o700))?;
+        let value = serde_json::json!({
+            "started": true, "delete_indexes": "purge", "receipt": receipt, "operation": admission
+        });
+        let result = crate::uninstall::UninstallResult::new(
+            value.clone(),
+            &image,
+            airk_core::identity::Sha256Digest::from_bytes(Sha256::digest(script).into()),
+            &admission,
+        );
 
-    let mut output = Delivery {
-        result: delivered.clone(),
-        queued: Vec::new(),
-    };
-    let mut stderr = Vec::new();
-    let mut io = Io {
-        read_attempt: None,
-        stdin: &mut std::io::empty(),
-        stdout: &mut output,
-        stderr: &mut stderr,
-        full_responses: false,
-        window_scope: false,
-    };
-    let mut cx = Context {
-        output: Output::Json,
-        native_owner: true,
-        io: &mut io,
-    };
-    assert_eq!(private::report_uninstall(&mut cx, &result), 0);
-    assert_eq!(
-        serde_json::from_slice::<Value>(&std::fs::read(delivered)?)?,
-        value
-    );
-    assert!(!receipt.exists());
-    let text = String::from_utf8(stderr)?;
-    assert!(
-        text.contains("cleanup reached the delivered result"),
-        "{text}"
-    );
-    assert!(text.contains("cleanup exited with"), "{text}");
-    assert!(!text.contains("receipt.json"), "{text}");
+        let mut output = Delivery {
+            result: delivered.clone(),
+            queued: Vec::new(),
+            broken,
+        };
+        let mut stderr = Vec::new();
+        let mut io = Io {
+            read_attempt: None,
+            stdin: &mut std::io::empty(),
+            stdout: &mut output,
+            stderr: &mut stderr,
+            full_responses: false,
+            window_scope: false,
+        };
+        let mut cx = Context {
+            output: Output::Json,
+            native_owner: true,
+            io: &mut io,
+        };
+        let status = private::report_uninstall(&mut cx, &result);
+        if broken {
+            assert_ne!(status, 0);
+            assert!(!delivered.exists());
+            assert!(receipt.exists());
+            assert_eq!(std::fs::read_to_string(request)?, confirmed);
+            continue;
+        }
+        assert_eq!(status, 0);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&std::fs::read(delivered)?)?,
+            value
+        );
+        let text = String::from_utf8(stderr)?;
+        let notice = "AIRK removal finished. Setup will report any files it kept.\n";
+        if original == Some(confirmed) {
+            assert_eq!(text, notice);
+            assert!(!request.exists());
+            assert!(!receipt.exists());
+        } else {
+            assert!(text.starts_with(notice), "{text}");
+            assert!(
+                text.contains("original removal request could not be verified"),
+                "{text}"
+            );
+            assert!(
+                text.contains(&format!("kept setup files at {}", request.display())),
+                "{text}"
+            );
+            assert!(!text.contains("operation.json"), "{text}");
+            assert_eq!(std::fs::read_to_string(request).ok().as_deref(), original);
+            assert!(receipt.exists());
+        }
+    }
     Ok(())
 }
 

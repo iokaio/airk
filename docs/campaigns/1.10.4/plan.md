@@ -16,7 +16,7 @@ GPT-6.3 Astra and Fable 5.2 investigated the reports, tried solutions and checke
 | --- | --- | --- | --- | --- |
 | G1 | [#25](https://github.com/iokaio/airk-feedback/issues/25) | macOS blocks the installer | 1 | Ready to start |
 | G2 | [#26](https://github.com/iokaio/airk-feedback/issues/26) | `airk` is not found in new Terminal windows | 1 | Ready to start |
-| G3 | Found in the tests | Removal succeeds and then says that it was refused | 1 | Ready to start |
+| G3 | Found in the tests | Removal succeeds and then says that it was refused | 1 | Committed and accepted by its reviewer. The removal on a Mac and on Linux is open |
 | G4 | [#27](https://github.com/iokaio/airk-feedback/issues/27) | **Copy location** gives no confirmation | 2 | Trial exists |
 | G5 | [#28](https://github.com/iokaio/airk-feedback/issues/28) | "Unknown" after a refresh | 2 | Trial exists |
 | G6 | [#29](https://github.com/iokaio/airk-feedback/issues/29) | A refresh does not say what it did | 2 | Trial exists. The Map change part was fixed in 1.10.3 |

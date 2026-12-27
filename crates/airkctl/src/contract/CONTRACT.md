@@ -800,7 +800,7 @@ remove agent hooks from outside the installation and does not wait for it.
 If that launch fails, the pending response includes `hooks.skipped`. For Inno,
 the uninstaller owns hook removal after native completion. Native receipt
 closure alone does not prove wrapper removal;
-the wrapper owns its separate completion observation. On Linux and macOS, airkctl waits for the native removal and confirms its exact successful receipt. It writes and flushes the result before calling private setup cleanup. The response names the request, runtime and receipt used for the operation. Their paths can be gone by the time airkctl returns after a successful purge. The purge message directs the user to cleanup notices. Cleanup can add a diagnostic to stderr and is allowed 30 seconds before airkctl returns the completed uninstall status. The cleanup process can finish separately if it needs more time.
+the wrapper owns its separate completion observation. On Linux and macOS, airkctl waits for the native removal and confirms its exact successful receipt. It writes and flushes the result before calling private setup cleanup with the durable original `operation-request.json`. The response names the request, runtime and receipt used for the operation. Their paths can be gone by the time airkctl returns after a successful purge. The purge message directs the user to cleanup notices. Cleanup can add a diagnostic to stderr and is allowed 30 seconds before airkctl returns the completed uninstall status. The cleanup process can finish separately if it needs more time.
 
 Help pilot projections are retained in the Rust-emitted
 [semantic cases](../../../../fixtures/split/ui_pilot/README.md). I2 preserves the

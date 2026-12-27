@@ -21,6 +21,7 @@ pub(crate) mod recovery_child;
 
 /// The payload inventory setup verifies against (setup_role CONTRACT.md).
 const INVENTORY_FILE: &str = "payload-inventory.json";
+const ORIGINAL_REQUEST_FILE: &str = "operation-request.json";
 
 fn failed(message: impl Into<String>) -> ErrorLine {
     ErrorLine::new(
@@ -150,6 +151,8 @@ impl UninstallResult {
         use std::io::{Read, Seek, SeekFrom};
         use std::time::Duration;
 
+        // Setup consumes the admission file when it settles the operation.
+        let request = self.request.with_file_name(ORIGINAL_REQUEST_FILE);
         let cleanup = (|| -> anyhow::Result<()> {
             let observed =
                 file_digest(&self.image).map_err(|line| anyhow::anyhow!("{}", line.message))?;
@@ -161,7 +164,7 @@ impl UninstallResult {
             // caller's stdout or stderr pipe open.
             let mut log = tempfile::tempfile()?;
             let mut child =
-                recovery_child::retire_finished_setup(&self.image, &self.request, log.try_clone()?)
+                recovery_child::retire_finished_setup(&self.image, &request, log.try_clone()?)
                     .map_err(|line| anyhow::anyhow!("{}", line.message))?;
             let Some(status) = child.wait_for_cleanup(Duration::from_secs(30))? else {
                 let _ = writeln!(
@@ -179,7 +182,7 @@ impl UninstallResult {
             let _ = writeln!(
                 diagnostics,
                 "AIRK finished removing the installation and kept setup files at {}. {error:#}",
-                self.request.display()
+                request.display()
             );
         }
     }
@@ -351,7 +354,7 @@ pub(crate) fn resume_started(purge: bool) -> Result<Option<UninstallResult>, Err
             .map_err(|error| failed(format!("{name}: {error:#}")))
     };
     let exact = canonical(operation);
-    let original_name = "operation-request.json";
+    let original_name = ORIGINAL_REQUEST_FILE;
     let path = folder.join(original_name);
     match read(original_name, MAX_SETUP_OPERATION_BYTES)? {
         Some(saved) if saved == exact => {}
