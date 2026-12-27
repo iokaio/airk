@@ -110,8 +110,13 @@ origin, `/mcp` and `/api/v1` are refused.
   and at each write.
 - If the session ends or the reader loses the folder before the first byte,
   the reply is the complete refusal `scoped_read_unavailable`. After the first
-  byte the reply is cut off, and the page treats that as lost access. A new
-  publication changes nothing: the reply names the one it was read from.
+  byte the reply is cut off. The page discards evidence from the interrupted
+  read and leaves the cause unknown. A new publication changes nothing: the
+  reply names the one it was read from.
+- An owner selection that still resolves can receive `catalog_admission_pending`
+  with the existing retry delay for a proved folder save, or
+  `catalog_revision_changed` when the selection is out of date. The page asks
+  for a fresh read in either case, after reloading the folder list if needed.
 - A native refusal keeps its code, `retryable` and `retry_after_ms`, and the
   complete native error is in `error.native`. Closing the request cancels the
   read.

@@ -45,7 +45,15 @@ pub(crate) fn acquire_existing_file(root: &Path, name: &str) -> Result<Ownership
 }
 
 pub(crate) fn acquire_shared_file(root: &Path, name: &str) -> Result<OwnershipFile> {
-    let file = open_ownership_file(root, name, true)?;
+    acquire_shared_file_mode(root, name, true)
+}
+
+pub(crate) fn acquire_existing_shared_file(root: &Path, name: &str) -> Result<OwnershipFile> {
+    acquire_shared_file_mode(root, name, false)
+}
+
+fn acquire_shared_file_mode(root: &Path, name: &str, create: bool) -> Result<OwnershipFile> {
+    let file = open_ownership_file(root, name, create)?;
     file.try_lock_shared()?;
     Ok(OwnershipFile(file, AtomicBool::new(false)))
 }

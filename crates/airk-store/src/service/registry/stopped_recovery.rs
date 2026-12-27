@@ -3,14 +3,14 @@
 use super::*;
 use std::io::Seek;
 
-struct CapturedFile {
+pub(super) struct CapturedFile {
     file: fs::File,
     path: PathBuf,
     identity: (u64, u64),
-    bytes: Vec<u8>,
+    pub(super) bytes: Vec<u8>,
 }
 impl CapturedFile {
-    fn open(path: PathBuf, limit: u64) -> Result<Self> {
+    pub(super) fn open(path: PathBuf, limit: u64) -> Result<Self> {
         let mut options = fs::OpenOptions::new();
         options.read(true);
         #[cfg(windows)]
@@ -55,7 +55,7 @@ impl CapturedFile {
             bytes,
         })
     }
-    fn unchanged(&mut self) -> Result<()> {
+    pub(super) fn unchanged(&mut self) -> Result<()> {
         let mut current = Self::open(self.path.clone(), self.bytes.len() as u64)?;
         ensure!(
             current.identity == self.identity && current.bytes == self.bytes,

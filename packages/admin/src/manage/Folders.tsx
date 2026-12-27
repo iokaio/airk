@@ -121,7 +121,7 @@ export function NextStep({ folder, state, after }: { folder: Folder; state: Heal
   }, [following]);
   return <>
     {state.job?.stoppable ? <Button look="link" icon="close" busy={work.busy} onClick={() => run(() => actions.stopJob(state.job!.id))}>Stop indexing</Button>
-      : state.job ? null
+      : state.job || state.storageMissing ? null
       : state.policyFailed ? <Button look="link" icon="refresh" busy={work.busy || following !== null} onClick={refresh}>Refresh now</Button>
       : state.paused ? <Button look="link" icon="refresh" busy={work.busy} onClick={() => run(() => actions.pause(folder, false))}>Resume indexing</Button>
       : state.needsRebuild ? <Button look="link" icon="refresh" busy={work.busy} onClick={() => run(() => actions.rebuild(folder))}>Rebuild</Button>

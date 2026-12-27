@@ -497,7 +497,9 @@ The installer or uninstaller finishes all platform steps and gives its result to
 
 The sweep opens only exact recovery folder names in the account's local app data on Windows or its home folder on Linux and macOS. A link, foreign owner, file with more than one name or item outside the known layouts keeps the folder. The check covers every entry before any is deleted. Windows may find the proved request in an operation folder or in the projection folder. Other admitted requests must be settled. Two older Windows forms also qualify. A headless relay log must name the relay in that exact folder and end with the successful close lines. A resumed-install folder with only the image and the exact complete marker is eligible if no unsettled owner matches its hash. Unix uses the native receipt as proof for older folders too.
 
-Setup deletes the image first and keeps its proof until the other files are gone. It then moves the remaining proof into the sibling name ending in `.removing`. The next finished run can clear that name if it is empty or holds only valid pieces of the same proof. It verifies the exact marker and canonical request, checks their hashes when both remain and keeps either if it identifies an unfinished setup. An empty folder with an ordinary recovery name stays. Other recovery readers continue to recognize only ordinary names.
+Setup keeps its proof until the other files are gone. It removes the image first when the request or relay log supplies the proof. For a requestless Windows continuation proved by its image and complete marker, Setup moves both to the sibling name ending in `.removing` before deleting the image. The next finished run verifies that pair and removes the image first. The checkpoint can subsequently be empty or retain valid pieces of the same proof. It verifies the exact marker and canonical request, checks their hashes when both remain and keeps either if it identifies an unfinished setup. An empty folder or lone marker with an ordinary recovery name stays. Other recovery readers continue to recognize only ordinary names.
+
+A private staging file beside a Windows completion marker is included only when its name matches the private-record writer and its complete bytes name the same canonical Inno continuation as the closed native receipt. A partial file, a different request or an absent receipt leaves the staging file and folder in place.
 
 A failed deletion keeps the proof needed to retry, and the report names the path, size and reason. Purposefully kept objects and unclear recovery folders are reported without keeping another setup folder just for the report. On Windows, Inno starts the verified cleanup copy from a new restricted folder beside the recovery folders and uses that same working folder. Inno holds the copy in use until the helper exits, then retires the copy and its folder. Later Windows sweeps can remove exact `airk-setup-cleanup-<id>` folders if the folder is private and empty or holds only the verified regular `airk-setup.exe` entry. A copy that is in use is skipped silently. If staging fails, Inno reports the retained recovery files and keeps the completed result. Windows writes the report and summary as new files in Inno's private `airk-cleanup-notice` directory, separately from the cleanup program. Native setup opens that directory without following links and rejects a directory that overlaps an installation location or lies inside recovery or cleanup staging. **Open full report** uses the lasting report when one was written.
 
@@ -905,11 +907,14 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
     reuses the same recoverable inspection so one damaged or missing kept index
     rebuilds automatically while healthy siblings stay untouched (future index
     schemas and damaged service registries still refuse with
-    `kept_data_format_unsupported`). When `index.sqlite3` is deleted while
-    `active.json` stays (with or without leftover `-wal`/`-shm`),
-    `capture_publication` classifies a finished index (`!project_setup_pending`)
-    as `UnavailableStorage` while an unbuilt index (`project_setup_pending`)
-    stays `Empty`. Only typed `CorruptIndex` errors raised directly while reading
+    `kept_data_format_unsupported`). When `index.sqlite3` is absent,
+    `capture_publication` preserves a pending first scan and reports proven
+    missing storage for an index that was built. A failed first source-index
+    receipt, an existing collection folder, and the absence of a completed
+    source scan and an index owner record in every slot establish that a
+    publication was never indexed. A missing data or collection folder remains
+    missing. Setup reports a never-indexed folder without asking for a rebuild.
+    A queued or running job or a due automatic retry suppresses the notice. Only typed `CorruptIndex` errors raised directly while reading
     an index's own files (`index.sqlite3` corruption/empty file, deleted active
     `incarnations/<slot>` directory, interrupted FTS5
     rebuild marker, or empty/truncated/invalid-JSON `active.json`) classify an
@@ -919,6 +924,12 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
     drives, and foreign ownership continue to refuse without queueing rebuilds.
     Missing/unreadable/older indexes are named in `plan.txt` (up to `MAX_NAMED = 20`
     plus `"and N more"`), while healthy sibling indexes keep their exact bytes.
+    Setup uses the same read-only saved-settings proof as explicit Rebuild for a
+    missing index folder. An unproved index is named in the review, receipt and
+    completion summaries with the instruction to add the folder with a new
+    name. Setup completes without queuing a rebuild for it. The Windows finish
+    page also names the accepted rebuilds when both outcomes occur. Each list
+    shows at most 20 names and gives the number omitted.
     Before `VerifyPlacement` queues `JobKind::Rebuild` (deterministic key
     `airk/setup-kept-reindex/1`), saved receipts say only that the index is
     missing or unreadable. The receipt records queue acceptance after the job
@@ -1476,6 +1487,14 @@ owned directory or missing custody fails cleanup before the wrapper reports
 completion. The original operation, native settlement receipt and cleanup
 diagnostics remain available for retry.
 
+A finished Windows setup continuation can retire its earlier failed recovery
+folder. The cleanup sweep requires the later producer's completed wrapper
+marker, the byte-identical saved request and a matching closed, successful
+native receipt. It records the same completion hash in an earlier private
+folder with a failed or absent marker before retiring it. Existing ownership,
+no-link, bounded-roster and held-file checks still apply. A folder it cannot
+verify or remove stays and is reported.
+
 Outer producer exclusion uses an actual kernel lease, not an expiry or env
 boolean. Unix --wrapper-lease-script execs /bin/bash with only the original
 --resume request (+--silent when --wrapper-silent); the exclusive private
@@ -1865,6 +1884,75 @@ exempts that current record from portable retirement at the admitted control
 root. Startup still checks active journal custody and takes the installation
 lock. The runtime-only selector and signed portable Setup selector have
 separate admission paths.
+
+### Starting with new settings (Decision 205)
+
+Managed in-place repair and update can start fresh when an existing settings
+database is missing or conclusively damaged. Setup only moves data that has an
+AIRK data owner record or contains entries in the collections folder. It names
+each earlier folder in the review and receipt. A read-only review uses action
+`new-settings` for damage and projects the original repair or upgrade kind. The
+wrapper passes the typed approval or a dedicated interactive confirmation. A
+missing database keeps the ordinary repair or upgrade approval. The native
+lease and Prepare rebuild the settings review and compare it to the same
+owner-private review receipt, including the old and new names and identities.
+Every settings reset offer supplies `settings_review_sha256`, including
+a repair or update with a missing database. A review with no reset projects
+`none` in its scalar. This binds
+the native diagnosis and saved folder identities to the exact installed
+record, five placement folders and repair or update action. The wrapper
+refuses a mismatched approval before Prepare. Within the applying run the
+native review receipt remains the authority under the lease. It is compared
+in both directions, so a newly missing or newly healthy database requires a
+fresh review. In the Windows wizard, Back brings up the new plan on the final
+Ready page.
+On Unix, the explicit restore-only wrapper mode invokes
+`--restore-settings-folders` under the installation lock. It never runs a
+plan or places files. After admission, only the original admitted operation
+continues the change.
+Unreadable, locked, foreign and unsupported state refuse replacement.
+
+The native setup role owns `settings-reset.json` (format
+`airk-settings-reset/1`) in the same authority directory that holds the active
+setup. It records the verified installation, original operation hash, prior
+inventory digest and the native identities of the original directories,
+their parents and the prepared empty directories. Setup archives the earlier settled owner and checks the record's size limit
+before staging the empty replacement folders. It writes and syncs the
+record under the setup lock before the first rename. Settlement opens each
+selected and earlier path again and checks its identity. The Unix path
+observation shares matching ancestor handles between that pair of
+snapshots so repeated paths fit the normal Mac descriptor limit.
+Each backup is a no-replace sibling. No backup is copied or merged. Cleanup removes only an
+empty directory with the recorded identity. If staging stopped before the
+record was written, the same operation may reuse its exact private empty
+staging names. Unknown, foreign or damaged records are named and retained.
+
+| Last durable position | Interactive rerun | Remove | Silent rerun |
+| --- | --- | --- | --- |
+| Empty private folders staged before publication | Reuse the matching empty names when retrying the same operation | Ordinary removal applies because the original folders are intact | Reuse the matching empty names when retrying the same operation |
+| Record written, one or both originals moved, or empty replacement roots placed before admission | Restore both old names using only the recorded identities, then show a fresh review | Restore both names after authenticating the installed removal image, then apply the removal request | Stops and names the pending setup |
+| Exact operation admitted | Continue that operation through ordinary Setup recovery | Stops while Setup owns placement | Continue that exact operation, without granting a new settings approval |
+| Successful completion, including a stop before archive or clearing | A read-only review leaves the record alone. Before applying, verify the settled owner and its receipt, then finish archiving under the setup lock | Finish the same archive under the lock before removal, then name the preserved folders and keep them | Applying the change finishes the same archive first |
+
+A settings-offer mismatch uses the `settings_offer_changed` detail under
+`setup_review_changed` or `setup_action_changed`. The Windows wizard refreshes
+the offer when Back returns to Ready. The next Install uses the newly reviewed
+request or stays disabled if review cannot continue. Ordinary action refusals
+keep the existing same-window retry.
+
+Setup examines the pending transaction at startup. Ordinary launch must wait
+for a consistent installation. The candidate can start only through the
+existing active setup startup gate. If either an operation or its rollback
+fails, Setup returns the operation's failure and any rollback failure
+together. The archived records name the saved folders in removal reports.
+Recovery keeps the pending record if writing the archive fails. When the disk
+is full, Setup asks for more space before applying another change. When Setup
+reads archived history for the removal report, an unusable history directory
+or entry only omits the saved-folder hint. Removal leaves the saved folders
+alone. A pending reset still requires its verified recovery and archive.
+**Remove everything** applies to the current installation. Its approval
+does not cover the saved folders, which the report names and leaves for
+the user.
 
 ### Signed portable journey
 

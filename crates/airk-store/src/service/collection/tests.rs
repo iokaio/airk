@@ -4,6 +4,36 @@ use super::*;
 use crate::service::ProjectLease;
 
 #[test]
+fn an_owned_collection_with_slots_and_no_manifest_does_not_create_a_new_index() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let data = temp.path().join("data");
+    let root = temp.path().join("source");
+    fs::create_dir_all(&data)?;
+    fs::create_dir_all(&root)?;
+    let root = root.canonicalize()?;
+    let root = root.to_str().unwrap();
+    let original = Incarnation::from_bytes([41; 16]);
+    let collection = Collection::initialize(&data, root, "fixture", original)?;
+    assert_eq!(collection.manifest()?.active, original);
+    let active = collection.directory.join("active.json");
+    fs::remove_file(&active)?;
+    let next = Incarnation::from_bytes([42; 16]);
+    let opened = Collection::initialize(&data, root, "fixture", next)?;
+    assert!(
+        !active.try_exists()?,
+        "initialization invented a new active selection"
+    );
+    assert!(
+        !opened.slot(next).try_exists()?,
+        "initialization invented a new slot"
+    );
+    let error = opened.manifest().err().context("lost selection opened")?;
+    assert!(crate::index::is_corrupt_index_error(&error), "{error:#}");
+    assert!(opened.slot(original).is_dir());
+    Ok(())
+}
+
+#[test]
 fn parallel_manifest_readers_exclude_replacement_until_every_reader_releases() -> Result<()> {
     let root = tempfile::tempdir()?;
     let mut readers = Vec::new();
@@ -444,7 +474,7 @@ fn foreign_selection_and_unknown_retirement_files_fail_without_deletion() -> Res
     drop(replacement);
     let unknown = old.directory().join("keep-my-note.txt");
     fs::write(&unknown, b"Preserve this unrelated note.")?;
-    assert!(collection.retire().is_err());
+    assert_eq!(collection.retire()?.pending, 1);
     assert_eq!(fs::read(unknown)?, b"Preserve this unrelated note.");
     assert!(old.plain_index_present()?);
     Ok(())
@@ -4447,5 +4477,77 @@ fn a_damaged_index_keeps_the_code_of_its_cause() -> Result<()> {
             "{number}: {error:#}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_proved_rebuild_retires_unlisted_owned_copies_in_bounded_turns() -> Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let data = fixture.path().join("data");
+    let source = fixture.path().join("source");
+    fs::create_dir(&data)?;
+    fs::create_dir(&source)?;
+    let source = source.canonicalize()?;
+    let root = source.to_str().context("fixture root")?;
+    let collection =
+        Collection::initialize(&data, root, "fixture", Incarnation::from_bytes([1; 16]))?;
+    let old = collection.select()?;
+    initialize(&old.store, root, Incarnation::from_bytes([1; 16]))?;
+    let settings = settings_digest(&old.store, root)?;
+    let previous = collection.manifest()?.active;
+    let owned = (2..=10)
+        .map(|id| Incarnation::from_bytes([id; 16]))
+        .collect::<Vec<_>>();
+    for &slot in &owned {
+        let store = collection.context_store(collection.slot(slot))?;
+        fs::create_dir(store.directory())?;
+        initialize(&store, root, slot)?;
+    }
+    let unknown = Incarnation::from_bytes([31; 16]);
+    fs::create_dir(collection.slot(unknown))?;
+    fs::write(
+        collection.slot(unknown).join("unknown.txt"),
+        b"not an owned publication",
+    )?;
+
+    fs::write(collection.directory.join("active.json"), b"{\"version\":")?;
+    assert!(
+        collection
+            .begin_replacement(
+                Incarnation::from_bytes([14; 16]),
+                Sha256Digest::from_bytes([16; 32])
+            )
+            .is_err()
+    );
+    let empty = Incarnation::from_bytes([11; 16]);
+    assert!(collection.repair_damaged_selection(empty, previous, settings, None, || Ok(None))?);
+    assert_eq!(collection.retire()?.removed_directories, 0);
+    assert!(owned.iter().all(|slot| collection.slot(*slot).is_dir()));
+    assert!(collection.slot(previous).is_dir());
+
+    let fresh = Incarnation::from_bytes([12; 16]);
+    let mut replacement =
+        collection.begin_replacement(fresh, Sha256Digest::from_bytes([16; 32]))?;
+    initialize(&replacement.store(), root, fresh)?;
+    replacement.commit(None, settings)?;
+    drop(replacement);
+    assert!(collection.retire()?.pending > 0);
+    assert!(
+        collection.slot(previous).is_dir(),
+        "the old reader still holds its copy"
+    );
+    drop(old);
+    for _ in 0..=owned.len() + 2 {
+        collection.retire()?;
+        assert!(collection.manifest()?.retired.len() <= MAX_RETIRED);
+    }
+    assert!(owned.iter().all(|slot| !collection.slot(*slot).exists()));
+    assert!(!collection.slot(previous).exists());
+    assert!(!collection.slot(empty).exists());
+    assert_eq!(collection.manifest()?.active, fresh);
+    assert_eq!(
+        fs::read(collection.slot(unknown).join("unknown.txt"))?,
+        b"not an owned publication"
+    );
     Ok(())
 }

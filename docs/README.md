@@ -1,6 +1,6 @@
 # AIRK documentation
 
-AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes code and documents and returns cited evidence to people and coding agents. This page routes you to the right document and states which folders describe AIRK 1.10.3 and which are records of earlier work. A folder name alone does not tell you that, so use the [map](#map).
+AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes code and documents and returns cited evidence to people and coding agents. This page routes you to the right document and states which folders describe AIRK 1.10.4 and which are records of earlier work. A folder name alone does not tell you that, so use the [map](#map).
 
 ## Where to start
 
@@ -26,7 +26,7 @@ AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes co
 
 ## Map
 
-**Current: these describe AIRK 1.10.3.** A page that keeps a passage about an earlier version marks it.
+**Current: these describe AIRK 1.10.4.** A page that keeps a passage about an earlier version marks it.
 
 | Folder or file | Holds |
 | --- | --- |

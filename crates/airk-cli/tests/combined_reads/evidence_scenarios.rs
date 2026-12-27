@@ -955,6 +955,11 @@ pub(super) async fn tree(
     {
         ControlResponse::LocationTree { reply } => Ok(Ok(*reply)),
         ControlResponse::Failure { code } => Ok(Err(code)),
+        ControlResponse::Retry(retry)
+            if airk_core::catalog_management::catalog_read_retry_message(&retry.code).is_some() =>
+        {
+            Ok(Err(retry.code))
+        }
         other => anyhow::bail!("unexpected tree: {}", serde_json::to_value(&other)?),
     }
 }

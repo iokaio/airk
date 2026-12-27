@@ -8,6 +8,7 @@ fn request(mode: SetupMode) -> SetupRequest {
         mode,
         wrapper_script: None,
         wrapper_silent: false,
+        confirm_settings_reset: false,
         cli_alias: None,
         cli_alias_search_path: None,
         managed_placement: None,

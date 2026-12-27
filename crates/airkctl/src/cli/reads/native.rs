@@ -364,7 +364,12 @@ pub(super) fn ask(
         Err(_) if airk_process::monotonic::now_ns().is_ok_and(|now| now >= expires) => {
             Err(refused(EvidenceRefused::ReadAttemptExpired.error()))
         }
-        Err(line) => Err(CliFailure::from(line).into()),
+        Err(mut line) => {
+            if line.code == "service_channel_disconnected" {
+                line.message = "The read was interrupted. Run a new read.".into();
+            }
+            Err(CliFailure::from(line).into())
+        }
     }
 }
 

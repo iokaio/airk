@@ -102,6 +102,69 @@ struct InstallerViewChecks {
                 missing.append("\(name): technical text in window: \(technical)")
             }
         }
+        let settingsPlan = InstallerReceiptFixtures.settingsPlan
+        let damaged = try page(status: 0, fields: [
+            "action": "new-settings", "placement_kind": "repair", "summary": settingsPlan,
+            "settings_review_sha256": InstallerReceiptFixtures.settingsReviewDigest
+        ])
+        let unchecked = InstallerView(page: damaged) { _ in }.make()
+        let named = { (view: NSView, title: String) in buttons(in: view).first { $0.title == title } }
+        let agreeTitle = "I agree to start with new AIRK settings."
+        let approveTitle = "Start with New Settings"
+        let checked = InstallerView(page: damaged, settingsAccepted: true) { _ in }.make()
+        if !strings(in: unchecked).joined(separator: "\n").contains(settingsPlan) ||
+            named(unchecked, agreeTitle)?.state != .off || named(checked, agreeTitle)?.state != .on ||
+            named(unchecked, approveTitle)?.isEnabled != false || named(checked, approveTitle)?.isEnabled != true {
+            missing.append("The complete native settings review is visible and approval requires the checkbox.")
+        }
+        if case .review(let settings) = damaged {
+            let kept = settingsPlan.components(separatedBy: "\n").dropFirst()
+                .joined(separator: "\n").replacingOccurrences(of: "Setup keeps", with: "Setup kept")
+            let serviceWarning = "Setup could not verify a sign-in item."
+            let result = try page(status: 0, fields: [
+                "state": "complete", "action": "repair",
+                "installed": ["version": version, "program": program, "cli": program + "/AIRK.app/Contents/MacOS/airk"],
+                "summary": "AIRK \(version) is installed and uses new settings.\n" + kept
+            ], errors: "AIRK uses new settings.\n\(kept)\n\(serviceWarning)", after: settings)
+            let visible = strings(in: InstallerView(page: result) { _ in }.make()).joined(separator: "\n")
+            if visible.components(separatedBy: kept).count != 2 || !visible.contains(serviceWarning) {
+                missing.append("A settings finish shows the saved folders once and keeps other warnings.")
+            }
+        }
+        let missingPlan = settingsPlan.replacingOccurrences(of: "is damaged", with: "is missing")
+        let ordinary = try page(status: 0, fields: ["action": "repair", "summary": missingPlan])
+        let missingWindow = InstallerView(page: ordinary) { _ in }.make()
+        if !strings(in: missingWindow).joined(separator: "\n").contains(missingPlan) ||
+            named(missingWindow, agreeTitle) != nil || named(missingWindow, "Repair")?.isEnabled != true {
+            missing.append("A missing database shows the complete ordinary repair with no checkbox.")
+        }
+        if case .review(let missingReview) = ordinary {
+            let kept = missingPlan.components(separatedBy: "\n").dropFirst().joined(separator: "\n")
+                .replacingOccurrences(of: "Setup keeps", with: "Setup kept")
+            let warning = "AIRK Service stays stopped, as you chose."
+            let completion = try page(status: 0, fields: [
+                "state": "complete", "action": "repair",
+                "installed": ["version": version, "program": program, "cli": program + "/AIRK.app/Contents/MacOS/airk"],
+                "summary": "AIRK \(version) is installed and uses new settings.\n" + kept
+            ], errors: "AIRK uses new settings.\n\(kept)\n\(warning)", after: missingReview)
+            let visible = strings(in: InstallerView(page: completion) { _ in }.make()).joined(separator: "\n")
+            if visible.components(separatedBy: kept).count != 2 || !visible.contains(warning) {
+                missing.append("A missing-settings finish shows the saved folders once and keeps other warnings.")
+            }
+        }
+        let interrupted = try page(status: 1, fields: ["state": "failed", "code": "settings_reset_interrupted"])
+        let interruptedWindow = InstallerView(page: interrupted) { _ in }.make()
+        if !strings(in: interruptedWindow).joined(separator: "\n").contains("Nothing is deleted.") ||
+            named(interruptedWindow, "Restore Folders")?.isEnabled != true || named(interruptedWindow, "Check Again") != nil {
+            missing.append("Interrupted settings require a dedicated restore page and button.")
+        }
+        let unknownAction = try page(status: 0, fields: ["action": "future-action"])
+        let unsupported = InstallerView(page: unknownAction) { _ in }.make()
+        if !strings(in: unsupported).joined(separator: "\n").contains(NoticeKind.unsupportedAction.title) ||
+            named(unsupported, approveTitle) != nil {
+            missing.append("An unfamiliar action has a clear page and cannot be approved.")
+        }
+
         let lockedText = strings(in: InstallerView(page: locked) { _ in }.make()).joined(separator: "\n")
         if lockedText.contains("Keep the recovery files.") || !lockedText.contains("Another installer is working on AIRK.") {
             missing.append("Do not claim there are recovery files after a refusal before placement.")
@@ -161,6 +224,16 @@ struct InstallerViewChecks {
             ("partial list of programs", "\(hint)\n  - and 3 more\(fullList)", "\(hint)\n  - and 3 more\(observation)"),
             ("partial list of folders", "\(hint)\n  - and 2 more folders\(fullList)", "\(hint)\n  - and 2 more folders\(observation)"),
         ]
+        let missingIndex = "AIRK cannot rebuild the index of \"Missing\" because its stored index folder is missing."
+        let queuedIndexes = "AIRK queued these indexes for rebuilding. Check their status in AIRK Management."
+        let queuedNames = "Indexes: \"Queued\"."
+        let firstIndex = "AIRK has not indexed this folder yet: \"First scan\". Open it in AIRK Management to see why."
+        let otherWarning = "AIRK has not indexed this folder yet: \"Another folder\". Open it in AIRK Management to see why."
+        let joinedSummary = [missingIndex, queuedIndexes, queuedNames, firstIndex].joined(separator: "\r\n")
+        let warningStream = [missingIndex, "\(queuedIndexes) \(queuedNames)", firstIndex, otherWarning].joined(separator: "\n")
+        if completedSetupWarnings(warningStream, repeatingSummary: joinedSummary) != otherWarning {
+            missing.append("mixed index outcomes: warnings should omit the three notices repeated in the completion summary")
+        }
         for (name, input, expected) in expectedWarningRows {
             let visible = completedSetupWarnings(input)
             if visible != expected {

@@ -36,8 +36,9 @@ settles through the normal delivery path.
 W4 validates a nonempty roster of exact index IDs at the requested
 namespace and catalog revision. Set-only pickers gather the readable
 members from revision-bound catalog pages before submitting the grant.
-A page or detail for a stale revision returns `catalog_revision_changed`
-so the caller can refresh the library and reselect. The client keeps the
+A page or detail for a stale revision returns retryable
+`catalog_revision_changed`. A new lookup can be tried again. A page holding the old selection asks its
+reader to reload the folder list before trying again. The client keeps the
 reviewed revision through grant admission. A group member lists its rules, each
 with its review reason. A set with a rule that needs review refuses with
 `group_review_required`. Repository and exclusion rules apply in every read:
@@ -603,7 +604,8 @@ have retired. Ordinary resource observations use `airk.service.resources/3`.
 
 - `connection_failure_code` maps catalog-control `CatalogAdmissionPending`
   (a catalog fence or mutation in flight at the begin side) to the existing
-  retryable `catalog_connection_busy`.
+  retryable `catalog_admission_pending`. Queue and resident-turn contention
+  use `catalog_connection_busy`.
 - `tools_call.rs` `setup_refusal`: a selection or open backend that could
   not be set up (`selection_backing`, `resolve_selection`, `resolve_open`)
   keeps a typed pre-query transient's own code through
@@ -637,6 +639,30 @@ native catalog control owner. A user-started helper can still register for one
 group. The service holds the registration until the helper leaves and sends it no
 request after the greeting. No private recording listener exists. Shutdown closes
 the helper registry and drains the ordinary service paths.
+
+## Folder saves during a read
+
+A verified general catalog fence can return `catalog_admission_pending` with
+the existing retry delay. Agent reads check the general fence before looking
+up folders and check it again before answering a lookup. The advisory gives
+the same reply for an allowed, hidden or missing folder. The local HTTP
+endpoint answers with this advisory before dispatch and keeps its MCP session.
+A browser or window grant that already names indexes receives a save or
+stale-revision advisory only if its grant is still live and its folders and
+memberships still resolve.
+Queue, resident-turn and clock lag retain general busy guidance.
+
+A folder whose accepted policy is still being applied can return
+`policy_applying` to its owner. A combined owner reply with evidence from
+other members uses `member_unavailable` with cause `policy_applying` for the
+waiting folder. Its total, freshness, coverage bounds and cursor rules stay
+those of a partial reply. Agent gaps omit this cause entirely. A reader that
+does not recognize a cause shows the generic unavailable-member wording.
+
+A lost delivery gate can report an interrupted read without identifying the
+cause. The gate still cuts a reply whose delivery has begun, and the client
+discards the evidence. None of these advisories grants access or allows
+automatic replay of a completed or interrupted request.
 
 ## Corpus status and diagnostics (Workbench decision 38)
 
@@ -1063,7 +1089,10 @@ section 5). `evidence_read.rs` is its only executor. Each read follows one order
   `context` names. The location may have been published since. Where a folder
   without a publication was asked for the location, its first publication may
   bring it, so there the refusal is `scoped_read_unavailable`.
-- Losing the catalog issue or the live selection before the first byte leaves only `scoped_read_unavailable`, before any other outcome.
+- Losing the catalog issue before the first byte leaves the retryable, cause-free
+  `read_interrupted`. Proven loss of the live selection or service authority
+  leaves only `scoped_read_unavailable` and wins over interruption. Once a byte
+  has left, the delivery fence can still stop the rest of the response.
   After the first byte the transmission stops at the boundary where the loss was
   seen, and nothing else is written.
 - The open, window, Admin and Project adapters of `find_code` and
@@ -1394,7 +1423,8 @@ ceiling refuses with `invalid_arguments`.
   the token is stale, before its position is judged.
 - A refusal that the folders decided describes the published tree that was
   examined, as a page does, and stands when a newer publication follows. A
-  catalog change that ends the custody leaves only `scoped_read_unavailable`.
+  catalog change that ends custody interrupts the reply. Proven withdrawal of
+  its folder or group scope leaves only `scoped_read_unavailable`.
 - Repository facts come from the stored source boundaries. A source root without
   an entry was never examined: it has no repository rows, each of its rows has
   `repository_uncertain`, and a repository location in it refuses with

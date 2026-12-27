@@ -1,0 +1,16 @@
+{
+  "agent": {
+    "index_id": "idx_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+    "reason": "member_unavailable"
+  },
+  "owner": {
+    "cause": "policy_applying",
+    "index_id": "idx_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+    "reason": "member_unavailable"
+  },
+  "unrecognized_cause": {
+    "cause": "future_cause",
+    "index_id": "idx_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+    "reason": "member_unavailable"
+  }
+}

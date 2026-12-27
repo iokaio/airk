@@ -19,7 +19,9 @@ pub use reader::{
 pub use schema::IncompatibleIndex;
 #[cfg(test)]
 pub(crate) use schema::classify_index_sqlite_error;
-pub(crate) use schema::{is_future_version, is_index_damage, is_legacy_database};
+pub(crate) use schema::{
+    is_future_version, is_index_damage, is_legacy_database, is_older_plain_version,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub use writer::set_verify_snapshot_sql_hook;
 pub use writer::{Batch, BatchProgress, Commit, IndexStage, IndexWriter, Recorded};

@@ -10,6 +10,9 @@ fn main() {
         std::io::stdin()
             .read(&mut byte)
             .expect("wait for fixture release");
+    } else if first == "--version" {
+        let version = option_env!("AIRK_TEST_CLIENT_VERSION").expect("fixture version");
+        println!("airk {version}");
     } else {
         println!("waiting client process {}", std::process::id());
         let status = Command::new(first)

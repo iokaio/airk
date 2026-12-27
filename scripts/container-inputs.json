@@ -190,6 +190,7 @@
     "packages/admin/src/workbenchPage.css",
     "packages/admin/test/watchStopped.json",
     "packages/admin/tsconfig.json",
+    "packages/contracts-gen/evidence-member-cases.json",
     "packages/contracts-gen/evidence.schema.json",
     "packages/contracts-gen/evidence.ts",
     "packages/contracts-gen/i3.agent-catalog.ts",

@@ -530,6 +530,20 @@ fn within_deadline(deadline: Option<Instant>) -> Result<()> {
     Ok(())
 }
 
+fn inventory_present<T>(observation: Result<T>) -> Result<Option<T>> {
+    match observation {
+        Ok(value) => Ok(Some(value)),
+        Err(error)
+            if error
+                .downcast_ref::<io::Error>()
+                .is_some_and(|cause| cause.kind() == io::ErrorKind::NotFound) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 fn inventory_read<T>(
     deadline: Option<Instant>,
     mut read: impl FnMut() -> io::Result<T>,
@@ -537,8 +551,6 @@ fn inventory_read<T>(
     for attempt in 0..=10 {
         within_deadline(deadline)?;
         match read() {
-            Ok(value) => return Ok(Some(value)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             // Windows delete-pending directories can transiently report access
             // denied or a sharing violation. Retry, never treat denial as empty:
             // persistent ACL failures must still prevent quota admission.
@@ -549,7 +561,7 @@ fn inventory_read<T>(
             {
                 std::thread::sleep(Duration::from_millis(5));
             }
-            Err(error) => return Err(error.into()),
+            observation => return inventory_present(observation.map_err(Into::into)),
         }
     }
     unreachable!("the final inventory read returns its result")
@@ -1019,6 +1031,18 @@ impl Quota {
         records: &[LiveRecord],
         deadline: Option<Instant>,
     ) -> Result<QuotaStatus> {
+        self.measure_with_listing(policy, records, deadline, |path| fs::read_dir(path))
+    }
+    fn measure_with_listing<I>(
+        &self,
+        policy: &QuotaPolicy,
+        records: &[LiveRecord],
+        deadline: Option<Instant>,
+        mut read_dir: impl FnMut(&Path) -> io::Result<I>,
+    ) -> Result<QuotaStatus>
+    where
+        I: Iterator<Item = io::Result<fs::DirEntry>>,
+    {
         let mut result = QuotaStatus {
             root: self.root.clone(),
             used_bytes: 0,
@@ -1037,16 +1061,22 @@ impl Quota {
             // writer markers can disappear while this inventory is walking.
             // Removed bytes no longer consume quota; outstanding reservations
             // still account for concurrent growth. Other I/O failures stay fatal.
-            let Some(entries) = inventory_read(deadline, || fs::read_dir(&directory))
+            let Some(entries) = inventory_read(deadline, || read_dir(&directory))
                 .context("read quota inventory directory")?
             else {
                 continue;
             };
             for entry in entries {
                 within_deadline(deadline)?;
-                let entry = entry?;
                 visited += 1;
                 check_inventory_count(visited)?;
+                // A directory cursor can itself report a disappearance after
+                // read_dir succeeded, before it returns a usable entry.
+                let Some(entry) = inventory_present(entry.map_err(Into::into))
+                    .context("advance quota inventory directory cursor")?
+                else {
+                    continue;
+                };
                 let path = entry.path();
                 if path == self.control_path()
                     || (directory == self.root
@@ -1079,18 +1109,13 @@ impl Quota {
                     // per-directory volume queries would consume its entire short
                     // deadline on Windows. Its actual collection target is checked
                     // once below, and quota writers validate their destination.
-                    if deadline.is_none() {
-                        match crate::capacity::ensure_same_filesystem(&self.root, &path) {
-                            Ok(()) => {}
-                            Err(error)
-                                if error.downcast_ref::<io::Error>().is_some_and(|error| {
-                                    error.kind() == io::ErrorKind::NotFound
-                                }) =>
-                            {
-                                continue;
-                            }
-                            Err(error) => return Err(error),
-                        }
+                    if deadline.is_none()
+                        && inventory_present(crate::capacity::ensure_same_filesystem(
+                            &self.root, &path,
+                        ))?
+                        .is_none()
+                    {
+                        continue;
                     }
                     pending.push(path);
                     continue;
@@ -1752,6 +1777,54 @@ mod tests {
             20,
             "retained generations survive reservation cleanup"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn accounting_handles_disappearance_after_opening_directory_inventory() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let quota = Quota::open(root.path())?;
+        let reservation = quota.reserve("fixture", 65536)?;
+        let stage = reservation.staging_directory()?;
+        fs::write(stage.join("kept"), [7; 7])?;
+
+        for kind in [io::ErrorKind::NotFound, io::ErrorKind::PermissionDenied] {
+            let transient = stage.join("transient");
+            fs::create_dir(&transient)?;
+            fs::write(
+                transient.join("marker"),
+                b"still present before the directory listing",
+            )?;
+            let _ledger = quota.lock()?;
+            let policy = quota.read_policy()?;
+            let records = quota.live_records()?;
+            let mut saw_stage = false;
+            let actual = quota.measure_with_listing(&policy, &records, None, |path| {
+                let mut entries = fs::read_dir(path)?.collect::<Vec<_>>();
+                if path == stage {
+                    assert!(!saw_stage);
+                    saw_stage = true;
+                    // Remove a reported child before the iterator returns its
+                    // observations. Model the error from an open directory
+                    // cursor separately from the stale entry for that child.
+                    fs::remove_dir_all(&transient)?;
+                    entries.insert(0, Err(io::Error::from(kind)));
+                }
+                Ok(entries.into_iter())
+            });
+            assert!(saw_stage);
+            if kind == io::ErrorKind::NotFound {
+                let report = actual?;
+                assert_eq!(report.used_bytes, 7);
+                assert_eq!(report.reserved_bytes, 65536);
+                assert_eq!(report.collections["fixture"].used_bytes, 7);
+            } else {
+                let error = actual.unwrap_err();
+                assert_eq!(error.downcast_ref::<io::Error>().unwrap().kind(), kind);
+            }
+            assert_eq!(fs::read(stage.join("kept"))?, [7; 7]);
+            assert!(!transient.exists());
+        }
         Ok(())
     }
 

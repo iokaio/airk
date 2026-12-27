@@ -321,10 +321,11 @@ airk folder edit Exporter --exclude docs/drafts/
 - An exclusion follows the path you selected. If you rename or move a folder or file, exclude its new path to keep it out. It does not accept wildcards such as `*.pdf`. For patterns, use an ignore file: `airk help ignore-files`.
 - Indexed text of an excluded path leaves the index. Your files stay as they are.
 - An exclusion always wins over an ignore file.
+- With an exclusion, AIRK leaves out nested Git worktrees and submodules. Add each one as its own folder.
 - AIRK adds some when a folder is too large: `airk help folder-size`.
 - For logs and the like, see `airk help generated-files`.
 
-When AIRK can confirm that an excluded path is gone, **Folders**, **Exclusions**, and `airk index status` show a note. Admin checks after the page appears. The CLI checks for up to one second after index status succeeds. If the path was renamed or moved, its files may now be indexed. Open **Exclusions** to exclude the new path or remove the old exclusion. If the original path returns, the saved exclusion applies again.
+When AIRK can confirm that an excluded path is gone, **Folders**, **Exclusions**, and `airk index status` show a note. If the path was renamed or moved, its files may now be indexed. Open **Exclusions** to exclude the new path or remove the old exclusion. If the original path returns, the saved exclusion applies again.
 
 To keep a subfolder searchable for yourself but closed to agents, use an exception instead: `airk help sharing`.
 
@@ -970,6 +971,8 @@ It shows the versions, service and service state folder. Use `--json` for the ex
 - Results look old: `airk help ts-stale`
 - Your agent shows no AIRK tools: `airk help ts-agent-no-tools`
 - The program files are damaged: `airk help repair`
+
+If AIRK is saving a change to your folders or access, try again in a few seconds. If AIRK is applying a change to one folder, try again when its job has finished. If the folder list changed, reload it, then try again. If the read was interrupted, run a new read.
 
 On a computer that can keep only a few folders in memory, AIRK can give a waiting search, overview or status check the place of an idle folder. If all places are busy, try again when another read or indexing job has finished.
 

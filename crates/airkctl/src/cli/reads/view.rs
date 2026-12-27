@@ -18,7 +18,8 @@ use super::{
 use crate::contract::{
     literal::{Style, literal, printable, quoted, visible},
     markdown::{
-        MarkdownItem, MarkdownPage, freshness_text, gap_text, member_name, render, total_text,
+        MarkdownItem, MarkdownPage, freshness_text, gap_text_with_names, member_name,
+        render_with_names, total_text,
     },
     reads::{CheckedRead, ReadRequest, line_range},
 };
@@ -35,6 +36,7 @@ use airk_core::{
     },
     evidence_reference::{EvidenceReference, ReferenceOutcome, UncheckedCause, VerifyOutput},
     evidence_report::{ContentStaleness, CoverageState, ReadStatus},
+    index_catalog::IndexId,
     index_freshness::IndexFreshness,
     location::RegionLocation,
     location_selection::Location,
@@ -43,7 +45,7 @@ use airk_core::{
     verification::SourceCheckState,
 };
 use serde_json::json;
-use std::fmt::Write;
+use std::{collections::BTreeMap, fmt::Write};
 
 /// The page of an overview. [`super::native::ask`] took only the answer to
 /// the operation that it sent, so an overview reply has overview arguments.
@@ -52,6 +54,7 @@ fn overview_page(
     read: &CheckedRead,
     reply: &EvidenceReadReply,
     style: Style,
+    folder_names: &BTreeMap<IndexId, String>,
 ) -> Option<String> {
     let (ReadRequest::Overview(args), EvidenceResult::Overview(profile)) =
         (&read.request, &reply.result)
@@ -68,7 +71,7 @@ fn overview_page(
         reply: profile,
         continuation: reply.continuation.as_deref(),
     };
-    Some(overview::render(&asked, &page, style))
+    Some(overview::render(&asked, &page, style, folder_names))
 }
 
 /// The Markdown preview of one page.
@@ -76,29 +79,33 @@ pub(super) fn markdown(
     selection: &Selection,
     read: &CheckedRead,
     reply: &EvidenceReadReply,
+    folder_names: &BTreeMap<IndexId, String>,
 ) -> String {
-    if let Some(page) = overview_page(selection, read, reply, Style::Markdown) {
+    if let Some(page) = overview_page(selection, read, reply, Style::Markdown, folder_names) {
         return page;
     }
     let items = items(reply);
     let notes = notes(selection, read, reply, Style::Markdown);
-    render(&MarkdownPage {
-        command: read.request.command(),
-        status: &reply.status,
-        total: match &reply.result {
-            EvidenceResult::Search(output) => Some(output.total),
-            EvidenceResult::Map(output) => Some(output.total),
-            EvidenceResult::Read(output) => match output.as_ref() {
-                ReadOutput::Outline(outline) => Some(outline.total),
-                ReadOutput::Code(_) | ReadOutput::Document(_) => None,
+    render_with_names(
+        &MarkdownPage {
+            command: read.request.command(),
+            status: &reply.status,
+            total: match &reply.result {
+                EvidenceResult::Search(output) => Some(output.total),
+                EvidenceResult::Map(output) => Some(output.total),
+                EvidenceResult::Read(output) => match output.as_ref() {
+                    ReadOutput::Outline(outline) => Some(outline.total),
+                    ReadOutput::Code(_) | ReadOutput::Document(_) => None,
+                },
+                EvidenceResult::Overview(_) | EvidenceResult::Verify(_) => None,
             },
-            EvidenceResult::Overview(_) | EvidenceResult::Verify(_) => None,
+            items: &items,
+            selected: read.select.as_deref(),
+            more: reply.continuation.is_some(),
+            notes: &notes,
         },
-        items: &items,
-        selected: read.select.as_deref(),
-        more: reply.continuation.is_some(),
-        notes: &notes,
-    })
+        folder_names,
+    )
 }
 
 /// How many results `--select` can name on this page.
@@ -253,7 +260,10 @@ fn items(reply: &EvidenceReadReply) -> Vec<MarkdownItem> {
 }
 
 /// The scope as it was resolved, its freshness and its coverage.
-pub(in crate::cli) fn header(status: &ReadStatus) -> String {
+pub(in crate::cli) fn header_with_names(
+    status: &ReadStatus,
+    folder_names: &BTreeMap<IndexId, String>,
+) -> String {
     let mut out = String::new();
     let folders = match status.members.len() {
         1 => "1 folder".to_owned(),
@@ -274,18 +284,27 @@ pub(in crate::cli) fn header(status: &ReadStatus) -> String {
         }
     );
     for gap in &status.coverage_gaps {
-        let _ = writeln!(out, "Gap   {}", gap_text(status, gap, Style::Text));
+        let _ = writeln!(
+            out,
+            "Gap   {}",
+            gap_text_with_names(status, gap, Style::Text, folder_names)
+        );
     }
     out
 }
 
 /// The text a person reads. It ends with the command of the following page.
-pub(super) fn text(selection: &Selection, read: &CheckedRead, reply: &EvidenceReadReply) -> String {
-    if let Some(page) = overview_page(selection, read, reply, Style::Text) {
+pub(super) fn text(
+    selection: &Selection,
+    read: &CheckedRead,
+    reply: &EvidenceReadReply,
+    folder_names: &BTreeMap<IndexId, String>,
+) -> String {
+    if let Some(page) = overview_page(selection, read, reply, Style::Text, folder_names) {
         return page;
     }
     let status = &reply.status;
-    let mut out = header(status);
+    let mut out = header_with_names(status, folder_names);
     match &reply.result {
         EvidenceResult::Search(output) => search_text(&mut out, status, output),
         EvidenceResult::Read(output) => match output.as_ref() {

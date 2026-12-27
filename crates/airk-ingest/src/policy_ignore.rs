@@ -25,6 +25,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod git_reference;
+pub use git_reference::GitReferenceFailure;
+
 pub(crate) const MAX_FILE_BYTES: usize = 64 * 1024;
 pub(crate) const MAX_CONTROL_BYTES: usize = 1024 * 1024;
 pub(crate) const MAX_DIRECTORIES: usize = 32768;
@@ -160,6 +163,12 @@ pub(crate) struct ProtectedIgnore {
     withheld: BTreeSet<PathBuf>,
     failure: Option<&'static str>,
     global: Gitignore,
+    /// The administrative directories of ancestor worktrees with proved backlinks.
+    git_worktrees: BTreeMap<PathBuf, PathBuf>,
+    /// Checkouts proved by a backlink, including those inside Git metadata.
+    git_checkouts: BTreeSet<PathBuf>,
+    /// Proved administrative directories are unavailable as source evidence.
+    git_metadata: BTreeSet<PathBuf>,
     captures: crate::control_capture::Owner,
     root_blocked: bool,
     controls: Option<std::sync::Arc<crate::control_snapshot::ControlSnapshot>>,
@@ -211,6 +220,9 @@ impl ProtectedIgnore {
         let mut selected = Self {
             global: Gitignore::empty(),
             captures: Default::default(),
+            git_worktrees: BTreeMap::new(),
+            git_checkouts: BTreeSet::new(),
+            git_metadata: BTreeSet::new(),
             root,
             policy: policy.cloned(),
             charged: 0,
@@ -253,6 +265,10 @@ impl ProtectedIgnore {
         for parent in ancestors.into_iter().rev() {
             selected.directory(&parent)?;
         }
+        ensure!(
+            !selected.is_git_metadata(&selected.root),
+            git_reference::GitReferenceFailure::Unsupported
+        );
         Ok(selected)
     }
 
@@ -260,13 +276,41 @@ impl ProtectedIgnore {
         &self.root
     }
 
+    fn is_git_metadata(&self, path: &Path) -> bool {
+        use git_reference::at_or_below;
+        self.git_metadata.iter().any(|metadata| {
+            at_or_below(path, metadata)
+                && !self.git_checkouts.iter().any(|checkout| {
+                    at_or_below(path, checkout)
+                        && at_or_below(checkout, metadata)
+                        && !at_or_below(metadata, checkout)
+                })
+        })
+    }
+
     fn capture(&mut self, path: &Path) -> Result<Option<String>> {
+        self.capture_with_limit(path, MAX_FILE_BYTES, false)
+    }
+
+    fn reference_control(&mut self, path: &Path, limit: usize) -> Result<Option<String>> {
+        self.capture_with_limit(path, limit, true)
+    }
+
+    fn capture_with_limit(
+        &mut self,
+        path: &Path,
+        limit: usize,
+        git_reference: bool,
+    ) -> Result<Option<String>> {
         let path = std::path::absolute(path).map_err(|_| refused("ignore_control_locator"))?;
-        let captured = match &self.controls {
-            Some(controls) => controls.capture_path(&path)?,
-            None => self.captures.path(&path)?,
+        let captured = if git_reference {
+            crate::control_capture::strict_path(&path)?
+        } else if let Some(controls) = &self.controls {
+            controls.capture_path(&path)?
+        } else {
+            self.captures.path(&path)?
         };
-        if self.controls.is_some() {
+        if git_reference || self.controls.is_some() {
             captured.qualify(false)?;
         }
         let metadata = match captured.metadata() {
@@ -278,13 +322,15 @@ impl ProtectedIgnore {
                 return Ok(None);
             }
             Err(error) => {
-                return Err(refused("ignore_control_metadata")).with_context(|| {
-                    format!(
-                        "ignore control metadata {}: {error} (native {:?})",
-                        path.display(),
-                        error.raw_os_error()
-                    )
-                });
+                let error = anyhow::Error::new(error);
+                let error = if git_reference {
+                    error.context("Git control metadata")
+                } else {
+                    error.context(format!("ignore control metadata {}", path.display()))
+                };
+                return Err(error.context(NativeNameBoundaryUnavailable::new(
+                    "ignore_control_metadata",
+                )));
             }
         };
         ensure!(
@@ -310,7 +356,13 @@ impl ProtectedIgnore {
                 .unwrap_or(true),
             refused("excluded_ignore_control")
         );
-        let physical = captured.physical();
+        // A local control may have a second native spelling, such as a
+        // Windows short name. Enforce denies on both before opening bytes.
+        let physical = if git_reference {
+            git_reference::canonical_control_file(&path)?
+        } else {
+            captured.physical()
+        };
         if physical != path
             && let Some(policy) = &self.policy
         {
@@ -325,7 +377,7 @@ impl ProtectedIgnore {
             .checked_add(1)
             .ok_or_else(|| refused("ignore_control_budget"))?;
         ensure!(
-            length <= MAX_FILE_BYTES && allowance <= MAX_CONTROL_BYTES.saturating_sub(self.charged),
+            length <= limit && allowance <= MAX_CONTROL_BYTES.saturating_sub(self.charged),
             refused("ignore_control_budget")
         );
         // A failed capture still consumes its allowance. The reader never follows
@@ -333,38 +385,51 @@ impl ProtectedIgnore {
         self.charged += allowance;
         let bytes = {
             let _stage = airk_core::stage_timing::scope("scan.control.ignore");
-            captured
-                .read(MAX_FILE_BYTES, allowance)
-                .map_err(|_| refused("ignore_control_unavailable"))?
+            captured.read(limit, allowance).map_err(|error| {
+                if git_reference {
+                    error.context(NativeNameBoundaryUnavailable::new(
+                        "ignore_control_unavailable",
+                    ))
+                } else {
+                    refused("ignore_control_unavailable")
+                }
+            })?
         };
         crate::read_counts::read(crate::read_counts::Kind::Ignore, bytes.len());
-        ensure!(
-            bytes.len() <= MAX_FILE_BYTES,
-            refused("ignore_control_budget")
-        );
+        ensure!(bytes.len() <= limit, refused("ignore_control_budget"));
         if let Some(controls) = &self.controls {
             controls.file(&path, &bytes)?;
         }
         String::from_utf8(bytes)
             .map(Some)
-            .map_err(|_| refused("ignore_control_encoding"))
+            .context(NativeNameBoundaryUnavailable::new(
+                "ignore_control_encoding",
+            ))
     }
 
     /// The matcher of one control, and the control as a digest field.
     fn compile(&mut self, base: &Path, path: &Path) -> Result<(Gitignore, Vec<u8>)> {
-        let mut builder = GitignoreBuilder::new(base);
         let captured = self.capture(path)?;
+        Self::compile_captured(base, path, captured)
+    }
+
+    fn compile_captured(
+        base: &Path,
+        path: &Path,
+        captured: Option<String>,
+    ) -> Result<(Gitignore, Vec<u8>)> {
+        let mut builder = GitignoreBuilder::new(base);
         let field = captured_field(captured.as_deref());
         if let Some(text) = captured {
             for line in control_lines(&text) {
                 builder
                     .add_line(Some(path.to_path_buf()), line)
-                    .map_err(|_| refused("ignore_control_pattern"))?;
+                    .context(NativeNameBoundaryUnavailable::new("ignore_control_pattern"))?;
             }
         }
         let matcher = builder
             .build()
-            .map_err(|_| refused("ignore_control_pattern"))?;
+            .context(NativeNameBoundaryUnavailable::new("ignore_control_pattern"))?;
         Ok((matcher, field))
     }
 
@@ -436,30 +501,82 @@ impl ProtectedIgnore {
             self.directories.len() < MAX_DIRECTORIES,
             refused("ignore_control_budget")
         );
-        // Worktree/commondir indirection needs a separately qualified protected
-        // resolver. Never let the dependency follow an unreviewed control path.
         let git = path.join(".git");
-        if self.controls.is_some() {
-            crate::control_snapshot::qualify_locator(&git, true)?;
-        }
-        let git_state = match git_control(&git)? {
-            GitControl::Reference => {
-                return Err(refused("ignore_control_git_reference"));
-            }
-            GitControl::Directory => {
-                if let Some(controls) = &self.controls {
-                    controls.directory_qualified(&git)?;
-                }
-                b"git:directory".to_vec()
-            }
-            GitControl::Absent => {
-                if let Some(controls) = &self.controls {
-                    controls.absent_qualified(&git)?;
-                }
-                b"git:absent".to_vec()
-            }
+        let restricted_ancestor = self.root.starts_with(path)
+            && self
+                .policy
+                .as_ref()
+                .is_some_and(crate::permanent_policy::restricts);
+        let git_entry = if restricted_ancestor {
+            entry(&git)
+                .context("Git marker metadata")
+                .map_err(git_reference::capture_failure)?
+        } else {
+            None
         };
-        if let Some(controls) = self.controls.clone() {
+        if restricted_ancestor
+            && git_entry.is_none()
+            && git_reference::is_repository_directory(path)
+        {
+            self.git_metadata.insert(path.to_path_buf());
+        }
+        let in_metadata = self.is_git_metadata(path);
+        let reference = git_entry
+            .as_ref()
+            .is_some_and(|entry| !entry.is_dir() || is_alias(entry));
+        // Only the marker of a proved checkout can reopen source scope below
+        // a Git directory. Preserve user rules on its way to the checkout.
+        if in_metadata && !reference {
+            if let Some(controls) = &self.controls
+                && git_entry.is_none()
+            {
+                controls.absent_qualified(&git)?;
+            }
+            let (airk, airk_field) = self.compile(path, &path.join(".airkignore"))?;
+            let (ignore, ignore_field) = self.compile(path, &path.join(".ignore"))?;
+            self.digests.insert(
+                path.to_path_buf(),
+                digest(
+                    b"airk/ignore-rules/directory/2",
+                    &[b"git:metadata".to_vec(), airk_field, ignore_field],
+                ),
+            );
+            self.directories.insert(
+                path.to_path_buf(),
+                [airk, ignore, Gitignore::empty(), Gitignore::empty()],
+            );
+            return Ok(());
+        }
+        let (git_state, linked_exclude) = if reference {
+            let exclude = git_reference::excludes(self, path, &git, in_metadata)?;
+            (b"git:linked".to_vec(), Some(exclude))
+        } else {
+            if self.controls.is_some() {
+                crate::control_snapshot::qualify_locator(&git, true)?;
+            }
+            let git_state = match git_control(&git)? {
+                GitControl::Reference => return Err(refused("ignore_control_git_reference")),
+                GitControl::Directory => {
+                    if restricted_ancestor && git_reference::at_or_below(&self.root, &git) {
+                        self.git_metadata.insert(git.clone());
+                    }
+                    if let Some(controls) = &self.controls {
+                        controls.directory_qualified(&git)?;
+                    }
+                    b"git:directory".to_vec()
+                }
+                GitControl::Absent => {
+                    if let Some(controls) = &self.controls {
+                        controls.absent_qualified(&git)?;
+                    }
+                    b"git:absent".to_vec()
+                }
+            };
+            (git_state, None)
+        };
+        if linked_exclude.is_none()
+            && let Some(controls) = self.controls.clone()
+        {
             let commondir = git.join("commondir");
             crate::control_snapshot::qualify_locator(&commondir, false)?;
             ensure!(
@@ -471,7 +588,15 @@ impl ProtectedIgnore {
         let (airk, airk_field) = self.compile(path, &path.join(".airkignore"))?;
         let (ignore, ignore_field) = self.compile(path, &path.join(".ignore"))?;
         let (git_rules, git_field) = self.compile(path, &path.join(".gitignore"))?;
-        let (exclude, exclude_field) = self.compile(path, &git.join("info").join("exclude"))?;
+        let (exclude, exclude_field) = if let Some(exclude) = linked_exclude {
+            let captured = self
+                .reference_control(&exclude, MAX_FILE_BYTES)
+                .map_err(git_reference::capture_failure)?;
+            Self::compile_captured(path, &exclude, captured)
+                .map_err(git_reference::capture_failure)?
+        } else {
+            self.compile(path, &git.join("info").join("exclude"))?
+        };
         let fields = [
             git_state,
             airk_field,
@@ -537,6 +662,9 @@ impl ProtectedIgnore {
             refused("ignore_control_locator")
         );
         let path = self.root.join(relative);
+        if self.is_git_metadata(&path) {
+            return Ok(Decision::Ignore);
+        }
         let parents = path
             .parent()
             .ok_or_else(|| refused("ignore_control_locator"))?

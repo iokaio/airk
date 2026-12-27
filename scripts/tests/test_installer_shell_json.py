@@ -36,6 +36,64 @@ def installer_shell(case, wrapper):
 
 
 class ShellCanonicalOperation(unittest.TestCase):
+    def test_restore_order_and_settings_approval_in_both_wrappers(self):
+        for wrapper in ("installers/linux/install.sh.in", "installers/macos/Install AIRK.command.in"):
+            source = wrapper_source(wrapper)
+            shell = installer_shell(self, wrapper)
+            start = source.index("write_operation install false false false preview\nrestore_interrupted_settings\n")
+            prefix = source[start:source.index("run_placement_review", start) + len("run_placement_review")]
+            prefix = prefix.replace("\nif ! run_placement_review", "\nrun_placement_review")
+            restore = function(source, "restore_interrupted_settings")
+            for flags, expected in [
+                ("false false false", "request\nreview\n"),
+                ("true false false", "request\nreview\n"),
+                ("false true false", "request\nrestore\nreview\n"),
+                ("false false true", "request\nrestore\n"),
+                ("false false true fail", "request\nrestore\n"),
+            ]:
+                with self.subTest(wrapper=wrapper, flags=flags):
+                    script = (
+                        "set -eu\n"
+                        "review_only=$1; interactive=$2; restore_settings_only=$3; operation=/private/operation.json\n"
+                        "restore_status=${4:-ok}\nimage=native\n"
+                        "native() { [ \"$5\" = --restore-settings-folders ]; echo restore; [ \"$restore_status\" = ok ]; }\n"
+                        "write_operation() { echo request; }; run_placement_review() { echo review; }\n"
+                        + restore + "\n" + prefix + "\n"
+                    )
+                    result = subprocess.run([shell, "-s", "--", *flags.split()], input=script,
+                                            capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, int(flags.endswith("fail")), result.stderr)
+                    self.assertEqual(result.stdout, expected)
+            script = (
+                "set -eu\nimage=native; work=$1; review_transition=retain_trim; review_prior=none;\n"
+                "installer_dir=/fixture; package_dir=/fixture; confirmed_settings_reset=true; unattended=true; setup_kind=repair;\n"
+                "native() { if [ \"$5\" = --recovery-field ]; then echo false; else printf '%s\\n' \"$@\"; fi; };\n"
+                "hand_over() { \"$@\"; };\n"
+                + function(source, "lease_wrapper") + "\n"
+                + function(source, "run_initial_prepare") + "\n"
+                'operation=/private/operation.json; lease_wrapper "$operation" initial\n'
+                'wait_until=100; review_operation_digest=fixture; run_initial_prepare; cat "$work/setup.out"\n'
+            )
+            with tempfile.TemporaryDirectory() as directory:
+                result = subprocess.run([shell, "-s", "--", Path(directory).as_posix()], input=script,
+                                        capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines().count("--confirm-damaged-state-reset"), 2)
+            self.assertIn("--wrapper-lease-script", result.stdout)
+            self.assertIn("--prepare", result.stdout)
+
+    def test_terminal_completion_names_the_earlier_settings_folders(self):
+        summary = "Setup kept the earlier folders under these new names:\n  Settings: /example/previous-state\n  Indexes: /example/previous-indexes\n"
+        for wrapper in ("installers/linux/install.sh.in", "installers/macos/Install AIRK.command.in"):
+            shell = installer_shell(self, wrapper)
+            with self.subTest(wrapper=wrapper), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "leftovers-summary.txt").write_bytes(summary.encode("utf-8"))
+                script = function(wrapper_source(wrapper), "show_completion") + '\nshow_completion "$1" false\n'
+                result = subprocess.run([shell, "-s", "--", root.as_posix()], input=script,
+                                        capture_output=True, text=True, check=True, timeout=10)
+                self.assertEqual(result.stderr, summary)
+
     def test_both_real_serializers_preserve_unicode_quotes_and_backslashes(self):
         for name, requested_by in [('installers/linux/install.sh.in', 'install-sh'), ('installers/macos/Install AIRK.command.in', 'dmg')]:
             with self.subTest(wrapper=name), tempfile.TemporaryDirectory() as directory:
@@ -938,6 +996,7 @@ airkctl_relative=AIRK.app/Contents/MacOS/airk
                         'set -eu\nfolder=$1; program="$folder/program"; home="$folder/home"\n'
                         'data=$program; state=$program; cache=$program; logs=$program\n'
                         'start=true; version=1.9.201; interactive=false; needs_acknowledgement=false\n'
+                        'restore_interrupted_settings() { :; }\n'
                         'run_placement_review() { :; }\n'
                         'read_placement_review() { read_plan_field kind; setup_kind=$plan_value; }\n'
                         'fail() { printf "%s\\n" "$*" >&2; exit 83; }\n'
@@ -1081,7 +1140,8 @@ airkctl_relative=AIRK.app/Contents/MacOS/airk
                 ])
                 self.assertEqual((root / "operation-1/operation-request.json").read_bytes(), raw)
 
-    def settled(self, wrapper, *, action, approved="", review=False, reply=None, blockers="false"):
+    def settled(self, wrapper, *, action, approved="", review=False, reply=None, blockers="false",
+                expected_settings_review="", settings_review="3a" * 32):
         """Run the real review reader against one native plan and report what it did."""
         source = wrapper_source(wrapper)
         with tempfile.TemporaryDirectory() as directory:
@@ -1093,7 +1153,7 @@ airkctl_relative=AIRK.app/Contents/MacOS/airk
                 "operation-id": operation_id, "action": action, "has-location-problems": "false",
                 "has-blockers": blockers, "kind": "repair" if action == "reuse" else "upgrade",
                 "transition": "retain_trim", "prior-record-sha256": "3c" * 32,
-                "needs-predecessor-acknowledgement": "false",
+                "needs-predecessor-acknowledgement": "false", "settings-review-sha256": settings_review,
             }
             fields.update({f"location-{role}": f"/installed/{role}"
                            for role in ("program", "data", "state", "cache", "logs")})
@@ -1111,10 +1171,11 @@ airkctl_relative=AIRK.app/Contents/MacOS/airk
                 f"work=$1/work; folder=$work/operation-1; result_path=$1/result.json; id={operation_id}\n"
                 f"version=1.10.0; review_only={'true' if review else 'false'}; approved_action={approved}\n"
                 f"interactive={'false' if reply is None else 'true'}\n"
+                f"expected_settings_review={expected_settings_review}\n"
                 + helpers + '\nrun_state=review\ntrap finish_run EXIT\nread_placement_review\n'
                 'printf "%s\\n" "continue $setup_kind"\nexit 7\n'
             )
-            (root / "case.sh").write_text(script, encoding="utf-8", newline="")
+            (root / "case.sh").write_bytes(script.encode("utf-8"))
             observed = subprocess.run(
                 [installer_shell(self, wrapper), (root / "case.sh").as_posix(), root.as_posix()],
                 input=(reply or "").encode(), capture_output=True, timeout=20,
@@ -1132,6 +1193,32 @@ airkctl_relative=AIRK.app/Contents/MacOS/airk
             ("unattended reuse", dict(action="reuse"), (0, kept, "")),
             ("interactive reuse", dict(action="reuse", reply="\n"), (0, kept, prompt)),
             ("interactive repair", dict(action="reuse", reply="repair\n"), (7, "continue repair\n", prompt)),
+            ("matching settings review",
+             dict(action="new-settings", approved="new-settings", expected_settings_review="3a" * 32),
+             (7, "continue upgrade\n", "")),
+            ("changed settings review",
+             dict(action="new-settings", approved="new-settings", expected_settings_review="5b" * 32),
+             (83, "", "setup_action_changed: the approved settings review no longer matches. Review setup again.\n")),
+            ("missing after a healthy review",
+             dict(action="upgrade", approved="upgrade", expected_settings_review="none"),
+             (83, "", "setup_action_changed: the approved settings review no longer matches. Review setup again.\n")),
+            ("healthy after a missing review",
+             dict(action="upgrade", approved="upgrade", expected_settings_review="3a" * 32, settings_review="none"),
+             (83, "", "setup_action_changed: the approved settings review no longer matches. Review setup again.\n")),
+            ("matching missing review",
+             dict(action="upgrade", approved="upgrade", expected_settings_review="3a" * 32),
+             (7, "continue upgrade\n", "")),
+            ("settings approval", dict(action="new-settings", approved="new-settings"),
+             (7, "continue upgrade\n", "")),
+            ("interactive settings", dict(action="new-settings", reply="yes\n"),
+             (7, "continue upgrade\n", 'Type "yes" to start with new AIRK settings: ')),
+            ("wrong settings approval", dict(action="upgrade", approved="new-settings"),
+             (83, "", "setup_action_changed: you approved new-settings, but setup now offers upgrade. Review setup again.\n")),
+            ("unattended no settings approval", dict(action="new-settings"),
+             (83, "", "state_database_damaged: The AIRK settings database is damaged. Review Setup, then approve starting with new settings. Nothing was changed.\n")),
+            ("a bound repair now offers reuse",
+             dict(action="reuse", approved="repair", expected_settings_review="none", settings_review="none"),
+             (83, "", "setup_action_changed: you approved repair, but setup now offers reuse. Review setup again.\n")),
             ("approved repair of a healthy copy", dict(action="reuse", approved="repair"),
              (7, "continue repair\n", "")),
             ("approved upgrade that another setup finished", dict(action="reuse", approved="upgrade"),
@@ -1180,8 +1267,12 @@ airkctl_relative=AIRK.app/Contents/MacOS/airk
         cases = [
             (["--review", "--approve", "repair"], b"choose --review or --approve"),
             (["--approve", "repair", "--approve", "upgrade"], b"approve one setup action"),
-            (["--approve", "reuse"], b"--approve needs install, repair, upgrade or replace"),
-            (["--approve"], b"--approve needs install, repair, upgrade or replace"),
+            (["--approve", "reuse"], b"--approve needs install, repair, upgrade, replace or new-settings"),
+            (["--approve"], b"--approve needs install, repair, upgrade, replace or new-settings"),
+            (["--restore-settings", "--review"], b"--restore-settings runs on its own"),
+            (["--restore-settings", "--approve", "repair"], b"--restore-settings runs on its own"),
+            (["--restore-settings", "--result", "/result"], b"--restore-settings runs on its own"),
+            (["--expect-settings-review-sha256", "none"], b"--expect-settings-review-sha256 requires --approve"),
             (["--result", "relative.json"], b"--result needs an absolute file path"),
             (["--result", "/one", "--result", "/two"], b"choose one result file"),
         ]
@@ -1193,6 +1284,44 @@ airkctl_relative=AIRK.app/Contents/MacOS/airk
                                             input=source, capture_output=True, timeout=10)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(message, result.stderr)
+
+    def test_macos_requires_a_well_formed_settings_digest(self):
+        wrapper = "installers/macos/Install AIRK.command.in"
+        source = wrapper_source(wrapper).encode()
+        shell = installer_shell(self, wrapper)
+        for digest in ("bad-digest", "0" * 63, "f" * 65, "A" * 64):
+            with self.subTest(digest=digest):
+                result = subprocess.run(
+                    [shell, "-s", "--", "--approve", "repair", "--expect-settings-review-sha256", digest],
+                    input=source, capture_output=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"--expect-settings-review-sha256 needs a native review digest or none.", result.stderr)
+
+    def test_late_settings_refusal_invalidates_only_a_reviewed_run(self):
+        wrapper = "installers/macos/Install AIRK.command.in"
+        helper = function(wrapper_source(wrapper), "hand_over")
+        for action, code, status in [
+            ("repair", "setup_review_changed", 83),
+            ("", "setup_review_changed", 74),
+            ("repair", "other_refusal", 74),
+        ]:
+            with self.subTest(action=action, code=code), tempfile.TemporaryDirectory() as directory:
+                (Path(directory) / "error.txt").write_bytes(f"{code}: test refusal\n".encode())
+                script = (
+                    "set -eu\n"
+                    'folder=$1; approved_action=$2; resume=; invoking_path=$PATH\n'
+                    "failed_prepare() { return 74; }\n"
+                    "finished_by_another() { return 1; }\n"
+                    'fail() { printf "%s\\n" "$*" >&2; exit 83; }\n'
+                    + helper + "\nhand_over failed_prepare\n"
+                )
+                result = subprocess.run([installer_shell(self, wrapper), "-s", "--",
+                                         Path(directory).as_posix(), action],
+                                        input=script, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, status, result.stderr)
+                message = ("setup_action_changed: the approved settings review no longer matches. "
+                           "Review setup again.\n") if status == 83 else ""
+                self.assertEqual(result.stderr, message)
 
     def test_resumed_replacement_keeps_the_original_start_choice(self):
         finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")

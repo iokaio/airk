@@ -100,6 +100,21 @@ test('no match says where AIRK looked, and a filter that hides every match says 
   await hidden.read();
 });
 
+test('a pending save waits for an explicit retry', options, async t => {
+  let saving = true;
+  const page = await asking(t, {
+    exchange: answers('search', () => saving ? refusal('catalog_admission_pending', { retryable: true, retryAfterMs: 1 }) : undefined),
+  });
+  await page.see('AIRK is saving a change to your folders or access');
+  await page.read();
+  assert.equal(page.reads('search').length, 1);
+  saving = false;
+  await page.press('Try again');
+  await page.settled();
+  assert.equal(page.reads('search').length, 2);
+  assert.equal((await page.rows()).length, 4);
+});
+
 test('a service that does not answer keeps the question, and Try again asks it', options, async t => {
   let stopped = true;
   const page = await asking(t, { exchange: answers('search', () => stopped ? { drop: true } : undefined) });
@@ -113,7 +128,8 @@ test('a service that does not answer keeps the question, and Try again asks it',
 
 for (const [name, last, title] of [
   ['revoked access', refusal('scoped_read_unavailable'), 'These locations are no longer available'],
-  ['an answer that the service cut off', { cut: true }, 'Access ended'],
+  ['an explicit interruption', refusal('read_interrupted', { retryable: true }), 'The read was interrupted'],
+  ['an answer that the service cut off', { cut: true }, 'The read was interrupted'],
   ['a session that ended in another tab', { httpStatus: 401, error: { code: 'admin_session_ended', class: 'unauthenticated', retryable: false } }, null],
   ['a refusal of the session that nobody can read', { unreadable: 401 }, null],
 ]) {

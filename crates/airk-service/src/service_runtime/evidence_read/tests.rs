@@ -1780,6 +1780,62 @@ fn a_folder_is_not_indexed_only_for_the_owner_and_in_its_own_words() {
     }
 }
 
+#[test]
+fn an_applying_policy_is_a_single_folder_retry_or_an_owner_only_gap() {
+    let waiting =
+        json!({"structuredContent": {"error": {"code": "policy_applying", "retryable": true}}});
+    let owner = member_reply(waiting).unwrap().unwrap_err();
+    assert_eq!(owner, Silence::PolicyApplying);
+    let mut read = Evaluated::default();
+    read.add(index(1), Err(owner));
+    assert_eq!(read.unanswered().unwrap().code, "policy_applying");
+    read.add(index(2), Ok(None));
+    assert!(read.unanswered().is_none());
+    let owner_gap = read.unread(index(1), &Reader { agent: false });
+    let peer = found(2, 6, ResultTotal::Exact { count: 6 }, true);
+    let request = request();
+    let EvidenceOperation::Search(input) = request.operation else {
+        panic!("search fixture")
+    };
+    let page = merge(&input, 0, false, &[Err(owner_gap.clone()), Ok(&peer)]).unwrap();
+    assert_eq!(page.output.results.len(), 6);
+    assert_eq!(page.output.total, ResultTotal::AtLeast { count: 6 });
+    assert_eq!(page.next, None);
+    assert_eq!(page.gaps, [owner_gap.clone()].into());
+    let agent_gap = read.unread(index(1), &Reader { agent: true });
+    assert_eq!(
+        serde_json::to_value(&owner_gap).unwrap()["cause"],
+        "policy_applying"
+    );
+    let mut ordinary = Evaluated::default();
+    ordinary.add(index(1), Err(Silence::Lost));
+    assert_eq!(
+        serde_json::to_vec(&agent_gap).unwrap(),
+        serde_json::to_vec(&ordinary.unread(index(1), &Reader { agent: true })).unwrap()
+    );
+    assert_eq!(
+        read.context(Sha256Digest::from_bytes([9; 32]))
+            .publications
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn an_applying_folder_stays_private_without_a_published_answer() {
+    let mut evaluated = Evaluated::default();
+    evaluated.add(index(1), Err(Silence::PolicyApplying));
+    evaluated.add(index(2), Ok(None));
+    let error = evaluated
+        .keep_applying_private()
+        .expect_err("no folder answered from a publication");
+    assert_eq!(error.code, "scoped_read_unavailable");
+    assert!(!error.retryable && error.details.is_none() && error.context.is_none());
+
+    evaluated.add(index(2), Ok(Some(revision(2))));
+    assert!(evaluated.keep_applying_private().is_ok());
+}
+
 /// T10's guidance reaches the caller, and names no path.
 #[test]
 fn a_document_refusal_keeps_its_guidance() {
@@ -2150,7 +2206,17 @@ fn a_policy_reads_alike_only_with_the_same_denials() {
     // A folder that the read does not name changes nothing for it.
     let other = [policy(1, true, &["private"]), policy(2, false, &[])];
     assert!(alike(&snapshot(4, &other)));
-    assert!(!alike(&snapshot(5, &other)));
+    let named = BTreeSet::from([index(1)]);
+    assert!(alike(&snapshot(5, &other)));
+    assert!(!availability_withdrawn(
+        &admitted,
+        &snapshot(5, &other),
+        &named
+    ));
+    let wider = snapshot(5, &[policy(1, true, &[]), policy(2, true, &[])]);
+    assert!(!availability_withdrawn(&admitted, &wider, &named));
+    let narrower = snapshot(5, &[policy(1, true, &[""]), policy(2, true, &[])]);
+    assert!(availability_withdrawn(&admitted, &narrower, &named));
     for now in [
         policy(1, false, &["private"]),
         policy(1, true, &["private", "drafts"]),

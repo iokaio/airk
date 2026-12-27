@@ -101,7 +101,7 @@ export type Preferences = { per_page_find: PageSize; per_page_map: PageSize; she
  * available. A host passes such a reply on at once, from whichever part of a call it came.
  */
 export const accessEnd = (reply: HostReply<unknown>): HostFailure | null =>
-  reply.kind === 'signed_out' || reply.kind === 'cut_off' || reply.kind === 'refused' && (reply.code === 'scoped_read_unavailable'
+  reply.kind === 'signed_out' || reply.kind === 'cut_off' || reply.kind === 'refused' && (['scoped_read_unavailable', 'read_interrupted'].includes(reply.code)
     || reply.code === 'read_context_changed' && (reply.details as { what?: unknown } | undefined)?.what === 'scope') ? reply : null;
 
 export const SAVED_VIEW = 'airk.workbench-view/3';

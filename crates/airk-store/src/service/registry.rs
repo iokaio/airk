@@ -36,11 +36,15 @@ mod scope;
 mod write_diagnostics;
 use write_diagnostics::RegistryWrite;
 pub use write_diagnostics::{RegistryWriteTiming, with_registry_write_log};
+mod selection_recovery;
+mod settings_diagnosis;
+pub use settings_diagnosis::SettingsDiagnosis;
 mod stopped_recovery;
 pub use scope::{
     SavedReadCancel, SavedScopeExpired, SavedScopeObservation, SavedScopeResolution,
     SavedScopeStamp, source_scope_retryable,
 };
+pub use selection_recovery::RebuildStorageMissing;
 
 /// Verify the physical file set after stopped recovery. The caller owns the
 /// stopped directory. The shared index is derived, so only its name, owner,

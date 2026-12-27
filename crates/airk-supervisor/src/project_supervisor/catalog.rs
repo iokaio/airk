@@ -1370,17 +1370,16 @@ pub(super) fn execute(
                     "invalid native scoped connection budget"
                 );
                 ensure!(may_allocate, ConnectionSetupPending::Draining);
-                let (namespace, catalog_revision) = match &selection {
-                    // Exactly the grant's revision: never rolled forward (§3.2).
-                    ConnectionSelection::Selection(request) => (
-                        request.window_selection.namespace,
-                        request.selection_ref.catalog_revision,
-                    ),
+                // Check the lease before giving a hint about the catalog.
+                let (namespace, reference) = match &selection {
+                    ConnectionSelection::Selection(request) => {
+                        (request.window_selection.namespace, &request.selection_ref)
+                    }
                     ConnectionSelection::Open(request) => {
-                        (request.namespace, request.selection_ref.catalog_revision)
+                        (request.namespace, &request.selection_ref)
                     }
                 };
-                let issue = gate.begin_issue(namespace, catalog_revision)?;
+                let issue = gate.begin_selection_issue(namespace, reference)?;
                 let registry = registry.as_mut().context("catalog registry unavailable")?;
                 // The rows are those of now. When they ask about a directory that the
                 // look does not hold, they have changed since, and the caller looks

@@ -2008,7 +2008,7 @@ async fn r04_actual_setup_apply_and_receipt_preserve_data_but_not_session_identi
             refused,
             json!({
                 "schema": "airk-admin/1", "ok": false,
-                "error": {"code": code, "class": "refused", "retryable": false,
+                "error": {"code": code, "class": "refused", "retryable": code == "catalog_revision_changed",
                     "native": {"status": "failure", "code": code}}
             })
         );

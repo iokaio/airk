@@ -1270,7 +1270,9 @@ fn native_value(
         || class == ErrorClass::Refused
             && matches!(
                 code.as_str(),
-                "registry_busy" | "runtime_upgrade_in_progress"
+                "registry_busy"
+                    | "runtime_upgrade_in_progress"
+                    | airk_core::catalog_management::CatalogRevisionChanged::CODE
             );
     let envelope = FailureEnvelope {
         schema: contract::ENVELOPE_SCHEMA.to_owned(),

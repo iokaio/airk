@@ -55,6 +55,59 @@ struct InstallerProcessChecks {
         }
     }
 
+    private static func settingsJourney(_ root: URL, fixture: URL, digest: String) throws {
+        let version = try String(contentsOf: fixture.appendingPathComponent("version"), encoding: .utf8)
+        let bridge = InstallerBridge(disk: InstallerDisk(root: root, digest: digest), version: version)
+        func review() throws -> Review {
+            let invocation = try bridge.review()
+            guard case .show(.review(let review)) = InstallerDecision.assess(invocation, version: version),
+                  review.action == .newSettings else {
+                throw InstallerProblem(code: "Expected a damaged database review: \(invocation.transcript.details)")
+            }
+            return review
+        }
+        func interruptedReview() throws {
+            let invocation = try bridge.review()
+            guard case .show(.notice(.settingsInterrupted, _, _)) = InstallerDecision.assess(invocation, version: version) else {
+                throw InstallerProblem(code: "Interrupted review did not offer restore: \(invocation.transcript.details)")
+            }
+        }
+        let stopFile = fixture.appendingPathComponent("stop-at")
+        let journal = fixture.appendingPathComponent("install-pointer/settings-reset.json")
+        let plan = try review()
+        let firstStop = try String(contentsOf: fixture.appendingPathComponent("first-stop"), encoding: .utf8)
+        try Data(firstStop.utf8).write(to: stopFile, options: .atomic)
+        let stopped = try bridge.apply(plan, acceptsNewSettings: true)
+        try expect(stopped.transcript.status != 0 && !FileManager.default.fileExists(atPath: stopFile.path),
+                   "Setup did not reach the requested rename: \(stopped.transcript.details)")
+        let original = try Data(contentsOf: journal)
+        try interruptedReview()
+        let afterReview = try Data(contentsOf: journal)
+        try expect(afterReview == original, "Review changed the pending settings record")
+        try Data("restore-rename".utf8).write(to: stopFile, options: .atomic)
+        let stoppedRestore = Result { try bridge.restoreSettings() }
+        guard case .show(.notice(.settingsInterrupted, _, _)) = InstallerDecision.afterRestore(stoppedRestore) else {
+            throw InstallerProblem(code: "An interrupted restore did not offer a retry")
+        }
+        try expect(!FileManager.default.fileExists(atPath: stopFile.path), "Restore did not reach its rename")
+        try interruptedReview()
+        let restored = Result { try bridge.restoreSettings() }
+        guard case .reviewAgain = InstallerDecision.afterRestore(restored) else {
+            throw InstallerProblem(code: "Restore did not finish: \(restored)")
+        }
+        try expect(!FileManager.default.fileExists(atPath: journal.path), "The restored record remained open")
+        let planAfterRestore = try review()
+        let finished = try bridge.apply(planAfterRestore, acceptsNewSettings: true)
+        guard case .show(.finished(let result)) =
+            InstallerDecision.assess(finished, version: version, after: planAfterRestore) else {
+            throw InstallerProblem(code: "Setup did not finish after restore: \(finished.transcript.details)")
+        }
+        try expect(result.summary.contains("Setup kept the earlier folders under these new names:") &&
+                   finished.transcript.details.contains("Setup kept the earlier folders under these new names:"),
+                   "The terminal or window lost the saved folder names")
+        print("Passed interruption after \(firstStop), interrupted restore, fresh review and completed Setup.")
+    }
+
     private static func exercise(_ root: URL, _ name: String) throws {
         if name == "before-start" {
             do {
@@ -69,6 +122,10 @@ struct InstallerProcessChecks {
         }
         let wrapper = try Data(contentsOf: root.appendingPathComponent("Install AIRK.command"))
         let digest = SHA256.hash(data: wrapper).map { String(format: "%02x", $0) }.joined()
+        if name == "settings-journey" {
+            try settingsJourney(root, fixture: URL(fileURLWithPath: CommandLine.arguments[3]), digest: digest)
+            return
+        }
         let bridge = InstallerBridge(disk: InstallerDisk(root: root, digest: digest), version: "1.10.4")
         switch name {
         case "cancel-before-start", "cancel-running":

@@ -6,7 +6,8 @@ pub(super) fn fixture() -> Result<(
     super::super::super::ServiceLease,
     Incarnation,
 )> {
-    let directory = tempfile::tempdir()?;
+    // The direct VFS checks use these paths without the lease's canonicalization.
+    let directory = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
     let lease = super::super::super::ServiceLease::acquire(directory.path())?;
     Ok((directory, lease, Incarnation::from_bytes([61; 16])))
 }

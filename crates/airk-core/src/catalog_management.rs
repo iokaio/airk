@@ -16,14 +16,44 @@ pub const MAX_RECEIPT_BYTES: usize = 16 * 1024;
 /// A preview carries the operation and both sides of one complete rule set.
 pub const MAX_PREVIEW_BYTES: usize = 160 * 1024;
 
+/// Read guidance for a verified catalog fence before query submission.
+pub const CATALOG_SAVE_READ_CODE: &str = "catalog_admission_pending";
+pub const CATALOG_SAVE_READ_MESSAGE: &str =
+    "AIRK is saving a change to your folders or access. Try again in a few seconds.";
+pub const POLICY_APPLYING_READ_CODE: &str = "policy_applying";
+pub const POLICY_APPLYING_READ_MESSAGE: &str =
+    "AIRK is applying a change to this folder. Try again when its job has finished.";
+pub const READ_INTERRUPTED_CODE: &str = "read_interrupted";
+pub const READ_INTERRUPTED_MESSAGE: &str = "The read was interrupted. Run a new read.";
+
+pub fn catalog_read_retry_message(code: &str) -> Option<&'static str> {
+    match code {
+        CATALOG_SAVE_READ_CODE => Some(CATALOG_SAVE_READ_MESSAGE),
+        POLICY_APPLYING_READ_CODE => Some(POLICY_APPLYING_READ_MESSAGE),
+        CatalogRevisionChanged::CODE => Some(CatalogRevisionChanged::REFRESH_MESSAGE),
+        READ_INTERRUPTED_CODE => Some(READ_INTERRUPTED_MESSAGE),
+        _ => None,
+    }
+}
+
+/// A read of a folder whose saving state was verified for its owner.
+#[derive(Debug)]
+pub struct FolderSaveReadPending;
+
+impl std::fmt::Display for FolderSaveReadPending {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(POLICY_APPLYING_READ_CODE)
+    }
+}
+impl std::error::Error for FolderSaveReadPending {}
+
 /// The catalog no longer matches the revision the caller reviewed.
 #[derive(Debug)]
 pub struct CatalogRevisionChanged;
 
 impl CatalogRevisionChanged {
     pub const CODE: &str = "catalog_revision_changed";
-    pub const REFRESH_MESSAGE: &str =
-        "The index library changed. Refresh the library and select the scope again.";
+    pub const REFRESH_MESSAGE: &str = "The folder list changed. Try again.";
 }
 
 impl std::fmt::Display for CatalogRevisionChanged {

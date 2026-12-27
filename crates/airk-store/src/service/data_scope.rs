@@ -202,6 +202,21 @@ pub fn has_saved_binding(data: &Path, control: &Path, namespace: Incarnation) ->
     exists(&data.join(OWNER))
 }
 
+/// A recorded data binding still proves its state path after settings loss.
+/// An unbound root only counts when it has entries in the native index directory.
+pub fn has_settings_reset_data(data: &Path, control: &Path) -> Result<bool> {
+    let path = data.join(OWNER);
+    if exists(&path)? {
+        let scope: Scope = serde_json::from_slice(&read(&path)?)?;
+        return has_saved_binding(data, control, scope.namespace);
+    }
+    match fresh_namespace(data) {
+        Ok(()) => Ok(false),
+        Err(error) if error.is::<UnboundDataRoot>() => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
 /// Recognize only the bounded native shape of an interrupted initial claim.
 /// This is not ownership or admission: callers must already retain the exact
 /// saved setup reservation and its project lease before attempting `bind`.

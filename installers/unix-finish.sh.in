@@ -10,7 +10,16 @@ run_initial_prepare() {
         set -- "$@" --review-data-base "$review_data_base" --review-state-base "$review_state_base" \
             --review-cache-base "$review_cache_base" --review-logs-base "$review_logs_base"
     fi
+    [ "${confirmed_settings_reset:-false}" = false ] || set -- "$@" --confirm-damaged-state-reset
     "$@" >"$work/setup.out"
+}
+
+restore_interrupted_settings() {
+    if [ "$restore_settings_only" = true ] ||
+        { [ "$review_only" = false ] && [ "$interactive" = true ]; }; then
+        "$image" __airk_role setup --operation "$operation" --restore-settings-folders || return $?
+    fi
+    [ "$restore_settings_only" = false ] || exit 0
 }
 
 json_path() {
@@ -151,6 +160,10 @@ hand_over() {
             run_state=review
             exit 0
         fi
+        if [ -n "${approved_action:-}" ] && [ -f "$folder/error.txt" ] &&
+            command grep -q '^setup_review_changed:' "$folder/error.txt"; then
+            fail 'setup_action_changed: the approved settings review no longer matches. Review setup again.'
+        fi
     fi
     exit "$handed_status"
 }
@@ -173,7 +186,29 @@ finished_by_another() {
 # Compare what native setup offers now with what the caller approved earlier.
 settle_action() {
     read_plan_field action; plan_action=$plan_value
-    case $plan_action in install|reuse|repair|upgrade|replace) ;; *) fail 'invalid native setup action.' ;; esac
+    case $plan_action in install|reuse|repair|upgrade|replace|new-settings) ;; *) fail 'invalid native setup action.' ;; esac
+    if [ -n "${expected_settings_review:-}" ]; then
+        [ "$approved_action" = "$plan_action" ] \
+            || fail "setup_action_changed: you approved $approved_action, but setup now offers $plan_action. Review setup again."
+        read_plan_field settings-review-sha256
+        [ "$plan_value" = "$expected_settings_review" ] \
+            || fail 'setup_action_changed: the approved settings review no longer matches. Review setup again.'
+    fi
+    if [ "$plan_action" = new-settings ]; then
+        if [ "$approved_action" = new-settings ]; then
+            confirmed_settings_reset=true
+        elif [ "$interactive" = true ] && [ -z "$approved_action" ]; then
+            printf 'Type "yes" to start with new AIRK settings: ' >&2
+            IFS= read -r reply || reply=''
+            [ "$reply" = yes ] || fail 'cancelled; nothing was changed.'
+            confirmed_settings_reset=true
+        else
+            fail 'state_database_damaged: The AIRK settings database is damaged. Review Setup, then approve starting with new settings. Nothing was changed.'
+        fi
+        return 0
+    fi
+    [ "$approved_action" != new-settings ] \
+        || fail "setup_action_changed: you approved new-settings, but setup now offers $plan_action. Review setup again."
     if [ -n "$approved_action" ]; then
         [ "$approved_action:$plan_action" != repair:reuse ] || return 0
         [ "$plan_action" != reuse ] || keep_installation
@@ -295,6 +330,7 @@ airk_finish() (
                     finish_keeps=$("$image" __airk_role setup --operation "$operation" --recovery-field keeps-indexes 2>/dev/null) || finish_keeps=''
                 fi
                 case $finish_keeps in
+                    false) ;; # Native Setup already printed the saved folders and new-settings disclosure.
                     true)
                         printf '%s\n' 'Your indexes and saved service settings were kept.' ;;
                     reindex|reindex_refused)

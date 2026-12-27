@@ -8,6 +8,8 @@ use std::{
     sync::Arc,
 };
 
+pub(crate) const CURRENT_GATE_DIRECTORY: &str = ".current-gates";
+
 pub(crate) struct Gate {
     file: File,
     directory: PathBuf,
@@ -54,7 +56,7 @@ fn open(store: &FileStore) -> Result<File> {
         managed.logical.parent().context("gate parent missing")?
     };
     let name = managed.slot.unwrap_or(managed.collection).to_owned();
-    let locks = parent.join(".current-gates");
+    let locks = parent.join(CURRENT_GATE_DIRECTORY);
     fs::create_dir_all(&locks)?;
     for path in [parent.to_path_buf(), directory, locks.clone()] {
         ensure!(
@@ -125,7 +127,7 @@ impl Gate {
         } else {
             managed.logical.parent().context("gate parent missing")?
         };
-        let locks = parent.join(".current-gates");
+        let locks = parent.join(CURRENT_GATE_DIRECTORY);
         let md = fs::symlink_metadata(&locks)?;
         ensure!(
             md.is_dir() && !md.file_type().is_symlink(),
@@ -188,7 +190,7 @@ impl Gate {
             file_identity(&advisory)? == file_identity(&writer._file)?,
             "retained writer advisory object changed"
         );
-        let gates = logical.create_dir(OsStr::new(".current-gates"))?;
+        let gates = logical.create_dir(OsStr::new(CURRENT_GATE_DIRECTORY))?;
         let slot = selected
             .slot
             .context("retained slot requires native incarnation")?;

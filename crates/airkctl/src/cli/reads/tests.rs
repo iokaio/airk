@@ -1559,6 +1559,14 @@ fn coverage_gaps_say_what_is_missing_in_plain_words() {
     let id = "idx_02020202020202020202020202020202";
     for (gap, text) in [
         (
+            json!({"reason": "member_unavailable", "index_id": id, "cause": "policy_applying"}),
+            format!("{id}: AIRK is applying a change to this folder. Try again when its job has finished."),
+        ),
+        (
+            json!({"reason": "member_unavailable", "index_id": id, "cause": "unrecognized"}),
+            format!("{id} could not be read"),
+        ),
+        (
             json!({"reason": "member_unavailable", "index_id": id, "cause": "not_indexed"}),
             format!("{id} is not indexed yet (see `airk index status --in {id}`)"),
         ),

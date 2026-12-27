@@ -46,6 +46,9 @@ test('every failure of the contract says what to do, and an index that is kept i
     ['source_unavailable', /Refresh when it is back, or remove it/, false],
     ['source_changed', /Remove it and add the right one/, false],
     ['source_limit_exceeded', /Exclude some of it, then refresh/, false],
+    ['ignore_control_git_reference', /Run git status there to see if the link is broken/, false],
+    ['ignore_control_git_layout', /Remove the exclusions of this folder to index it\./, false],
+    ['ignore_control_git_unreadable', /Another program may be using them/, false],
     ['protected_source_boundary', /Exclude that part, then refresh/, false],
     ['storage_full', /Free some space, then refresh/, false],
     ['storage_quota_reached', /Exclude some of the folder, then refresh/, false],
@@ -65,6 +68,22 @@ test('every failure of the contract says what to do, and an index that is kept i
     }
     assert.match(kept.text, /The previous index is kept\.$/, code);
     assert.doesNotMatch(none.text, /previous index/, code);
+  }
+});
+
+test('a missing index blocks refresh and unverified settings still offer a rebuild', () => {
+  const health = code => healthOf(missing({ state: 'unknown', failure: 'reconciliation_failed' },
+    { index_error: { code, message: 'The rebuild was refused.' } }), null, null, UNREAD);
+  const lost = health('rebuild_index_storage_missing');
+  assert.equal(lost.storageMissing, true);
+  assert.equal(lost.needsRebuild, false);
+  for (const code of [
+    'rebuild_source_folders_unverified', 'rebuild_exclusions_unverified',
+    'rebuild_folder_change_unverified', 'rebuild_scan_limits_unverified',
+    'rebuild_inspection_unverified', 'rebuild_settings_unverified',
+  ]) {
+    assert.equal(health(code).storageMissing, false, code);
+    assert.equal(health(code).needsRebuild, true, code);
   }
 });
 
@@ -845,4 +864,22 @@ test('#19 files_in_use freshness never shows unqualified Ready, exposes inUseCou
     heldFailureFirst.text,
     'Another program is using a file that AIRK needs. Close the program, then try again.',
   );
+});
+
+test('a rebuild waiting for its source, a terminal refusal and a published rebuild have distinct status', () => {
+  const waiting = 'The source folder is unavailable. AIRK is waiting for it to return.';
+  const pending = { pending_job: { id: 'rebuild', kind: 'rebuild', state: 'pending', work: 'indexing' } };
+  const source = healthOf(missing(null, { index_error: { code: 'source_unavailable', retryable: true, message: waiting } }), pending, null, UNREAD);
+  assert.equal(source.label, 'Updating');
+  assert.equal(source.text, waiting);
+  assert.equal(source.searchable, false);
+  const failure = 'The stored index of this folder is missing, so AIRK did not rebuild it. Remove the folder, then add it again with a new name.';
+  const refused = healthOf(missing(null, { index_error: { code: 'rebuild_index_storage_missing', message: failure } }), null, null, UNREAD);
+  assert.equal(refused.label, 'Failed');
+  assert.equal(refused.text, failure);
+  const rebuilt = healthOf(indexed({ state: 'current' }), {
+    observation: { job: { id: 'rebuild', kind: 'repair', state: 'succeeded', work: 'indexing' } },
+  }, null, UNREAD);
+  assert.equal(rebuilt.label, 'Ready');
+  assert.equal(rebuilt.searchable, true);
 });

@@ -41,12 +41,12 @@ pub use crate::in_use_files::ContentStaleness;
 #[serde(tag = "reason", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CoverageGap {
     /// A selected folder gave no evidence. `cause` says why, only to the owner
-    /// and only when the folder itself answered; a worker that failed has none.
+    /// and only when the index state or its policy application was proved.
     MemberUnavailable {
         index_id: IndexId,
         #[serde(
             default,
-            deserialize_with = "stated",
+            deserialize_with = "read_member_cause",
             skip_serializing_if = "Option::is_none"
         )]
         cause: Option<UnavailableCause>,
@@ -168,6 +168,19 @@ pub enum CoverageGap {
 pub enum UnavailableCause {
     /// Nothing of the folder was published yet.
     NotIndexed,
+    /// An owner's saved folder policy is still being applied.
+    PolicyApplying,
+}
+
+// A reader with an older list of causes can still show the generic gap.
+fn read_member_cause<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<UnavailableCause>, D::Error> {
+    Ok(match String::deserialize(deserializer)?.as_str() {
+        "not_indexed" => Some(UnavailableCause::NotIndexed),
+        "policy_applying" => Some(UnavailableCause::PolicyApplying),
+        _ => None,
+    })
 }
 
 /// A field that is either absent or has a value, and is never null.

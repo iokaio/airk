@@ -185,7 +185,7 @@ impl Collection {
     }
 }
 
-fn capture_files(source: &FileStore, root: &str) -> Result<Vec<CapturedSettingFile>> {
+pub(super) fn capture_files(source: &FileStore, root: &str) -> Result<Vec<CapturedSettingFile>> {
     let directory = crate::store_fs::SetupDirectory::open_canonical(source.directory())?;
     // Unknown future policy files cannot silently disappear from this explicit
     // catalog. Inspect names only; never discover sources from this directory.
@@ -232,7 +232,12 @@ fn capture_files(source: &FileStore, root: &str) -> Result<Vec<CapturedSettingFi
     Ok(result)
 }
 
-fn validate_envelope(name: &str, bytes: &[u8], root: &str, collection: &str) -> Result<()> {
+pub(super) fn validate_envelope(
+    name: &str,
+    bytes: &[u8],
+    root: &str,
+    collection: &str,
+) -> Result<()> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Policy {

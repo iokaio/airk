@@ -5317,7 +5317,26 @@ mod surface_closure {
                 json!({"index_id":index}),
             )
         };
-        let present = ordinary_status().await?;
+        // The policy receipt is durable before the worker's last job sample clears.
+        // Compare the rename against ordinary status after that exact job leaves.
+        let applying_job = json!(saved.job);
+        let present = tokio::time::timeout(Duration::from_secs(60), async {
+            let mut polls = tokio::time::interval(Duration::from_millis(100));
+            loop {
+                polls.tick().await;
+                let reply = ordinary_status().await?;
+                let status = body(&reply["result"])?;
+                let Some(job) = status["freshness"].get("job") else {
+                    return Ok::<_, anyhow::Error>(reply);
+                };
+                ensure!(
+                    job["job_id"] == applying_job,
+                    "unexpected job before the rename: {job}"
+                );
+            }
+        })
+        .await
+        .context("the completed exclusion job stayed in ordinary index status")??;
 
         fs::rename(root.join("private"), root.join("renamed"))?;
         let expected = json!({"total":1,"truncated":false,"paths":[place(&fixture,2,"private")]});

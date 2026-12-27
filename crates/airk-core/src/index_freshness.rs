@@ -90,6 +90,9 @@ pub enum FailureCode {
     SourceChanged,
     SourceLimitExceeded,
     SourceFileInUse,
+    IgnoreControlGitReference,
+    IgnoreControlGitLayout,
+    IgnoreControlGitUnreadable,
     ProtectedSourceBoundary,
     StorageFull,
     StorageQuotaReached,
@@ -108,6 +111,11 @@ impl FailureCode {
             "source_unavailable" => Self::SourceUnavailable,
             "source_root_changed" => Self::SourceChanged,
             "source_file_in_use" => Self::SourceFileInUse,
+            "ignore_control_git_reference" => Self::IgnoreControlGitReference,
+            "ignore_control_git_layout" | "ignore_control_git_name_equivalence" => {
+                Self::IgnoreControlGitLayout
+            }
+            "ignore_control_git_unreadable" => Self::IgnoreControlGitUnreadable,
             "protected_source_boundary" => Self::ProtectedSourceBoundary,
             "physical_storage_headroom" | "filesystem_storage_full" | "sqlite_storage_full" => {
                 Self::StorageFull
@@ -127,6 +135,32 @@ impl FailureCode {
             }
             code if code.ends_with("index_retained_evidence_damaged") => Self::IndexDamaged,
             _ => Self::RefreshFailed,
+        }
+    }
+    /// Retain the specific name-equivalence guidance where the raw job code
+    /// is available. The public freshness enum has a single layout category.
+    pub fn git_job_message(code: &str) -> Option<&'static str> {
+        if code == "ignore_control_git_name_equivalence" {
+            return Some(
+                "AIRK cannot use exclusions with this Git folder yet, because the names of its folders contain letters that AIRK cannot compare safely. AIRK did not index the folder.",
+            );
+        }
+        Self::of_job(code).git_message()
+    }
+
+    /// Safe guidance for a failed linked Git exclusion check.
+    pub fn git_message(self) -> Option<&'static str> {
+        match self {
+            Self::IgnoreControlGitReference => Some(
+                "AIRK could not check the Git link of this worktree or submodule, so it did not index the folder. Run git status there to see if the link is broken.",
+            ),
+            Self::IgnoreControlGitLayout => Some(
+                "AIRK cannot use exclusions with this Git folder layout yet, so it did not index the folder. Remove the exclusions of this folder to index it.",
+            ),
+            Self::IgnoreControlGitUnreadable => Some(
+                "AIRK could not read the Git files of this folder. Another program may be using them. Try again shortly.",
+            ),
+            _ => None,
         }
     }
 }

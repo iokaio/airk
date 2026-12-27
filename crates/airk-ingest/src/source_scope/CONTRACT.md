@@ -121,8 +121,9 @@ is never probed, counted or named.
 
 The probe reads a marker file through the no-follow source reader, checks its
 form and drops the bytes. It never follows, stores, logs or returns the target.
-The ordinary ignore adapter, used where no index exclusion applies, still
-resolves a worktree's shared `info/exclude` as Git does.
+The ordinary ignore adapter runs where no index exclusion applies. A file
+named only in the shared `info/exclude` of a worktree or submodule remains
+eligible for indexing on this path.
 
 Each check looks at one entry itself and not at what it links to. The checks of
 `.git`, `HEAD` and `commondir` are separate, and the directory is not held open
@@ -166,15 +167,28 @@ decides this (`marked_folder`), and the tests are in
 
 ### A branch whose own rules are unavailable
 
-With active index exclusions, the protected matcher refuses a `.git` that is a
-file, a link or a directory with a `commondir`, because it cannot qualify the
-rules behind it. A `commondir` that is a link counts even when its target is
-missing. A `.git` or `commondir` that cannot be inspected is treated like a
-reference and never as absent. This used
-to end the whole scan of any folder that contained a worktree or submodule, and
-the matcher then refused every later path.
+With active index exclusions, a Git marker at the selected root or above it
+can supply its repository's `info/exclude`. The protected matcher qualifies
+the real local Git metadata path without following filesystem links. For a
+linked worktree it checks the marker's backlink and common directory. For a
+submodule it verifies the saved worktree path and requires a metadata directory
+under `modules` in a containing repository's Git directory or proved worktree
+record. A marker can also name an unredirected Git directory below its own
+folder. Only the bounded Git controls needed for those checks and the ignore
+match are read. The qualified Git directories are excluded as source evidence.
+A checkout proved by a backlink remains eligible below a Git directory.
+The enclosing administrative directories keep their `.airkignore` and
+`.ignore` rules on the way to that checkout. They supply no `.gitignore` or
+`info/exclude` rules of their own. A checkout still uses its proved Git
+directory's shared `info/exclude`. An explicit source inside Git metadata
+without a proved checkout fails as an unsupported layout.
+Marker changes in watched folders trigger a scan. A change to shared
+`info/exclude` waits for the next periodic full scan, which includes the rules
+in the file check stamp. Broken links, unsupported layouts (including name
+equivalence that the source policy cannot prove), and unavailable controls
+give separate failure reasons when they govern the root.
 
-A nested directory of that kind is now withheld as one branch. The walk does not
+A nested reference below the selected root is withheld as one branch. The walk does not
 enter it. It records the gap `ignore_rules_unavailable` and a skipped entry with
 the same code. No rule of the branch was read, so the matchers of its siblings
 are unaffected. Every user of the matcher treats the branch alike:
@@ -348,8 +362,7 @@ third time.
   part of a control the protected one cannot reproduce (a line it cannot
   parse, bytes that are not UTF-8, an excludes value that is not one plain
   path or names `~` without a home directory), the protected walker refuses.
-  If it withholds a branch (a `.git` file or link, as in
-  a submodule or a worktree) or refuses (a control that cannot be read, is not
+  If it withholds a branch (a nested `.git` file or link) or refuses (a control that cannot be read, is not
   UTF-8 or is over 64 KiB, the directory or control budget, an excludes
   setting that is not one plain path), the scan repeats the walk as the
   ordinary one in the same job, opens every file and keeps no values

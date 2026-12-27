@@ -1217,7 +1217,11 @@ impl Worker {
                 let restart = restart_code(&code);
                 effects.restart_suspected |= restart;
                 Err(Refusal {
-                    retryable: restart || code == "registry_busy",
+                    retryable: restart
+                        || matches!(
+                            code.as_str(),
+                            "registry_busy" | "catalog_admission_pending" | "catalog_clock_pending"
+                        ),
                     code,
                 })
             }

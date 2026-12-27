@@ -60,5 +60,5 @@ Older documents use earlier names, and an automated rename left some passages am
 1. When two documents disagree, the order of authority is: the owning `CONTRACT.md` and the code, then the numbered decisions with a later one over an earlier one, then product and architecture pages, then everything dated.
 2. A date in a page's opening lines is a warning. Text below a "historical" or "dated" notice describes that date.
 3. "Implemented", "candidate" and "built" do not mean published. Section 3 of the [history](../HISTORY.md#3-release-records) states what each release record claims.
-4. The root [README.md](../../README.md) describes AIRK 1.10.3. The [release index](../releases/README.md) and the [history](../HISTORY.md) record earlier versions.
+4. The root [README.md](../../README.md) describes AIRK 1.10.4. The [release index](../releases/README.md) and the [history](../HISTORY.md) record earlier versions.
 5. Older documents used 1.9.0 for development checkpoints. The release notes identify the release source, gate and publication status. [1.9.0 release notes](../releases/release-1.9.0.md)

@@ -417,9 +417,9 @@ impl PruneObservation {
         assert_eq!(
             agent_parity_body(reply)?,
             json!({"error":{
-                "code":"scoped_read_unavailable",
-                "message":"Nothing that agents may read is there. Check the path, or ask the user to check the default search location and Available to AI agents in Admin.",
-                "retryable":false
+                "code":"read_interrupted",
+                "message":"The read was interrupted. Run a new read.",
+                "retryable":true
             }})
         );
         Ok(true)

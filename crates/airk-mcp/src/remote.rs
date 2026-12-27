@@ -198,6 +198,12 @@ pub fn scoped_scope_setup_failure(
         body["error"]["native_control_response"] = response;
     }
     if retryable {
+        use airk_core::catalog_management::*;
+        if let Some(message) = catalog_read_retry_message(code).or_else(|| {
+            (code == "catalog_clock_pending").then_some("The service is busy. Try again.")
+        }) {
+            body["error"]["message"] = message.into();
+        }
         body["error"]["retry_after_ms"] = 100.into();
         body["error"]["fresh_brokerage_required"] = true.into();
     }

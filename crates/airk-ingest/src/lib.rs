@@ -53,6 +53,7 @@ mod notebook;
 pub mod observations;
 pub mod permanent_policy;
 mod policy_ignore;
+pub use policy_ignore::GitReferenceFailure;
 pub mod priority;
 mod project_build;
 mod project_schemas;

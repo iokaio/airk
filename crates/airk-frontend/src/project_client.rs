@@ -92,7 +92,16 @@ fn selection_setup_rejection(
     if let Some(rejection) = restart_exhausted_rejection(error, Some(&scope)) {
         return rejection;
     }
-    let code = if airk_store::service::registry::source_scope_retryable(error) {
+    use airk_core::catalog_management::{CATALOG_SAVE_READ_CODE, POLICY_APPLYING_READ_CODE};
+    let code = if error.is::<airk_core::catalog_management::FolderSaveReadPending>() {
+        POLICY_APPLYING_READ_CODE
+    } else if error.is::<airk_catalog_control::catalog_admission::CatalogAdmissionPending>() {
+        CATALOG_SAVE_READ_CODE
+    } else if error.is::<airk_catalog_control::catalog_coordinator::CatalogRevisionChanged>() {
+        airk_core::catalog_management::CatalogRevisionChanged::CODE
+    } else if error.is::<airk_catalog_control::catalog_coordinator::CatalogClockPending>() {
+        "catalog_clock_pending"
+    } else if airk_store::service::registry::source_scope_retryable(error) {
         "registry_busy"
     } else {
         "scoped_connection_unavailable"
@@ -117,6 +126,8 @@ fn setup_log_code(error: &anyhow::Error) -> String {
         error.downcast_ref::<airk_supervisor::project_supervisor::ConnectionSetupPending>()
     {
         pending.code()
+    } else if error.is::<airk_core::catalog_management::FolderSaveReadPending>() {
+        airk_core::catalog_management::POLICY_APPLYING_READ_CODE
     } else if error.is::<airk_catalog_control::catalog_coordinator::CatalogRevisionChanged>() {
         "catalog_revision_changed"
     } else if error.is::<airk_catalog_control::catalog_coordinator::CatalogClockPending>() {
@@ -164,6 +175,7 @@ fn setup_retryable(error: &anyhow::Error) -> bool {
         return false;
     }
     error.is::<RetrySetup>()
+        || error.is::<airk_core::catalog_management::FolderSaveReadPending>()
         || airk_store::service::registry::source_scope_retryable(error)
         // The in-process selection and open admissions return these typed
         // pre-query transients (change-log entry 67); a refusal stays final.
@@ -274,9 +286,20 @@ fn setup_rejection(error: &anyhow::Error) -> Option<serde_json::Value> {
     if !setup_retryable(error) {
         return None;
     }
-    let detail = serde_json::json!({"error":{"code":"direct_query_setup","reason":"busy",
+    use airk_core::catalog_management::{self, CatalogRevisionChanged};
+    let code = if error.is::<airk_catalog_control::catalog_coordinator::CatalogRevisionChanged>() {
+        CatalogRevisionChanged::CODE
+    } else if error.is::<airk_catalog_control::catalog_admission::CatalogAdmissionPending>() {
+        catalog_management::CATALOG_SAVE_READ_CODE
+    } else {
+        "direct_query_setup"
+    };
+    let mut detail = serde_json::json!({"error":{"code":code,"reason":"busy",
         "query_submitted":false,"retryable":true,"retry_after_ms":100,
         "fresh_brokerage_required":true}});
+    if let Some(message) = catalog_management::catalog_read_retry_message(code) {
+        detail["error"]["message"] = message.into();
+    }
     Some(serde_json::json!({"content":[{"type":"text","text":detail.to_string()}],"isError":true}))
 }
 
@@ -371,6 +394,21 @@ impl Connection {
         let response = control_client::request(root, ControlMethod::Connect { project }).await?;
         let (role, grant) = match response {
             ControlResponse::Connection { role, grant } => (role, grant),
+            ControlResponse::Retry(retry)
+                if retry.code == airk_core::catalog_management::CATALOG_SAVE_READ_CODE =>
+            {
+                return Err(
+                    airk_catalog_control::catalog_admission::CatalogAdmissionPending.into(),
+                );
+            }
+            ControlResponse::Failure { code }
+            | ControlResponse::Retry(airk_core::service::ManagementRetry { code, .. })
+                if code == airk_core::catalog_management::CatalogRevisionChanged::CODE =>
+            {
+                return Err(
+                    airk_catalog_control::catalog_coordinator::CatalogRevisionChanged.into(),
+                );
+            }
             ControlResponse::Failure { code } if code == "scoped_read_unavailable" => {
                 return Err(airk_core::scoped_reads::ScopeReadRefused.into());
             }
@@ -391,9 +429,9 @@ impl Connection {
                         | "project_starting_or_unavailable"
                         | "project_unavailable_or_busy"
                         | "previous_workers_draining"
-                        | "catalog_revision_changed"
                         | "catalog_clock_pending"
                         | "catalog_connection_busy"
+                        | "catalog_admission_pending"
                         | "project_capacity_busy"
                         | "project_restart_backoff"
                 ) =>
@@ -460,6 +498,11 @@ impl Connection {
             Duration::from_millis(100)..=backoff_ceiling,
             |error| {
                 !(single_index_status && waiting_for_resident_memory(error))
+                    && !error.is::<airk_core::catalog_management::FolderSaveReadPending>()
+                    && !error
+                        .is::<airk_catalog_control::catalog_admission::CatalogAdmissionPending>()
+                    && !error
+                        .is::<airk_catalog_control::catalog_coordinator::CatalogRevisionChanged>()
                     && setup_retryable(error)
             },
         )

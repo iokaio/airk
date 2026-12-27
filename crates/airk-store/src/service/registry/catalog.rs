@@ -482,3 +482,54 @@ impl ServiceRegistry {
 
 #[cfg(test)]
 mod tests;
+
+fn pending_folder_fence(db: &Connection, index: &str) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM index_operation_receipts
+         WHERE kind='catalog_management_fenced' AND stage<>'metadata_applied'
+           AND json_extract(payload,'$.request.operation.id')=?1
+           AND json_extract(payload,'$.request.operation.operation')
+               IN ('change_index_policy','begin_index_source_change','retire_index','set_agent_availability'))",
+        [index],
+        |row| row.get(0),
+    )?)
+}
+
+/// Registry authority for recovering an existing selection, with the catalog
+/// stable under the caller's write transaction and the project lease held.
+pub(super) fn repair_selection_sources(
+    db: &Connection,
+    project: airk_core::service::ProjectBinding,
+) -> Result<(
+    Vec<airk_core::source_policy::SourceRoot>,
+    Option<airk_core::catalog_policy::PolicySnapshot>,
+)> {
+    use crate::service::collection::SelectionSettingsUnverified;
+    let state = operations::ready(db)?;
+    ensure!(
+        state.authority_contract == 1 && state.policy_contract <= SUPPORTED_POLICY_CONTRACT,
+        SelectionSettingsUnverified("source folders")
+    );
+    let id: Option<String> = db.query_row(
+        "SELECT i.id FROM index_definitions i JOIN projects p ON p.binding=i.active_registration
+         WHERE i.legacy_binding=?1 AND i.active_registration=?1 AND p.registered=1
+           AND i.tombstone=0 AND i.source_import_state='complete'",
+        [project.to_string()], |row| row.get(0),
+    ).optional()?;
+    let id = id.ok_or(SelectionSettingsUnverified("source folders"))?;
+    let pending = pending_folder_fence(db, &id)?;
+    ensure!(
+        !pending,
+        SelectionSettingsUnverified("waiting folder change")
+    );
+    let id = id.parse()?;
+    let roots = policy::source_roots(db, id)?;
+    let policy = policy::snapshot(db, id)?;
+    ensure!(
+        policy
+            .as_ref()
+            .is_none_or(|snapshot| snapshot.policy.roots == roots),
+        SelectionSettingsUnverified("source folders")
+    );
+    Ok((roots, policy))
+}

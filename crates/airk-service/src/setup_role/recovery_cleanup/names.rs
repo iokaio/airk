@@ -52,7 +52,7 @@ pub(super) fn directory(
 pub(super) fn file(host: Host, layout: Layout, path: &Path, name: &str, retiring: bool) -> bool {
     if retiring {
         return match layout {
-            Layout::Root => host == Host::Windows && name == OUTCOME,
+            Layout::Root => host == Host::Windows && matches!(name, OUTCOME | "airk-setup.exe"),
             Layout::Operation | Layout::Projection => name == REQUEST,
             _ => false,
         };
@@ -60,10 +60,12 @@ pub(super) fn file(host: Host, layout: Layout, path: &Path, name: &str, retiring
     match layout {
         Layout::CleanupStage => host == Host::Windows && name == "airk-setup.exe",
         Layout::Root => match host {
-            Host::Windows => matches!(
-                name,
-                "airk-setup.exe" | OUTCOME | "headless-setup.exe" | RELAY_LOG
-            ),
+            Host::Windows => {
+                matches!(
+                    name,
+                    "airk-setup.exe" | OUTCOME | "headless-setup.exe" | RELAY_LOG
+                ) || completion_staging(name)
+            }
             Host::Linux => matches!(
                 name,
                 "airk-setup" | "setup.out" | "setup.err" | "report.err"
@@ -81,6 +83,31 @@ pub(super) fn file(host: Host, layout: Layout, path: &Path, name: &str, retiring
                 || host != Host::Windows && name == "wrapper-started"
         }
     }
+}
+
+/// Exact private-record staging name. The name is only a candidate; its
+/// contents and completed operation are checked by the cleanup scan.
+pub(super) fn completion_staging(name: &str) -> bool {
+    let Some(fields) = name
+        .strip_prefix(".airk-private-")
+        .and_then(|name| name.strip_suffix(".tmp"))
+    else {
+        return false;
+    };
+    let mut fields = fields.split('-');
+    let (Some(pid), Some(stamp), Some(counter), None) =
+        (fields.next(), fields.next(), fields.next(), fields.next())
+    else {
+        return false;
+    };
+    pid.parse::<u32>()
+        .is_ok_and(|n| n > 0 && n.to_string() == pid)
+        && stamp
+            .parse::<u128>()
+            .is_ok_and(|n| n > 0 && n.to_string() == stamp)
+        && counter
+            .parse::<u64>()
+            .is_ok_and(|n| n.to_string() == counter)
 }
 
 fn bundle_entry(path: &Path, directory: bool) -> bool {
@@ -119,6 +146,9 @@ fn operation_file(name: &str) -> bool {
             | "plan-has-location-problems.txt"
             | "plan-has-blockers.txt"
             | "plan-needs-predecessor-acknowledgement.txt"
+            | "plan-needs-state-reset-confirmation.txt"
+            | "plan-settings-review-sha256.txt"
+            | "settings-reset-review.json"
             | "plan-location-program.txt"
             | "plan-location-data.txt"
             | "plan-location-state.txt"

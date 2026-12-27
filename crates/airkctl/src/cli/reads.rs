@@ -21,14 +21,19 @@ use crate::{
     service::ServiceControl,
 };
 use airk_core::{
+    catalog_management::{CatalogEntity, CatalogItem},
     evidence_read::{EvidenceReadReply, EvidenceReadRequest},
+    evidence_report::{CoverageGap, ReadStatus, UnavailableCause},
+    index_catalog::IndexId,
     location_tree::{
         LocationTreeInput, LocationTreeRequest, RequestedLimits, TREE_OPERATION, TREE_TIME_MS,
     },
     read_attempt::{READ_DELIVERY_OVERHEAD, ReadAttemptBudget},
+    service::{ControlMethod, ControlResponse},
 };
 use native::{Attempts, Lines, Pipe, Target};
 use std::{
+    collections::BTreeMap,
     io::Write,
     path::PathBuf,
     time::{Duration, Instant},
@@ -40,7 +45,7 @@ mod overview;
 mod refresh;
 mod view;
 pub(super) use native::scoped;
-pub(super) use view::header;
+pub(super) use view::header_with_names;
 
 #[cfg(test)]
 pub(super) mod tests;
@@ -315,12 +320,18 @@ fn run_read_on<P: Pipe>(
         // A request the native read would refuse stops before any service contact.
         native::operation(&read.request)?;
         let target = target(cx, command, &read.scope)?;
-        let reply = serve(cx, &read, &target, &mut connect()?)
-            .map_err(|failure| scoped(failure, command))?;
-        Ok((read, reply))
+        let mut pipe = connect()?;
+        let reply =
+            serve(cx, &read, &target, &mut pipe).map_err(|failure| scoped(failure, command))?;
+        let folder_names = if read.format == Format::Json {
+            BTreeMap::new()
+        } else {
+            policy_folder_names(|| pipe.native(), &reply.status)
+        };
+        Ok((read, reply, folder_names))
     });
     match served {
-        Ok((read, reply)) => present(cx, selection, &read, &reply),
+        Ok((read, reply, folder_names)) => present(cx, selection, &read, &reply, &folder_names),
         Err(failure) => fail(cx, command, format, &failure),
     }
 }
@@ -452,6 +463,39 @@ fn admitted(selection: &Selection) -> Result<ServiceControl, CliFailure> {
         .map_err(CliFailure::from)
 }
 
+/// The owner's current catalog names for folders absent from the read roster.
+pub(super) fn policy_folder_names<'a>(
+    native: impl Fn() -> &'a dyn manage::Native,
+    status: &ReadStatus,
+) -> BTreeMap<IndexId, String> {
+    status
+        .coverage_gaps
+        .iter()
+        .filter_map(|gap| {
+            let CoverageGap::MemberUnavailable {
+                index_id,
+                cause: Some(UnavailableCause::PolicyApplying),
+            } = gap
+            else {
+                return None;
+            };
+            let ControlResponse::CatalogDetail { detail, .. } = native()
+                .ask(ControlMethod::CatalogDetail {
+                    entity: CatalogEntity::Index { id: *index_id },
+                    expected_catalog_revision: None,
+                })
+                .ok()?
+            else {
+                return None;
+            };
+            let Some(CatalogItem::Index(index)) = detail.item else {
+                return None;
+            };
+            (index.id == *index_id && !index.tombstone).then_some((*index_id, index.name))
+        })
+        .collect()
+}
+
 /// Write a delivered reply. A strict failure still writes the permitted data:
 /// in JSON inside the one envelope, otherwise on stdout before its message.
 fn present(
@@ -459,6 +503,7 @@ fn present(
     selection: &Selection,
     read: &CheckedRead,
     reply: &EvidenceReadReply,
+    folder_names: &BTreeMap<IndexId, String>,
 ) -> u8 {
     let command = read.request.command();
     if let Some(positions) = &read.select
@@ -477,8 +522,8 @@ fn present(
                 Err(failure) => fail(cx, command, read.format, &failure),
             };
         }
-        Format::Markdown => view::markdown(selection, read, reply),
-        Format::Text => view::text(selection, read, reply),
+        Format::Markdown => view::markdown(selection, read, reply, folder_names),
+        Format::Text => view::text(selection, read, reply, folder_names),
     };
     let written = cx.io.stdout.write_all(text.as_bytes());
     let code = super::written(cx, written);

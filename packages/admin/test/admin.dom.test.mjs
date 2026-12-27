@@ -255,7 +255,7 @@ test('a change elsewhere stops a review and applies nothing, and the next review
   await page.press('Specs is available to AI agents');
   await page.press('Review changes');
   await page.press('Save sharing');
-  await page.see('Folders or groups changed in another window, so nothing was saved.');
+  await page.see('The folder list changed. Reload it, then try again.');
   await page.press('Review again');
   await page.press('Review changes');
   await page.press('Save sharing');

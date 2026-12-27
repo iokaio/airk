@@ -653,13 +653,24 @@ pub(super) fn show_completion(setup: &Setup) {
             .map(|directory| directory.join("airk"))
             .find(|path| is_executable(path))
     });
-    let rebuilds = kept::repair_rebuild_completed_text(&setup.receipt, "\n");
+    if let Some(text) =
+        settings_reset::completed_text(&setup.inventory.version, &setup.receipt, "\n")
+    {
+        print!("{text}");
+        let command = Setup::posix_quote(&client.display().to_string());
+        if setup.receipt.stays_stopped() || !setup.operation.options.start {
+            println!("First run {command} service start to start AIRK Service.");
+        }
+        println!("Next: run {command} open to open AIRK Management.");
+        return;
+    }
+    let (has_rebuilds, rebuilds) = kept::repair_rebuild_completed_text(&setup.receipt, "\n");
     let text = completion_text(
         &setup.inventory.version,
         &client,
         from_path.as_deref(),
         setup.operation.options.start && !setup.receipt.stays_stopped(),
-        &rebuilds,
+        (has_rebuilds, &rebuilds),
     );
     print!("{text}");
 }
@@ -682,8 +693,9 @@ fn completion_text(
     client: &Path,
     from_path: Option<&Path>,
     start: bool,
-    rebuilds: &str,
+    indexes: (bool, &str),
 ) -> String {
+    let (has_rebuilds, rebuilds) = indexes;
     let command =
         if from_path.is_some_and(|found| canonical_or_same(found) == canonical_or_same(client)) {
             "airk".to_owned()
@@ -695,7 +707,7 @@ fn completion_text(
     } else {
         format!("First run {command} service start to start AIRK Service.\n")
     };
-    let kept_line = kept::kept_status_sentence(!rebuilds.is_empty());
+    let kept_line = kept::kept_status_sentence(has_rebuilds);
     format!(
         "AIRK Service {version} is installed.\n{kept_line}\n{rebuilds}{first}Next: run {command} open to open AIRK Management.\n"
     )
@@ -713,13 +725,22 @@ fn direct_completion_prints_the_short_unix_recovery_commands() {
                 format!("First run {command} service start to start AIRK Service.\n")
             };
             assert_eq!(
-                completion_text("1.9.1", client, from_path, start, ""),
+                completion_text("1.9.1", client, from_path, start, (false, "")),
                 format!(
                     "AIRK Service 1.9.1 is installed.\nYour indexes and saved service settings were kept.\n{first}Next: run {command} open to open AIRK Management.\n"
                 )
             );
+            let first_pass_note = "AIRK has not indexed this folder yet: \"new-folder\". Open it in AIRK Management to see why.\n";
+            let first_pass =
+                completion_text("1.9.1", client, from_path, start, (false, first_pass_note));
+            assert!(
+                first_pass.contains(kept::KEPT_INDEXES_AND_SETTINGS),
+                "{first_pass}"
+            );
+            assert!(first_pass.contains(first_pass_note), "{first_pass}");
             let rebuild_note = "AIRK queued these indexes for rebuilding. Check their status in AIRK Management.\nIndexes: \"Notes\".\n";
-            let with_rebuild = completion_text("1.9.1", client, from_path, start, rebuild_note);
+            let with_rebuild =
+                completion_text("1.9.1", client, from_path, start, (true, rebuild_note));
             assert!(
                 !with_rebuild.contains(kept::KEPT_INDEXES_AND_SETTINGS),
                 "direct completion with rebuilds must not claim all indexes were kept: {with_rebuild}"

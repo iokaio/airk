@@ -1900,6 +1900,13 @@ fn inspect_recoverable_publications_deleted_database_and_incarnation_slot() -> R
             "with_sidecars={with_sidecars}: unbuilt pending index must stay Empty: {found:?}"
         );
         assert_eq!(std::fs::read(&healthy_db)?, healthy_bytes);
+        std::fs::remove_dir_all(&target_dir)?;
+        let found = checkpoint::inspect_recoverable_publications(&registry.root)?;
+        assert!(
+            found.unavailable.is_empty() && found.unreadable.is_empty(),
+            "{found:?}"
+        );
+        assert_eq!(std::fs::read(&healthy_db)?, healthy_bytes);
     }
 
     // 3. Deleted active `incarnations/<slot>` directory while `active.json` stays:
@@ -1920,6 +1927,176 @@ fn inspect_recoverable_publications_deleted_database_and_incarnation_slot() -> R
         assert_eq!(std::fs::read(&healthy_db)?, healthy_bytes);
     }
 
+    Ok(())
+}
+
+#[test]
+fn failed_first_index_without_a_database_is_not_missing_setup_storage() -> Result<()> {
+    use crate::service::{ProjectLease, registry::checkpoint};
+    use airk_core::service::JobOutcome;
+
+    for absent_collection in [false, true] {
+        let (_temp, mut registry, ready) = publication_index(false)?;
+        let backing = &ready.request.registration;
+        let logical = Path::new(&backing.data_root)
+            .join("collections-1.4")
+            .join(&backing.collection);
+        let before = checkpoint::inspect_recoverable_publications(&registry.root)?;
+        assert!(
+            before.unavailable.is_empty(),
+            "ordinary first work is pending"
+        );
+        assert!(before.never_indexed.is_empty());
+        let (due, revision) = registry.due_background_jobs(None, 4)?[0];
+        assert_eq!(due, backing.binding);
+        registry.configure_watch(due, false)?;
+        let job = registry.enqueue_background_job(
+            due,
+            revision,
+            Incarnation::from_bytes([211; 16]),
+            Incarnation::from_bytes([212; 16]),
+        )?;
+        let mut lease = ProjectLease::acquire(&registry.root, due)?;
+        registry.admit_worker(&mut lease)?;
+        registry
+            .claim_job_id(&lease, job.id)?
+            .context("first source claim")?;
+        registry.complete_job(
+            &lease,
+            job.id,
+            JobOutcome::Failed {
+                code: "source_unavailable".into(),
+            },
+        )?;
+        drop(lease);
+        assert!(!registry.project_setup_pending(due)?);
+        assert!(!logical.join(".current-gates").exists());
+        if absent_collection {
+            std::fs::rename(&logical, logical.with_extension("offline"))?;
+        } else {
+            let slots = logical.join("incarnations");
+            std::fs::create_dir_all(&slots)?;
+            std::fs::write(slots.join(".DS_Store"), b"stray metadata")?;
+        }
+        let found = checkpoint::inspect_recoverable_publications(&registry.root)?;
+        assert!(found.unreadable.is_empty(), "{found:?}");
+        if absent_collection {
+            assert!(found.never_indexed.is_empty());
+            assert_eq!(found.unavailable.len(), 1);
+            assert_eq!(found.unavailable[0].name, ready.request.name);
+        } else {
+            assert!(found.unavailable.is_empty(), "{found:?}");
+            assert_eq!(found.never_indexed, [ready.request.name]);
+            #[cfg(unix)]
+            {
+                let link = logical.join("incarnations/aliased-slot");
+                std::os::unix::fs::symlink(&logical, &link)?;
+                assert!(checkpoint::inspect_recoverable_publications(&registry.root).is_err());
+                std::fs::remove_file(link)?;
+            }
+        }
+        assert_eq!(logical.exists(), !absent_collection);
+        assert!(!logical.join(".current-gates").exists());
+        if !absent_collection {
+            registry.configure_watch(due, true)?;
+            registry.connection.execute(
+                "UPDATE service_watch SET requested=indexed+1,next_ms=0,blocked_revision=NULL WHERE project=?1",
+                [due.to_string()],
+            )?;
+            // Retain the failed receipt and advance its saved retry to the
+            // due position, without waiting for the worker's real backoff.
+            registry.connection.execute(
+                "UPDATE service_recovery_budget SET next_ms=0 WHERE scope IN('source:'||?1,'source_backoff:'||?1)",
+                [due.to_string()],
+            )?;
+            assert_eq!(
+                registry
+                    .due_source_projects(None, 1, 4)?
+                    .first()
+                    .map(|row| row.0),
+                Some(due)
+            );
+            let automatic = checkpoint::inspect_recoverable_publications(&registry.root)?;
+            assert!(
+                automatic.never_indexed.is_empty() && automatic.unavailable.is_empty(),
+                "{automatic:?}"
+            );
+            registry.configure_watch(due, false)?;
+        }
+        let _ = registry.enqueue_internal(
+            due,
+            Incarnation::from_bytes([211; 16]),
+            airk_core::service::JobKind::Rebuild,
+            Incarnation::from_bytes([213; 16]),
+        )?;
+        let pending = checkpoint::inspect_recoverable_publications(&registry.root)?;
+        assert_eq!(pending.unavailable.len(), usize::from(absent_collection));
+        assert!(pending.never_indexed.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn g15_pruned_completed_scan_still_prevents_never_indexed_classification() -> Result<()> {
+    use crate::service::{ProjectLease, collection::Collection, registry::checkpoint};
+    use airk_core::service::{JobKind, JobOutcome, RequestKey};
+
+    let (temp, mut registry, ready) = publication_index(true)?;
+    let backing = &ready.request.registration;
+    registry.configure_watch(backing.binding, true)?;
+    let finished = build(&mut registry, backing, Settled::CommittedScan)?;
+    assert!(
+        registry
+            .watch(backing.binding)?
+            .observation
+            .last_reconciled_unix_ms
+            .is_some()
+    );
+    registry.configure_watch(backing.binding, false)?;
+    prune(&registry, finished)?;
+
+    let (namespace, epoch) = registry.request_epoch()?;
+    let caller = Incarnation::from_bytes([191; 16]);
+    let job = registry.enqueue(
+        backing.binding,
+        caller,
+        &RequestKey {
+            namespace,
+            epoch,
+            nonce: Incarnation::from_bytes([192; 16]),
+        },
+        JobKind::Index,
+    )?;
+    let mut lease = ProjectLease::acquire(&registry.root, backing.binding)?;
+    registry.admit_worker(&mut lease)?;
+    registry
+        .claim_job_id(&lease, job.id)?
+        .context("second job was not claimed")?;
+    registry.complete_job(
+        &lease,
+        job.id,
+        JobOutcome::Failed {
+            code: "source_unavailable".into(),
+        },
+    )?;
+    drop(lease);
+
+    let collection = Collection::existing(
+        Path::new(&backing.data_root),
+        &backing.root,
+        &backing.collection,
+    )?;
+    let store = collection.select_for_diagnostics()?;
+    for (name, saved) in [
+        (crate::current::OWNER_FILE, "old-owner.json"),
+        (crate::index::DATABASE_FILE, "old-index.sqlite3"),
+    ] {
+        std::fs::rename(store.directory().join(name), temp.path().join(saved))?;
+    }
+    let found = checkpoint::inspect_recoverable_publications(&registry.root)?;
+    assert!(found.never_indexed.is_empty(), "{found:?}");
+    assert_eq!(found.unavailable.len(), 1, "{found:?}");
+    assert_eq!(found.unavailable[0].binding, backing.binding);
     Ok(())
 }
 

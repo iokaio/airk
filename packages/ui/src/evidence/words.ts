@@ -228,7 +228,7 @@ export function folderFreshnessText(folder: FolderFreshness, now: number): strin
       parts.push(`no progress for ${shortDuration(job.unpaused_idle_ms ?? 0)}`);
     }
   }
-  if (folder.failure) parts.push('the last refresh failed; see Diagnostics');
+  if (folder.failure) parts.push(gitFailureText(folder.failure) ?? 'the last refresh failed; see Diagnostics');
   return parts.join(' · ');
 }
 
@@ -237,7 +237,9 @@ export function gapText(gap: CoverageGap, status: ReadStatus, scopes: ScopeList 
   const named = (index: string) => status.members.some(member => member.index_id === index) ? folderName(status, index) : scopes?.folders.find(folder => folder.id === index)?.name ?? 'A folder';
   switch (gap.reason) {
     // Which one it is stays unsaid when the reply names no folder that this page knows.
-    case 'member_unavailable': return `${named(gap.index_id)} ${gap.cause === 'not_indexed' ? 'has no index yet, so it was not searched' : 'could not be read'}.`;
+    case 'member_unavailable': return gap.cause === 'policy_applying'
+      ? `${named(gap.index_id)}. ${POLICY_APPLYING_TEXT}`
+      : `${named(gap.index_id)} ${gap.cause === 'not_indexed' ? 'has no index yet, so it was not searched' : 'could not be read'}.`;
     case 'scan_incomplete': return `${named(gap.index_id)} is only partly indexed.`;
     case 'repository_uncertain': return `AIRK could not tell which repository holds ${isRoot(gap.at) ? 'the files' : gap.at.path} in ${named(gap.at.index_id)}.`;
     case 'extraction_failed': return `${plural(gap.files, 'file')} in ${named(gap.index_id)} could not be read.`;
@@ -488,8 +490,16 @@ const PLACES: Record<string, [string, string]> = {
   brief_scope_too_large: ['These locations do not fit one briefing', 'Choose fewer locations, or read the overview on this page.'],
   agent_scope_too_large: ['Too many locations are selected', 'Choose fewer locations.'],
 };
+export const FOLDER_SAVE_TITLE = 'AIRK is saving a change to your folders or access';
+export const FOLDER_SAVE_TEXT = 'Try again in a few seconds.';
+export const FOLDER_LIST_CHANGED_TEXT = 'The folder list changed. Reload it, then try again.';
+export const READ_INTERRUPTED_TITLE = 'The read was interrupted';
+export const READ_INTERRUPTED_TEXT = 'Run a new read.';
+export const POLICY_APPLYING_TEXT = 'AIRK is applying a change to this folder. Try again when its job has finished.';
+
 const BUSY: Record<string, string> = {
-  registry_busy: 'The service is busy', queue_full: 'The service is busy', catalog_admission_pending: 'The folder list is changing',
+  registry_busy: 'The service is busy', queue_full: 'The service is busy',
+  catalog_connection_busy: 'The service is busy', catalog_clock_pending: 'The service is busy',
 };
 const detailsOf = (details: unknown): { kind?: unknown; names?: unknown; what?: unknown } =>
   typeof details === 'object' && details !== null ? details : {};
@@ -507,14 +517,17 @@ export function problemOf(failure: HostFailure, what: string): Problem | null {
     case 'cancelled': return null;
     case 'not_served': return { kind: 'not_served', title: `${what} is not yet available`,
       text: 'The AIRK service on this computer does not serve it yet. Find still works.', action: null };
-    case 'cut_off': return { kind: 'revoked', title: 'Access ended',
-      text: 'A folder or its index changed while AIRK was answering. The evidence was removed from this page.', action: 'retry' };
+    case 'cut_off': return { kind: 'revoked', title: READ_INTERRUPTED_TITLE, text: READ_INTERRUPTED_TEXT, action: 'retry' };
     case 'signed_out': return { kind: 'revoked', title: 'This page is signed out', text: 'Run airk open workbench to open it again.', action: null };
     case 'unreachable': return { kind: 'failed', title: 'The service did not answer',
       text: 'If it is stopped, run airk service start. Then try again.', action: 'retry' };
     default: break;
   }
   const { code, retryable, retryAfterMs } = failure;
+  if (code === 'catalog_admission_pending') return { kind: 'failed', title: FOLDER_SAVE_TITLE, text: FOLDER_SAVE_TEXT, action: 'retry' };
+  if (code === 'policy_applying') return { kind: 'failed', title: 'AIRK is applying a change to this folder', text: 'Try again when its job has finished.', action: 'retry' };
+  if (code === 'read_interrupted') return { kind: 'revoked', title: READ_INTERRUPTED_TITLE, text: READ_INTERRUPTED_TEXT, action: 'retry' };
+  if (code === 'catalog_revision_changed') return { kind: 'changed', title: 'The folder list changed', text: 'Reload it, then try again.', action: 'reload' };
   if (code === 'scoped_read_unavailable') return { kind: 'revoked', title: 'These locations are no longer available',
     text: 'Access was removed or the index is gone. The evidence was removed from this page.', action: 'where' };
   if (code === 'read_context_changed') return detailsOf(failure.details).what === 'scope'
@@ -556,6 +569,16 @@ export function previewProblem(failure: HostFailure): Problem | null {
   const known = failure.kind === 'refused' ? SOURCE_PROBLEMS[failure.code] : undefined;
   return known ? { kind: 'failed', title: known[0], text: known[1], action: known[2] } : problemOf(failure, 'The preview');
 }
+
+const UNSUPPORTED_GIT_LAYOUT = 'AIRK cannot use exclusions with this Git folder layout yet, so it did not index the folder. Remove the exclusions of this folder to index it.';
+const GIT_FAILURES = new Map([
+  ['ignore_control_git_reference', 'AIRK could not check the Git link of this worktree or submodule, so it did not index the folder. Run git status there to see if the link is broken.'],
+  ['ignore_control_git_layout', UNSUPPORTED_GIT_LAYOUT],
+  ['ignore_control_git_name_equivalence', 'AIRK cannot use exclusions with this Git folder yet, because the names of its folders contain letters that AIRK cannot compare safely. AIRK did not index the folder.'],
+  ['ignore_control_git_unreadable', 'AIRK could not read the Git files of this folder. Another program may be using them. Try again shortly.'],
+]);
+
+export const gitFailureText = (code: string | null): string | null => code === null ? null : GIT_FAILURES.get(code) ?? null;
 
 /** Why a refresh did not end well, from the code of its job. Null when the code says nothing more. */
 const JOB_FAILURES: Record<string, string> = {

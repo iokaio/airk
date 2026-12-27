@@ -145,6 +145,8 @@ function MonitorFromWindow(Window: HWND; Flags: Cardinal): THandle;
   external 'MonitorFromWindow@user32.dll stdcall';
 function GetMonitorInfoW(Monitor: THandle; var Info: TNoticeMonitorInfo): Boolean;
   external 'GetMonitorInfoW@user32.dll stdcall';
+function PostWizardMessage(Window: HWND; Message: Cardinal; WParam, LParam: LongInt): Boolean;
+  external 'PostMessageW@user32.dll stdcall';
 
 var
   DataPage: TInputDirWizardPage;
@@ -158,7 +160,7 @@ var
   AcknowledgeBox: TNewCheckBox;
   { Shown while setup --plan runs, so a slow check does not look like a hang. }
   PlanProgressPage: TOutputMarqueeProgressWizardPage;
-  NeedsAcknowledgement: Boolean;
+  NeedsAcknowledgement, NeedsSettingsConfirmation: Boolean;
   SettledPredecessor: String;
   PlacementKind: String;
   { What native setup offers: install, reuse, repair, upgrade or replace. }
@@ -179,7 +181,7 @@ var
   PrivateFolder: String;
   ProjectionOperation: String;
   ProjectionOriginalSHA: String;
-  ServiceStartAdvisory: String;
+  ServiceStartAdvisory, MissingIndexAdvice: String;
   FinalizationFailed: Boolean;
   FinalizationError: String;
   FinalizationSucceeded: Boolean;
@@ -198,6 +200,11 @@ var
   RetiredRegistrationProgram: String;
   RetainedUninstallInventory: String;
   RecoveryOperation: String;
+  ContinueSetupText: String;
+  ExpiredReviewNeedsApproval, ContinuationLookupPending, ReviewRequiresPages: Boolean;
+  RefreshSettingsPlan, ReturnToSettingsLocations: Boolean;
+  SettingsLocationsError: String;
+  ReadyMemoHeight: Integer;
   RecoveryPlacement: Boolean;
   RecoveryCompletion: Boolean;
   WrapperLease: THandle;
@@ -640,7 +647,7 @@ end;
 function WriteOperationAt(const Path, Id, Kind, Locations, InventorySha, DeleteIndexes: String;
   Created: Int64; Acknowledged, LoginStartup, Start, Retain: Boolean): String;
 var
-  Text, AliasPathOption: String;
+  Text, AliasPathOption, Backup, Expected: String;
 begin
   AliasPathOption := '';
   if ((Kind = 'install') or (Kind = 'upgrade') or (Kind = 'repair')) and SkipPathAliasCheck then
@@ -658,6 +665,22 @@ begin
     ',"start":' + JsonBool(Start) +
     ',"delete_indexes":"' + DeleteIndexes + '"' + AliasPathOption + '}}' + #10;
   Result := Path;
+  if Retain then begin
+    Backup := ExtractFileDir(Result) + '\operation-request.json';
+    if FileExists(Backup) then begin
+      { Back can return to Install with the same approved review. Reuse its
+        exact request and preserve it even if native setup already owns it. }
+      Expected := GetSHA256OfString(Utf8Encode(Text));
+      if CompareText(GetSHA256OfFile(Backup), Expected) <> 0 then
+        RaiseException('AIRK could not retain its setup recovery request.');
+      if FileExists(Result) then begin
+        if CompareText(GetSHA256OfFile(Result), Expected) <> 0 then
+          RaiseException('AIRK could not retain its setup recovery request.');
+      end else if not FileCopy(Backup, Result, True) then
+        RaiseException('AIRK could not write its setup operation ' + Result);
+      Exit;
+    end;
+  end;
   if not SaveStringToFile(Result, Utf8Encode(Text), False) then
     RaiseException('AIRK could not write its setup operation ' + Result);
   if Retain then SaveOperationBackup(Result);
@@ -1080,12 +1103,16 @@ begin
     'install', InstallLocations, '{#AirkInventorySHA}', 'keep', ReviewCreated,
     False, False, False, False);
   ReviewOperation := Operation;
+  if not WizardSilent then
+    if RunSetup(PreflightImage(Operation), Operation, '--restore-settings-folders') <> 0 then
+      RaiseException(SetupFailure(Operation));
   if RunSetup(PreflightImage(Operation), Operation, '--recovery-field matching-inno-request') <> 0 then
     RaiseException(SetupFailure(Operation));
   RecoveryOperation := ReadText(ExtractFileDir(Operation) + '\recovery-matching-inno-request.txt');
   if RecoveryOperation <> '' then begin
     NeedsAcknowledgement := False;
-    Text := 'Setup will continue the previous AIRK operation using ' + RecoveryOperation;
+    NeedsSettingsConfirmation := False;
+    Text := 'AIRK had already begun this setup. It continues with the folders you chose the first time.';
     Result := True;
     Exit;
   end;
@@ -1137,11 +1164,12 @@ begin
   Text := ReadText(ExtractFileDir(Operation) + '\plan.txt');
   PlanAction := PlanScalar('action');
   if (PlanAction <> 'install') and (PlanAction <> 'reuse') and (PlanAction <> 'repair') and
-     (PlanAction <> 'upgrade') and (PlanAction <> 'replace') then
+     (PlanAction <> 'upgrade') and (PlanAction <> 'replace') and (PlanAction <> 'new-settings') then
     RaiseException('Invalid native AIRK setup action.');
   ReadRetiredRegistration(Operation);
   SettledPredecessor := ReadText(ExtractFileDir(Operation) + '\settled-predecessor.txt');
   NeedsAcknowledgement := PlanFlag('needs-predecessor-acknowledgement');
+  NeedsSettingsConfirmation := PlanAction = 'new-settings';
   Result := not PlanFlag('has-location-problems') and not PlanFlag('has-blockers');
   if not Result then Exit;
   PlacementKind := PlanScalar('kind');
@@ -1677,6 +1705,14 @@ begin
   Result := '';
   if RecoveryOperation <> '' then PlanAction := 'resume';
   if ReviewOnly then FinishUnchanged('AIRK setup review finished. Nothing was changed.');
+  if (ApprovedAction = 'new-settings') and (PlanAction <> 'new-settings') then begin
+    Result := 'setup_action_changed: you approved starting with new settings, but Setup no longer offers it. Review Setup again.';
+    Exit;
+  end;
+  if NeedsSettingsConfirmation and (ApprovedAction <> 'new-settings') then begin
+    Result := 'state_database_damaged: The AIRK settings database is damaged. Open Setup and approve starting with new settings. Nothing was changed.';
+    Exit;
+  end;
   if PlanAction = 'reuse' then begin
     if Usable and (ApprovedAction <> 'repair') then FinishUnchanged(InstalledAlreadyText);
   end else if (ApprovedAction <> '') and (ApprovedAction <> PlanAction) then
@@ -1694,8 +1730,8 @@ begin
   if ReviewOnly and (ApprovedAction <> '') then
     RaiseException('Choose /AIRKREVIEW=1 or /AIRKAPPROVE.');
   if (ApprovedAction <> '') and (ApprovedAction <> 'install') and (ApprovedAction <> 'repair') and
-     (ApprovedAction <> 'upgrade') and (ApprovedAction <> 'replace') and (ApprovedAction <> 'resume') then
-    RaiseException('/AIRKAPPROVE needs install, repair, upgrade, replace or resume.');
+     (ApprovedAction <> 'upgrade') and (ApprovedAction <> 'replace') and (ApprovedAction <> 'resume') and (ApprovedAction <> 'new-settings') then
+    RaiseException('/AIRKAPPROVE needs install, repair, upgrade, replace, resume or new-settings.');
   if ResultTarget = '' then Exit;
   if (ExtractFileDrive(ResultTarget) = '') or
      ((GetFileAttributesW(ExtractFileDir(ResultTarget)) and $80000410) <> $10) then
@@ -1761,6 +1797,9 @@ begin
   State := RecoveryField(RecoveryOperation, 'state');
   Logs := RecoveryField(RecoveryOperation, 'logs');
   ReviewedLocations := FullLocationsJson(WizardForm.DirEdit.Text, Data, State, Cache, Logs);
+  ContinueSetupText := 'AIRK had already begun this setup. It continues with the folders you chose the first time.' + #13#10#13#10 +
+    'Program: ' + WizardForm.DirEdit.Text + #13#10 + 'Index data: ' + Data + #13#10 +
+    'Service state: ' + State + #13#10 + 'Cache: ' + Cache + #13#10 + 'Logs: ' + Logs;
   DataPage.Values[0] := Data;
   DataPage.Values[1] := Cache;
   Value := RecoveryField(RecoveryOperation, 'placement-required');
@@ -1797,6 +1836,7 @@ end;
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   Result := ((WizardSilent or SkipPathAliasCheck or (PlacementKind <> 'install')) and (PageID = AliasPage.ID)) or
+    (ReturnToSettingsLocations and ((PageID = AliasPage.ID) or (PageID = DisclosurePage.ID))) or
     ((RecoveryOperation <> '') and
      ((PageID = wpSelectDir) or (PageID = DataPage.ID) or (PageID = AliasPage.ID) or (PageID = DisclosurePage.ID)));
 end;
@@ -1805,7 +1845,7 @@ end;
 
 procedure AcknowledgeClicked(Sender: TObject);
 begin
-  WizardForm.NextButton.Enabled := (not NeedsAcknowledgement) or AcknowledgeBox.Checked;
+  WizardForm.NextButton.Enabled := (not (NeedsAcknowledgement or NeedsSettingsConfirmation)) or AcknowledgeBox.Checked;
 end;
 
 function AliasFlags: String;
@@ -1916,6 +1956,7 @@ begin
   AcknowledgeBox.SetBounds(0, DisclosurePage.SurfaceHeight - ScaleY(30),
     DisclosurePage.SurfaceWidth, ScaleY(24));
   AcknowledgeBox.OnClick := @AcknowledgeClicked;
+  ReadyMemoHeight := WizardForm.ReadyMemo.Height;
 
   PlacementKind := 'install';
   StartAfterSetup := True;
@@ -1945,6 +1986,25 @@ begin
     'Reuse changes nothing. Your locations, settings, indexes and shortcut stay as they are. ' +
     'Repair places the program files again.',
     mbInformation, MB_YESNO, ['&Reuse', 'Re&pair'], 0) = IDYES;
+end;
+
+procedure SetDisclosure(const Text: String);
+begin
+  AcknowledgeBox.Caption := 'I accept the removals and the loss of index data described above.';
+  if NeedsSettingsConfirmation then begin
+    DisclosurePage.Caption := 'AIRK settings need your approval';
+    DisclosurePage.Description := 'Read what Setup will do before you continue.';
+    AcknowledgeBox.Caption := 'I agree to start with new AIRK settings.';
+  end else if NeedsAcknowledgement then begin
+    DisclosurePage.Caption := 'Earlier AIRK installations';
+    DisclosurePage.Description := 'Review what this installation changes before anything is changed.';
+  end else begin
+    DisclosurePage.Caption := 'Review the installation plan';
+    DisclosurePage.Description := 'Setup has not changed anything yet. Read what it will do, then click Next.';
+  end;
+  DisclosureMemo.Text := Text;
+  AcknowledgeBox.Checked := False;
+  AcknowledgeBox.Visible := NeedsAcknowledgement or NeedsSettingsConfirmation;
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -1996,7 +2056,10 @@ begin
       try
         PlanProgressPage.Animate;
         Result := LoadPlan(Text);
-        if Result and (RecoveryOperation <> '') then ConfigureRecovery;
+        if Result and (RecoveryOperation <> '') then begin
+          ConfigureRecovery;
+          Text := ContinueSetupText;
+        end;
       finally
         PlanProgressPage.Hide;
       end;
@@ -2012,16 +2075,10 @@ begin
         Result := False;
         Exit;
       end;
-      if NeedsAcknowledgement then begin
-        DisclosurePage.Caption := 'Earlier AIRK installations';
-        DisclosurePage.Description := 'Review what this installation changes before anything is changed.';
-      end else begin
-        DisclosurePage.Caption := 'Review the installation plan';
-        DisclosurePage.Description := 'Setup has not changed anything yet. Read what it will do, then click Next.';
-      end;
-      DisclosureMemo.Text := Text;
-      AcknowledgeBox.Checked := False;
-      AcknowledgeBox.Visible := NeedsAcknowledgement;
+      SetDisclosure(Text);
+      ExpiredReviewNeedsApproval := False;
+      ContinuationLookupPending := False;
+      ReviewRequiresPages := False;
     except
       MsgBox(GetExceptionMessage, mbError, MB_OK);
       Result := False;
@@ -2074,7 +2131,10 @@ begin
   Result := 'AIRK Service is installed';
   if ServiceReady then Result := Result + ' and running';
   Result := Result + '.';
-  if PreservedIndexes then
+  if MissingIndexAdvice <> '' then
+    Result := Result + #13#10 + 'Your saved service settings and any healthy indexes were kept.' + #13#10 +
+      MissingIndexAdvice
+  else if PreservedIndexes then
     Result := Result + #13#10 + 'Your indexes and saved service settings were kept.'
   else if OldFormats or Refused then begin
     Result := Result + #13#10 + 'Your saved service settings and any healthy indexes were kept. ';
@@ -2095,8 +2155,69 @@ begin
   end;
 end;
 
+procedure ShowRefreshedSettingsPlan;
+var
+  Text: String;
+  Usable: Boolean;
+begin
+  RefreshSettingsPlan := False;
+  WizardForm.NextButton.Enabled := False;
+  WizardForm.BackButton.Enabled := False;
+  WizardForm.PageNameLabel.Caption := 'Review the updated AIRK plan';
+  WizardForm.PageDescriptionLabel.Caption := 'Read the new plan before clicking Install.';
+  WizardForm.ReadyMemo.Text := 'Setup is checking your settings and folders again.';
+  try
+    Usable := LoadPlan(Text);
+    if RecoveryOperation <> '' then begin
+      RecoveryOperation := '';
+      Usable := False;
+      Text := 'Another AIRK setup is unfinished. Review the data locations before continuing.';
+    end;
+  except
+    Usable := False;
+    Text := GetExceptionMessage;
+  end;
+  WizardForm.BackButton.Enabled := True;
+  if not Usable then begin
+    ReviewRequiresPages := True;
+    ReturnToSettingsLocations := True;
+    SettingsLocationsError := Text;
+    WizardForm.ReadyMemo.Text := Text;
+    PostWizardMessage(WizardForm.BackButton.Handle, $00F5, 0, 0);
+    Exit;
+  end;
+  if (PlanAction = 'reuse') and ChooseReuse then begin
+    LeaveUnchanged := True;
+    WizardForm.Close;
+    Exit;
+  end;
+  ReviewRequiresPages := False;
+  SetDisclosure(Text);
+  WizardForm.ReadyMemo.Text := Text;
+  if AcknowledgeBox.Visible then begin
+    AcknowledgeBox.Parent := WizardForm.ReadyMemo.Parent;
+    WizardForm.ReadyMemo.Height := ReadyMemoHeight - ScaleY(32);
+    AcknowledgeBox.SetBounds(WizardForm.ReadyMemo.Left,
+      WizardForm.ReadyMemo.Top + WizardForm.ReadyMemo.Height + ScaleY(6),
+      WizardForm.ReadyMemo.Width, ScaleY(24));
+  end;
+  AcknowledgeClicked(nil);
+end;
+
 procedure CurPageChanged(CurPageID: Integer);
 begin
+  if (CurPageID <> wpReady) and (AcknowledgeBox.Parent <> DisclosurePage.Surface) then begin
+    AcknowledgeBox.Parent := DisclosurePage.Surface;
+    AcknowledgeBox.SetBounds(0, DisclosurePage.SurfaceHeight - ScaleY(30),
+      DisclosurePage.SurfaceWidth, ScaleY(24));
+    WizardForm.ReadyMemo.Height := ReadyMemoHeight;
+  end;
+  if (CurPageID = DataPage.ID) and ReturnToSettingsLocations then begin
+    ReturnToSettingsLocations := False;
+    MsgBox(RecoveryDialogText(SettingsLocationsError), mbError, MB_OK);
+  end;
+  if (CurPageID = wpReady) and RefreshSettingsPlan then
+    ShowRefreshedSettingsPlan;
   if CurPageID = DisclosurePage.ID then
     AcknowledgeClicked(nil);
   if CurPageID = wpFinished then begin
@@ -2129,9 +2250,9 @@ begin
     Result := (not NeedsAcknowledgement) or AcknowledgeBox.Checked;
 end;
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+function PrepareToInstallAttempt: String;
 var
-  Text, AliasArguments, ReviewArguments, OrphanProgram: String;
+  Text, AliasArguments, ReviewArguments, OrphanProgram, SettingsArguments: String;
   FreshInstall, Usable: Boolean;
 begin
   Result := '';
@@ -2157,6 +2278,16 @@ begin
       if WizardSilent then Result := Text + #13#10 + Result;
       Exit;
     end;
+    SettingsArguments := '';
+    if NeedsSettingsConfirmation then begin
+      if WizardSilent then Usable := ApprovedAction = 'new-settings'
+      else Usable := AcknowledgeBox.Checked;
+      if not Usable then begin
+        Result := 'state_database_damaged: Review and approve starting with new AIRK settings before continuing.';
+        Exit;
+      end;
+      SettingsArguments := ' --confirm-damaged-state-reset';
+    end;
     FreshInstall := PlacementKind = 'install';
     SetupOperation := WriteOperationAt(ReviewFolder + '\operation.json', ReviewId,
       PlacementKind, ReviewedLocations, '{#AirkInventorySHA}', 'keep', ReviewCreated,
@@ -2171,7 +2302,7 @@ begin
     { Decide under the lease whether the reviewed action still applies. This
       comes before every check that would refuse another installer's work. }
     AcquireWrapperLease(PreflightImage(SetupOperation), SetupOperation);
-    if RunSetup(PreflightImage(SetupOperation), SetupOperation, '--confirm-review' + WaitArgument + ReviewArguments) <> 0 then begin
+    if RunSetup(PreflightImage(SetupOperation), SetupOperation, '--confirm-review' + WaitArgument + ReviewArguments + SettingsArguments) <> 0 then begin
       Result := SetupFailure(SetupOperation);
       UseFinishedInstallation(Result);
       Exit;
@@ -2241,7 +2372,7 @@ begin
     if FreshInstall then AliasArguments := AliasFlags;
     if AliasArguments <> '' then AliasArguments := ' ' + AliasArguments;
     if RunSetup(PreflightImage(SetupOperation), SetupOperation, '--prepare' + WaitArgument +
-      ReviewArguments + AliasArguments) <> 0 then begin
+      ReviewArguments + AliasArguments + SettingsArguments) <> 0 then begin
       Result := SetupFailure(SetupOperation);
       UseFinishedInstallation(Result);
     end;
@@ -2446,6 +2577,32 @@ begin
   end;
 end;
 
+{ The native summary starts with the complete missing-index instruction when applicable. }
+function ReadMissingIndexAdvice(const Operation: String): String;
+var
+  Summary, Line: String;
+  BreakAt, I: Integer;
+begin
+  Result := '';
+  Summary := ReadSetupNotice(ExtractFileDir(Operation) + '\leftovers-summary.txt');
+  if Pos('AIRK cannot rebuild the index', Summary) <> 1 then Exit;
+  { The missing index line can be followed by queued rebuilds and a first-index notice. }
+  for I := 1 to 3 do begin
+    BreakAt := Pos(#13#10, Summary);
+    if BreakAt = 0 then Line := Summary
+    else Line := Copy(Summary, 1, BreakAt - 1);
+    if I > 1 then begin
+      if (Pos('AIRK queued these indexes for rebuilding.', Line) <> 1) and
+         (Pos('AIRK has not indexed this folder yet:', Line) <> 1) and
+         (Pos('AIRK has not indexed these folders yet:', Line) <> 1) then Exit;
+      Result := Result + #13#10;
+    end;
+    Result := Result + Line;
+    if BreakAt = 0 then Exit;
+    Summary := Copy(Summary, BreakAt + 2, Length(Summary));
+  end;
+end;
+
 procedure GetNoticeBounds(const Work: TNoticeRect; DesiredWidth, DesiredHeight: Integer;
   var Left, Top, Width, Height: Integer);
 begin
@@ -2473,9 +2630,11 @@ var
   Left, Top, Width, Height, MinWidth, MinHeight: Integer;
   Form: TSetupForm;
   Memo: TNewMemo;
-  OKButton, ReportButton: TNewButton;
+  OKButton, ReportButton, CancelButton: TNewButton;
+  Reviewing: Boolean;
 begin
   Result := False;
+  Reviewing := Caption = 'Review the new AIRK setup plan';
   { MONITORINFO is 40 bytes on both Windows architectures. }
   Info.Size := 40;
   { Inno has destroyed the uninstall progress form before usDone. }
@@ -2509,7 +2668,8 @@ begin
     Memo.ReadOnly := True;
     Memo.ScrollBars := ssVertical;
     Memo.WordWrap := True;
-    Memo.Text := Copy(Notice, 1, SetupNoticeTextLimit);
+    if Reviewing then Memo.Text := Notice else
+      Memo.Text := Copy(Notice, 1, SetupNoticeTextLimit);
 
     OKButton := TNewButton.Create(Form);
     OKButton.Parent := Form;
@@ -2518,8 +2678,19 @@ begin
       ScaleX(80), ScaleY(24));
     OKButton.Anchors := [akRight, akBottom];
     OKButton.Default := True;
-    OKButton.Cancel := True;
+    OKButton.Cancel := not Reviewing;
     OKButton.ModalResult := mrOk;
+    if Reviewing then begin
+      OKButton.Caption := 'Install';
+      OKButton.Default := False;
+      CancelButton := TNewButton.Create(Form);
+      CancelButton.Parent := Form;
+      CancelButton.Caption := 'Cancel';
+      CancelButton.SetBounds(OKButton.Left - ScaleX(88), OKButton.Top, ScaleX(80), ScaleY(24));
+      CancelButton.Anchors := [akRight, akBottom];
+      CancelButton.Cancel := True;
+      CancelButton.ModalResult := mrCancel;
+    end;
 
     if Caption = 'AIRK setup leftovers' then begin
       ReportButton := TNewButton.Create(Form);
@@ -2533,10 +2704,98 @@ begin
     end;
 
     Form.ActiveControl := Memo;
-    Form.ShowModal;
-    Result := True;
+    if Reviewing then Result := Form.ShowModal = mrOk
+    else begin
+      Form.ShowModal;
+      Result := True;
+    end;
   finally
     Form.Free;
+  end;
+end;
+
+function RetryPreparedSetup(const Refusal: String): String;
+var
+  Text, Original, OriginalHash: String;
+  Continuing: Boolean;
+begin
+  Result := Refusal;
+  Continuing := Pos('setup_review_refused: resume the original admitted operation', Refusal) = 1;
+  Original := SetupOperation;
+  OriginalHash := GetSHA256OfFile(Original);
+  ExpiredReviewNeedsApproval := not Continuing;
+  ContinuationLookupPending := Continuing;
+  if not LoadPlan(Text) then begin
+    Result := Text;
+    Exit;
+  end;
+  if RecoveryOperation <> '' then begin
+    if GetSHA256OfFile(RecoveryOperation) <> OriginalHash then begin
+      DiscardProjection;
+      RecoveryOperation := '';
+      ReviewRequiresPages := True;
+      Result := 'Another AIRK setup is unfinished. Go back to the data locations page and click Next to review it.';
+      Exit;
+    end;
+    ConfigureRecovery;
+    Text := ContinueSetupText;
+    Log(ContinueSetupText);
+    MsgBox(ContinueSetupText, mbInformation, MB_OK);
+  end else if Continuing then begin
+    ReviewRequiresPages := True;
+    Result := 'AIRK could not confirm the original setup. Go back to the data locations page and click Next to review it.';
+    Exit;
+  end else if NeedsAcknowledgement or NeedsSettingsConfirmation then begin
+    ReviewRequiresPages := True;
+    Result := 'The previous review expired. Go back to the data locations page and click Next to review the new plan.';
+    Exit;
+  end else begin
+    if (PlanAction = 'reuse') and ChooseReuse then begin
+      SetupOperation := '';
+      FinishUnchanged(InstalledAlreadyText);
+    end;
+    if not ShowSetupNotice('Review the new AIRK setup plan',
+      'The previous review expired. Setup checked the chosen folders again. Read the new plan before you click Install.' + #13#10#13#10 +
+      Text, '') then begin
+      Result := 'The new setup plan was not approved. Go back to the data locations page and click Next to review it.';
+      Exit;
+    end;
+  end;
+  DisclosureMemo.Text := Text;
+  ExpiredReviewNeedsApproval := False;
+  ContinuationLookupPending := False;
+  Result := PrepareToInstallAttempt;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  if ReviewRequiresPages then begin
+    Result := 'Go back to the data locations page and click Next to review Setup before installing.';
+    Exit;
+  end;
+  if ContinuationLookupPending then
+    Result := 'setup_review_refused: resume the original admitted operation'
+  else if ExpiredReviewNeedsApproval then Result := 'setup_operation_refused: setup_operation_expired'
+  else Result := PrepareToInstallAttempt;
+  if Result = '' then Exit;
+  ReleaseWrapperLease;
+  DiscardProjection;
+  if WizardSilent then Exit;
+  if (Pos('setup_review_refused: resume the original admitted operation', Result) = 1) or
+     (Pos('setup_operation_refused: setup_operation_expired', Result) = 1) then begin
+    try
+      Result := RetryPreparedSetup(Result);
+    except
+      Result := GetExceptionMessage;
+    end;
+    if Result = '' then Exit;
+    ReleaseWrapperLease;
+    DiscardProjection;
+  end;
+  if (Pos('setup_review_changed: settings_offer_changed:', Result) = 1) or
+     (Pos('setup_action_changed: settings_offer_changed:', Result) = 1) then begin
+    RefreshSettingsPlan := True;
+    Result := 'The AIRK settings changed after review. Click Back to see the new plan.';
   end;
 end;
 
@@ -2887,6 +3146,7 @@ begin
       StartConfirmed := StartAfterSetup and not StaysStopped;
       { Only now is it known whether AIRK accepted every new index. }
       if KeepsIndexes or IndexesAgain then ReadIndexOutcome(RecoveryField(Backup, 'keeps-indexes'));
+      MissingIndexAdvice := ReadMissingIndexAdvice(Backup);
       AddOwnedUserPath;
       CommandPathAvailable := CommandOnUserPath;
       { Inno has finalized and closed both uninstaller files before ssPostInstall. }
@@ -3029,7 +3289,7 @@ begin
     Explanation.AutoSize := False;
     Explanation.WordWrap := True;
     Explanation.SetBounds(KeepChoice.Left, ScaleY(66), KeepChoice.Width, ScaleY(38));
-    Explanation.Caption := 'Remove everything deletes AIRK indexes, state, cache and logs. Your source files stay in place.';
+    Explanation.Caption := 'Remove everything deletes this installation''s indexes, state, cache and logs. Your source files and earlier folders kept by Setup stay in place.';
 
     RemoveButton := TNewButton.Create(Form);
     RemoveButton.Parent := Form;

@@ -406,8 +406,7 @@ fn settle_reconciled_job(
     let Some(refresh) = proof.refresh else {
         return Ok(());
     };
-    let (job, binding) = (refresh.job_id.to_string(), project);
-    let project = project.to_string();
+    let job = refresh.job_id.to_string();
     let outcome = serde_json::to_vec(&JobOutcome::Succeeded {
         revision: Some(proof.publication),
     })?;
@@ -418,49 +417,63 @@ fn settle_reconciled_job(
         params![
             outcome,
             job,
-            project,
+            project.to_string(),
             i64::try_from(epoch)?,
             refresh.attempt
         ],
     )?;
     if settled == 1 {
         super::project_removal::settle_build(transaction, refresh.job_id)?;
-        let changed_during_scan: bool = transaction
-            .query_row(
-                "SELECT w.requested > s.revision FROM service_watch w JOIN service_job_source s ON s.job=?1 WHERE w.project=?2",
-                params![job, project],
-                |row| row.get(0),
-            )
-            .optional()?
-            .unwrap_or(false);
-        transaction.execute(
-            "UPDATE service_watch SET indexed=max(indexed,s.revision),last_reconciled_ms=?1,attempts=0 \
-             FROM service_job_source s WHERE s.job=?2 AND service_watch.project=?3 \
-             AND service_watch.requested>=s.revision",
-            params![i64::try_from(proof.completed_unix_ms)?, job, project],
+        record_reconciled_source(transaction, project, refresh.job_id, proof)?;
+        if let Some(scanned) = finished.source_policy {
+            super::catalog::policy::whole_scan_completed(transaction, project, scanned)?;
+        }
+    }
+    Ok(())
+}
+
+/// Apply the source bookkeeping after the transaction settles the exact attempt
+/// that committed this proof, including a rebuild that switched publications.
+fn record_reconciled_source(
+    transaction: &Transaction<'_>,
+    binding: ProjectBinding,
+    job: Sha256Digest,
+    proof: &airk_core::index_freshness::Reconciliation,
+) -> Result<()> {
+    let project = binding.to_string();
+    let job = job.to_string();
+    let changed_during_scan: bool = transaction
+        .query_row(
+            "SELECT w.requested > s.revision FROM service_watch w JOIN service_job_source s ON s.job=?1 WHERE w.project=?2",
+            params![job, project],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(false);
+    transaction.execute(
+        "UPDATE service_watch SET indexed=max(indexed,s.revision),last_reconciled_ms=?1,attempts=0 \
+         FROM service_job_source s WHERE s.job=?2 AND service_watch.project=?3 \
+         AND service_watch.requested>=s.revision",
+        params![i64::try_from(proof.completed_unix_ms)?, job, project],
+    )?;
+    transaction.execute(
+        "DELETE FROM service_recovery_budget WHERE scope IN('source:'||?1,'work:'||?1)",
+        [&project],
+    )?;
+    if proof.in_use_files > 0 {
+        super::recovery::advance_source_backoff(
+            transaction,
+            binding,
+            super::recovery::SourceBackoffKind::InUse,
+            proof.completed_unix_ms,
+            changed_during_scan,
         )?;
+    } else {
+        super::recovery::clear_source_backoff(transaction, binding)?;
         transaction.execute(
-            "DELETE FROM service_recovery_budget WHERE scope IN('source:'||?1,'work:'||?1)",
+            "UPDATE service_watch SET next_ms=0 WHERE project=?1",
             [&project],
         )?;
-        if let Some(scanned) = finished.source_policy {
-            super::catalog::policy::whole_scan_completed(transaction, binding, scanned)?;
-        }
-        if proof.in_use_files > 0 {
-            super::recovery::advance_source_backoff(
-                transaction,
-                binding,
-                super::recovery::SourceBackoffKind::InUse,
-                proof.completed_unix_ms,
-                changed_during_scan,
-            )?;
-        } else {
-            super::recovery::clear_source_backoff(transaction, binding)?;
-            transaction.execute(
-                "UPDATE service_watch SET next_ms=0 WHERE project=?1",
-                [&project],
-            )?;
-        }
     }
     Ok(())
 }
@@ -586,6 +599,23 @@ impl ServiceRegistry {
         }
         Ok(None)
     }
+    /// Find recoverable user work without changing the queue order. The
+    /// worker will still claim the usual next job after opening the selection.
+    pub(super) fn waiting_rebuild_jobs(&self, project: ProjectBinding) -> Result<Vec<JobRecord>> {
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT j.id FROM service_jobs j JOIN projects p ON p.binding=j.project
+             WHERE j.project=?1 AND j.state='pending' AND p.registered=1 AND p.paused=0
+               AND j.kind IN('rebuild','repair') AND {} ORDER BY j.seq ASC LIMIT ?2",
+            super::maintenance::ELIGIBLE
+        ))?;
+        statement
+            .query_map(params![project.to_string(), MAX_JOBS], |row| {
+                row.get::<_, String>(0)
+            })?
+            .map(|id| record(&self.connection, id?.parse()?))
+            .collect()
+    }
+
     /// Cached-console observation includes paused jobs without admitting work.
     pub fn pending_job_observation(&self, project: ProjectBinding) -> Result<Option<JobRecord>> {
         let id: Option<String> = self.connection.query_row(
@@ -1040,13 +1070,19 @@ impl ServiceRegistry {
         {
             super::background::audit::automatic::resume(&transaction, project)?;
             transaction.execute(
-                "DELETE FROM service_recovery_budget WHERE scope IN(?1,?2,?3,?4)",
+                "DELETE FROM service_recovery_budget WHERE scope IN(?1,?2,?3)",
                 params![
                     format!("source:{project}"),
-                    super::recovery::source_backoff_scope(project),
                     format!("work:{project}"),
                     format!("scan:{project}")
                 ],
+            )?;
+            super::recovery::clear_source_backoff(&transaction, project)?;
+        }
+        if explicit && kind == JobKind::Rebuild {
+            transaction.execute(
+                "DELETE FROM service_recovery_budget WHERE scope=?1",
+                [project.to_string()],
             )?;
         }
         if let Some(source) = manual_retry {
@@ -1576,14 +1612,28 @@ impl ServiceRegistry {
                     outcome
                 ],
             )?;
-            // The rebuild publishes what its one scan read, so a finished scan
-            // of exactly that publication is its own.
             if settled == 1
                 && let CommittedScan::Read(Some(finished)) = scan
                 && finished.check.publication == revision
-                && let Some(scanned) = finished.source_policy
             {
-                super::catalog::policy::whole_scan_completed(&transaction, lease.binding, scanned)?;
+                if let Some(refresh) = finished.check.refresh
+                    && refresh.job_id == receipt.job
+                    && transaction.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM service_jobs j JOIN service_job_source s ON s.job=j.id
+                         WHERE j.id=?1 AND j.attempts=?2)",
+                        params![receipt.job.to_string(), refresh.attempt],
+                        |row| row.get::<_, bool>(0),
+                    )?
+                {
+                    record_reconciled_source(&transaction, lease.binding, receipt.job, &finished.check)?;
+                }
+                if let Some(scanned) = finished.source_policy {
+                    super::catalog::policy::whole_scan_completed(
+                        &transaction,
+                        lease.binding,
+                        scanned,
+                    )?;
+                }
             }
             super::project_removal::settle_build(&transaction, receipt.job)?;
         }
@@ -1706,7 +1756,7 @@ impl ServiceRegistry {
     }
 
     pub fn claim_job(&mut self, lease: &ProjectLease) -> Result<Option<JobRecord>> {
-        self.claim_selected_job(lease, None)
+        self.claim_selected_job(lease, None, None)
     }
     /// Claim only the exact service-granted job, without substituting another request.
     pub fn claim_job_id(
@@ -1714,12 +1764,25 @@ impl ServiceRegistry {
         lease: &ProjectLease,
         id: Sha256Digest,
     ) -> Result<Option<JobRecord>> {
-        self.claim_selected_job(lease, Some(id))
+        self.claim_selected_job(lease, Some(id), None)
     }
+
+    /// Keep the accepted queue order while its recovery Rebuild is pending.
+    /// At claim, source authority for this folder still has to be ready.
+    pub fn claim_job_after_selection_recovery(
+        &mut self,
+        lease: &ProjectLease,
+        id: Sha256Digest,
+        recovery_rebuild: Sha256Digest,
+    ) -> Result<Option<JobRecord>> {
+        self.claim_selected_job(lease, Some(id), Some(recovery_rebuild))
+    }
+
     fn claim_selected_job(
         &mut self,
         lease: &ProjectLease,
         selected: Option<Sha256Digest>,
+        recovery_rebuild: Option<Sha256Digest>,
     ) -> Result<Option<JobRecord>> {
         let transaction = self
             .connection
@@ -1764,7 +1827,19 @@ impl ServiceRegistry {
         let Some((id, job_id)) = found else {
             return Ok(None);
         };
-        super::catalog::source_change::require_claim(&transaction, job_id)?;
+        let recovered = if let Some(rebuild) = recovery_rebuild {
+            let recovery = record(&transaction, rebuild)?;
+            recovery.project == lease.binding
+                && recovery.state == JobState::Pending
+                && matches!(recovery.kind, JobKind::Rebuild | JobKind::Repair)
+        } else {
+            false
+        };
+        super::catalog::source_change::require_claim_with_recovery(
+            &transaction,
+            job_id,
+            recovered,
+        )?;
         let derived = super::configuration::work(&transaction, id.parse()?)?
             .is_some_and(|work| work.request.configuration.is_derived_cleanup());
         let registered: bool = transaction.query_row(
@@ -3536,6 +3611,113 @@ mod tests {
         assert_eq!(watch.last_reconciled_unix_ms, Some(200));
         assert!(registry.claim_job(&lease)?.is_none());
         assert!(!registry.interrupted_scan(&lease, None)?);
+        Ok(())
+    }
+
+    #[test]
+    fn recovered_rebuild_keeps_the_held_file_retry_only_for_its_own_scan() -> Result<()> {
+        use airk_core::{
+            identity::RevisionToken,
+            index_freshness::{RECONCILIATION_VERSION, Reconciliation, RefreshAttempt},
+        };
+        for (matching, scan_attempt) in [(true, 1), (false, 1), (true, 2)] {
+            let root = tempfile::tempdir()?;
+            let service = Incarnation::from_bytes([7; 16]);
+            let mut registry = ServiceRegistry::open(root.path(), service)?;
+            let registration =
+                ProjectRegistration::new("/source".into(), "/state".into(), "fixture".into())?;
+            let project = registration.binding;
+            registry.register(&registration)?;
+            registry.configure_watch(project, true)?;
+            let mut lease = ProjectLease::acquire(root.path(), project)?;
+            registry.admit_worker(&mut lease)?;
+            let first = registry.enqueue_source_reconcile(
+                project,
+                service,
+                Incarnation::from_bytes([2; 16]),
+                1,
+                10,
+            )?;
+            registry
+                .claim_job_id(&lease, first.id)?
+                .context("initial scan")?;
+            registry.complete_job_at(
+                &lease,
+                first.id,
+                JobOutcome::Succeeded { revision: None },
+                20,
+            )?;
+            let rebuild = registry.enqueue_internal(
+                project,
+                service,
+                JobKind::Rebuild,
+                Incarnation::from_bytes([3; 16]),
+            )?;
+            registry
+                .claim_job_id(&lease, rebuild.id)?
+                .context("rebuild")?;
+            drop(lease);
+
+            let token = crate::current::CurrentToken {
+                incarnation: Incarnation::from_bytes([9; 16]),
+                sequence: 4,
+                digest: Sha256Digest::from_bytes([10; 32]),
+            };
+            let publication = RevisionToken {
+                incarnation: token.incarnation,
+                generation: token.sequence,
+                revision: token.digest,
+            };
+            let receipt = crate::service::collection::RebuildReceipt {
+                job: rebuild.id,
+                token,
+            };
+            let proof = finished(Reconciliation {
+                version: RECONCILIATION_VERSION,
+                publication,
+                sources: Sha256Digest::from_bytes([11; 32]),
+                roots: None,
+                watch: None,
+                refresh: Some(RefreshAttempt {
+                    job_id: if matching { rebuild.id } else { first.id },
+                    attempt: scan_attempt,
+                }),
+                started_unix_ms: 100,
+                completed_unix_ms: 200,
+                in_use_files: 1,
+            });
+            let mut lease = ProjectLease::acquire(root.path(), project)?;
+            registry.admit_worker(&mut lease)?;
+            let scan = CommittedScan::Read(Some(&proof));
+            registry.recover_committed_jobs(&lease, Some(&receipt), scan)?;
+            assert_eq!(
+                registry.job(rebuild.id)?.outcome,
+                Some(JobOutcome::Succeeded {
+                    revision: Some(publication)
+                })
+            );
+            let watch = registry.watch(project)?.observation;
+            assert_eq!(watch.requested_revision, watch.completed_revision);
+            if matching && scan_attempt == 1 {
+                assert_eq!(watch.last_reconciled_unix_ms, Some(200));
+                let (wait, deadline) = registry
+                    .source_backoff(project)?
+                    .context("held-file retry")?;
+                assert_eq!(wait.kind, super::super::recovery::SourceBackoffKind::InUse);
+                assert_eq!(wait.step, 1);
+                assert_eq!(deadline, 15_200);
+                registry.recover_committed_jobs(&lease, Some(&receipt), scan)?;
+                assert_eq!(registry.source_backoff(project)?, Some((wait, deadline)));
+                assert!(registry.due_source_projects(None, 15_199, 32)?.is_empty());
+                assert_eq!(
+                    registry.due_source_projects(None, 15_200, 32)?,
+                    [(project, 1)]
+                );
+            } else {
+                assert_eq!(watch.last_reconciled_unix_ms, Some(20));
+                assert_eq!(registry.source_backoff(project)?, None);
+            }
+        }
         Ok(())
     }
 

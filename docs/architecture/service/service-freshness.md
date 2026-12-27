@@ -32,7 +32,7 @@ Index freshness says whether one indexed folder accounts for its saved files. It
 | `files_in_use` | One or more files in the folder were held in use by another program at the last scan. |
 | `evidence_unavailable` | The evidence could not be read, or this caller may not see it. |
 
-`failure` says why the newest attempt failed. It appears only in the whole folder's status, never in an evidence reply, and is one of `source_unavailable`, `source_changed`, `source_limit_exceeded`, `source_file_in_use`, `protected_source_boundary`, `storage_full`, `storage_quota_reached`, `index_old_format`, `index_damaged`, `index_busy`, `work_stalled`, `work_interrupted` and `refresh_failed`. Any other job failure code becomes `refresh_failed`.
+`failure` says why the newest attempt failed. It appears only in the whole folder's status, never in an evidence reply, and is one of `source_unavailable`, `source_changed`, `source_limit_exceeded`, `source_file_in_use`, `ignore_control_git_reference`, `ignore_control_git_layout`, `ignore_control_git_unreadable`, `protected_source_boundary`, `storage_full`, `storage_quota_reached`, `index_old_format`, `index_damaged`, `index_busy`, `work_stalled`, `work_interrupted` and `refresh_failed`. A Git name-equivalence restriction maps to `ignore_control_git_layout`. These three Git reasons carry no path or control-file content. Any other unrecognized job failure code becomes `refresh_failed`.
 
 `index_id` is the catalog identity of the folder's index. It is absent only where the read carries no catalog identity.
 

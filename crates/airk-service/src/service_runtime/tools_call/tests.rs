@@ -244,18 +244,30 @@ fn selection_setup_keeps_typed_transients_and_refuses_the_rest() {
         code(anyhow::Error::new(ConnectionSetupPending::Queue)),
         "catalog_connection_busy"
     );
-    assert_eq!(
-        code(anyhow::Error::new(CatalogRevisionChanged)),
-        "catalog_revision_changed"
-    );
-    assert_eq!(
-        code(anyhow::Error::new(CatalogClockPending)),
-        "catalog_clock_pending"
-    );
-    assert_eq!(
-        code(anyhow::Error::new(CatalogAdmissionPending)),
-        "catalog_connection_busy"
-    );
+    assert_eq!(code(anyhow::Error::new(CatalogRevisionChanged)), "retry");
+    let revision = setup_refusal(CatalogRevisionChanged.into()).into_response();
+    assert!(matches!(revision, ControlResponse::Retry(hint)
+        if hint.code == "catalog_revision_changed"));
+    for (code, message) in [
+        (
+            "catalog_revision_changed",
+            "The folder list changed. Try again.",
+        ),
+        (
+            "read_interrupted",
+            "The read was interrupted. Run a new read.",
+        ),
+    ] {
+        let error = super::super::evidence_read::service_code(code);
+        assert_eq!(error.message, message);
+        assert!(error.retryable && error.context.is_none() && error.details.is_none());
+        assert!(
+            matches!(from_evidence(&error).into_response(), ControlResponse::Retry(hint)
+            if hint.code == code)
+        );
+    }
+    assert_eq!(code(anyhow::Error::new(CatalogClockPending)), "retry");
+    assert_eq!(code(anyhow::Error::new(CatalogAdmissionPending)), "retry");
     assert_eq!(
         code(anyhow::Error::new(
             airk_core::scoped_reads::ScopeReadRefused
@@ -269,23 +281,21 @@ fn selection_setup_keeps_typed_transients_and_refuses_the_rest() {
 }
 
 /// While a folder's exclusions are being applied, its owner is told to try
-/// again. An agent's refusal stays the one that says nothing.
+/// again. An already-authorized agent member can become an ordinary gap.
 #[test]
 fn only_an_owner_learns_that_a_folders_policy_is_being_applied() {
-    use airk_catalog_control::{
-        catalog_admission::CatalogAdmissionPending, catalog_authority::PolicyApplying,
-    };
-    use airk_core::scoped_reads::ScopeReadRefused;
+    use airk_catalog_control::catalog_authority::PolicyApplying;
+    use airk_core::{catalog_management::FolderSaveReadPending, scoped_reads::ScopeReadRefused};
     let applying = || anyhow::Error::new(ScopeReadRefused).context(PolicyApplying);
     let owner = Some(ReadAudience::Owner);
-    assert!(admission_failure(applying(), owner).is::<CatalogAdmissionPending>());
-    for audience in [Some(ReadAudience::Agent), None] {
-        let refused = admission_failure(applying(), audience);
-        assert!(!refused.is::<CatalogAdmissionPending>());
-        assert!(refused.is::<ScopeReadRefused>());
-        assert_eq!(refused.to_string(), ScopeReadRefused.to_string());
-    }
+    let read = setup_refusal(admission_failure(applying(), owner));
+    assert!(matches!(read.into_response(), ControlResponse::Retry(retry)
+        if retry.code == "policy_applying" && retry.retry_after_ms.get() == 100));
+    assert!(admission_failure(applying(), Some(ReadAudience::Agent)).is::<FolderSaveReadPending>());
+    let refused = admission_failure(applying(), None);
+    assert!(refused.is::<ScopeReadRefused>());
+    assert_eq!(refused.to_string(), ScopeReadRefused.to_string());
     // Any other refusal is final for the owner too.
     let refused = admission_failure(ScopeReadRefused.into(), owner);
-    assert!(!refused.is::<CatalogAdmissionPending>());
+    assert!(!refused.is::<FolderSaveReadPending>());
 }

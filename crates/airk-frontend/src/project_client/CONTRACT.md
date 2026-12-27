@@ -68,6 +68,10 @@ the existing setup budget and, when it runs out, reported with
 `retryable: true`. A `ScopeReadRefused` and any untyped text stay final.
 Test: `typed_in_process_setup_transients_are_retryable`.
 
+A folder save, an applying policy or a change to the captured catalog
+revision ends selection setup immediately with its own retryable result.
+The caller can start a fresh read after the change settles.
+
 Gap closed 6 December 2026 (1.8.220 gate, G3 rerun): the window selection
 connect made one attempt and returned the first transient to the caller.
 An installed `airk search` failed with `scoped_connection_unavailable`

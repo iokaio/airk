@@ -9,7 +9,13 @@ private let osPath = "/usr/bin:/bin:/usr/sbin:/sbin"
 private let resultLimit = 256 * 1024
 
 enum SetupAction: String, Decodable {
-    case install, upgrade, replace, repair, reuse
+    case install, upgrade, replace, repair, reuse, unsupported
+    case newSettings = "new-settings"
+
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: value) ?? .unsupported
+    }
 
     var button: String {
         switch self {
@@ -17,7 +23,8 @@ enum SetupAction: String, Decodable {
         case .upgrade: return "Update"
         case .replace: return "Replace"
         case .repair: return "Repair"
-        case .reuse: return "Done"
+        case .newSettings: return "Start with New Settings"
+        case .reuse, .unsupported: return "Done"
         }
     }
 
@@ -27,7 +34,8 @@ enum SetupAction: String, Decodable {
         case .upgrade: return "Updating AIRK…"
         case .replace: return "Replacing AIRK…"
         case .repair: return "Repairing AIRK…"
-        case .reuse: return "Checking this Mac…"
+        case .newSettings: return "Starting AIRK with new settings…"
+        case .reuse, .unsupported: return "Checking this Mac…"
         }
     }
 
@@ -97,11 +105,14 @@ struct NativeResult: Decodable {
     let blockers: [String]?
     let needsAcknowledgement: Bool?
     let code, message: String?
+    let placementKind, settingsReviewSHA256: String?
 
     enum CodingKeys: String, CodingKey {
         case schema, state, action, locations, installed, summary, damage, blockers, code, message
         case packageVersion = "package_version"
         case needsAcknowledgement = "needs_acknowledgement"
+        case placementKind = "placement_kind"
+        case settingsReviewSHA256 = "settings_review_sha256"
     }
 }
 
@@ -119,6 +130,8 @@ struct Review {
     let blockers: [String]
     let needsAcknowledgement: Bool
     let terminalOutput: String
+    let resultAction: SetupAction
+    private let settingsReviewSHA256: String?
 
     init(result: NativeResult, version: String, transcript: Transcript) throws {
         guard result.state == "reviewed", let action = result.action,
@@ -126,6 +139,23 @@ struct Review {
               !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let blockers = result.blockers, let acknowledgement = result.needsAcknowledgement else {
             throw InstallerProblem(code: "review_unconfirmed")
+        }
+        if action == .newSettings {
+            guard let digest = result.settingsReviewSHA256, isHex(digest, count: 64),
+                  let kind = result.placementKind.flatMap(SetupAction.init(rawValue:)),
+                  kind == .repair || kind == .upgrade else {
+                throw InstallerProblem(code: "settings_review_unconfirmed")
+            }
+            settingsReviewSHA256 = digest
+            resultAction = kind
+        } else {
+            if let digest = result.settingsReviewSHA256 {
+                guard isHex(digest, count: 64), action == .repair || action == .upgrade else {
+                    throw InstallerProblem(code: "settings_review_unconfirmed")
+                }
+            }
+            settingsReviewSHA256 = result.settingsReviewSHA256
+            resultAction = action.resultAction
         }
         if action == .reuse,
            result.installed?.matches(version: version, program: locations.program) != true {
@@ -146,12 +176,19 @@ struct Review {
         action.createsStorage ? (try? locations.storageParents()) ?? locations : locations
     }
 
-    func approvedArguments() throws -> [String] {
-        guard blockers.isEmpty, !needsAcknowledgement, action != .reuse else {
+    func canApprove(acceptsNewSettings: Bool) -> Bool {
+        blockers.isEmpty && !needsAcknowledgement && action != .reuse && action != .unsupported &&
+            (action != .newSettings || acceptsNewSettings)
+    }
+
+    func approvedArguments(acceptsNewSettings: Bool = false) throws -> [String] {
+        guard canApprove(acceptsNewSettings: acceptsNewSettings) else {
             throw InstallerProblem(code: "setup_approval_unavailable")
         }
         let alias = action == .install ? ["--no-cli-alias"] : []
-        return ["--silent", "--approve", action.rawValue] + alias + (try locations.approvalArguments(for: action))
+        let settings = ["--expect-settings-review-sha256", settingsReviewSHA256 ?? "none"]
+        return ["--silent", "--approve", action.rawValue] + alias + settings +
+            (try locations.approvalArguments(for: action))
     }
 }
 
@@ -183,7 +220,7 @@ struct Completed {
     }
 
     init(result: NativeResult, review: Review, transcript: Transcript) throws {
-        guard result.state == "complete", result.action == review.action.resultAction,
+        guard result.state == "complete", result.action == review.resultAction,
               let locations = result.locations, locations.valid,
               let installed = result.installed,
               installed.matches(version: review.version, program: locations.program),
@@ -197,7 +234,7 @@ struct Completed {
         details = transcript.details
         terminalOutput = transcript.output
         reused = false
-        warnings = completedSetupWarnings(transcript.errors)
+        warnings = completedSetupWarnings(transcript.errors, repeatingSummary: summary)
         reviewedLocations = review.reviewFolders
         if review.action.createsStorage {
             locationsChanged = (try? locations.storageParents()) != reviewedLocations
@@ -404,16 +441,24 @@ struct InstallerBridge {
         try run(["--review"], cancellation: cancellation, timeout: timeout)
     }
 
-    func apply(_ review: Review) throws -> Invocation {
+    func apply(_ review: Review, acceptsNewSettings: Bool = false) throws -> Invocation {
         guard review.version == version else { throw InstallerProblem(code: "review_version_changed") }
+        let arguments = try review.approvedArguments(acceptsNewSettings: acceptsNewSettings)
         let activity = ProcessInfo.processInfo.beginActivity(options: .idleSystemSleepDisabled,
                                                              reason: "Finishing AIRK setup")
         defer { ProcessInfo.processInfo.endActivity(activity) }
-        return try run(review.approvedArguments())
+        return try run(arguments)
+    }
+
+    func restoreSettings() throws -> Invocation {
+        let activity = ProcessInfo.processInfo.beginActivity(options: .idleSystemSleepDisabled,
+                                                             reason: "Restoring AIRK folders")
+        defer { ProcessInfo.processInfo.endActivity(activity) }
+        return try run(["--restore-settings"], deliversResult: false)
     }
 
     private func run(_ arguments: [String], cancellation: ReviewCancellation? = nil,
-                     timeout: Int = 0) throws -> Invocation {
+                     timeout: Int = 0, deliversResult: Bool = true) throws -> Invocation {
         try disk.verify(answeringReview: cancellation == nil)
         let temporary = try nativeTemporaryDirectory()
         let tmp = temporary.appendingPathComponent("airk-installer.XXXXXX")
@@ -433,7 +478,7 @@ struct InstallerBridge {
         }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/bash")
-        process.arguments = [disk.script.path] + arguments + ["--result", target.path]
+        process.arguments = [disk.script.path] + arguments + (deliversResult ? ["--result", target.path] : [])
         process.currentDirectoryURL = disk.root
         process.environment = ["HOME": NSHomeDirectory(), "PATH": osPath, "TMPDIR": temporary.path]
         process.standardInput = FileHandle.nullDevice

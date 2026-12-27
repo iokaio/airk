@@ -1669,14 +1669,34 @@ fn held_pass_then_failure_and_refused_rebuild_stay_due_and_clean_success_clears_
     Ok(())
 }
 
-/// F7B2-3: one damaged `source_backoff:` row (invalid JSON or wrong-shape JSON)
-/// affects only its own folder; healthy folders stay due, the damaged folder's
-/// worker can still start (`source_failure_waiting` succeeds), and startup
-/// diagnostics report the damaged row once without rewriting it.
+/// Startup discards an unreadable wait, keeps its diagnosis, and starts a new
+/// failure wait even when no native event is needed to make the folder due.
 #[test]
-fn damaged_source_backoff_row_isolates_only_its_folder_and_reports_once() -> Result<()> {
-    use crate::service::ServiceLease;
-    for bad_payload in ["{not valid json", r#"{"kind":"unknown","step":"bad"}"#] {
+fn damaged_source_wait_is_replaced_once_and_automatic_updates_resume() -> Result<()> {
+    use crate::service::{ServiceLease, registry::recovery::SourceBackoffKind};
+    use rusqlite::types::Value::{Blob, Integer, Text};
+
+    let valid = r#"{"kind":"failure","step":3,"last_ms":50}"#;
+    for (case, payload, next_ms) in [
+        ("invalid JSON", Text("{not valid json".into()), Integer(100)),
+        (
+            "wrong shape",
+            Text(r#"{"kind":"unknown","step":"bad"}"#.into()),
+            Integer(100),
+        ),
+        (
+            "unknown version field",
+            Text(r#"{"version":1,"kind":"failure","step":1,"last_ms":50}"#.into()),
+            Integer(100),
+        ),
+        ("BLOB", Blob(valid.as_bytes().to_vec()), Integer(100)),
+        (
+            "oversized text",
+            Text(format!("{valid}{}", " ".repeat(128))),
+            Integer(100),
+        ),
+        ("invalid deadline", Text(valid.into()), Text("abc".into())),
+    ] {
         let owner = tempfile::tempdir()?;
         let service_lease = ServiceLease::acquire(owner.path())?;
         let mut registry = ServiceRegistry::open(owner.path(), nonce(99))?;
@@ -1686,21 +1706,67 @@ fn damaged_source_backoff_row_isolates_only_its_folder_and_reports_once() -> Res
         registry.register(&good)?;
         registry.configure_watch(bad.binding, true)?;
         registry.configure_watch(good.binding, true)?;
-        registry.connection.execute(
-            "INSERT INTO service_recovery_budget VALUES(?1,?2,0,100,50,0)",
-            params![format!("source_backoff:{}", bad.binding), bad_payload],
+        let mut worker = ProjectLease::acquire(owner.path(), bad.binding)?;
+        registry.admit_worker(&mut worker)?;
+        let indexed = registry.enqueue_source_reconcile(bad.binding, nonce(2), nonce(3), 1, 200)?;
+        registry
+            .claim_job_id(&worker, indexed.id)?
+            .context("initial scan")?;
+        registry.complete_job_at(
+            &worker,
+            indexed.id,
+            JobOutcome::Succeeded { revision: None },
+            201,
         )?;
-        // Healthy folder stays due; damaged folder is isolated.
-        let due = registry.due_source_projects(None, 200, 32)?;
-        assert_eq!(due, vec![(good.binding, 1)], "payload={bad_payload}");
-        // Worker startup check succeeds instead of erroring on damaged row.
-        assert!(!registry.source_failure_waiting(bad.binding, 200)?);
-        // Startup diagnostics report the damaged row once without altering its bytes.
+        registry.connection.execute(
+            "INSERT INTO service_recovery_budget VALUES(?1,?2,0,?3,50,0)",
+            params![format!("source_backoff:{}", bad.binding), payload, next_ms],
+        )?;
+
         let damaged =
             registry.record_service_instance_with_audit_diagnostics(&service_lease, nonce(99))?;
-        assert_eq!(damaged.len(), 1, "payload={bad_payload}");
+        assert_eq!(damaged.len(), 1, "{case}");
         assert_eq!(damaged[0].0, bad.binding.to_string());
         assert!(damaged[0].1.contains("source_backoff"));
+
+        let (replacement, due) = registry
+            .source_backoff(bad.binding)?
+            .context("fresh wait")?;
+        assert_eq!(
+            (replacement.kind, replacement.step),
+            (SourceBackoffKind::Failure, 1)
+        );
+        assert_ne!(replacement.last_ms, 50);
+        assert_eq!(due, replacement.last_ms + 10_000);
+        assert!(
+            registry
+                .record_service_instance_with_audit_diagnostics(&service_lease, nonce(98))?
+                .is_empty()
+        );
+        assert_eq!(
+            registry.source_backoff(bad.binding)?,
+            Some((replacement, due))
+        );
+        let w = registry.watch(bad.binding)?.observation;
+        assert_eq!(w.requested_revision, w.completed_revision);
+        assert_eq!(
+            registry.due_source_projects(None, due - 1, 32)?,
+            [(good.binding, 1)]
+        );
+        let due_at_deadline = registry.due_source_projects(None, due, 32)?;
+        assert!(due_at_deadline.contains(&(bad.binding, 1)));
+        assert!(due_at_deadline.contains(&(good.binding, 1)));
+        let retry = registry.enqueue_source_reconcile(bad.binding, nonce(2), nonce(4), 1, due)?;
+        registry
+            .claim_job_id(&worker, retry.id)?
+            .context("automatic retry")?;
+        registry.complete_job_at(
+            &worker,
+            retry.id,
+            JobOutcome::Succeeded { revision: None },
+            due + 1,
+        )?;
+        assert_eq!(registry.source_backoff(bad.binding)?, None);
     }
     Ok(())
 }

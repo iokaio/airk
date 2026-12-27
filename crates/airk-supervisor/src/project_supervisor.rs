@@ -2772,6 +2772,9 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks: 
 }
 
 #[cfg(test)]
+mod selection_recovery_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

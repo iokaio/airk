@@ -74,6 +74,35 @@ and any committed plain database intact.
 
 ## Plain-owner administrative observation
 
+Before an explicit rebuild, the collection owner can restore an empty
+selection if the old slot is missing or the selection manifest is provably
+damaged. A missing manifest is damage when retained slots exist without an
+initial-slot receipt. The Store rechecks that diagnosis under the replacement
+and manifest locks. It copies the settings from the slot named by the
+inspection only if their digest matches. If those files cannot prove the
+settings, registry-reconstructed settings must match the same digest.
+If neither source matches, the Store leaves the old selection and slots in
+place. The initial-slot receipt names the new slot only after the verified
+settings have been written durably. The same job can finish that handoff or
+redo an unlisted incomplete copy when it contains only prefixes of those
+settings. The empty selection preserves the retirement list. Previously
+listed slots remain eligible for retirement. After a successful rebuild, an
+unlisted slot can be recorded only after its database proves ownership and
+a complete inventory recognizes every entry. This admission reserves places
+for later rebuilds.
+
+Retirement of a listed slot checks the exact directory and its ownership
+before removing files. A matching owner header can prove a copy whose
+database is missing, damaged, or an older AIRX schema. A newer or foreign
+schema still requires separate proof. Cleanup inventories after opening the
+database so SQLite sidecars are included, and retains its proof until the
+other files, directories and grants are gone. The retirement receipt stays through
+the final directory removal. Background maintenance skips blocked slots and
+uses the remaining deletion allowance for the current index. Rebuild capacity
+can release a place occupied by permanently unmanaged contents and preserve
+those files. Reviewed cleanup reports the exact blocked slot and keeps its
+receipt so the same cleanup can resume.
+
 Native integrity admission and recovery recognize a plain selection
 before choosing a database reader. They preserve the existing strict-read
 boundary when the private native capability is unavailable.

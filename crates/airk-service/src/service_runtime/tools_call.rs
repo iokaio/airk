@@ -69,8 +69,17 @@ pub(super) struct SelectionGrant {
 /// its own retryable code; every other failure is the scope refusal, and no
 /// error text is returned.
 pub(super) fn setup_refusal(error: anyhow::Error) -> SelectionRead {
+    if error.is::<airk_core::catalog_management::FolderSaveReadPending>() {
+        return SelectionRead::Retry(ManagementRetry {
+            code: airk_core::catalog_management::POLICY_APPLYING_READ_CODE.into(),
+            retry_after_ms: REGISTRY_BUSY_RETRY_MS,
+        });
+    }
     let code = super::connection_failure_code(&error, super::scope_grant::SCOPE_UNAVAILABLE);
-    if code == "registry_busy" {
+    if let Some(read) = ManagementRetry::for_catalog_read(code) {
+        return SelectionRead::Retry(read);
+    }
+    if matches!(code, "registry_busy" | "catalog_clock_pending") {
         let retry_after_ms = error
             .downcast_ref::<RegistrySetupBusy>()
             .map_or(REGISTRY_BUSY_RETRY_MS, |busy| busy.0);
@@ -113,6 +122,7 @@ impl SelectionRead {
 /// a result).
 async fn read_status(
     backend: Arc<dyn RemoteTools>,
+    control: &Path,
     binding: ProjectBinding,
     context: ReadAttemptContext,
 ) -> std::result::Result<Value, SelectionRead> {
@@ -130,7 +140,66 @@ async fn read_status(
         .await
         .map_err(SelectionRead::Failed);
     require_live(&context).map_err(SelectionRead::Failed)?;
-    result
+    let result = result?;
+    if let super::evidence_read::Envelope::Retry(retry, _) = super::evidence_read::envelope(&result)
+        && (ManagementRetry::for_catalog_read(&retry.code).is_some()
+            || retry.code == "catalog_clock_pending")
+    {
+        return Err(SelectionRead::Retry(retry));
+    }
+    if matches!(
+        super::evidence_read::envelope(&result),
+        super::evidence_read::Envelope::Retry(..)
+    ) || result
+        .pointer("/structuredContent/index_state")
+        .and_then(Value::as_str)
+        == Some("available")
+    {
+        return Ok(result);
+    }
+    let root = control.to_path_buf();
+    let deadline = context
+        .deadline()
+        .min(std::time::Instant::now() + std::time::Duration::from_millis(100));
+    let saved = tokio::time::timeout_at(
+        deadline.into(),
+        tokio::task::spawn_blocking(move || {
+            airk_store::service::registry::ServiceRegistry::open_saved_before(
+                &root,
+                Some(deadline),
+            )?
+            .rebuild_status_reason(binding)
+        }),
+    )
+    .await;
+    require_live(&context).map_err(SelectionRead::Failed)?;
+    let Ok(Ok(Ok(Some((code, waiting))))) = saved else {
+        return Ok(result);
+    };
+    let message = if waiting {
+        "The source folder is unavailable. AIRK is waiting for it to return.".to_owned()
+    } else if let Some(message) = airk_core::service::rebuild_failure_message(&code) {
+        message
+    } else {
+        return Ok(result);
+    };
+    let mut status = result
+        .get("structuredContent")
+        .cloned()
+        .filter(|body| body.get("index_state").is_some())
+        .unwrap_or_else(|| {
+            serde_json::json!({
+                "schema":"airk.index.status/3", "version":env!("CARGO_PKG_VERSION"),
+                "index_state":"unavailable", "health":"needs_attention",
+                "publication":null,"files":null,"chunks":null,
+            })
+        });
+    status["index_error"] =
+        serde_json::json!({"code": code, "message": message, "retryable": waiting});
+    Ok(
+        serde_json::json!({"isError":false,"content":[{"type":"text","text":status.to_string()}],
+        "structuredContent":status}),
+    )
 }
 
 fn setup_failure_log(
@@ -166,13 +235,23 @@ pub(super) async fn admin_index_status(
     {
         return Err(setup_refusal(ScopeReadRefused.into()));
     }
-    super::source_delivery::retain_selection(state, &context, grant.selection_ref)
-        .map_err(setup_refusal)?;
+    super::source_delivery::retain_selection(
+        state,
+        &context,
+        grant.selection.namespace,
+        grant.selection_ref,
+    )
+    .map_err(setup_refusal)?;
     let namespace = grant.selection.namespace;
     let revision = grant.selection_ref.catalog_revision;
-    let listing = super::open_reads::listing_before_query(state).await?;
-    if listing.namespace != namespace || listing.revision != Some(revision) {
+    let listing = super::open_reads::listing_before_query(state, ReadAudience::Owner).await?;
+    if listing.namespace != namespace {
         return Err(setup_refusal(ScopeReadRefused.into()));
+    }
+    if listing.revision != Some(revision) {
+        return Err(setup_refusal(
+            airk_catalog_control::catalog_coordinator::CatalogRevisionChanged.into(),
+        ));
     }
     let member = owner_folder(&listing, *index)?;
     let identity = super::agent_plane::open_scope_identity(namespace, revision, &[*index])
@@ -204,7 +283,7 @@ pub(super) async fn admin_index_status(
         airk_core::usage::ClientFamily::Unknown,
     )
     .await?;
-    read_status(backend, registration.binding, context).await
+    read_status(backend, &state.control_root, registration.binding, context).await
 }
 
 fn register_admin_status_reader(
@@ -280,7 +359,7 @@ async fn project_index_status(
     if state.catalog_gate.is_none() && state.legacy_connections {
         return registered_index_status(&state.control_root, binding, context).await;
     }
-    let listing = super::evidence_read::listing_for_custody(state, &context)
+    let listing = super::evidence_read::listing_for_custody(state, &context, ReadAudience::Owner)
         .await
         .map_err(|error| from_evidence(&error))?;
     let (Some(index), Some(revision)) = (listing.folder_of(binding), listing.revision) else {
@@ -310,17 +389,20 @@ async fn project_index_status(
         airk_core::usage::ClientFamily::Cli,
     )
     .await?;
-    read_status(backend, registration.binding, context).await
+    read_status(backend, &state.control_root, registration.binding, context).await
 }
 
 /// The evidence executor's custody refusal in this module's form.
 fn from_evidence(error: &airk_core::evidence_read::EvidenceReadError) -> SelectionRead {
-    match error.retry_after_ms.and_then(std::num::NonZeroU64::new) {
-        Some(retry_after_ms) => SelectionRead::Retry(ManagementRetry {
+    if let Some(retry_after_ms) = error.retry_after_ms.and_then(std::num::NonZeroU64::new) {
+        SelectionRead::Retry(ManagementRetry {
             code: error.code.clone(),
             retry_after_ms,
-        }),
-        None => setup_refusal(airk_core::scoped_reads::ScopeReadRefused.into()),
+        })
+    } else if let Some(read) = ManagementRetry::for_catalog_read(&error.code) {
+        SelectionRead::Retry(read)
+    } else {
+        setup_refusal(airk_core::scoped_reads::ScopeReadRefused.into())
     }
 }
 
@@ -376,14 +458,12 @@ impl Drop for IndexStatusLease {
     }
 }
 
-/// A folder whose policy is still being applied is busy for its owner, as any
-/// other catalog change in flight is. An agent's refusal does not tell.
+/// An applying policy makes an authorized member temporarily unavailable.
+/// The evidence executor only exposes the cause to the owner.
 fn admission_failure(error: anyhow::Error, audience: Option<ReadAudience>) -> anyhow::Error {
-    use airk_catalog_control::{
-        catalog_admission::CatalogAdmissionPending, catalog_authority::PolicyApplying,
-    };
-    if audience == Some(ReadAudience::Owner) && error.is::<PolicyApplying>() {
-        return CatalogAdmissionPending.into();
+    use airk_catalog_control::catalog_authority::PolicyApplying;
+    if audience.is_some() && error.is::<PolicyApplying>() {
+        return error.context(airk_core::catalog_management::FolderSaveReadPending);
     }
     error
 }
@@ -514,6 +594,17 @@ fn checked_selection_backing(
         ControlResponse::Failure { code } if code == "registry_busy" => {
             return Err(RegistrySetupBusy(REGISTRY_BUSY_RETRY_MS).into());
         }
+        ControlResponse::Retry(retry)
+            if retry.code == airk_core::catalog_management::CATALOG_SAVE_READ_CODE =>
+        {
+            return Err(airk_catalog_control::catalog_admission::CatalogAdmissionPending.into());
+        }
+        ControlResponse::Failure { code }
+        | ControlResponse::Retry(ManagementRetry { code, .. })
+            if code == airk_core::catalog_management::CatalogRevisionChanged::CODE =>
+        {
+            return Err(airk_catalog_control::catalog_coordinator::CatalogRevisionChanged.into());
+        }
         _ => return Err(ScopeReadRefused.into()),
     };
     ensure!(
@@ -546,7 +637,7 @@ async fn registered_index_status(
     let registration = project.registration;
     let client = airk_frontend::project_client::tools(project.control, registration.binding);
     client.client(airk_core::usage::ClientFamily::Cli);
-    read_status(client, registration.binding, context).await
+    read_status(client, control, registration.binding, context).await
 }
 
 #[cfg(test)]

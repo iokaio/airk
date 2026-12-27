@@ -26,17 +26,17 @@ For maintainers: this page owns the list of open issues, and other pages link to
 
 **Affects:** 1.10.2 and 1.10.3 on Windows. If Setup stops before it changes anything, for example because an index is in use, **Back** and then **Install** end with "AIRK could not retain its setup recovery request."
 
-**Workaround.** Close Setup and start it again.
+**Workaround for 1.10.2 and 1.10.3.** Close Setup and start it again.
 
-**Status.** Open. Planned for 1.10.4.
+**Status.** Fixed in 1.10.4. After a refusal that changed nothing, **Back** and **Install** start a new attempt in the same window. If Setup had already begun its changes, it continues that setup.
 
 ### Setup leaves the folder of a setup that failed and was continued
 
 **Affects:** 1.10.3 on Windows. If Setup fails after its changes began and you finish it with the retained request, its `airk-setup-recovery-*` folder can stay, with up to about 220 MB. The Setup report names it.
 
-**Workaround.** When AIRK runs and no Setup or removal is open, delete the folder that the report names.
+**Workaround for 1.10.3.** When AIRK runs and no Setup or removal is open, delete the folder that the report names.
 
-**Status.** Open. Planned for 1.10.4.
+**Status.** Fixed in 1.10.4. Setup removes a continued attempt's recovery folder when it can verify the finished request and remove its files. A folder with incomplete proof, such as one containing only a marker left by 1.10.3, stays and is named in the report. If cleanup is interrupted, Setup clears its own marker and temporary file once it can verify them.
 
 ### On Linux and macOS, close AIRK before you repair it
 
@@ -48,14 +48,47 @@ For maintainers: this page owns the list of open issues, and other pages link to
 
 ### Setup does not reset a missing or damaged settings database
 
-**Affects:** 1.10.3. Setup can repair missing program files and request index rebuilds. It stops without changing anything when AIRK's settings database or state folder is missing or damaged. Follow the case that matches the message Setup shows:
+**Affects:** 1.10.3. Setup can repair missing program files and request index rebuilds. It stops when AIRK's settings database is missing or damaged. The steps below apply when the original state folder and its setup receipt still exist.
 
 **Workaround.**
 - **Setup names `service-1.4.sqlite3` and tells you to move the registry files:** Restore `service-1.4.sqlite3` from a backup and run Setup again. Without a backup, stop AIRK, move `service-1.4.sqlite3`, `service-1.4.sqlite3-wal`, `service-1.4.sqlite3-shm`, `service-1.4.owner.json` and `index-catalog-genesis.json` out of the state folder while leaving its `setup` folder in place, move the data folder to another folder, and run Setup again. You will then have to add your folders again. This works whether the program folder is still there or was deleted.
 - **Setup tells you to move the state folder or data folder away:** Restore the state folder from a backup and run Setup again. Without a backup, move the folder or folders Setup names to another folder, then run Setup again to install AIRK fresh. You will then have to add your folders again.
-- **Setup asks you to restore the original state folder (`setup_owner_refused`):** Restore the state folder from a backup and run Setup again. Without a backup, neither repair nor uninstall works in 1.10.3.
 
-**Status.** Open. Automatic recovery for a missing or damaged settings database is planned for 1.10.4.
+**Status.** Fixed in 1.10.4 for an existing installation with its verified state folder and setup receipt. If the settings database is missing, Setup offers the repair or update with new settings. For damaged settings, it asks before continuing. Setup names the earlier folders it keeps. Add your folders again in AIRK Management after Setup.
+
+### Remove everything can stop when the settings database is damaged
+
+**Affects:** 1.10.4 on Windows, macOS and Linux. If AIRK cannot read the damaged
+settings database, removal can stop with an error such as “file is not a
+database.” This affects **Remove everything** on Windows and
+`airk service uninstall --yes --purge-indexes` on macOS and Linux.
+
+**Workaround on Windows.** Run removal again and choose **Keep my indexes and
+settings**. AIRK removes the program and leaves those folders in place.
+
+**Workaround on macOS and Linux.** Run AIRK 1.10.4 Setup again. On a Mac, open the
+disk image and double-click **Install AIRK**. On Linux, run `./install.sh` from
+the extracted installer folder. Review the names of the earlier folders, agree
+to start with new settings, and let Setup finish.
+
+Then run `airk service uninstall --yes --purge-indexes`. If Setup showed a full
+path to `airk`, use that path in the command. Removal names the earlier settings
+and index folders and leaves them in place. They use disk space until you
+delete them.
+
+### AIRK can refuse to start after another program opens its settings database
+
+**Affects:** 1.10.4. Another SQLite program can close the settings database and remove its write-ahead log. Setup sees healthy settings, but AIRK refuses to start and reports `registry_wal_recovery_required`. There is no tested workaround.
+
+### Setup cannot repair a deleted state folder
+
+**Affects:** 1.10.3 and 1.10.4 when the whole state folder and its original setup receipt are gone. Setup reports `setup_owner_refused` and names the original state folder.
+
+**Workaround.** If you moved the original state folder, put it back at the path named by Setup and try again.
+
+On Windows, if the original state folder is gone and you know this installation's exact program and data folders, close AIRK and Setup. Move the program folder, the data folder and `%LOCALAPPDATA%\AIRK\install-pointer\active-setup.json` into a backup folder. Leave the other files in `install-pointer` in place. Run Setup. Continue only if it offers a fresh installation. If it does not, cancel and put the moved items back. After a fresh installation, add your folders again in AIRK Management. The files you moved stay in the backup folder.
+
+**Status.** Open.
 
 ### Rebuilding an unreadable index can fail after Setup
 
@@ -63,7 +96,15 @@ For maintainers: this page owns the list of open issues, and other pages link to
 
 **Workaround.** Check the folder's status in AIRK Management. If the rebuild fails, open the Storage page for the folder in AIRK Management and choose Review removal, then Remove folder. Use Add folder with a new name and check its exclusions and other settings. The new name gives the folder new index storage. Your source files and the old storage stay in place.
 
-**Status.** Open. Automatic recovery is planned for 1.10.4.
+**Status.** Fixed in 1.10.4 when AIRK can verify the saved settings and the selected copy or its selection record is missing or damaged. [The limit for an entire missing index folder](#rebuild-cannot-restore-an-entire-missing-index-folder) still applies. When the first indexing failed before any index existed, Setup says the folder has never been indexed or leaves it to its regular indexing job. It does not queue a rebuild for an index that never existed.
+
+### Rebuild cannot restore an entire missing index folder
+
+**Affects.** AIRK 1.10.4. If the entire stored index folder is missing, Rebuild cannot restore a folder added in AIRK Management or with `airk folder add`. This applies even when you used the settings AIRK suggested. An automatic check or Refresh can create the index again without its scan limits, its rule for generated files or its additional folders.
+
+**Workaround.** In AIRK Management, remove the folder, then add it again with a new name. Review its exclusions and other settings.
+
+**Status.** Open.
 
 ### AIRK does not run inside a Docker container
 
@@ -117,6 +158,12 @@ When the folder is gone but the folder above it is still there, AIRK removes it 
 
 **Status.** Intended behavior that has surprised people. No change recorded.
 
+### Automatic indexing can lose a retry
+
+**Affects:** 1.10.3. A damaged retry record can keep a folder out of automatic updates. If a rebuild is interrupted after holding files aside because another program was using them, the earlier retry time can also be lost.
+
+**Status.** Fixed in 1.10.4. AIRK replaces a damaged record and updates the folder again. An interrupted rebuild keeps the early retry for files in use.
+
 ### A refresh can wait for minutes when the folder is missing
 
 **Affects:** folders without watching. `airk search --refresh` and `airk index refresh --wait` can give no result while AIRK tries again. The earlier index stays readable, and the refresh works again when the folder is back.
@@ -127,13 +174,19 @@ When the folder is gone but the folder above it is still there, AIRK removes it 
 
 ### A Git worktree or submodule cannot be indexed with an exclusion
 
-**Affects:** a folder that is itself a linked Git worktree or a submodule, added with an exclusion for a path inside it. The folder stays in the list with `Index: failed` and no files, and AIRK does not name the reason.
+**Affects:** 1.10.3 and earlier, when an indexed folder is a linked Git worktree or submodule, or lies inside one, and AIRK applies an exclusion. The exclusion can be one you added or one AIRK added because the folder was over a size limit.
 
-From 1.10.3, the same happens when AIRK leaves out folders by itself because the source is over its size limit, and the folder can also lie inside the worktree or submodule.
+**Status.** Fixed in 1.10.4. AIRK now checks that Git links back to the checkout and names the reason if it cannot index the folder. Some arrangements are still unsupported, including Git data kept separately with no link back to the checkout, Git data reached through a filesystem link or network drive, and folder names AIRK cannot compare safely. A folder that looks like Git's own storage can also be refused.
 
-**Workaround.** Remove the folder and add it again without the exclusion, and leave files out with an ignore file (`airk help ignore-files`), or add an ordinary clone of the repository.
+**Workaround for unsupported layouts.** Remove the folder's exclusions to index it. Use an ignore file inside the indexed folder (`airk help ignore-files`) to leave out files, or index an ordinary clone.
 
-**Status.** Open. Planned for 1.10.4.
+### A Git worktree or submodule can index files from its shared exclude list
+
+**Affects:** files named only in the shared `info/exclude` of a Git worktree or submodule. AIRK indexes them while the indexed folder has no exclusions.
+
+**Workaround.** Put the rules in an ignore file inside the indexed folder (`airk help ignore-files`).
+
+**Status.** Open in 1.10.4.
 
 ### An index with about 50 automatic exclusions cannot always move
 
@@ -205,7 +258,15 @@ After a failed automatic refresh it shows only `unknown` or `changes detected`.
 
 **Workaround.** Run the command again after a few seconds.
 
-**Status.** Open. A clearer message is planned for 1.10.4.
+**Status.** Fixed in 1.10.4, except for [an agent's read over HTTP that is already running](#an-agents-read-over-http-can-end-without-a-reply-while-airk-saves-a-folder-change). While AIRK saves a change to folders or access, it asks you to try again in a few seconds. If it is applying a change to one folder, wait for that folder's job. If the folder list has changed, start a new command or reload a page that still shows the old selection.
+
+### An agent's read over HTTP can end without a reply while AIRK saves a folder change
+
+**Affects:** AIRK 1.10.3 and 1.10.4, for agents connected over HTTP. If AIRK saves a change to folders or access while a read is already running, the connection can close before the agent gets a result or a message. In 1.10.4, a read that starts during the save gets a message to try again.
+
+**Workaround.** Ask the agent to read again. In 1.10.4, the same session continues to work.
+
+**Status.** Open.
 
 ### Map change can take seconds on a larger project
 

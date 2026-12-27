@@ -940,8 +940,6 @@ fn publication_retries_keep_exact_cursor_revision_and_retained_bytes() -> Result
         .as_deref()
         .context("fixture must have another page")?;
     let read = json!({"op":"read","input":{"path":"one.txt","lines":{"start":1,"end":1}}});
-    fs::write(root.path().join("one.txt"), b"LIVE_UNINDEXED_SENTINEL\n")?;
-
     let store = airk_store::service::collection::Collection::existing(
         data.path(),
         &service.project.root,
@@ -950,6 +948,7 @@ fn publication_retries_keep_exact_cursor_revision_and_retained_bytes() -> Result
     .selected_store()?;
     let held = store.lock()?;
     assert!(store.lock().is_err(), "the writer lock was not held");
+    fs::write(root.path().join("one.txt"), b"LIVE_UNINDEXED_SENTINEL\n")?;
     let next = service
         .evidence(search, Some(&first.context), Some(token))?
         .map_err(|error| anyhow::anyhow!("the second search page refused: {error:?}"))?;

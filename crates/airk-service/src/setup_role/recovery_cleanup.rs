@@ -63,11 +63,19 @@ impl Snapshot {
             .fold(0, u64::saturating_add)
     }
 
-    fn requests(&self) -> impl Iterator<Item = &Item> {
+    fn operations(&self) -> impl Iterator<Item = &Item> {
         self.items.iter().filter(|item| {
             item.relative.components().count() == 2
-                && item.relative.file_name() == Some(OsStr::new(REQUEST))
+                && matches!(
+                    item.relative.file_name().and_then(OsStr::to_str),
+                    Some(REQUEST | "operation.json")
+                )
         })
+    }
+
+    fn requests(&self) -> impl Iterator<Item = &Item> {
+        self.operations()
+            .filter(|item| item.relative.file_name() == Some(OsStr::new(REQUEST)))
     }
 }
 
@@ -258,6 +266,13 @@ fn scan(
             Some(snapshot.bytes()),
             "Setup kept this cleanup folder because it contains more than one request folder.",
         ));
+    }
+    if host == Host::Windows && !retiring {
+        verify_completion_staging(&directory, path, &snapshot).map_err(|error| {
+            Notice::keep(path.to_owned(), Some(snapshot.bytes()), format!(
+                "Setup kept this folder because it could not verify the records left by an interrupted cleanup. ({error:#})"
+            ))
+        })?;
     }
     Ok(snapshot)
 }
@@ -525,6 +540,53 @@ fn finished_receipt(
             .is_some_and(|step| step.phase == SetupPhase::Complete)
 }
 
+/// Only a complete staged copy of the marker for the same settled Inno
+/// continuation is recognizable. A private staging filename alone is no proof.
+fn verify_completion_staging(
+    directory: &OpenedDirectory,
+    path: &Path,
+    snapshot: &Snapshot,
+) -> Result<()> {
+    let mut staged = snapshot.items.iter().filter(|item| {
+        item.relative.components().count() == 1
+            && item
+                .relative
+                .to_str()
+                .is_some_and(names::completion_staging)
+    });
+    let Some(first) = staged.next() else {
+        return Ok(());
+    };
+    let mut requests = snapshot.operations();
+    let request = requests
+        .next()
+        .context("staged cleanup marker has no setup request")?;
+    let raw = read(directory, request, MAX_SETUP_OPERATION_BYTES)?;
+    let operation = decode_request(&raw)?;
+    let digest = files::digest_bytes(&raw);
+    ensure!(
+        operation.requested_by == "inno"
+            && !super::plan::removes(operation.kind)
+            && receipt(path, &operation)?
+                .as_ref()
+                .is_some_and(|receipt| finished_receipt(receipt, &operation, digest)),
+        "staged cleanup marker has no matching finished continuation"
+    );
+    for request in requests {
+        ensure!(
+            read(directory, request, MAX_SETUP_OPERATION_BYTES)? == raw,
+            "staged cleanup marker has conflicting setup requests"
+        );
+    }
+    for item in std::iter::once(first).chain(staged) {
+        ensure!(
+            marker(&read(directory, item, MAX_MARKER)?)? == digest,
+            "staged cleanup marker names another setup"
+        );
+    }
+    Ok(())
+}
+
 enum Proof {
     Request(PathBuf),
     MarkerOnly,
@@ -582,13 +644,7 @@ fn finished(
         "an earlier replacement may still need its saved request"
     );
     let mut proof = None;
-    for item in snapshot.items.iter().filter(|item| {
-        item.relative.components().count() == 2
-            && matches!(
-                item.relative.file_name().and_then(OsStr::to_str),
-                Some(REQUEST | "operation.json")
-            )
-    }) {
+    for item in snapshot.operations() {
         let raw = read(directory, item, MAX_SETUP_OPERATION_BYTES)?;
         let operation = decode_request(&raw)?;
         let request_digest = files::digest_bytes(&raw);
@@ -606,10 +662,19 @@ fn finished(
             "the native receipt is unfinished, failed or does not match"
         );
         ensure!(
-            !snapshot
-                .items
-                .iter()
-                .any(|child| { item.relative.with_file_name("failure.txt") == child.relative }),
+            host != Host::Windows || digest.is_none() || digest == Some(request_digest) || complete,
+            "another operation's request has no matching finished receipt"
+        );
+        ensure!(
+            (host == Host::Windows
+                && digest == Some(request_digest)
+                && complete
+                && operation.requested_by == "inno"
+                && !super::plan::removes(operation.kind))
+                || !snapshot
+                    .items
+                    .iter()
+                    .any(|child| item.relative.with_file_name("failure.txt") == child.relative),
             "setup recorded a failure"
         );
         if item.relative.file_name() == Some(OsStr::new(REQUEST))
@@ -630,6 +695,57 @@ fn finished(
         return Ok(Proof::MarkerOnly);
     }
     proof.context("matching finished operation request missing")
+}
+
+/// The later producer has already published wrapper completion for this
+/// exact settled operation. A failed producer needs that proof recorded
+/// locally before ordinary cleanup can retry it independently.
+fn record_completed_continuation(
+    directory: &OpenedDirectory,
+    path: &Path,
+    snapshot: &Snapshot,
+    active: &ActiveSetup,
+) -> Result<bool> {
+    ensure!(
+        directory.identity()? == snapshot.root,
+        "recovery folder changed after inspection"
+    );
+    let old_marker = snapshot
+        .items
+        .iter()
+        .find(|item| item.relative == Path::new(OUTCOME));
+    if let Some(item) = old_marker
+        && !read(directory, item, MAX_MARKER)?.starts_with(b"failed\n")
+    {
+        return Ok(false);
+    }
+    if snapshot.requests().next().is_none() {
+        return Ok(false);
+    }
+    for item in snapshot.operations() {
+        let raw = read(directory, item, MAX_SETUP_OPERATION_BYTES)?;
+        if files::digest_bytes(&raw) != active.operation_sha256
+            || decode_request(&raw)? != active.operation
+        {
+            return Ok(false);
+        }
+    }
+    let operation = &active.operation;
+    let complete = receipt(path, operation)?
+        .is_some_and(|receipt| finished_receipt(&receipt, operation, active.operation_sha256));
+    if !complete {
+        return Ok(false);
+    }
+    let marker = format!("complete\noperation_sha256={}\n", active.operation_sha256);
+    airk_ipc::private_record::write_private_at(
+        directory,
+        OUTCOME,
+        marker.as_bytes(),
+        MAX_MARKER,
+        old_marker.is_some(),
+    )?;
+    directory.sync_all()?;
+    Ok(true)
 }
 
 fn remove_file(parent: &OpenedDirectory, name: &OsStr, expected: ObjectIdentity) -> Result<()> {
@@ -726,7 +842,9 @@ fn retire(
         Proof::Request(request) => {
             item.relative == Path::new(OUTCOME) || request.starts_with(&item.relative)
         }
-        Proof::MarkerOnly => item.relative == Path::new(OUTCOME),
+        Proof::MarkerOnly => {
+            item.relative == Path::new(OUTCOME) || item.relative == Path::new("airk-setup.exe")
+        }
         Proof::Relay => item.relative == Path::new(RELAY_LOG),
         Proof::Transient => false,
     };
@@ -734,7 +852,11 @@ fn retire(
         remove_item(&directory, item)
             .map_err(|error| Notice::retry(path.join(&item.relative), item.bytes, error))
     };
-    for item in snapshot.items.iter().filter(|item| image(&item.relative)) {
+    for item in snapshot
+        .items
+        .iter()
+        .filter(|item| image(&item.relative) && !keep(item))
+    {
         remove(item)?;
     }
     for item in snapshot
@@ -796,7 +918,29 @@ fn retire(
         parent.sync_all()?;
         Ok(renamed)
     };
-    let renamed = attempt().map_err(|error| Notice::retry(path.to_owned(), None, error))?;
+    let renamed = attempt().map_err(|error| {
+        #[cfg(windows)]
+        if host == Host::Windows
+            && matches!(proof, Proof::MarkerOnly)
+            && let Ok(opened) = open_dir(parent, name)
+            && opened
+                .identity()
+                .is_ok_and(|current| current == snapshot.root)
+            && let Err(held) =
+                opened.remove_verified_file(OsStr::new("airk-setup.exe"), |_| Ok(false))
+            && held.raw_os_error() == Some(32)
+        {
+            // A held image can prevent renaming its parent. Probe delete
+            // access without authorizing deletion so the report can name it.
+            let bytes = snapshot
+                .items
+                .iter()
+                .find(|item| item.relative == Path::new("airk-setup.exe"))
+                .and_then(|item| item.bytes);
+            return Notice::retry(path.join("airk-setup.exe"), bytes, held.into());
+        }
+        Notice::retry(path.to_owned(), None, error)
+    })?;
     let renamed_path = path.with_file_name(&renamed);
     retire_checkpoint(
         host,
@@ -838,7 +982,20 @@ fn retire_checkpoint(
             "Setup kept this folder because it could not verify the records left by an interrupted cleanup. ({error:#})"
         ))
     })?;
-    for item in &snapshot.items {
+    // The requestless checkpoint can lose its image first and still prove
+    // a settled cleanup by its remaining marker after an interruption.
+    let is_marker_only_image = |item: &Item| item.relative == Path::new("airk-setup.exe");
+    let ordered = snapshot
+        .items
+        .iter()
+        .filter(|item| is_marker_only_image(item))
+        .chain(
+            snapshot
+                .items
+                .iter()
+                .filter(|item| !is_marker_only_image(item)),
+        );
+    for item in ordered {
         remove_item(&directory, item)
             .map_err(|error| Notice::retry(path.join(&item.relative), item.bytes, error))?;
     }
@@ -869,6 +1026,12 @@ fn checkpoint_proof(
         .find(|item| item.relative == Path::new(OUTCOME))
         .map(|item| marker(&read(directory, item, MAX_MARKER)?))
         .transpose()?;
+    if snapshot.has("airk-setup.exe") {
+        ensure!(
+            marker_hash.is_some() && snapshot.items.len() == 2,
+            "checkpoint image has no exact completion marker"
+        );
+    }
     if let Some(hash) = marker_hash {
         ensure!(
             unsettled.is_none_or(|(_, active)| active != hash),
@@ -1096,7 +1259,9 @@ pub(super) fn sweep(
             current_name = Some(name);
             continue;
         }
-        if let Err(mut notice) = sweep_one(host, &parent, &name, &path, active, false, false) {
+        if let Err(mut notice) =
+            sweep_one(host, &parent, &name, &path, active, SweepTarget::Earlier)
+        {
             if host != Host::Windows && notice.may_need_receipt {
                 notice.may_need_receipt =
                     recovery_needs_receipt(host, &parent, &name, &path, &active.operation)
@@ -1109,20 +1274,29 @@ pub(super) fn sweep(
     if let Some(name) = current_name {
         let path = base.join(&name);
         let pending = notices.iter().any(|notice| notice.retry);
-        let preserve_report =
-            match sweep_one(host, &parent, &name, &path, active, transient, pending) {
-                Ok(()) => pending,
-                Err(mut notice) => {
-                    let retry = notice.retry;
-                    if host != Host::Windows && notice.may_need_receipt {
-                        notice.may_need_receipt =
-                            recovery_needs_receipt(host, &parent, &name, &path, &active.operation)
-                                .unwrap_or(true);
-                    }
-                    notices.push(notice);
-                    retry
+        let preserve_report = match sweep_one(
+            host,
+            &parent,
+            &name,
+            &path,
+            active,
+            SweepTarget::Current {
+                leased_inner: transient,
+                keep_report: pending,
+            },
+        ) {
+            Ok(()) => pending,
+            Err(mut notice) => {
+                let retry = notice.retry;
+                if host != Host::Windows && notice.may_need_receipt {
+                    notice.may_need_receipt =
+                        recovery_needs_receipt(host, &parent, &name, &path, &active.operation)
+                            .unwrap_or(true);
                 }
-            };
+                notices.push(notice);
+                retry
+            }
+        };
         if preserve_report && Some(&name) == request_outer.as_ref() {
             durable_report = Some(request_directory);
         }
@@ -1314,15 +1488,29 @@ fn cleanup_stage_busy(error: &anyhow::Error) -> bool {
     })
 }
 
+enum SweepTarget {
+    Earlier,
+    Current {
+        leased_inner: bool,
+        keep_report: bool,
+    },
+}
+
 fn sweep_one(
     host: Host,
     parent: &OpenedDirectory,
     name: &OsStr,
     path: &Path,
     active: &ActiveSetup,
-    leased_inner: bool,
-    keep_report: bool,
+    target: SweepTarget,
 ) -> std::result::Result<(), Notice> {
+    let (leased_inner, keep_report) = match target {
+        SweepTarget::Earlier => (false, false),
+        SweepTarget::Current {
+            leased_inner,
+            keep_report,
+        } => (leased_inner, keep_report),
+    };
     let Some(retiring) = name.to_str().and_then(|name| name_parts(host, name)) else {
         return Err(Notice::keep(
             path.to_owned(),
@@ -1335,10 +1523,28 @@ fn sweep_one(
         return retire_checkpoint(host, parent, name, path, None, unsettled_owner(active))
             .map_err(Notice::without_receipt);
     }
-    let snapshot = scan(host, parent, name, path, false)?;
+    let mut snapshot = scan(host, parent, name, path, false)?;
     let directory = open_dir(parent, name).map_err(|error| {
         Notice::keep(path.to_owned(), Some(snapshot.bytes()), error.to_string())
     })?;
+    if host == Host::Windows
+        && matches!(target, SweepTarget::Earlier)
+        && active.stage == Stage::Settled
+        && active.operation.requested_by == "inno"
+        && !super::plan::removes(active.operation.kind)
+        && record_completed_continuation(&directory, path, &snapshot, active)
+            .map_err(|error| Notice::retry(path.to_owned(), Some(snapshot.bytes()), error))?
+    {
+        let updated = scan(host, parent, name, path, false)?;
+        if updated.root != snapshot.root {
+            return Err(Notice::keep(
+                path.to_owned(),
+                None,
+                "The recovery folder changed. Setup kept it.",
+            ));
+        }
+        snapshot = updated;
+    }
     let proof = if leased_inner {
         // The exact running Unix wrapper image controls this newly created
         // work directory. Its operation lives in the parent's directory and

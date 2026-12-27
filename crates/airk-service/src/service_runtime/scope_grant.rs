@@ -6,8 +6,9 @@
 //! catalog grant, and it carries no `GrantId`.
 //!
 //! The decision (`decide`) is pure over injected catalog observations; the
-//! registry reader (`check`) only gathers them. Every refusal is the existing
-//! `scoped_read_unavailable` code [V].
+//! registry reader (`check`) only gathers them. Failed authorization remains
+//! `scoped_read_unavailable`. An owner whose selection still resolves can
+//! receive a typed pending-save or stale-revision advisory without a grant.
 use airk_core::{
     catalog_management::{CatalogEntity, CatalogItem},
     identity::{Incarnation, Sha256Digest, framed_digest},
@@ -146,32 +147,68 @@ pub(super) fn observe_selection(
     selection: &WindowScopeSelection,
     project: Option<airk_core::service::ProjectBinding>,
 ) -> Result<std::result::Result<(Sha256Digest, CatalogRevision), &'static str>> {
-    let pending = registry.catalog_pending_fence()?.is_some();
-    let clock = registry.catalog_state()?.map(|state| CatalogClock {
+    use airk_core::catalog_management::{CATALOG_SAVE_READ_CODE, CatalogRevisionChanged};
+    let pending = registry.catalog_pending_fence()?;
+    let Some(state) = registry.catalog_state()? else {
+        return Ok(Err(SCOPE_UNAVAILABLE));
+    };
+    let clock = CatalogClock {
         ready: state.activated
             && state.authority_contract == 1
             && state.policy_contract
-                <= airk_store::service::registry::catalog::SUPPORTED_POLICY_CONTRACT
-            && !pending,
+                <= airk_store::service::registry::catalog::SUPPORTED_POLICY_CONTRACT,
         namespace: state.namespace,
         revision: state.revision,
-    });
-    let revision = clock.map(|clock| clock.revision);
+    };
+    let save = pending.is_some();
+    let old = selection.expected_catalog_revision < clock.revision;
+    let mut refreshed = selection.clone();
+    if old {
+        refreshed.expected_catalog_revision = clock.revision;
+    }
     let mut in_scope = project.is_none();
-    let decision = decide(selection, clock, |entity| {
-        let item = registry.catalog_detail(entity, revision)?.item;
-        if let Some(CatalogItem::Index(index)) = &item
+    let decision = decide(&refreshed, Some(clock), |entity| {
+        let detail = registry.catalog_detail(entity, Some(clock.revision))?;
+        anyhow::ensure!(
+            detail.namespace == clock.namespace,
+            "scope namespace changed"
+        );
+        if let Some(CatalogItem::Index(index)) = &detail.item
             && Some(index.backing.binding) == project
         {
             in_scope = true;
         }
-        Ok(item)
+        Ok(detail.item)
     });
-    Ok(if in_scope {
-        decision
-    } else {
-        Err(SCOPE_UNAVAILABLE)
-    })
+    if !in_scope || decision.is_err() {
+        return Ok(Err(SCOPE_UNAVAILABLE));
+    }
+    // Advisory only, after establishing that the current scope still resolves.
+    // No result or grant can cross a pending fence, even on this path.
+    if save || old {
+        let now = registry.catalog_state()?;
+        let unchanged_clock = now.is_some_and(|now| {
+            now.activated
+                && now.namespace == clock.namespace
+                && now.revision == clock.revision
+                && now.authority_contract == state.authority_contract
+                && now.policy_contract == state.policy_contract
+        });
+        let now_pending = registry.catalog_pending_fence()?;
+        return Ok(Err(if !unchanged_clock {
+            SCOPE_UNAVAILABLE
+        } else if save
+            && now_pending.as_ref().map(|intent| intent.operation_id)
+                == pending.as_ref().map(|intent| intent.operation_id)
+        {
+            CATALOG_SAVE_READ_CODE
+        } else if old && now_pending.is_none() {
+            CatalogRevisionChanged::CODE
+        } else {
+            SCOPE_UNAVAILABLE
+        }));
+    }
+    Ok(decision)
 }
 
 #[cfg(test)]

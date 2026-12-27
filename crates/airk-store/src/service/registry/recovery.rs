@@ -48,6 +48,8 @@ pub(super) const STARTUP_CHECK: &str = "startup_check";
 /// automatic retry backoff (`failures` stays `0`, so schema 15 stays valid).
 pub const SOURCE_BACKOFF_PREFIX: &str = "source_backoff:";
 
+const SOURCE_BACKOFF_BYTES: usize = 128;
+
 /// Longest automatic retry interval for held in-use files (5 minutes).
 pub const IN_USE_MAX_INTERVAL_MS: u64 = 300_000;
 /// Longest automatic retry interval for non-size source failures (30 minutes).
@@ -192,7 +194,10 @@ pub(super) fn advance_source_backoff(
         step,
         last_ms: now_ms,
     })?;
-    ensure!(engine.len() <= 128, "source backoff payload exceeds bound");
+    ensure!(
+        engine.len() <= SOURCE_BACKOFF_BYTES,
+        "source backoff payload exceeds bound"
+    );
     connection.execute(
         "INSERT INTO service_recovery_budget VALUES(?1,?2,0,?3,?4,0) \
          ON CONFLICT(scope) DO UPDATE SET engine=excluded.engine,failures=0,next_ms=excluded.next_ms,started_ms=excluded.started_ms,suppressed=0",
@@ -237,29 +242,51 @@ pub(super) fn clamp_source_backoff_on_event(
     Ok(Some(next_ms))
 }
 
-/// Inspect every `source_backoff:` row without modifying it and return
-/// `(project, reason)` for any row whose JSON is invalid or does not decode as
-/// [`SourceBackoff`] (Decision 194 isolation).
-pub(super) fn damaged_source_backoffs(
-    connection: &rusqlite::Connection,
+/// Replace unreadable waits at startup. The caller logs the returned reasons
+/// after this transaction commits.
+pub(super) fn repair_source_backoffs(
+    transaction: &rusqlite::Transaction<'_>,
+    now_ms: u64,
 ) -> Result<Vec<(String, String)>> {
-    let mut statement = connection.prepare(
-        "SELECT scope, engine FROM service_recovery_budget WHERE scope LIKE 'source_backoff:%' ORDER BY scope",
-    )?;
+    let mut statement = transaction.prepare(&format!(
+        "SELECT scope, CASE WHEN typeof(engine)='text' AND length(CAST(engine AS BLOB))<={SOURCE_BACKOFF_BYTES}
+         THEN CAST(engine AS BLOB) END,
+         typeof(next_ms)='integer' AND next_ms>=0 AND typeof(started_ms)='integer' AND started_ms>=0
+         FROM service_recovery_budget WHERE scope GLOB 'source_backoff:*' ORDER BY scope"
+    ))?;
     let rows = statement
         .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<Vec<u8>>>(1)?,
+                row.get::<_, bool>(2)?,
+            ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut damaged = Vec::new();
-    for (scope, engine) in rows {
-        let project = scope
-            .strip_prefix(SOURCE_BACKOFF_PREFIX)
-            .unwrap_or(&scope)
-            .to_owned();
-        if let Err(error) = serde_json::from_str::<SourceBackoff>(&engine) {
-            damaged.push((project, format!("damaged source_backoff row: {error}")));
+    for (scope, engine, times_valid) in rows {
+        let project = scope.strip_prefix(SOURCE_BACKOFF_PREFIX).unwrap_or(&scope);
+        let error = match engine {
+            Some(engine) if times_valid => match serde_json::from_slice::<SourceBackoff>(&engine) {
+                Ok(_) => continue,
+                Err(error) => error.to_string(),
+            },
+            _ => "invalid source_backoff storage metadata".into(),
+        };
+        if let Ok(binding) = project.parse::<ProjectBinding>() {
+            clear_source_backoff(transaction, binding)?;
+            advance_source_backoff(
+                transaction,
+                binding,
+                SourceBackoffKind::Failure,
+                now_ms,
+                false,
+            )?;
         }
+        damaged.push((
+            project.into(),
+            format!("damaged source_backoff row: {error}"),
+        ));
     }
     Ok(damaged)
 }
@@ -1283,6 +1310,51 @@ impl ServiceRegistry {
         tx.commit()?;
         Ok(true)
     }
+    /// A source check before an admitted rebuild of a repaired selection did
+    /// no capture work. Keep the same job and return its claim without reading
+    /// or changing either failure budget.
+    pub fn wait_for_recovered_rebuild_source(
+        &mut self,
+        lease: &crate::service::ProjectLease,
+        id: Sha256Digest,
+        now: u64,
+    ) -> Result<bool> {
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "wait_for_recovered_rebuild_source",
+        )?;
+        let epoch = super::jobs::worker_epoch(&tx, &self.root, lease)?;
+        let job = super::jobs::record(&tx, id)?;
+        ensure!(
+            job.project == lease.identity().0
+                && job.fencing_generation == epoch
+                && job.state == JobState::Running
+                && matches!(job.kind, JobKind::Rebuild | JobKind::Repair),
+            "stale recovered rebuild owner"
+        );
+        let canceled: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM service_job_cancellation WHERE job=?1)
+             OR NOT EXISTS(SELECT 1 FROM projects WHERE binding=?2 AND registered=1)",
+            params![id.to_string(), job.project.to_string()],
+            |row| row.get(0),
+        )?;
+        if canceled {
+            return Ok(false);
+        }
+        let condition = serde_json::to_vec(&RecoveryCondition::Source)?;
+        tx.execute(
+            "INSERT INTO service_job_recovery VALUES(?1,'source_unavailable',?2,1,?3,?4)
+             ON CONFLICT(job) DO UPDATE SET reason=excluded.reason,condition=excluded.condition,waiting=1,next_ms=excluded.next_ms",
+            params![id.to_string(), condition, i64::try_from(now.saturating_add(30_000))?, i64::try_from(now)?],
+        )?;
+        tx.execute(
+            "UPDATE service_jobs SET state='pending',outcome=NULL,attempts=max(attempts-1,0) WHERE id=?1",
+            [id.to_string()],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
     pub fn waiting_recoveries(&self, now: u64) -> Result<Vec<WaitingRecovery>> {
         let mut stmt = self.connection.prepare(&format!(
             "SELECT r.job,j.project,r.condition FROM service_job_recovery r JOIN service_jobs j ON j.id=r.job JOIN projects p ON p.binding=j.project WHERE r.waiting=1 AND r.next_ms<=?1 AND j.state='pending' AND p.registered=1 AND (p.paused=0 OR {}) ORDER BY r.next_ms,r.job LIMIT 8",

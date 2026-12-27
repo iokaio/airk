@@ -163,6 +163,7 @@ pub(super) fn exec_script(
         // The lease serializes installers. The installation lock keeps one
         // settled installation in view while this run decides what is left to do.
         let settled = files::lock_until(deadline)?;
+        settings_reset::archive_settled(&files::pointer_path()?, &settled)?;
         let (mut setup, orphaned_pointer) = recovery::review(request, clock)?;
         ensure!(
             matches!(setup.operation.requested_by.as_str(), "install-sh" | "dmg")
@@ -214,6 +215,18 @@ pub(super) fn exec_script(
             plan::removes(setup.operation.kind) || reviewed.is_some() || setup.owner.is_some(),
             "setup_owner_refused: initial placement needs a reviewed operation"
         );
+        if reviewed.is_some() {
+            let reset =
+                settings_reset::review(setup.host, &setup.operation, setup.existing.as_ref())?;
+            settings_reset::require_review(
+                request
+                    .operation
+                    .parent()
+                    .context("operation folder missing")?,
+                reset.as_ref(),
+                request,
+            )?;
+        }
         setup.bind_alias_intent(request)?;
         drop(settled);
         let fd = lock.as_file().as_raw_fd();
@@ -236,6 +249,9 @@ pub(super) fn exec_script(
             .env_remove("BASH_XTRACEFD");
         if request.wrapper_silent {
             command.arg("--silent");
+        }
+        if request.confirm_settings_reset {
+            command.arg("--confirmed-settings-reset-handoff");
         }
         if let Some(reviewed) = reviewed {
             command

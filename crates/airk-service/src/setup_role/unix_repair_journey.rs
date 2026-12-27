@@ -55,6 +55,7 @@ fn prepare_from_exact_fixture_request() -> Result<()> {
                     mode: SetupMode::Prepare,
                     wrapper_script: None,
                     wrapper_silent: true,
+                    confirm_settings_reset: false,
                     cli_alias: None,
                     cli_alias_search_path: None,
                     managed_placement: None,
@@ -88,6 +89,7 @@ fn complete_from_exact_fixture_request() -> Result<()> {
                     mode: SetupMode::Complete,
                     wrapper_script: None,
                     wrapper_silent: true,
+                    confirm_settings_reset: false,
                     cli_alias: None,
                     cli_alias_search_path: None,
                     managed_placement: None,
@@ -457,6 +459,7 @@ fn unix_deleted_program_and_stray_file_and_recreated_program_repair_rules() -> R
                     mode: SetupMode::Plan,
                     wrapper_script: None,
                     wrapper_silent: true,
+                    confirm_settings_reset: false,
                     cli_alias: None,
                     cli_alias_search_path: None,
                     managed_placement: None,
@@ -488,6 +491,7 @@ fn unix_deleted_program_and_stray_file_and_recreated_program_repair_rules() -> R
                     mode: SetupMode::Plan,
                     wrapper_script: None,
                     wrapper_silent: true,
+                    confirm_settings_reset: false,
                     cli_alias: None,
                     cli_alias_search_path: None,
                     managed_placement: None,
@@ -521,6 +525,7 @@ fn unix_deleted_program_and_stray_file_and_recreated_program_repair_rules() -> R
                     mode: SetupMode::Plan,
                     wrapper_script: None,
                     wrapper_silent: true,
+                    confirm_settings_reset: false,
                     cli_alias: None,
                     cli_alias_search_path: None,
                     managed_placement: None,
@@ -742,6 +747,7 @@ fn unix_rebuild_sentence_truthful_on_refusal_and_resume_after_drain() -> Result<
                     mode: SetupMode::Plan,
                     wrapper_script: None,
                     wrapper_silent: true,
+                    confirm_settings_reset: false,
                     cli_alias: None,
                     cli_alias_search_path: None,
                     managed_placement: None,
@@ -833,10 +839,11 @@ fn unix_rebuild_sentence_truthful_on_refusal_and_resume_after_drain() -> Result<
         .filter(|item| item.item == "unix-refused")
         .collect();
     assert!(
-        refused_items
-            .iter()
-            .any(|item| item.reason.contains("AIRK could not queue the new index")),
-        "unix refused index must record refusal: {refused_items:?}"
+        matches!(
+            refused_items.as_slice(),
+            [item] if item.reason == super::kept::INDEX_STORAGE_CANNOT_REBUILD
+        ),
+        "unix refused index must record that the stored folder is missing: {refused_items:?}"
     );
     for item in &refused_items {
         assert!(
@@ -846,14 +853,21 @@ fn unix_rebuild_sentence_truthful_on_refusal_and_resume_after_drain() -> Result<
         );
     }
     let stdout = String::from_utf8_lossy(&complete_output.stdout);
+    let missing_advice = "AIRK cannot rebuild the index of \"unix-refused\" because its stored index folder is missing. After Setup, open AIRK Management, remove the folder, then add it again with a new name.";
     assert!(
         stdout.contains("Your saved service settings and any healthy indexes were kept.")
             && !stdout.contains("Your indexes and saved service settings were kept.")
             && stdout.contains("AIRK queued these indexes for rebuilding")
-            && stdout.contains("unix-ok")
-            && stdout.contains("AIRK could not queue a rebuild for these indexes")
-            && stdout.contains("unix-refused"),
-        "unix show_completion output must use healthy-index wording and report both queued and refused rebuilds:\n{stdout}"
+            && stdout.matches(missing_advice).count() == 1
+            && !stdout.contains("could not queue a rebuild"),
+        "Unix completion must give the missing-storage advice once without claiming a refused queue:\n{stdout}"
+    );
+    assert!(
+        stdout
+            .lines()
+            .filter(|line| line.starts_with("Indexes: "))
+            .eq(["Indexes: \"unix-ok\"."]),
+        "Unix completion must name only the queued index:\n{stdout}"
     );
     // Verify the actual JobKind::Rebuild exists in service_jobs for unix-ok and not for unix-refused.
     let saved = ServiceRegistry::open_saved(&state)?;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded durable repair membership and previews; this module never opens indexes.
-use super::ServiceRegistry;
+use super::{ServiceRegistry, selection_recovery};
 use airk_core::{
     identity::{Incarnation, Sha256Digest, framed_digest},
     service::{ProjectBinding, RequestKey},
@@ -123,7 +123,9 @@ pub(super) fn associate_job(
             member.phase = ItemPhase::ActionQueued;
             member.action_job = Some(job);
             member.outcome = None;
-            member.code = None;
+            if !selection_recovery::is_review_witness(member.code.as_deref()) {
+                member.code = None;
+            }
         }
     }
     member.progress = None;
@@ -155,7 +157,7 @@ pub(super) fn associate_job(
     )?;
     Ok(())
 }
-fn linked_items(
+pub(super) fn linked_items(
     connection: &Connection,
     job: Sha256Digest,
 ) -> Result<Vec<(Sha256Digest, ProjectBinding, PlanStep)>> {
@@ -194,9 +196,14 @@ pub(super) fn record_inspection(
 ) -> Result<()> {
     for (id, project, step) in linked_items(connection, observation.job)? {
         ensure!(
-            step == PlanStep::Inspect && project == observation.snapshot.project,
+            project == observation.snapshot.project,
             "foreign planned inspection"
         );
+        // A successful action also refreshes the folder's independent cached
+        // observation. Its reviewed preview is evidence of the earlier state.
+        if step == PlanStep::Action {
+            continue;
+        }
         let mut member = item(connection, id, project)?;
         if matches!(
             member.phase,
@@ -862,6 +869,15 @@ impl ServiceRegistry {
                 };
                 if let Some(step) = step {
                     budget -= 1;
+                    if step == PlanStep::Inspect
+                        && current.operation
+                            == airk_core::service_maintenance::RepairOperation::Rebuild
+                        && !current.all_registered
+                        && current.counts.selected == 1
+                        && self.preview_damaged_rebuild(id, member, now_ms)?
+                    {
+                        continue;
+                    }
                     match self.enqueue_planned(PlannedJob {
                         plan: id,
                         project,
@@ -1185,6 +1201,17 @@ impl ServiceRegistry {
                 id.to_string()
             ],
         )?;
+        // An explicit single-folder Rebuild can reach inspection even after
+        // its last worker exhausted the failed-start counter.
+        if request.operation == airk_core::service_maintenance::RepairOperation::Rebuild
+            && let RepairSelection::Selected(projects) = &request.selection
+            && let [project] = projects.as_slice()
+        {
+            tx.execute(
+                "DELETE FROM service_recovery_budget WHERE scope=?1",
+                [project.to_string()],
+            )?;
+        }
         let record = plan(&tx, id)?;
         tx.commit()?;
         Ok(record)

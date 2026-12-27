@@ -1786,7 +1786,7 @@ async fn run_resident(
         let state = catalog_state.get().and_then(std::sync::Weak::upgrade);
         Box::pin(async move {
             let state = state.ok_or("service_draining")?;
-            open_reads::listing(&state, true).await
+            open_reads::owner_listing(&state, true).await
         })
     }));
     let evidence_state = reader_state.clone();
@@ -2450,7 +2450,7 @@ mod window_selection_revocation_tests {
 mod connection_setup_contract_tests {
     use super::*;
     /// Change-log entry 67: a catalog fence in flight at the begin side is
-    /// the retryable `catalog_connection_busy`, never a scope refusal.
+    /// the `catalog_admission_pending` fence code, distinct from queue pressure.
     #[test]
     fn begin_side_catalog_admission_pending_is_the_busy_code() {
         let error =
@@ -2458,7 +2458,7 @@ mod connection_setup_contract_tests {
                 .context("connection admission");
         assert_eq!(
             connection_failure_code(&error, "scoped_connection_unavailable"),
-            "catalog_connection_busy"
+            "catalog_admission_pending"
         );
     }
     /// A look at the registered folders that did not come in time, or that no

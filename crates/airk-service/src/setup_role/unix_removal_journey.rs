@@ -39,17 +39,25 @@ pub(super) fn verify_signature(
     images: &[&Path],
 ) -> Option<std::result::Result<airk_process::signature::Verdict, airk_process::signature::Refusal>>
 {
-    pointer()?;
-    // The fixture does not sign payloads. Native admission still matches
-    // the actual setup and installed images against the sealed byte digests.
-    Some(if images.iter().all(|image| image.is_file()) {
-        Ok(airk_process::signature::Verdict::Signed)
-    } else {
-        Err(airk_process::signature::Refusal {
-            code: "signature_unverified",
-            message: "missing disposable macOS fixture image".into(),
-        })
-    })
+    let selected = pointer()?;
+    let fixture = selected.parent()?.parent()?;
+    // A private fixture provides the native signature adapter. The setup
+    // role still checks the exact roster, bytes and installation authority.
+    Some(
+        if images.iter().all(|image| {
+            image.is_file()
+                || (image.starts_with(fixture)
+                    && image.file_name().is_some_and(|name| name == "AIRK.app")
+                    && image.is_dir())
+        }) {
+            Ok(airk_process::signature::Verdict::Signed)
+        } else {
+            Err(airk_process::signature::Refusal {
+                code: "signature_unverified",
+                message: "missing disposable macOS fixture image".into(),
+            })
+        },
+    )
 }
 
 #[tokio::test]
@@ -68,6 +76,7 @@ async fn remove_from_exact_fixture_request() -> Result<()> {
         mode: SetupMode::Complete,
         wrapper_script: None,
         wrapper_silent: true,
+        confirm_settings_reset: false,
         cli_alias: None,
         cli_alias_search_path: None,
         managed_placement: None,
@@ -86,19 +95,19 @@ async fn remove_from_exact_fixture_request() -> Result<()> {
 
 #[test]
 fn unix_removal_waits_for_other_cli_processes_but_completes_under_its_own_client() -> Result<()> {
-    unix_removal_under_cli(&[false, true], false, false)
+    unix_removal_under_cli(&[false, true], false, false, false)
 }
 
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_purge_reports_unproven_empty_default_parents() -> Result<()> {
-    unix_removal_under_cli(&[false], true, false)
+    unix_removal_under_cli(&[false], true, false, false)
 }
 
 #[cfg(target_os = "macos")]
 #[test]
 fn mac_removal_resumes_the_same_prepared_request_with_its_login_job_registered() -> Result<()> {
-    unix_removal_under_cli(&[false], false, true)
+    unix_removal_under_cli(&[false], false, true, false)
 }
 
 #[cfg(target_os = "macos")]
@@ -410,6 +419,7 @@ esac
         mode,
         wrapper_script: None,
         wrapper_silent: true,
+        confirm_settings_reset: false,
         cli_alias: None,
         cli_alias_search_path: None,
         managed_placement: None,
@@ -652,6 +662,9 @@ pub(super) fn compile_client(destination: &Path) -> Result<()> {
     let fixture_source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/uninstall_cli_parent.rs");
     let mut compiler = Invocation::new("rustc", &["--edition=2024", "-o"]);
+    compiler
+        .env
+        .insert("AIRK_TEST_CLIENT_VERSION".into(), VERSION.into());
     compiler.args.push(display_path(destination));
     compiler.args.push(display_path(&fixture_source));
     if let Some(linker) = std::env::var_os("CC") {
@@ -669,10 +682,33 @@ pub(super) fn compile_client(destination: &Path) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn installed_client_invocation(
+    client: &Path,
+    setup_image: &Path,
+    pointer: &Path,
+) -> Invocation {
+    let mut invocation = Invocation::new(client, &[]);
+    invocation.args.push(display_path(setup_image));
+    invocation
+        .args
+        .extend(["--exact", CHILD, "--ignored", "--nocapture"].map(str::to_owned));
+    invocation.env.insert(
+        AUTHORITY.into(),
+        display_path(pointer.parent().expect("fixture authority")),
+    );
+    invocation
+}
+
+#[test]
+fn unix_installer_removal_refuses_damaged_settings_and_requires_purge() -> Result<()> {
+    unix_removal_under_cli(&[false], false, false, true)
+}
+
 fn unix_removal_under_cli(
     blocked_states: &[bool],
     default_parents: bool,
     resume_mac_login: bool,
+    damaged_settings: bool,
 ) -> Result<()> {
     for &blocked in blocked_states {
         let mut fixture = fixture(false)?;
@@ -793,15 +829,8 @@ fn unix_removal_under_cli(
                     .spawn()
             })
             .transpose()?;
-        let mut invocation = Invocation::new(&ctl_image, &[]);
-        invocation.args.push(display_path(&setup_image));
-        invocation
-            .args
-            .extend(["--exact", CHILD, "--ignored", "--nocapture"].map(str::to_owned));
-        invocation.env.insert(
-            AUTHORITY.into(),
-            display_path(fixture.pointer.parent().unwrap()),
-        );
+        let mut invocation =
+            installed_client_invocation(&ctl_image, &setup_image, &fixture.pointer);
         if default_parents {
             invocation
                 .env
@@ -813,6 +842,49 @@ fn unix_removal_under_cli(
         let marker = fixture.pointer.with_file_name("fixture-login");
         if cfg!(target_os = "macos") && !resume_mac_login {
             write(&marker, b"absent")?;
+        }
+        let state = Path::new(&operation.locations.state);
+        let data = Path::new(&operation.locations.data);
+        let database = state.join("service-1.4.sqlite3");
+        let kept = data.join("keep.txt");
+        if damaged_settings {
+            use airk_store::service::{ServiceLease, data_scope, registry::ServiceRegistry};
+
+            let namespace = {
+                let lease = ServiceLease::acquire(state)?;
+                let registry =
+                    ServiceRegistry::open_for_service(&lease, Incarnation::from_bytes([9; 16]))?;
+                registry.incarnation()?
+            };
+            data_scope::bind(data, state, namespace)?;
+            // Leave a stopped registry with no overlays so this case reaches
+            // SQLite's damaged-main-file refusal.
+            {
+                let db = rusqlite::Connection::open(&database)?;
+                let journal: String =
+                    db.query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))?;
+                assert_eq!(journal, "delete");
+            }
+            fs::write(&database, b"damaged settings database")?;
+            fs::write(&kept, b"earlier data")?;
+            let first =
+                bounded_command::execute_with_timeout(&invocation, Duration::from_secs(50))?;
+            let failure = fs::read_to_string(fixture.pointer.with_file_name("result.txt"))?;
+            assert!(
+                !first.success && failure.contains("file is not a database"),
+                "{failure}\n{}",
+                first.text
+            );
+            assert_eq!(fs::read(&database)?, b"damaged settings database");
+            assert_eq!(fs::read(&kept)?, b"earlier data");
+            assert!(fixture.pointer.is_file());
+            operation.operation_id = Incarnation::from_bytes([0x95; 16]);
+            operation.options.delete_indexes = IndexDeletion::Keep;
+            operation.acknowledgements.index_reset = false;
+            write(
+                &fixture.pointer.with_file_name("operation.json"),
+                &canonical(&operation),
+            )?;
         }
         if resume_mac_login {
             write(&marker, b"interrupted")?;
@@ -858,6 +930,16 @@ fn unix_removal_under_cli(
                 "{refusal}"
             );
             assert!(fixture.pointer.is_file());
+        } else if damaged_settings {
+            let refusal = fs::read_to_string(fixture.pointer.with_file_name("result.txt"))?;
+            assert!(
+                !result.success && refusal.contains("uninstall requires an acknowledged purge"),
+                "{refusal}\n{}",
+                result.text
+            );
+            assert!(fixture.pointer.is_file() && ctl_image.is_file());
+            assert_eq!(fs::read(&database)?, b"damaged settings database");
+            assert_eq!(fs::read(&kept)?, b"earlier data");
         } else {
             let refusal = fs::read_to_string(fixture.pointer.with_file_name("result.txt"))
                 .unwrap_or_default();

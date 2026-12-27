@@ -63,7 +63,9 @@ xcrun swiftc -target arm64-apple-macosx13.3 -j 2 -D AIRK_INSTALLER_SNAPSHOTS \
 ```
 
 That mode creates light and dark PNGs from the same AppKit views, using
-fictitious native results. It renders outside the visible desktop and has no
+fictitious native results. The settings scenes show a missing database,
+a damaged database before and after consent, a completed reset and an
+unknown action. It renders outside the visible desktop and has no
 actions attached to its controls. The ordinary application build omits
 `AIRK_INSTALLER_SNAPSHOTS`.
 
@@ -109,3 +111,27 @@ Follow the campaign's Mac identity,
 fixture and recovery rules. An ad hoc signed test app can drive released,
 Developer ID signed payloads without using the signing keychain. Finder
 admission and notarization are tested separately with the signed candidate.
+
+## Interrupted settings change
+
+On a Mac, run the app bridge, mounted wrapper and native Setup together with
+the checked-in interruption fixture. Use a private Cargo target and the
+account's own temporary directory. The driver mounts and detaches two
+disposable images. Each run interrupts Setup at a different rename, interrupts
+restoration once, then restores the folders, obtains a fresh review, installs,
+and registers a source folder. The test isolates the home and installation,
+uses test adapters for signing and service startup, and reports the journey
+through Cargo's test output.
+
+```sh
+xcrun swiftc -target arm64-apple-macosx13.3 -j 2 -Osize -warnings-as-errors \
+  -module-cache-path "$out/settings-swift-cache" \
+  installers/macos/InstallerBridge.swift installers/macos/InstallerDecision.swift \
+  scripts/tests/mac_installer_process_checks.swift -o "$out/settings-journey"
+TMPDIR="$(getconf DARWIN_USER_TEMP_DIR)" \
+  AIRK_TEST_MAC_SETTINGS_SWIFT="$out/settings-journey" \
+  cargo test --locked --offline --timings -p airk-service --lib \
+  mac_app_restores_interruptions_through_the_wrapper -- --ignored --nocapture --test-threads=1
+```
+
+Use Swift target `x86_64-apple-macosx13.3` on an Intel Mac.

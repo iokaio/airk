@@ -43,6 +43,14 @@ test('bold control names in Help exist in the AIRK surfaces', async () => {
       /\.[jt]sx?$/.test(file) && !/^(test|generated)[/\\]/.test(file));
     return (await Promise.all(files.map(file => readFile(new URL(file.replaceAll('\\', '/'), dir), 'utf8')))).join('\n');
   }));
+  const [macWindow, macInstaller] = await Promise.all(
+    ['main.swift', 'InstallerView.swift'].map(file =>
+      readFile(new URL('../../../installers/macos/' + file, import.meta.url), 'utf8'))
+  );
+  const macControls = new Set([
+    /\bwindow\.title\s*=\s*"([^"\r\n]+)"/.exec(macWindow)?.[1],
+    /\bbutton\("([^"\r\n]+)",\s*\.management\b/.exec(macInstaller)?.[1],
+  ]);
   // The Admin tab of VS Code shows the pages of the browser.
   const sources = { browser: admin + ui, 'VS Code': vscode + ui + admin, both: admin + ui + vscode };
   const external = new Set([
@@ -57,7 +65,7 @@ test('bold control names in Help exist in the AIRK surfaces', async () => {
     const host = /^In (?:the )?browser,|\bin browser Management[.!?]?$/i.test(clause) ? 'browser'
       : /^In VS Code,|\bin VS Code[.!?]?$/.test(clause) ? 'VS Code' : 'both';
     for (const [, label] of clause.matchAll(/\*\*([^*\r\n]+)\*\*/g)) {
-      if (external.has(label)) continue;
+      if (external.has(label) || macControls.has(label)) continue;
       const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const control = new RegExp("(['\x60\"])" + escaped + "\\1|>\\s*" + escaped + "(?:\\s*[<{]|\\s+\\{)");
       if (!control.test(sources[host])) missing.add(`${host}: ${label}`);

@@ -150,11 +150,14 @@ class ServiceInstallerSource(unittest.TestCase):
     def test_plan_title_and_consent_stay_tied_to_the_native_plan(self):
         text = SCRIPT.read_text(encoding="utf-8")
         wizard = text[text.index("function NextButtonClick"):text.index("function SetupSucceeded")]
-        self.assertLess(wizard.index("Result := LoadPlan(Text);"), wizard.index("if NeedsAcknowledgement then begin"))
-        self.assertIn("DisclosurePage.Caption := 'Earlier AIRK installations';", wizard)
-        self.assertIn("DisclosurePage.Caption := 'Review the installation plan';", wizard)
-        self.assertIn("Setup has not changed anything yet. Read what it will do, then click Next.", wizard)
-        self.assertIn("AcknowledgeBox.Visible := NeedsAcknowledgement;", wizard)
+        self.assertLess(wizard.index("Result := LoadPlan(Text);"), wizard.index("SetDisclosure(Text);"))
+        disclosure = text[text.index("procedure SetDisclosure"):text.index("function NextButtonClick")]
+        self.assertIn("if NeedsSettingsConfirmation then begin", disclosure)
+        self.assertIn("else if NeedsAcknowledgement then begin", disclosure)
+        self.assertIn("DisclosurePage.Caption := 'Earlier AIRK installations';", disclosure)
+        self.assertIn("DisclosurePage.Caption := 'Review the installation plan';", disclosure)
+        self.assertIn("Setup has not changed anything yet. Read what it will do, then click Next.", disclosure)
+        self.assertIn("AcknowledgeBox.Visible := NeedsAcknowledgement or NeedsSettingsConfirmation;", disclosure)
 
     def test_new_storage_finish_guides_the_first_folder(self):
         text = SCRIPT.read_text(encoding="utf-8")
@@ -199,6 +202,18 @@ class ServiceInstallerSource(unittest.TestCase):
         prepare = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
         self.assertIn("(PlanScalar('storage') <> ReviewedStorage) or", prepare)
         self.assertEqual(prepare.count("QuoteArgument(ReviewedLogsBase) + ReviewedUnchosen"), 2)
+
+    def test_finish_reads_only_the_three_native_index_outcomes(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        read = text[text.index("function ReadMissingIndexAdvice"):text.index("procedure GetNoticeBounds")]
+        self.assertIn("if Pos('AIRK cannot rebuild the index', Summary) <> 1 then Exit;", read)
+        self.assertIn("for I := 1 to 3 do begin", read)
+        for prefix in ("AIRK queued these indexes for rebuilding.",
+                       "AIRK has not indexed this folder yet:", "AIRK has not indexed these folders yet:"):
+            self.assertIn(f"(Pos('{prefix}', Line) <> 1)", read)
+        self.assertLess(read.index("then Exit;", read.index("if I > 1 then begin")),
+                        read.index("Result := Result + Line;"))
+        self.assertIn("MissingIndexAdvice := ReadMissingIndexAdvice(Backup);", text)
 
     def test_finish_only_claims_service_start_and_path_when_confirmed(self):
         text = SCRIPT.read_text(encoding="utf-8")
@@ -342,7 +357,7 @@ class ServiceInstallerSource(unittest.TestCase):
         plan = text[text.index("function LoadPlan"):text.index("function UserPathEntry")]
         self.assertLess(plan.index("--recovery-field matching-inno-request"),
                         plan.index("RecoveryOperation := ReadText"))
-        self.assertIn("Setup will continue the previous AIRK operation using ", plan)
+        self.assertIn("AIRK had already begun this setup. It continues with the folders you chose the first time.", plan)
         start = text.index("function PrepareToInstall")
         prepare = text[start:text.index("\nend;", start)]
         self.assertLess(prepare.index("Usable := LoadPlan(Text);"),
@@ -418,9 +433,11 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("NeedsAcknowledgement := PlanFlag('needs-predecessor-acknowledgement');", plan)
         wizard = text[text.index("function NextButtonClick"):text.index("procedure CurPageChanged")]
         self.assertIn("Result := LoadPlan(Text);", wizard)
-        self.assertIn("AcknowledgeBox.Checked := False;", wizard)
-        self.assertIn("AcknowledgeBox.Visible := NeedsAcknowledgement;", wizard)
-        self.assertIn("WizardForm.NextButton.Enabled := (not NeedsAcknowledgement) or AcknowledgeBox.Checked;", text)
+        self.assertIn("SetDisclosure(Text);", wizard)
+        disclosure = text[text.index("procedure SetDisclosure"):text.index("function NextButtonClick")]
+        self.assertIn("AcknowledgeBox.Checked := False;", disclosure)
+        self.assertIn("AcknowledgeBox.Visible := NeedsAcknowledgement or NeedsSettingsConfirmation;", disclosure)
+        self.assertIn("WizardForm.NextButton.Enabled := (not (NeedsAcknowledgement or NeedsSettingsConfirmation)) or AcknowledgeBox.Checked;", text)
         acknowledgement = text[text.index("function Acknowledged"):text.index("function PrepareToInstall")]
         self.assertIn("ExpandConstant('{param:ACKNOWLEDGE-RESET|0}') = '1'", acknowledgement)
         self.assertIn("Result := (not NeedsAcknowledgement) or AcknowledgeBox.Checked;", acknowledgement)
@@ -448,7 +465,12 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("Flags := '--plan --managed-placement-review --review-program-explicit';", plan)
         self.assertRegex(plan, r"Operation, Flags\) <> 0 then\s+RaiseException\(SetupFailure\(Operation\)\);")
         gui = text[text.index("function NextButtonClick"):text.index("procedure CurPageChanged")]
-        self.assertLess(gui.index("Result := LoadPlan(Text);"), gui.index("DisclosureMemo.Text := Text;"))
+        loaded = gui.index("Result := LoadPlan(Text);")
+        refusal = gui.index("if not Result then begin", loaded)
+        self.assertLess(loaded, refusal)
+        self.assertLess(refusal, gui.index("SetDisclosure(Text);", refusal))
+        disclosure = text[text.index("procedure SetDisclosure"):text.index("function NextButtonClick")]
+        self.assertIn("DisclosureMemo.Text := Text;", disclosure)
         self.assertRegex(gui, r"except\s+MsgBox\(GetExceptionMessage, mbError, MB_OK\);\s+Result := False;")
         silent = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
         self.assertLess(silent.index("Usable := LoadPlan(Text);"), silent.index("if NeedsAcknowledgement and not Acknowledged"))
@@ -499,7 +521,7 @@ class ServiceInstallerSource(unittest.TestCase):
         choices = text[text.index("procedure LoadUnattendedChoices"):text.index("procedure DeinitializeSetup")]
         for refusal in ("Use /AIRKREVIEW and /AIRKAPPROVE with --silent.",
                         "Choose /AIRKREVIEW=1 or /AIRKAPPROVE.",
-                        "/AIRKAPPROVE needs install, repair, upgrade, replace or resume.",
+                        "/AIRKAPPROVE needs install, repair, upgrade, replace, resume or new-settings.",
                         "/AIRKRESULT needs an absolute path in an existing folder that is not a link.",
                         "/AIRKRESULT needs a new file name. That name is already in use."):
             self.assertIn("RaiseException('" + refusal + "')", choices)
@@ -751,6 +773,7 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("Memo.ReadOnly := True;", dialog)
         self.assertIn("Memo.ScrollBars := ssVertical;", dialog)
         self.assertIn("Memo.Text := Copy(Notice, 1, SetupNoticeTextLimit);", dialog)
+        self.assertIn("if Reviewing then Memo.Text := Notice else", dialog)
         self.assertIn("OKButton.Anchors := [akRight, akBottom];", dialog)
         self.assertIn("OKButton.ModalResult := mrOk;", dialog)
         self.assertIn("ReportButton.Anchors := [akLeft, akBottom];", dialog)

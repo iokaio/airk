@@ -155,7 +155,7 @@ fn old_index_present(directory: &Path) -> Result<bool> {
 /// The scope stored in a directory's plain index, when it has one. A
 /// directory holding only an old index has none: it is not read, and the
 /// writer rebuilds it.
-pub(super) fn scope_at(
+pub(crate) fn scope_at(
     directory: &Path,
     root: &str,
     collection: &str,

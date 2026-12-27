@@ -384,11 +384,16 @@ fn with_private_maintenance_log<T>(
     let warned = warned.clone();
     airk_kernel::diagnostics::with_private_index_maintenance_log(
         move |error| {
-            warned.set(true);
+            let code = if error.is::<airk_store::service::collection::PreservedRetirementCopy>() {
+                "retirement_copy_preserved"
+            } else {
+                warned.set(true);
+                airk_kernel::diagnostics::INDEX_MAINTENANCE_ERROR_CODE
+            };
             let _ = airk_host::service_logs::record_service_error(
                 &runtime,
                 "index_maintenance",
-                airk_kernel::diagnostics::INDEX_MAINTENANCE_ERROR_CODE,
+                code,
                 error,
             );
         },
@@ -1039,6 +1044,28 @@ pub(crate) async fn serve(
         &init.runtime,
         registry.incarnation()?,
     )?;
+    let selection_repaired_for = registry
+        .recover_waiting_rebuild_selection(
+            &lease,
+            &registration,
+            init.service,
+            init.engine,
+            airk_kernel::limits::encode_recovery_limits,
+        )
+        .map_err(|error| {
+            if matches!(
+                airk_store::capacity::storage_pressure_code(&error),
+                Some(
+                    "physical_storage_headroom" | "filesystem_storage_full" | "sqlite_storage_full"
+                )
+            ) {
+                // A full disk can leave the job's unpublished copy on disk.
+                // Give that exact job another start after space is available.
+                error.context(CollectionHeld)
+            } else {
+                held(error)
+            }
+        })?;
     let kernel = Kernel::open_service_collection_for_diagnostics(
         Path::new(&registration.root),
         Some((&registration.data_root).into()),
@@ -1284,7 +1311,7 @@ pub(crate) async fn serve(
     }));
     let job_status = work_status.clone();
     let freshness_kernel = kernel.clone();
-    let jobs = tokio::task::spawn_blocking(move || -> Result<ServiceRegistry> {
+    let jobs = tokio::task::spawn_blocking(move || -> Result<(ServiceRegistry, bool)> {
         let mut last_integrity_failure = initial_integrity_failure;
         while !job_closing.load(Ordering::Acquire) {
             // Until then no other job of this folder can be claimed.
@@ -1315,7 +1342,13 @@ pub(crate) async fn serve(
                     .is_some_and(|work| work.request.configuration.is_derived_cleanup()),
                 "cleanup requires a distinct inactive owner"
             );
-            if let Some(job) = registry.claim_job_id(&job_lease, allowance.job)? {
+            let claim = match selection_repaired_for {
+                Some((rebuild, _)) => {
+                    registry.claim_job_after_selection_recovery(&job_lease, allowance.job, rebuild)
+                }
+                None => registry.claim_job_id(&job_lease, allowance.job),
+            }?;
+            if let Some(job) = claim {
                 let mut automatic_settled = false;
                 let mut source_in_use = false;
                 let mut verify_admission = None;
@@ -1330,6 +1363,7 @@ pub(crate) async fn serve(
                 let mut source_completion = None;
                 use airk_store::service::registry::RecoveryCondition;
                 let mut recovery_condition = RecoveryCondition::Delay;
+                let mut rebuild_source_wait = false;
                 let attempted = if registry.cancellation_requested(job.id)? {
                     if matches!(job.kind, JobKind::Verify | JobKind::Repair) {
                         audit_drain = registry
@@ -1423,14 +1457,21 @@ pub(crate) async fn serve(
                             use airk_core::service_maintenance::{PlanError, RepairOperation};
                             let approved = registry.repair_work(&job_lease, job.id, init.engine)?;
                             let observed = kernel.inspect_service(identity.project)?;
+                            let repaired = selection_repaired_for
+                                == Some((job.id, observed.incarnation))
+                                && observed.settings_digest == approved.expected.settings_digest;
                             ensure!(
-                                observed.guard_digest()? == approved.expected.guard_digest()?,
+                                repaired
+                                    || observed.guard_digest()?
+                                        == approved.expected.guard_digest()?,
                                 PlanError::Stale
                             );
-                            if matches!(
-                                approved.operation,
-                                RepairOperation::Reconcile | RepairOperation::Rebuild
-                            ) {
+                            if !repaired
+                                && matches!(
+                                    approved.operation,
+                                    RepairOperation::Reconcile | RepairOperation::Rebuild
+                                )
+                            {
                                 ensure!(
                                     observed.source_state
                                         == airk_core::service_inspection::SourceState::Available,
@@ -1450,7 +1491,12 @@ pub(crate) async fn serve(
                         };
                         if matches!(kind, JobKind::Index | JobKind::Reconcile | JobKind::Rebuild) {
                             let selected = kernel.refresh_service_snapshot()?;
-                            selected.require_service_sources()?;
+                            selected.require_service_sources().inspect_err(|error| {
+                                rebuild_source_wait =
+                                    error.is::<airk_kernel::service_projects::SourceUnavailable>()
+                                        && selection_repaired_for
+                                            .is_some_and(|(id, _)| id == job.id);
+                            })?;
                             let roots = selected
                                 .configured_roots()?
                                 .into_values()
@@ -1825,6 +1871,21 @@ pub(crate) async fn serve(
                 {
                     anyhow::bail!(airk_kernel::service_execution::Draining);
                 }
+                if attempted.as_ref().err().is_some_and(|error| {
+                    error.is::<airk_store::service::collection::SelectionDamage>()
+                }) && registry.requeue_damaged_selection_rebuild(
+                    &job_lease,
+                    job.id,
+                    init.service,
+                    init.engine,
+                )? {
+                    // The old owner could not open its selection. Its clean
+                    // process exit gives the next owner the queued repair.
+                    job_closing.store(true, Ordering::Release);
+                    job_busy.store(false, Ordering::Release);
+                    job_activity.notify_one();
+                    return Ok((registry, true));
+                }
                 let attempted =
                     if defer_startup_wait(&mut registry, &job_lease, job.id, &attempted)? {
                         automatic_settled = true;
@@ -1908,6 +1969,10 @@ pub(crate) async fn serve(
                                 "quota_ledger_busy"
                             } else if error.is::<airk_kernel::service_execution::WorkStalled>() {
                                 "work_stalled"
+                            } else if let Some(code) =
+                                airk_kernel::diagnostics::git_reference_failure_code(&error)
+                            {
+                                code
                             } else if error.is::<airk_kernel::SourceFileInUse>() {
                                 "source_file_in_use"
                             } else if error.is::<airk_kernel::service_projects::SourceUnavailable>()
@@ -2002,13 +2067,17 @@ pub(crate) async fn serve(
                     registry.record_maintenance(&job_lease, &pending)?;
                 }
                 let deferred = if let JobOutcome::Failed { code } = &outcome {
-                    registry.defer_job_failure(
-                        &job_lease,
-                        job.id,
-                        code,
-                        &recovery_condition,
-                        now_ms,
-                    )?
+                    if rebuild_source_wait {
+                        registry.wait_for_recovered_rebuild_source(&job_lease, job.id, now_ms)?
+                    } else {
+                        registry.defer_job_failure(
+                            &job_lease,
+                            job.id,
+                            code,
+                            &recovery_condition,
+                            now_ms,
+                        )?
+                    }
                 } else {
                     false
                 };
@@ -2130,7 +2199,7 @@ pub(crate) async fn serve(
             job_busy.store(false, Ordering::Release);
             job_activity.notify_one();
         }
-        Ok(registry)
+        Ok((registry, false))
     });
     let permits = Arc::new(Semaphore::new(1024));
     let mut connections = JoinSet::new();
@@ -2381,7 +2450,7 @@ pub(crate) async fn serve(
     // completion; process/job ownership is still held through the native drain.
     connections.abort_all();
     while connections.join_next().await.is_some() {}
-    let mut registry = jobs.await??;
+    let (mut registry, damaged_selection_restart) = jobs.await??;
     let mut state = Arc::try_unwrap(state)
         .map_err(|_| anyhow::anyhow!("project query handlers survived drain"))?;
     // A quarantined owner did not drain: a native call may still be running.
@@ -2395,7 +2464,9 @@ pub(crate) async fn serve(
     state.tools.close().await?;
     // Only the explicit positive capability API arms a session. Strict owners
     // take the no-op path; never clear based solely on child exit or socket EOF.
-    freshness_kernel.settle_native_owner_after_owned_drain(&mut registry)?;
+    if !damaged_selection_restart {
+        freshness_kernel.settle_native_owner_after_owned_drain(&mut registry)?;
+    }
     drop(lease);
     Ok(())
 }

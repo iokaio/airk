@@ -70,6 +70,56 @@ struct InstallerDecisionChecks {
             try require(.show(InstallerDecision.couldNotStart(InstallerProblem(code: code))), expected, code)
         }
 
+        let digest = String(repeating: "39", count: 32)
+        let newOffer = ["action": "new-settings", "placement_kind": "repair", "settings_review_sha256": digest]
+        let settingsPage = try InstallerDecision.assess(sample(0, newOffer), version: version)
+        guard case .show(.review(let settings)) = settingsPage,
+              !settings.canApprove(acceptsNewSettings: false),
+              (try? settings.approvedArguments()) == nil,
+              settings.canApprove(acceptsNewSettings: true),
+              try settings.approvedArguments(acceptsNewSettings: true) == [
+                  "--silent", "--approve", "new-settings", "--expect-settings-review-sha256", digest,
+                  "--program-dir", program
+              ] else { throw InstallerProblem(code: "new_settings_consent_or_binding_missing") }
+        let ordinaryArgs = try plan.approvedArguments()
+        guard let marker = ordinaryArgs.firstIndex(of: "--expect-settings-review-sha256"),
+              ordinaryArgs[marker + 1] == "none" else { throw InstallerProblem(code: "healthy_review_not_bound") }
+        let missingOffer = ["action": "repair", "placement_kind": "repair", "settings_review_sha256": digest]
+        guard case .show(.review(let missing)) = try InstallerDecision.assess(sample(0, missingOffer), version: version),
+              missing.canApprove(acceptsNewSettings: false),
+              try missing.approvedArguments().contains(digest) else {
+            throw InstallerProblem(code: "missing_review_not_bound")
+        }
+        let interruption = Invocation(transcript: Transcript(status: 1, output: "",
+            errors: "Error: settings_reset_interrupted: Run the restore step."), bytes: nil, version: version)
+        try require(InstallerDecision.assess(interruption, version: version), "settingsInterrupted", "Interrupted settings offer a restore")
+        let mention = Invocation(transcript: Transcript(status: 1, output: "",
+            errors: "This diagnostic mentions settings_reset_interrupted: unrelated text."), bytes: nil, version: version)
+        try require(InstallerDecision.assess(mention, version: version), "blocked", "An incidental mention does not offer restore")
+        try require(InstallerDecision.afterRestore(.success(interruption)), "settingsInterrupted", "Failed restore can be retried")
+        let busy = "another AIRK Service setup or uninstall is running for this user"
+        let busyRestore = Invocation(transcript: Transcript(status: 1, output: "", errors: "Error: " + busy),
+                                     bytes: nil, version: version)
+        guard case .show(.notice(.settingsInterrupted, _, let message)) = InstallerDecision.afterRestore(.success(busyRestore)),
+              message == busy else { throw InstallerProblem(code: "busy_restore_message") }
+        try require(InstallerDecision.afterRestore(.success(invocation(0, nil))), "reviewAgain", "Successful restore starts a fresh review")
+        let repaired = try sample(0, complete.merging(["action": "repair"]) { _, new in new })
+        try require(InstallerDecision.assess(repaired, version: version, after: settings),
+                    "finished", "A finished settings repair reports the actual placing action")
+        let stale = Invocation(transcript: Transcript(status: 1, output: "",
+            errors: "AIRK installer: setup_action_changed: the approved settings review no longer matches."),
+            bytes: nil, version: version)
+        try require(InstallerDecision.assess(stale, version: version, after: settings),
+                    "changed", "A changed settings diagnosis withdraws approval")
+        try require(InstallerDecision.assess(sample(0, ["action": "future-action"]), version: version),
+                    "unsupportedAction", "An unfamiliar action decodes to the unsupported page")
+        try require(InstallerDecision.assess(sample(0, ["action": "new-settings", "placement_kind": "repair"]),
+                                             version: version),
+                    "blocked", "A damaged settings review must carry its native binding")
+
+        try require(InstallerDecision.assess(sample(0, ["action": "install", "settings_review_sha256": digest]),
+                                             version: version),
+                    "blocked", "A settings digest cannot approve an unrelated action")
         let next = folders.mapValues { $0.replacingOccurrences(of: "00112233445566778899aabbccddeeff",
                                                                with: "ffeeddccbbaa99887766554433221100") }
         let harmless = try sample(0, complete.merging(["locations": next]) { _, new in new })

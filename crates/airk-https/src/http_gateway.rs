@@ -93,6 +93,11 @@ fn admission_deadline(context: &ReadAttemptContext) -> Instant {
 const SESSIONS: usize = 128;
 
 /// The local agent session's cached read service (U110: the only one).
+enum Dispatch {
+    Read(HttpReadService),
+    SaveAdvisory(IssueTicket),
+}
+
 struct CachedService {
     read_delivery: ReadDeliveryCell,
     ticket: IssueTicket,
@@ -420,7 +425,17 @@ impl Gateway {
             )),
         };
         let response = match response {
-            Ok(service) => service.handle_with_context(request, context.clone()).await,
+            Ok(Dispatch::Read(service)) => {
+                service.handle_with_context(request, context.clone()).await
+            }
+            Ok(Dispatch::SaveAdvisory(ticket)) => {
+                let response = save_advisory(request, &context).await;
+                if delivery.admit_save_advisory(ticket).is_ok() {
+                    response
+                } else {
+                    *error(StatusCode::SERVICE_UNAVAILABLE, "native_delivery_fenced")
+                }
+            }
             Err(response) => *response,
         };
         let stream = response
@@ -461,7 +476,7 @@ impl Gateway {
         request: &mut Request<B>,
         context: &mut ReadAttemptContext,
         delivery: &ConnectionFence,
-    ) -> Result<HttpReadService, Box<HttpResponse>> {
+    ) -> Result<Dispatch, Box<HttpResponse>> {
         if self.0.closed.is_cancelled() {
             return Err(error(StatusCode::SERVICE_UNAVAILABLE, "service_draining"));
         }
@@ -527,9 +542,6 @@ impl Gateway {
         // stripped unread; every request is the built-in local agent session,
         // an open session with no stored default (scope is named per call).
         request.headers_mut().remove(http::header::AUTHORIZATION);
-        delivery
-            .capture(self.0.namespace)
-            .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "native_delivery_fenced"))?;
         if request.method() == http::Method::POST {
             if (self.0.checkpoint_closed)() {
                 return Err(error(
@@ -557,20 +569,47 @@ impl Gateway {
         let validation_context = context
             .clone()
             .with_lifetime_guard(Arc::new((context.lifetime_guard(), validation_permit)));
+        let cached_read = self
+            .0
+            .client
+            .lock()
+            .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "service_unavailable"))?
+            .as_ref()
+            .map(|client| client.read_delivery.clone());
         let backend = tokio::select! {_=context.cancellation().cancelled()=>return Err(error(StatusCode::SERVICE_UNAVAILABLE,"request_canceled")),
         result=tokio::time::timeout_at(tokio::time::Instant::from_std(admission_deadline(context)),(self.0.validate)(validation_context))=>match result {
             Ok(Ok(backend))=>backend,Ok(Err(_))=>{self.retire_context().await;return Err(error(StatusCode::FORBIDDEN,"native_grant_refused"));},
             Err(_)=>{context.cancellation().cancel();return Err(error(StatusCode::GATEWAY_TIMEOUT,"request_deadline_exhausted"));}
         }};
-        delivery
-            .check()
-            .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "native_delivery_fenced"))?;
         if (self.0.checkpoint_closed)() && request.method() == http::Method::POST {
             return Err(error(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "upgrade_in_progress",
             ));
         }
+        if request.method() == http::Method::POST
+            && (request.uri().path() == "/mcp"
+                || request.uri().path().starts_with("/api/v1/tools/"))
+            && let Some(ticket) = self
+                .0
+                .native_gate
+                .save_advisory_ticket(self.0.namespace)
+                .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "native_delivery_fenced"))?
+        {
+            if let Some(cell) = cached_read {
+                delivery.bind_read_context(cell).map_err(|_| {
+                    error(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "native_read_context_fenced",
+                    )
+                })?;
+            }
+            return Ok(Dispatch::SaveAdvisory(ticket));
+        }
+        delivery
+            .capture(self.0.namespace)
+            .and_then(|()| delivery.check())
+            .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "native_delivery_fenced"))?;
         let ticket = delivery
             .authenticated_ticket()
             .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "native_delivery_fenced"))?;
@@ -578,7 +617,7 @@ impl Gateway {
         if let Some(old) = retired {
             old.close().await;
         }
-        Ok(service)
+        Ok(Dispatch::Read(service))
     }
 
     fn cache_validated_service(
@@ -718,6 +757,8 @@ struct RequestDelivery {
     withheld: Option<Withheld>,
     /// The handler has given its reply to Hyper.
     answered: bool,
+    /// Only a gateway-built, pre-query save advisory can use this ticket.
+    save_advisory: Option<IssueTicket>,
 }
 impl ConnectionFence {
     fn new(gate: NativeCatalogAdmission) -> Self {
@@ -750,6 +791,7 @@ impl ConnectionFence {
                         timed: false,
                         withheld: None,
                         answered: false,
+                        save_advisory: None,
                     });
                     return Ok(());
                 }
@@ -760,6 +802,24 @@ impl ConnectionFence {
                 _ = tokio::time::sleep_until(tokio::time::Instant::from_std(wait_until)) => { self.fail_requests(); anyhow::bail!("previous output did not drain within request deadline"); },
             }
         }
+    }
+    fn admit_save_advisory(&self, ticket: IssueTicket) -> anyhow::Result<()> {
+        let mut requests = self
+            .requests
+            .lock()
+            .map_err(|_| std::io::Error::other("request delivery unavailable"))?;
+        anyhow::ensure!(!requests.closed, "request delivery closed");
+        let active = requests
+            .active
+            .as_mut()
+            .ok_or_else(|| std::io::Error::other("no active HTTP request"))?;
+        anyhow::ensure!(
+            !active.context.has_source_delivery(),
+            "advisory cannot carry evidence"
+        );
+        active.save_advisory = Some(ticket);
+        active.answered = true;
+        Ok(())
     }
     fn body_complete(&self) {
         if let Some(active) = self
@@ -798,10 +858,11 @@ impl ConnectionFence {
             active.withheld = None;
         }
     }
-    /// A request is at work and has no reply yet.
-    fn waiting(&self) -> bool {
+    /// An idle connection or a request whose response has not begun has no
+    /// queued response to flush. The preceding request already finished its flush.
+    fn has_no_reply_to_flush(&self) -> bool {
         let state = self.requests.lock().unwrap_or_else(|e| e.into_inner());
-        state.active.as_ref().is_some_and(|active| !active.answered)
+        !state.closed && state.active.as_ref().is_none_or(|active| !active.answered)
     }
     /// The refusal of a reply that may not start, and until when it may leave.
     fn take_withheld(&self) -> Option<(Bytes, Instant)> {
@@ -996,6 +1057,21 @@ impl ConnectionFence {
         {
             return Poll::Ready(Err(error));
         }
+        if let Some(ticket) = requests
+            .active
+            .as_ref()
+            .and_then(|active| active.save_advisory)
+        {
+            return self
+                .gate
+                .with_save_advisory(ticket, effect)
+                .unwrap_or_else(|_| {
+                    Poll::Ready(Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "HTTP save advisory authority ended",
+                    )))
+                });
+        }
         let ticket = match self.held_ticket() {
             Ok(held) => held,
             Err(_) => {
@@ -1097,6 +1173,7 @@ struct FencedIo<S> {
     inner: S,
     delivery: ConnectionFence,
     refusal: Option<Refusal>,
+    unflushed: bool,
     /// The last look at the access of a reply, before its first byte.
     check: Option<Pin<Box<dyn Future<Output = bool> + Send>>>,
     /// Runs only while the reply of a browser session, or its refusal, waits for
@@ -1116,6 +1193,7 @@ impl<S: AsyncWrite + Unpin> FencedIo<S> {
             inner,
             delivery,
             refusal: None,
+            unflushed: false,
             check: None,
             timer: None,
         }
@@ -1168,7 +1246,10 @@ impl<S: AsyncWrite + Unpin> FencedIo<S> {
             }
             let written = self.delivery.poll(|| write(Pin::new(&mut self.inner), cx));
             match written {
-                Poll::Ready(Ok(count)) if count > 0 => self.delivery.started(),
+                Poll::Ready(Ok(count)) if count > 0 => {
+                    self.unflushed = true;
+                    self.delivery.started();
+                }
                 Poll::Ready(Err(error)) if error.kind() == std::io::ErrorKind::PermissionDenied => {
                     let Some((frame, deadline)) = self.delivery.take_withheld() else {
                         return Poll::Ready(Err(error));
@@ -1305,16 +1386,20 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for FencedIo<S> {
             .delivery
             .poll(|| Pin::new(&mut this.inner).poll_flush(cx));
         let flushed = match flushed {
-            // Hyper also flushes while the handler still works. That flush
-            // carries nothing, and without access the handler refuses itself.
+            // An empty flush needs no evidence ticket. The next request will
+            // validate again and can receive its own save advisory.
             Poll::Ready(Err(error))
                 if error.kind() == std::io::ErrorKind::PermissionDenied
-                    && this.delivery.waiting() =>
+                    && !this.unflushed
+                    && this.delivery.has_no_reply_to_flush() =>
             {
-                Pin::new(&mut this.inner).poll_flush(cx)
+                Poll::Ready(Ok(()))
             }
             flushed => flushed,
         };
+        if matches!(flushed, Poll::Ready(Ok(()))) {
+            this.unflushed = false;
+        }
         this.timed(cx, flushed)
     }
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
@@ -1351,6 +1436,53 @@ fn is_admin_target<B>(request: &Request<B>) -> bool {
             airk_endpoint::admin_contract::PathMatch::NotAdmin
         )
 }
+/// Return the same pre-query advisory for every scope. An MCP client receives
+/// a JSON-RPC error for its request ID and can keep using its initialized session.
+async fn save_advisory<B>(request: Request<B>, context: &ReadAttemptContext) -> HttpResponse
+where
+    B: Body<Data = Bytes> + Send + 'static,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    use airk_core::catalog_management::{CATALOG_SAVE_READ_CODE, CATALOG_SAVE_READ_MESSAGE};
+    let error = serde_json::json!({
+        "code": CATALOG_SAVE_READ_CODE,
+        "message": CATALOG_SAVE_READ_MESSAGE,
+        "retryable": true,
+        "retry_after_ms": airk_core::service::REGISTRY_BUSY_RETRY_MS.get(),
+        "query_submitted": false,
+    });
+    let document = if request.uri().path() == "/mcp" {
+        let body = tokio::time::timeout_at(
+            tokio::time::Instant::from_std(admission_deadline(context)),
+            http_body_util::Limited::new(request.into_body(), MAX_FRAME).collect(),
+        )
+        .await;
+        let id = if let Ok(Ok(body)) = body {
+            serde_json::from_slice::<serde_json::Value>(&body.to_bytes())
+                .ok()
+                .and_then(|body| {
+                    body.get("id")
+                        .filter(|id| id.is_string() || id.is_i64() || id.is_u64())
+                        .cloned()
+                })
+        } else {
+            None
+        };
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": -32000, "message": CATALOG_SAVE_READ_MESSAGE, "data": error },
+        })
+    } else {
+        serde_json::json!({"schema": "airk.local-api-error/1", "error": error})
+    };
+    Response::builder()
+        .status(StatusCode::SERVICE_UNAVAILABLE)
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .body(Full::new(Bytes::from(document.to_string())).boxed())
+        .expect("fixed save advisory")
+}
+
 fn error(status: StatusCode, code: &'static str) -> Box<HttpResponse> {
     Box::new(
         Response::builder()

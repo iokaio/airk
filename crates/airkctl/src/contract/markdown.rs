@@ -11,7 +11,7 @@ use airk_core::{
     index_freshness::{FolderFreshness, FreshnessCoverage, IndexFreshness},
     result_page::ResultTotal,
 };
-use std::fmt::Write;
+use std::{collections::BTreeMap, fmt::Write};
 
 /// One result on the page, already reduced to display text by its adapter.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,7 +44,12 @@ pub struct MarkdownPage<'a> {
 }
 
 /// Render the preview. The output ends with one line feed.
+#[cfg(test)]
 pub fn render(page: &MarkdownPage) -> String {
+    render_with_names(page, &BTreeMap::new())
+}
+
+pub fn render_with_names(page: &MarkdownPage, folder_names: &BTreeMap<IndexId, String>) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "### AIRK {}\n", page.command);
     let _ = writeln!(out, "- Scope: {}", Style::Markdown.name(&page.status.scope));
@@ -78,7 +83,7 @@ pub fn render(page: &MarkdownPage) -> String {
                 .status
                 .coverage_gaps
                 .iter()
-                .map(|gap| gap_text(page.status, gap, Style::Markdown))
+                .map(|gap| gap_text_with_names(page.status, gap, Style::Markdown, folder_names))
                 .collect();
             let _ = writeln!(out, "- Coverage: partial; gaps: {}", gaps.join("; "));
         }
@@ -144,13 +149,30 @@ pub fn member_name(status: &ReadStatus, index_id: IndexId) -> String {
         .map_or_else(|| index_id.to_string(), |member| member.name.clone())
 }
 
+#[cfg(test)]
 pub fn gap_text(status: &ReadStatus, gap: &CoverageGap, style: Style) -> String {
+    gap_text_with_names(status, gap, style, &BTreeMap::new())
+}
+
+pub fn gap_text_with_names(
+    status: &ReadStatus,
+    gap: &CoverageGap,
+    style: Style,
+    folder_names: &BTreeMap<IndexId, String>,
+) -> String {
     let member = |index_id| style.name(&member_name(status, index_id));
     match gap {
         CoverageGap::MemberUnavailable { index_id, cause } => match cause {
             Some(UnavailableCause::NotIndexed) => format!(
                 "{} is not indexed yet (see `airk index status --in {index_id}`)",
                 member(*index_id)
+            ),
+            Some(UnavailableCause::PolicyApplying) => format!(
+                "{}: {}",
+                folder_names
+                    .get(index_id)
+                    .map_or_else(|| member(*index_id), |name| style.name(name)),
+                airk_core::catalog_management::POLICY_APPLYING_READ_MESSAGE
             ),
             None => format!("{} could not be read", member(*index_id)),
         },

@@ -138,7 +138,7 @@ impl std::error::Error for NativeCatalogRetentionFull {}
 pub struct CatalogAdmissionPending;
 impl CatalogAdmissionPending {
     /// The existing retryable setup code a client already repeats.
-    pub const CODE: &'static str = "catalog_connection_busy";
+    pub const CODE: &'static str = airk_core::catalog_management::CATALOG_SAVE_READ_CODE;
 }
 impl std::fmt::Display for CatalogAdmissionPending {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -635,6 +635,76 @@ impl NativeCatalogAdmission {
         state.check_begin(ticket)?;
         Ok(ticket)
     }
+    /// A changed issue is insufficient to prove that the selection was withdrawn.
+    pub fn source_authority_lost(
+        &self,
+        ticket: IssueTicket,
+        selection: Option<&SelectionScopeRef>,
+    ) -> bool {
+        self.0.lock().is_ok_and(|state| {
+            state.authority_contract != 1
+                || state.service != ticket.service
+                || state.namespace != ticket.namespace
+                || selection.is_some_and(|selection| {
+                    // A fence can discard every older agent lease even when
+                    // the requested folder stays available to agents.
+                    (selection.owner != SelectionOwnerKind::Agent
+                        || state.generation == ticket.generation)
+                        && state.live_selections.get(&selection.grant_nonce)
+                            != Some(&selection.owner)
+                })
+        })
+    }
+
+    /// Admit a live selection at its original revision. A revoked selection
+    /// receives no advisory about the catalog or its pending fence.
+    pub fn begin_selection_issue(
+        &self,
+        namespace: Incarnation,
+        selection: &SelectionScopeRef,
+    ) -> Result<IssueTicket> {
+        let state = self.0.lock().map_err(|_| ScopeReadRefused)?;
+        ensure!(
+            state.authority_contract == 1
+                && state.namespace == namespace
+                && selection.service_instance == state.service
+                && state.live_selections.get(&selection.grant_nonce) == Some(&selection.owner),
+            ScopeReadRefused
+        );
+        let ticket = state.ticket();
+        state.check_begin(ticket)?;
+        ensure!(
+            state.revision == selection.catalog_revision,
+            crate::catalog_coordinator::CatalogRevisionChanged
+        );
+        Ok(ticket)
+    }
+
+    /// Take a ticket for a content-free save advisory at an authenticated
+    /// endpoint. The ticket cannot authorize query admission or source delivery.
+    pub fn save_advisory_ticket(&self, namespace: Incarnation) -> Result<Option<IssueTicket>> {
+        let state = self.0.lock().map_err(|_| ScopeReadRefused)?;
+        ensure!(
+            state.authority_contract == 1 && state.namespace == namespace,
+            ScopeReadRefused
+        );
+        Ok(state.pending.as_ref().map(|_| state.ticket()))
+    }
+
+    /// Guard the actual write of an advisory without admitting evidence.
+    pub fn with_save_advisory<T>(
+        &self,
+        ticket: IssueTicket,
+        effect: impl FnOnce() -> T,
+    ) -> Result<T> {
+        let state = self.0.lock().map_err(|_| ScopeReadRefused)?;
+        ensure!(
+            state.authority_contract == 1 && state.ticket() == ticket,
+            ScopeReadRefused
+        );
+        Ok(effect())
+    }
+
     pub fn check_issue(&self, ticket: IssueTicket) -> Result<()> {
         self.0
             .lock()

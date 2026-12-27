@@ -23,7 +23,7 @@ import type {
   ResultCategory, ResultFilters, ResultOrder, Subject,
 } from './wire';
 import {
-  emptyText, filterChips, folderName, hiddenRolesText, isCut, jobFailureText, lineOutOfRangeEmpty, listingText, listOf, missingText, plural, previewProblem, problemOf,
+  emptyText, filterChips, folderName, hiddenRolesText, isCut, gitFailureText, jobFailureText, lineOutOfRangeEmpty, listingText, listOf, missingText, plural, previewProblem, problemOf,
   wholeWordTipApplies, type Chip, type Problem,
 } from './words';
 
@@ -1166,7 +1166,12 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
     const cancelled = names('cancelled'), unknown = names('unknown'), unpublished = listOf(unpublishedItems.map(item => name(item.index_id)));
     const earlier = [...failed.filter(item => item.reason !== 'unknown').map(item => name(item.id)), ...unpublishedItems.map(item => name(item.index_id))];
     const said = [
-      ...failed.filter(item => item.reason === 'failed').map(item => { const why = jobFailureText(item.code); return `${name(item.id)}: refresh failed${why ? `, because ${why}` : ''}.`; }),
+      ...failed.filter(item => item.reason === 'failed').map(item => {
+        const git = gitFailureText(item.code);
+        if (git) return `${name(item.id)}: ${git}`;
+        const why = jobFailureText(item.code);
+        return `${name(item.id)}: refresh failed${why ? `, because ${why}` : ''}.`;
+      }),
       cancelled ? `${cancelled}: refresh cancelled.` : '', unknown ? `${unknown}: the answer was lost, so it is not known whether the refresh ran.` : '',
       unpublished ? `${unpublished}: the refresh ended without a new index.` : '',
       earlier.length ? `${listOf(earlier)} still ${earlier.length === 1 ? 'answers' : 'answer'} from the earlier index.` : '',

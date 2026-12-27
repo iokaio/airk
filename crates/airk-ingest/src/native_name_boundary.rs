@@ -56,6 +56,10 @@ impl NativeNameBoundaryUnavailable {
     pub fn reason(&self) -> &'static str {
         self.reason
     }
+    pub(crate) fn native_open_code(&self) -> Option<i32> {
+        self.open.as_ref()?.native_code
+    }
+
     /// Only the existing owner-private raw-error sink consumes this detail.
     /// Public Display/Debug and the standard error source remain unchanged.
     pub fn private_open_detail(&self) -> Option<String> {

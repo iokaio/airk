@@ -9,8 +9,8 @@
 //! shared availability policy before any lookup, total, rank or page.
 //!
 //! The read takes its catalog issue and live selection before it resolves any
-//! name and keeps them until the last byte is written. Losing either one leaves
-//! only `scoped_read_unavailable`, for a page and for a refusal alike. Neither
+//! name and keeps them until the last byte is written. Setup keeps a typed
+//! general save advisory. Losing authority interrupts delivery. Neither
 //! depends on a publication staying the newest one: the reply names the
 //! publication that each member answered from, and no read keeps a writer
 //! waiting. The pipe reads under the owner's custody; an adapter reads under
@@ -66,7 +66,6 @@ use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
-    task::Poll,
     time::{Duration, Instant},
 };
 
@@ -143,24 +142,29 @@ fn stop(code: EvidenceRefused) -> Stopped {
 }
 
 /// An existing service code, unchanged.
-fn service_code(code: &str) -> Stopped {
+pub(super) fn service_code(code: &str) -> Stopped {
     match EvidenceRefused::from_code(code) {
         Some(refused) => stop(refused),
-        None => Box::new(EvidenceReadError {
-            code: code.into(),
-            message: code.replace('_', " "),
-            retryable: false,
-            retry_after_ms: None,
-            details: None,
-            context: None,
-        }),
+        None => {
+            let guidance = airk_core::catalog_management::catalog_read_retry_message(code);
+            Box::new(EvidenceReadError {
+                code: code.into(),
+                message: guidance.map_or_else(|| code.replace('_', " "), str::to_owned),
+                retryable: guidance.is_some(),
+                retry_after_ms: None,
+                details: None,
+                context: None,
+            })
+        }
     }
 }
 
 fn retry(retry: ManagementRetry) -> Stopped {
     Box::new(EvidenceReadError {
+        message: airk_core::catalog_management::catalog_read_retry_message(&retry.code)
+            .unwrap_or("the service is busy. Try again")
+            .into(),
         code: retry.code,
-        message: "the service is busy. Try again".into(),
         retryable: true,
         retry_after_ms: Some(retry.retry_after_ms.get()),
         details: None,
@@ -217,9 +221,10 @@ pub(super) async fn bounded<T>(
 pub(super) async fn listing_for_custody(
     state: &State,
     context: &ReadAttemptContext,
+    audience: ReadAudience,
 ) -> Result<CatalogListing, Stopped> {
     let list = || async {
-        open_reads::listing_before_query(state)
+        open_reads::listing_before_query(state, audience)
             .await
             .map_err(from_selection)
     };
@@ -310,7 +315,8 @@ fn from_selection(read: SelectionRead) -> Stopped {
     match read {
         SelectionRead::Refused(code) => service_code(code),
         SelectionRead::Retry(busy) => retry(busy),
-        SelectionRead::Failed(error) => failed(&error),
+        SelectionRead::Failed(error) if error.is::<EvidenceRefused>() => failed(&error),
+        SelectionRead::Failed(error) => from_selection(tools_call::setup_refusal(error)),
     }
 }
 
@@ -390,13 +396,10 @@ pub(super) async fn response(
 /// other outcome, and neither refusal says anything about one.
 fn deliverable<T>(context: &ReadAttemptContext, answer: Result<T, Stopped>) -> Result<T, Stopped> {
     live(context)?;
-    if matches!(
-        context.poll_source_delivery(&mut || Poll::Ready(Ok(0))),
-        Poll::Ready(Err(_))
-    ) {
-        return Err(stop(EvidenceRefused::ScopedReadUnavailable));
+    match context.source_delivery_refusal() {
+        Some(code) => Err(service_code(code)),
+        None => answer,
     }
-    answer
 }
 
 /// How this read reaches a folder's worker.
@@ -585,14 +588,7 @@ pub(super) fn custody(
             location_tree::lease(state, &owner).map_err(|_| unavailable())?,
         ))
         .map_err(|_| unavailable())?;
-    source_delivery::retain_selection(state, context, owner).map_err(|_| unavailable())?;
-    // The held issue is for the catalog that was listed, and not for one that
-    // changed in between.
-    state
-        .catalog_gate
-        .as_ref()
-        .ok_or_else(unavailable)?
-        .begin_issue(namespace, revision)
+    source_delivery::retain_selection(state, context, namespace, owner)
         .map_err(|error| from_selection(tools_call::setup_refusal(error)))?;
     Ok(Custody { backing: owner })
 }
@@ -656,6 +652,7 @@ struct Folder {
 pub(super) enum Silence {
     /// Its worker used up its starts, and only a person can restart it.
     Exhausted,
+    PolicyApplying,
     Lost,
 }
 
@@ -728,6 +725,23 @@ impl Evaluated {
         self.folders.values().any(|folder| folder.silent.is_some())
     }
 
+    /// An applying folder is a plain gap only beside an answer from a publication.
+    /// By itself it must leave the same refusal as an unavailable folder.
+    fn keep_applying_private(&self) -> Result<(), Stopped> {
+        if self
+            .folders
+            .values()
+            .any(|folder| folder.silent == Some(Silence::PolicyApplying))
+            && !self
+                .folders
+                .values()
+                .any(|folder| folder.answered.flatten().is_some() && folder.silent.is_none())
+        {
+            return Err(stop(EvidenceRefused::ScopedReadUnavailable));
+        }
+        Ok(())
+    }
+
     /// Whether some folder is silent because its worker used up its starts.
     pub(super) fn exhausted(&self) -> bool {
         self.folders
@@ -738,6 +752,17 @@ impl Evaluated {
     /// The refusal of a read that no folder answered and one could not start
     /// for. With an answer of another folder it is that folder's gap instead.
     fn unanswered(&self) -> Option<Stopped> {
+        if self.folders.len() == 1
+            && self
+                .folders
+                .values()
+                .any(|folder| folder.silent == Some(Silence::PolicyApplying))
+        {
+            return Some(retry(ManagementRetry {
+                code: airk_core::catalog_management::POLICY_APPLYING_READ_CODE.into(),
+                retry_after_ms: REGISTRY_BUSY_RETRY_MS,
+            }));
+        }
         (self.exhausted() && self.folders.values().all(|folder| folder.silent.is_some()))
             .then(exhausted)
     }
@@ -753,14 +778,18 @@ impl Evaluated {
     /// The gap of a folder that this read returns nothing from. Only the owner
     /// is told that it has no index yet, and only when the folder said so.
     fn unread(&self, index_id: IndexId, reader: &Reader) -> CoverageGap {
-        let not_indexed = self
-            .folders
-            .get(&index_id)
-            .is_some_and(|folder| folder.silent.is_none() && folder.answered == Some(None));
-        CoverageGap::MemberUnavailable {
-            index_id,
-            cause: (not_indexed && !reader.agent).then_some(UnavailableCause::NotIndexed),
-        }
+        let cause = if reader.agent {
+            None
+        } else {
+            self.folders
+                .get(&index_id)
+                .and_then(|folder| match folder.silent {
+                    Some(Silence::PolicyApplying) => Some(UnavailableCause::PolicyApplying),
+                    None if folder.answered == Some(None) => Some(UnavailableCause::NotIndexed),
+                    _ => None,
+                })
+        };
+        CoverageGap::MemberUnavailable { index_id, cause }
     }
 
     /// The context of the reply: null for a folder that was not read.
@@ -894,10 +923,10 @@ async fn read(
     .transpose()
     .map_err(|invalid| reader.refuse(invalid.into()))?;
     let listing = if audience == ReadAudience::Owner && held.and_then(|held| held.grant).is_none() {
-        listing_for_custody(state, context).await?
+        listing_for_custody(state, context, audience).await?
     } else {
         bounded(context, async {
-            open_reads::listing_before_query(state)
+            open_reads::listing_before_query(state, audience)
                 .await
                 .map_err(from_selection)
         })
@@ -993,6 +1022,9 @@ async fn read(
         Err(error) if evaluated.folders.is_empty() => return Err(error),
         outcome => outcome,
     };
+    if reader.agent {
+        evaluated.keep_applying_private()?;
+    }
     // The refusal of an earlier context or token describes a change.
     let changed = outcome.as_ref().is_err_and(|error| {
         [
@@ -1011,11 +1043,72 @@ async fn read(
     // that is lost can withhold more before the policy's own fence moves.
     if let Some(admitted) = &availability {
         let now = bounded(context, self::availability(state, context)).await?;
-        if !reads_alike(admitted, &now, &read_folders(&listing, &base, held)) {
+        let folders = read_folders(&listing, &base, held);
+        if availability_withdrawn(admitted, &now, &folders) {
+            context.mark_source_scope_lost();
             return Err(stop(EvidenceRefused::ScopedReadUnavailable));
         }
+        if admitted.revision != now.revision || !reads_alike(admitted, &now, &folders) {
+            return Err(service_code(
+                airk_core::catalog_management::READ_INTERRUPTED_CODE,
+            ));
+        }
     }
+    notice_withdrawn_base(state, context, &listing, &base).await;
     outcome
+}
+
+/// Watch for a proved withdrawal after the catalog ends an already resolved
+/// read. A pending save or unreadable new catalog proves no loss of scope.
+pub(super) async fn notice_withdrawn_base(
+    state: &State,
+    context: &ReadAttemptContext,
+    original: &CatalogListing,
+    base: &BaseChoice,
+) {
+    if context.source_delivery_refusal()
+        != Some(airk_core::catalog_management::READ_INTERRUPTED_CODE)
+    {
+        return;
+    }
+    let Some(Ok(now)) = while_awaited(context, open_reads::listing(state, false)).await else {
+        return;
+    };
+    if base_was_withdrawn(original, &now, base) {
+        context.mark_source_scope_lost();
+    }
+}
+
+fn base_was_withdrawn(original: &CatalogListing, now: &CatalogListing, base: &BaseChoice) -> bool {
+    use airk_core::group_rules::{GroupMember, RuleMode};
+
+    let includes = |member: &GroupMember| {
+        member
+            .rules
+            .iter()
+            .any(|rule| rule.mode != RuleMode::Exclude)
+    };
+    original.namespace != now.namespace
+        || base.folders.iter().any(|id| {
+            !now.indexes
+                .iter()
+                .any(|index| index.id == *id && !index.tombstone)
+        })
+        || base
+            .groups
+            .iter()
+            .any(|id| !now.projects.iter().any(|project| project.id == *id))
+        || original
+            .memberships
+            .iter()
+            .filter(|member| base.groups.contains(&member.project_id) && includes(member))
+            .any(|member| {
+                !now.memberships.iter().any(|next| {
+                    next.project_id == member.project_id
+                        && next.index_id == member.index_id
+                        && includes(next)
+                })
+            })
 }
 
 /// Prove the selection, compare it with the context that the caller names, and
@@ -1647,10 +1740,33 @@ fn reads_alike(
     now: &AvailabilitySnapshot,
     folders: &BTreeSet<IndexId>,
 ) -> bool {
-    admitted.revision == now.revision
-        && folders
-            .iter()
-            .all(|index_id| admitted.folder(*index_id) == now.folder(*index_id))
+    folders
+        .iter()
+        .all(|index_id| admitted.folder(*index_id) == now.folder(*index_id))
+}
+
+/// A removed folder or an additional denied path proves a withdrawal.
+fn availability_withdrawn(
+    admitted: &AvailabilitySnapshot,
+    now: &AvailabilitySnapshot,
+    folders: &BTreeSet<IndexId>,
+) -> bool {
+    use airk_core::agent_availability::path_withholds;
+
+    folders.iter().any(|id| {
+        let Some(before) = admitted.folder(*id) else {
+            return false;
+        };
+        let Some(after) = now.folder(*id) else {
+            return true;
+        };
+        after.iter().any(|denial| {
+            !before.iter().any(|prior| {
+                prior.at.source_root_id == denial.at.source_root_id
+                    && path_withholds(&prior.at.path, &denial.at.path)
+            })
+        })
+    })
 }
 
 /// What agents may read now. The rows are read in a transaction of their own,
@@ -1895,6 +2011,11 @@ fn member_reply(value: Value) -> Result<Result<EvidenceMemberReply, Silence>, St
     }
     match envelope(&value) {
         Envelope::Exhausted => Ok(Err(Silence::Exhausted)),
+        Envelope::Retry(busy, _)
+            if busy.code == airk_core::catalog_management::POLICY_APPLYING_READ_CODE =>
+        {
+            Ok(Err(Silence::PolicyApplying))
+        }
         Envelope::Retry(busy, resident_limit) => {
             let mut error = retry(busy);
             if let Some(limit) = resident_limit {

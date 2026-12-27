@@ -227,6 +227,7 @@ COPY packages/admin/src/skillCatalog.ts ./packages/admin/src/skillCatalog.ts
 COPY packages/admin/src/workbenchKept.ts ./packages/admin/src/workbenchKept.ts
 COPY packages/ui/src/evidence/boundary.ts ./packages/ui/src/evidence/boundary.ts
 COPY packages/admin/src/kept.ts ./packages/admin/src/kept.ts
+COPY packages/contracts-gen/evidence-member-cases.json ./packages/contracts-gen/evidence-member-cases.json
 COPY packages/contracts-gen/evidence.schema.json ./packages/contracts-gen/evidence.schema.json
 COPY packages/contracts-gen/evidence.ts ./packages/contracts-gen/evidence.ts
 COPY packages/admin/src/main.tsx ./packages/admin/src/main.tsx

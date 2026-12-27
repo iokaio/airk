@@ -12,6 +12,16 @@ enum InstallerReceiptFixtures {
     static let unfinished = "Setup is not finished. To finish it, run:"
     static let interruptedStart = "AIRK cannot start again until setup is finished. To finish it, run:"
     static let failedStart = "service_not_healthy: service_not_healthy: start request folder: unsafe native runtime ancestor"
+    static let settingsReviewDigest = String(repeating: "ab", count: 32)
+    static let savedSettings = "\(base)/trim/example/state/service.previous-8a7a3bb0984c"
+    static let savedIndexes = "\(base)/trim/example/data/indexes.previous-31f9c75b1774"
+    static let settingsPlan = """
+    The AIRK settings database is damaged. Setup will start with new settings.
+    Setup keeps the earlier folders under these new names:
+      Settings: \(savedSettings)
+      Indexes: \(savedIndexes)
+    After Setup, add your folders again in AIRK Management. The earlier folders use disk space until you delete them.
+    """
     static let removalIntro = "From the folder containing Install AIRK.command in the current signed AIRK disk image, run:"
     static let removalCommand = "'./Install AIRK.command' --resume '/Users/Example/.airk-setup-recovery.Example03/operation-request.json'"
 
@@ -74,7 +84,8 @@ func renderInstallerStates(to directory: URL) throws {
             appearance.performAsCurrentDrawingAppearance {
                 let view = InstallerView(page: scene.page, details: scene.details, terminal: scene.terminal,
                                          feedback: scene.feedback, managementFailed: scene.managementFailed,
-                                         textScale: scene.textScale, icon: icon, home: "/Users/Example",
+                                         settingsAccepted: scene.settingsAccepted, textScale: scene.textScale,
+                                         icon: icon, home: "/Users/Example",
                                          snapshotTerminalLines: scene.terminalLines) { _ in }.make()
                 let window = NSWindow(contentRect: view.bounds, styleMask: [.titled, .closable],
                                       backing: .buffered, defer: true)
@@ -96,6 +107,7 @@ private struct Scene {
     let name: String
     let page: InstallerPage
     var details = false
+    var settingsAccepted = false
     var terminal = false
     var feedback = ""
     var managementFailed = false
@@ -161,12 +173,16 @@ private func scenes() throws -> [Scene] {
     func result(_ action: SetupAction, state: String, paths: [String: String],
                 prior: String = version, summary: String) throws -> NativeResult {
         let current = paths["program"] ?? program
-        let native: [String: Any] = [
+        var native: [String: Any] = [
             "schema": "airk-installer-result/1", "state": state, "package_version": version,
             "action": action.rawValue, "locations": paths, "summary": summary,
             "blockers": [], "needs_acknowledgement": false,
             "installed": ["version": prior, "program": current, "cli": current + "/AIRK.app/Contents/MacOS/airk"]
         ]
+        if action == .newSettings || (state == "reviewed" && summary.contains("The AIRK settings database is missing.")) {
+            native["settings_review_sha256"] = InstallerReceiptFixtures.settingsReviewDigest
+            native["placement_kind"] = "repair"
+        }
         return try JSONDecoder().decode(NativeResult.self, from: JSONSerialization.data(withJSONObject: native))
     }
 
@@ -182,7 +198,7 @@ private func scenes() throws -> [Scene] {
 
     func finished(_ plan: Review, paths: [String: String] = stored, summary: String = report,
                   transcript: Transcript = completion) throws -> Completed {
-        try Completed(result: result(plan.action.resultAction, state: "complete", paths: paths, summary: summary),
+        try Completed(result: result(plan.resultAction, state: "complete", paths: paths, summary: summary),
                       review: plan, transcript: transcript)
     }
 
@@ -190,6 +206,25 @@ private func scenes() throws -> [Scene] {
     let upgrade = try review(.upgrade)
     let replaced = try review(.replace)
     let repaired = try review(.repair)
+    let settingsPlan = InstallerReceiptFixtures.settingsPlan
+    let newSettings = try review(.newSettings, summary: settingsPlan)
+    let missingSettings = try review(.repair, summary: settingsPlan.replacingOccurrences(of: "is damaged", with: "is missing"))
+    let settingsFinished = try finished(newSettings, summary: """
+        AIRK \(version) is installed and uses new settings.
+        Setup kept the earlier folders under these new names:
+          Settings: \(InstallerReceiptFixtures.savedSettings)
+          Indexes: \(InstallerReceiptFixtures.savedIndexes)
+        After Setup, add your folders again in AIRK Management. The earlier folders use disk space until you delete them.
+        """)
+    let missingSummary = """
+        AIRK \(version) is installed and uses new settings.
+        Setup kept the earlier folder under this new name:
+          Settings: \(InstallerReceiptFixtures.savedSettings)
+        After Setup, add your folders again in AIRK Management. The earlier folder uses disk space until you delete it.
+        """
+    let missingCompletion = try finished(missingSettings, summary: missingSummary,
+        transcript: Transcript(status: 0, output: completion.output,
+            errors: "AIRK uses new settings.\n" + missingSummary.components(separatedBy: "\n").dropFirst().joined(separator: "\n")))
     let allocated = stored.mapValues { $0.replacingOccurrences(of: allocation, with: nextAllocation) }
     let newInstall = try finished(fresh, paths: allocated, summary: "AIRK \(version) is installed with new, empty storage.")
     func receipt(_ action: SetupAction) -> Transcript {
@@ -226,7 +261,17 @@ private func scenes() throws -> [Scene] {
     var states = [
         Scene(name: "checking-package", page: .checking("Checking AIRK \(version)…")),
         Scene(name: "checking-this-mac", page: .checking("Checking this Mac…")),
-        Scene(name: "choose-disk", page: .chooseDisk)
+        Scene(name: "choose-disk", page: .chooseDisk),
+        Scene(name: "review-new-settings", page: .review(newSettings)),
+        Scene(name: "review-new-settings-agreed", page: .review(newSettings), settingsAccepted: true),
+        Scene(name: "review-missing-settings", page: .review(missingSettings)),
+        Scene(name: "settings-finished", page: .finished(settingsFinished)),
+        Scene(name: "missing-settings-finished", page: .finished(missingCompletion)),
+        Scene(name: "settings-interrupted", page: .notice(.settingsInterrupted, "settings_reset_interrupted")),
+        Scene(name: "restoring-settings", page: .restoring),
+        Scene(name: "settings-restore-failed", page: .notice(.settingsInterrupted, "Exit 1",
+            text: "Setup could not restore the settings folders. Close programs using the folders, then try Restore Folders again.")),
+        Scene(name: "unsupported-action", page: .notice(.unsupportedAction, "The native installer offered another action."))
     ]
     for plan in [fresh, upgrade, replaced, repaired] {
         states.append(Scene(name: "review-\(plan.action.rawValue)", page: .review(plan)))

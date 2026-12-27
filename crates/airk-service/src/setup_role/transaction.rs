@@ -17,7 +17,7 @@ use airk_core::{
         },
     },
 };
-use airk_process::directory::{ObjectIdentity, OpenedDirectory};
+use airk_process::directory::{DirectoryHandles, ObjectIdentity, OpenedDirectory};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     ffi::OsStr,
@@ -591,6 +591,9 @@ pub(super) fn archive_abandoned(
 /// installation lock. All other starts retain that lock through readiness.
 pub(super) fn startup_allowed(pointer: &Path, control: &Path) -> Result<bool> {
     let folder = pointer.parent().context("pointer parent")?;
+    if let Some(reset) = super::settings_reset::Pending::load(pointer)? {
+        reset.require_admitted(read_active(pointer)?.as_ref().map(|(active, _)| active))?;
+    }
     let Some(bytes) = optional(&folder.join(ACTIVE_FILE), MAX_RECOVERY_BYTES)? else {
         return Ok(false);
     };
@@ -719,11 +722,19 @@ pub(super) fn native(directory: &OpenedDirectory) -> Result<RootIdentity> {
 }
 
 fn root(path: &Path, held: &mut Vec<OpenedDirectory>) -> Result<RootObservation> {
+    observe_root(path, held, &mut DirectoryHandles::default())
+}
+
+fn observe_root(
+    path: &Path,
+    held: &mut Vec<OpenedDirectory>,
+    handles: &mut DirectoryHandles,
+) -> Result<RootObservation> {
     match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(RootObservation::Absent),
         Err(error) => Err(error.into()),
         Ok(_) => {
-            let pin = OpenedDirectory::open(path)?;
+            let pin = handles.open(path)?;
             airk_ipc::endpoint::require_private_directory_handle(pin.as_file())?;
             let observed = RootObservation::Present {
                 identity: native(&pin)?,
@@ -738,13 +749,21 @@ pub(super) fn snapshot(
     locations: &Locations,
     held: &mut Vec<OpenedDirectory>,
 ) -> Result<RootSnapshot> {
+    snapshot_with_handles(locations, held, &mut DirectoryHandles::default())
+}
+
+fn snapshot_with_handles(
+    locations: &Locations,
+    held: &mut Vec<OpenedDirectory>,
+    handles: &mut DirectoryHandles,
+) -> Result<RootSnapshot> {
     Ok(RootSnapshot {
-        program: root(Path::new(&locations.program), held)?,
+        program: observe_root(Path::new(&locations.program), held, handles)?,
         retained: RetainedRoots {
-            data: root(Path::new(&locations.data), held)?,
-            state: root(Path::new(&locations.state), held)?,
-            cache: root(Path::new(&locations.cache), held)?,
-            logs: root(Path::new(&locations.logs), held)?,
+            data: observe_root(Path::new(&locations.data), held, handles)?,
+            state: observe_root(Path::new(&locations.state), held, handles)?,
+            cache: observe_root(Path::new(&locations.cache), held, handles)?,
+            logs: observe_root(Path::new(&locations.logs), held, handles)?,
         },
     })
 }
@@ -1574,7 +1593,11 @@ impl Owner {
         }
         self.require_current_authority()?;
         let mut held = Vec::new();
-        let selected = snapshot(&self.active.operation.locations, &mut held)?;
+        // Share identical ancestors between the two snapshots. Each
+        // observation still opens the name and compares the fresh identity.
+        let mut handles = DirectoryHandles::default();
+        let selected =
+            snapshot_with_handles(&self.active.operation.locations, &mut held, &mut handles)?;
         if settled_predecessor(&self.active).is_some() {
             let bindings = &self.active.selected_roots;
             let program = bindings.program_replacement.as_ref().map_or_else(
@@ -1631,7 +1654,9 @@ impl Owner {
             Target::Place { publication } => publication
                 .prior
                 .as_ref()
-                .map(|image| snapshot(&image.record.locations, &mut held))
+                .map(|image| {
+                    snapshot_with_handles(&image.record.locations, &mut held, &mut handles)
+                })
                 .transpose()?,
             Target::Remove { .. } => None,
         };
@@ -1829,8 +1854,14 @@ impl Owner {
                     if publication.candidate == image(installed)),
             "original placement history does not match the admitted installation"
         );
-        let receipt = files::read_receipt(Path::new(&installed.record.locations.state), &id)?
-            .context("original placement receipt is missing")?;
+        let state = super::settings_reset::Pending::load(&self.folder.join("current.json"))?
+            .filter(|reset| reset.selected_by(&self.active))
+            .map(|reset| reset.previous_state())
+            .transpose()?
+            .flatten()
+            .unwrap_or_else(|| PathBuf::from(&installed.record.locations.state));
+        let receipt =
+            files::read_receipt(&state, &id)?.context("original placement receipt is missing")?;
         previous.validate_settlement(&receipt).map_err(refusal)?;
         Ok(previous.operation.options.login_startup)
     }
@@ -1866,14 +1897,22 @@ impl Owner {
             };
             let bytes = match from_program {
                 Some(bytes) => bytes,
-                None => find_prior_inventory_bytes_in_dir(
-                    Path::new(&self.active.operation.locations.state)
-                        .join("setup")
-                        .join("prior-inventories")
-                        .as_path(),
-                    expected,
-                )?
-                .context("original payload inventory is missing")?,
+                None => {
+                    let state =
+                        super::settings_reset::Pending::load(&self.folder.join("current.json"))?
+                            .filter(|reset| reset.selected_by(&self.active))
+                            .map(|reset| reset.previous_state())
+                            .transpose()?
+                            .flatten()
+                            .unwrap_or_else(|| {
+                                PathBuf::from(&self.active.operation.locations.state)
+                            });
+                    find_prior_inventory_bytes_in_dir(
+                        &state.join("setup").join("prior-inventories"),
+                        expected,
+                    )?
+                    .context("original payload inventory is missing")?
+                }
             };
             files::PayloadInventory::decode(&bytes, expected)?;
             airk_ipc::private_record::write_private_at(&retained, &name, &bytes, limit, false)?;
@@ -2390,6 +2429,12 @@ pub(super) fn replacement_inventory(
     prior: &InstallationImage,
 ) -> Result<Option<airk_core::identity::Sha256Digest>> {
     if !in_place::replaces_storage(&prior.record) {
+        if let Some(reset) = super::settings_reset::Pending::load(pointer)?
+            && let Some(digest) = reset.prior_inventory(prior)
+        {
+            reset.require_admitted(read_active(pointer)?.as_ref().map(|(active, _)| active))?;
+            return Ok(Some(digest));
+        }
         return airk_ipc::install_reader::setup_inventory(pointer, prior);
     }
     let authority = OpenedDirectory::open(
@@ -2762,7 +2807,7 @@ pub(super) mod tests;
 /// recreate it and rebuild missing indexes; a replaced `<data>` folder (present
 /// with a different native object identity) or a missing/replaced `<state>`
 /// folder still refuses with "Restore the original folder".
-fn verify_settled_placement_roots(active: &ActiveSetup) -> Result<()> {
+pub(super) fn verify_settled_placement_roots(active: &ActiveSetup) -> Result<()> {
     if settled_predecessor(active).is_some() {
         let bindings = &active.selected_roots;
         for (path, binding) in [

@@ -9,7 +9,7 @@ pub use crate::scope_records::{ScopedReadRef, WindowLease, WindowScopeSelection}
 pub use crate::service_records::{
     JobKind, JobOutcome, JobRecord, JobState, MAX_PROJECT_REGISTRATION_BYTES,
     MAX_TOOLS_CALL_REQUEST_BYTES, MaintenanceObservation, ProjectBinding, ProjectRegistration,
-    RegisteredProject, RequestKey, WorkerIdentity,
+    RegisteredProject, RequestKey, WorkerIdentity, rebuild_failure_message,
 };
 
 pub const PROTOCOL_VERSION: u32 = 3;
@@ -1357,7 +1357,27 @@ pub const REGISTRY_OBSERVATION_REPLY_BUDGET: std::time::Duration =
 /// First retry interval for an operation declined by a busy registry.
 pub const REGISTRY_BUSY_RETRY_MS: std::num::NonZeroU64 = std::num::NonZeroU64::new(100).unwrap();
 
+impl ManagementRetry {
+    pub fn folder_save() -> Self {
+        Self {
+            code: crate::catalog_management::CATALOG_SAVE_READ_CODE.into(),
+            retry_after_ms: REGISTRY_BUSY_RETRY_MS,
+        }
+    }
+
+    pub fn for_catalog_read(code: &str) -> Option<Self> {
+        crate::catalog_management::catalog_read_retry_message(code).map(|_| Self {
+            code: code.into(),
+            retry_after_ms: REGISTRY_BUSY_RETRY_MS,
+        })
+    }
+}
+
 impl ControlResponse {
+    pub fn folder_save_busy() -> Self {
+        Self::Retry(ManagementRetry::folder_save())
+    }
+
     pub fn registry_busy() -> Self {
         Self::Retry(ManagementRetry {
             code: "registry_busy".into(),

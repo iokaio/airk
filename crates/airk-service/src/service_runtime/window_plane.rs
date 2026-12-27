@@ -239,10 +239,7 @@ impl WindowPlane {
             }
             _ => return None,
         };
-        Some((
-            outcome.unwrap_or_else(|code| ControlResponse::Failure { code }),
-            dropped,
-        ))
+        Some((outcome.unwrap_or_else(grant_failure), dropped))
     }
 
     /// Inspect the live grant after a test transition.
@@ -335,7 +332,7 @@ impl WindowPlane {
         now: u64,
         dropped: &mut Dropped,
     ) -> Outcome {
-        let attempt = self.grant_attempt(id, lease, now)?;
+        let attempt = self.grant_attempt(id, lease, selection, now)?;
         let checked = (self.validate_scope)(selection);
         self.store_grant(&attempt, checked, now, dropped)
     }
@@ -344,9 +341,15 @@ impl WindowPlane {
         &self,
         id: &Incarnation,
         lease: &WindowLease,
+        selection: &WindowScopeSelection,
         now: u64,
     ) -> Result<GrantAttempt, String> {
         let index = locate(&self.windows, id, lease, now)?;
+        if self.windows[index].grant.as_ref().is_some_and(|grant| {
+            grant.selection_ref.catalog_revision > selection.expected_catalog_revision
+        }) {
+            return Err(SCOPE_UNAVAILABLE.into());
+        }
         Ok(GrantAttempt {
             window_id: *id,
             lease: lease.clone(),
@@ -429,7 +432,7 @@ where
         Ok(mut windows) => {
             let now = (windows.clock)();
             dropped.absorb(windows.sweep(now));
-            windows.grant_attempt(id, lease, now)
+            windows.grant_attempt(id, lease, selection, now)
         }
         Err(_) => Err(WINDOW_PLANE_UNAVAILABLE.to_owned()),
     };
@@ -447,16 +450,16 @@ where
         }
         Err(code) => Err(code),
     };
-    (
-        outcome.unwrap_or_else(|code| {
-            if code == "registry_busy" {
-                ControlResponse::registry_busy()
-            } else {
-                ControlResponse::Failure { code }
-            }
-        }),
-        dropped,
-    )
+    (outcome.unwrap_or_else(grant_failure), dropped)
+}
+
+fn grant_failure(code: String) -> ControlResponse {
+    use airk_core::catalog_management::CATALOG_SAVE_READ_CODE;
+    match code.as_str() {
+        CATALOG_SAVE_READ_CODE => ControlResponse::folder_save_busy(),
+        "registry_busy" => ControlResponse::registry_busy(),
+        _ => ControlResponse::Failure { code },
+    }
 }
 
 /// The live window `id` owned by `lease`. Unknown, closed or expired →

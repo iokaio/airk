@@ -25,6 +25,7 @@ pub struct TreeAnswer {
     pub index_id: IndexId,
     pub name: String,
     pub reply: Option<LocationTreeMemberReply>,
+    pub unavailable: Option<UnavailableCause>,
 }
 
 /// Which rows of the next folder belong to the page, and what is left of the
@@ -221,7 +222,9 @@ impl TreeRead<'_> {
                     gaps.insert(CoverageGap::MemberUnavailable {
                         index_id: answer.index_id,
                         // The tree is the owner's read.
-                        cause: unread.map(|_| UnavailableCause::NotIndexed),
+                        cause: unread
+                            .map(|_| UnavailableCause::NotIndexed)
+                            .or(answer.unavailable),
                     });
                 }
             }

@@ -83,6 +83,22 @@ pub(crate) fn effective_scan_limits(
     Ok(config.limits)
 }
 
+/// Re-encode a saved service limits result using the ordinary file owner and
+/// schema. The Store still checks the complete settings digest before use.
+pub fn encode_recovery_limits(
+    registration: &airk_core::service::ProjectRegistration,
+    result: serde_json::Value,
+) -> Result<Vec<u8>> {
+    let limits: ScanLimits = serde_json::from_value(result)?;
+    limits.validate()?;
+    Ok(serde_json::to_vec(&Config {
+        schema: 1,
+        root: registration.root.clone(),
+        collection: registration.collection.clone(),
+        limits,
+    })?)
+}
+
 impl Kernel {
     /// Remove only this collection's explicit override. Existing evidence is retained.
     pub fn reset_scan_limits(&self) -> Result<ScanLimits> {

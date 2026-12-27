@@ -267,6 +267,12 @@ fn index_status(
     })?;
     let result = match response {
         ControlResponse::ToolResult { result } => result,
+        ControlResponse::Retry(retry)
+            if airk_core::catalog_management::catalog_read_retry_message(&retry.code).is_some()
+                || retry.code == "catalog_clock_pending" =>
+        {
+            return Err(refusal(&ControlResponse::Retry(retry)));
+        }
         ControlResponse::Retry(retry) if retry.code != "registry_busy" => {
             let mut failure = refused(
                 &retry.code,
@@ -355,8 +361,8 @@ fn status_unavailable(folder: &Folder, code: &str) -> CliFailure {
     refused(code, &message)
 }
 
-/// Index, progress and watch state of each folder. When one folder cannot be
-/// read, the failure keeps the rows that could.
+/// Index, progress and watch state of each folder. An applying policy leaves
+/// an advisory in its own row when the command reads several folders.
 pub(super) fn status(
     native: &dyn Native,
     folders: &[Folder],
@@ -368,6 +374,14 @@ pub(super) fn status(
             Ok((row, line)) => {
                 rows.push(row);
                 text.push_str(&line);
+            }
+            Err(failure)
+                if folders.len() > 1
+                    && failure.error.code
+                        == airk_core::catalog_management::POLICY_APPLYING_READ_CODE =>
+            {
+                text.push_str(&format!("{}: {}\n", folder.name, failure.error.message));
+                rows.push(folder.row(json!({"error": value(&failure.error)?})));
             }
             Err(failure) => return Err(keep(failure, rows)),
         }
@@ -490,7 +504,16 @@ fn status_row(
         PolicyState::Failed(_, false) => "unavailable (AIRK could not finish applying the exclusions of this folder. Refresh the folder to try again.)".into(),
         PolicyState::Unknown => "unavailable (exclusion status unknown)".into(),
         PolicyState::NotBlocked => {
-            if let Some(obs) = running_observation {
+            let problem = &status["index_error"];
+            let code = problem["code"].as_str().unwrap_or_default();
+            let rebuild_message = if code == "source_unavailable" && problem["retryable"] == true {
+                problem["message"].as_str().map(str::to_owned)
+            } else {
+                airk_core::service::rebuild_failure_message(code)
+            };
+            if let Some(message) = rebuild_message {
+                format!("unavailable ({message})")
+            } else if let Some(obs) = running_observation {
                 let activity = cli_job_activity(
                     obs.job.kind,
                     obs.progress.work.or(obs.job.work),
@@ -663,10 +686,17 @@ fn status_row(
             (None, _) => line.push_str("  Cleanup: pending (excluded data cleanup remaining)\n"),
         }
     }
-    if status.pointer("/freshness/failure").and_then(Value::as_str) == Some("source_file_in_use") {
-        line.push_str(
-            "  Failure: Another program is using a file that AIRK needs. Close the program, then try again.\n",
-        );
+    if let Some(code) = status.pointer("/freshness/failure").and_then(Value::as_str) {
+        let guidance = if code == "source_file_in_use" {
+            Some(
+                "Another program is using a file that AIRK needs. Close the program, then try again.",
+            )
+        } else {
+            airk_core::index_freshness::FailureCode::of_job(code).git_message()
+        };
+        if let Some(guidance) = guidance {
+            line.push_str(&format!("  Failure: {guidance}\n"));
+        }
     }
     append_omissions(
         &mut line,
@@ -1665,8 +1695,14 @@ pub(super) fn preview_rebuild(
         "Rebuild of {}. This is a preview: nothing was changed.\n",
         folder.name
     );
+    let mut unavailable = false;
     for item in &page.items {
         let seen = item.inspection.as_ref().map(|seen| &seen.snapshot);
+        let damaged = item
+            .code
+            .as_deref()
+            .is_some_and(|code| code.starts_with("rebuild_review_"));
+        unavailable |= damaged;
         if let Some(files) = seen.and_then(|seen| seen.indexed_files) {
             text.push_str(&format!("  Files in the index now: {files}\n"));
         }
@@ -1678,12 +1714,21 @@ pub(super) fn preview_rebuild(
             )),
             None => text.push_str("  Disk space for the new index: not known\n"),
         }
-        if let Some(code) = &item.code {
-            text.push_str(&format!("  Not possible now: {code}\n"));
+        if let Some(code) = &item.code
+            && !damaged
+        {
+            let reason = airk_core::service::rebuild_failure_message(code)
+                .unwrap_or_else(|| format!("Not possible now: {code}"));
+            text.push_str(&format!("  {reason}\n"));
         }
     }
+    let availability = if unavailable {
+        "Searches of this folder are unavailable until the rebuild finishes."
+    } else {
+        "The old index answers until the new one is ready."
+    };
     text.push_str(&format!(
-        "The old index answers until the new one is ready.\nStart it with: airk index rebuild --in {}\n",
+        "{availability}\nStart it with: airk index rebuild --in {}\n",
         folder.id
     ));
     Answer::new(document(&page)?, text)
@@ -1788,22 +1833,36 @@ fn finished(native: &dyn Native, folder: &Folder, plan: MaintenancePlan) -> Outc
 /// The plan with its items. A plan that ended without success is a failure.
 fn ended(folder: &Folder, page: &PlanPage) -> Outcome {
     let document = document(page)?;
-    if page.plan.phase == PlanPhase::Finished && page.plan.outcome != Some(PlanOutcome::Succeeded) {
+    let rebuilt_with_cleanup = page.plan.phase == PlanPhase::Finished
+        && page.plan.outcome == Some(PlanOutcome::PartialFailure)
+        && matches!(page.items.as_slice(), [item]
+            if item.phase == airk_core::service_maintenance::ItemPhase::Succeeded
+                && item.result_revision.is_some() && item.cleanup_pending);
+    if page.plan.phase == PlanPhase::Finished
+        && page.plan.outcome != Some(PlanOutcome::Succeeded)
+        && !rebuilt_with_cleanup
+    {
         let reason = page
             .items
             .iter()
-            .find_map(|item: &PlanItem| item.code.as_deref())
-            .map_or_else(String::new, |code| format!(": {code}"));
+            .find_map(|item: &PlanItem| item.code.as_deref());
         let (code, message) = if page.plan.outcome == Some(PlanOutcome::Canceled) {
-            ("job_canceled", "The rebuild was canceled".to_owned())
+            ("job_canceled", "The rebuild was canceled.".to_owned())
         } else {
-            ("job_failed", format!("The rebuild failed{reason}"))
+            let detail = reason.and_then(airk_core::service::rebuild_failure_message);
+            (
+                "job_failed",
+                detail.unwrap_or_else(|| {
+                    let reason = reason.map_or_else(String::new, |code| format!(": {code}"));
+                    format!("The rebuild failed{reason}.")
+                }),
+            )
         };
-        return Err(
-            refused(code, &format!("{message}.")).with_data(NativeData::document(document)?)
-        );
+        return Err(refused(code, &message).with_data(NativeData::document(document)?));
     }
-    let text = if page.plan.phase == PlanPhase::Finished {
+    let text = if rebuilt_with_cleanup {
+        format!("Rebuilt {}. Cleanup is still pending.", folder.name)
+    } else if page.plan.phase == PlanPhase::Finished {
         format!("Rebuilt {}.", folder.name)
     } else {
         format!(

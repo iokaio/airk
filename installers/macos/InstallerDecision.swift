@@ -3,7 +3,7 @@ import Foundation
 
 enum NoticeKind {
     case wrongDisk, ejected, noSpace, notStarted, timedOut, blocked, removal, changed
-    case failed, unconfirmed, cancelled, checkCancelled, checkTimedOut
+    case failed, unconfirmed, cancelled, checkCancelled, checkTimedOut, unsupportedAction, settingsInterrupted
 }
 
 enum InstallerPage {
@@ -11,6 +11,7 @@ enum InstallerPage {
     case chooseDisk
     case review(Review)
     case applying(SetupAction)
+    case restoring
     case finished(Completed)
     case notice(NoticeKind, String, text: String = "")
 }
@@ -23,8 +24,8 @@ func installerSentences(_ text: String) -> String {
     return text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         .compactMap { line -> String? in
             var sentence = line
-            if sentence.hasPrefix("AIRK installer: ") {
-                sentence = String(sentence.dropFirst("AIRK installer: ".count))
+            for prefix in ["AIRK installer: ", "Error: "] where sentence.hasPrefix(prefix) {
+                sentence = String(sentence.dropFirst(prefix.count))
             }
             let trimmed = sentence.trimmingCharacters(in: .whitespaces)
             if isCode(trimmed) || trimmed.range(of: #"^Exit [0-9]+$"#, options: .regularExpression) != nil {
@@ -59,8 +60,23 @@ func recoveryInstruction(_ line: String) -> (command: String, canCopy: Bool)? {
     return nil
 }
 
-func completedSetupWarnings(_ text: String) -> String {
+func completedSetupWarnings(_ text: String, repeatingSummary summary: String? = nil) -> String {
     let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+    let summaryLines = summary?.replacingOccurrences(of: "\r\n", with: "\n")
+        .trimmingCharacters(in: .newlines).components(separatedBy: "\n") ?? []
+    let savedFolders = summaryLines.dropFirst()
+    let duplicateSettings = savedFolders.first?.hasPrefix("Setup kept the earlier folder") == true
+        ? ["AIRK uses new settings."] + savedFolders : []
+    var duplicateIndexNotices = Set(summaryLines.filter {
+        $0.hasPrefix("AIRK cannot rebuild the index") ||
+            $0.hasPrefix("AIRK has not indexed this folder yet:") ||
+            $0.hasPrefix("AIRK has not indexed these folders yet:")
+    })
+    for (line, indexes) in zip(summaryLines, summaryLines.dropFirst())
+        where line == "AIRK queued these indexes for rebuilding. Check their status in AIRK Management."
+            && indexes.hasPrefix("Indexes: ") {
+        duplicateIndexNotices.insert("\(line) \(indexes)")
+    }
     let detailFields: Set = ["  restarts_old_service: true", "  restarts_old_service: false"]
     let hasFullList = lines.contains(where: detailFields.contains) && !lines.contains {
         $0.range(of: #"^  - and [0-9]+ more(?: folders)?$"#, options: .regularExpression) != nil
@@ -71,6 +87,10 @@ func completedSetupWarnings(_ text: String) -> String {
     while index < lines.count {
         let line = lines[index]
         let next = index + 1 < lines.count ? lines[index + 1] : ""
+        if !duplicateSettings.isEmpty, lines[index...].starts(with: duplicateSettings) {
+            index += duplicateSettings.count
+            continue
+        }
         if line == "If setup is interrupted, run the same installer again or finish the original operation with:",
            next.contains(resumeSetup), recoveryInstruction(next) != nil {
             index += 2
@@ -84,7 +104,7 @@ func completedSetupWarnings(_ text: String) -> String {
             continue
         }
         switch line {
-        case _ where detailFields.contains(line): break
+        case _ where detailFields.contains(line) || duplicateIndexNotices.contains(line): break
         case "":
             if visible.last != "" { visible.append(line) }
         default:
@@ -122,6 +142,19 @@ enum InstallerDecision {
             return .show(.notice(kind, details, text: sentences.joined(separator: "\n\n")))
         }
 
+        let pendingSettings = "settings_reset_interrupted"
+        let externalText = [invocation.transcript.errors, result?.message ?? ""] + (result?.blockers ?? [])
+        if result?.code == pendingSettings || externalText.contains(where: { text in
+            text.split(whereSeparator: \.isNewline).contains { line in
+                let value = line.trimmingCharacters(in: .whitespaces)
+                return ["", "Error: ", "AIRK installer: "].contains { prefix in
+                    value == prefix + pendingSettings || value.hasPrefix(prefix + pendingSettings + ":")
+                }
+            }
+        }) {
+            return .show(.notice(.settingsInterrupted, details))
+        }
+
         if let review {
             if status == 13 { return notice(.unconfirmed) }
             // A rejected second plan has never started placement. The wrapper
@@ -146,6 +179,9 @@ enum InstallerDecision {
         guard status == 0, let result, result.state == "reviewed" else {
             return notice(.blocked)
         }
+        if result.action == .unsupported {
+            return .show(.notice(.unsupportedAction, details))
+        }
         do {
             let verified = try Review(result: result, version: version, transcript: invocation.transcript)
             if verified.needsAcknowledgement {
@@ -157,10 +193,37 @@ enum InstallerDecision {
             if verified.action == .reuse {
                 return .show(.finished(try Completed(reusing: verified)))
             }
-            _ = try verified.approvedArguments()
+            _ = try verified.locations.approvalArguments(for: verified.action)
             return .show(.review(verified))
         } catch {
             return notice(.blocked)
+        }
+    }
+
+    static func afterRestore(_ outcome: Result<Invocation, Error>) -> InstallerDecision {
+        switch outcome {
+        case .success(let invocation) where invocation.transcript.status == 0:
+            return .reviewAgain
+        case .success(let invocation):
+            let stream = invocation.transcript.errors
+            let message = installerSentences(stream)
+            let busy = "another AIRK Service setup or uninstall is running for this user"
+            if message == "Error: " + busy {
+                return .show(.notice(.settingsInterrupted, invocation.transcript.details, text: busy))
+            }
+            return .show(.notice(.settingsInterrupted, invocation.transcript.details,
+                                 text: message.isEmpty ? "Open Details to see why the folders could not be restored." : message))
+        case .failure(let error):
+            let code = (error as? InstallerProblem)?.code
+            let message: String
+            switch code {
+            case "installer_disk_ejected": message = "Open the AIRK disk image again before restoring the folders."
+            case "installer_no_space": message = "Free some space, then try restoring the folders again."
+            case "installer_disk_unavailable", "installer_script_changed":
+                message = "Open the matching AIRK disk image before restoring the folders."
+            default: message = "Setup could not start restoring the folders. Open Details for more information."
+            }
+            return .show(.notice(.settingsInterrupted, code ?? error.localizedDescription, text: message))
         }
     }
 

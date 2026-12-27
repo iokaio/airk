@@ -225,7 +225,7 @@ test('a catalog that changed meanwhile is read again once', async () => {
   assert.equal((await once.host.saveGroup(draft, signal())).kind, 'ok');
   assert.equal(once.of('catalog.preview').length, 2);
   const always = browser(operation => operation === 'catalog.apply' ? moved : undefined);
-  assert.equal((await always.host.saveGroup(draft, signal())).message, 'Folders or groups changed at the same time. Try again.');
+  assert.equal((await always.host.saveGroup(draft, signal())).message, 'The folder list changed. Try again.');
   assert.equal(always.of('catalog.apply').length, 2);
 });
 

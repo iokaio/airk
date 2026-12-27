@@ -12,10 +12,12 @@ extension NoticeKind {
         case .blocked: return "Setup can’t continue yet."
         case .removal: return "Removing earlier installations needs separate approval."
         case .changed: return "The installation changed."
+        case .unsupportedAction: return "This installer can’t continue with the setup offered."
         case .failed: return "AIRK setup didn’t finish."
         case .unconfirmed: return "AIRK couldn’t confirm the result."
         case .cancelled: return "Setup cancelled. Nothing was changed."
         case .checkCancelled: return "The check was cancelled."
+        case .settingsInterrupted: return "Setup was interrupted"
         }
     }
 
@@ -30,6 +32,9 @@ extension NoticeKind {
         case .blocked: return "Open Details to see what needs attention before you try again."
         case .removal: return "Review the earlier installations in Details. Use the command instructions in GUIDE.txt on the AIRK disk image to continue."
         case .changed: return "Review it again before continuing."
+        case .settingsInterrupted:
+            return "The last Setup stopped while it was changing your settings. AIRK's folders must go back to their places before you can continue. Nothing is deleted."
+        case .unsupportedAction: return "Download the current AIRK installer and review this Mac again."
         case .failed: return "Open Details for information about what stopped setup."
         case .unconfirmed: return "Setup may have made changes. Check the installation before trying again."
         case .cancelled, .checkCancelled: return ""
@@ -61,6 +66,7 @@ extension InstallerPage {
 enum InstallerControl {
     case cancel, close, chooseDisk, approve, checkAgain, management, details, copyDetails, terminal
     case copy(String)
+    case toggleSettingsAgreement, restoreFolders
 }
 
 private func normalized(_ text: String) -> String {
@@ -145,6 +151,7 @@ struct InstallerView {
     var terminal = false
     var feedback = ""
     var managementFailed = false
+    var settingsAccepted = false
     var textScale: CGFloat = 1
     var icon: NSImage? = nil
     var home = NSHomeDirectory()
@@ -167,8 +174,16 @@ struct InstallerView {
             actions = [button("Cancel", .cancel, key: "\u{1b}"), button("Choose Disk…", .chooseDisk, primary: true)]
         case .review(let review):
             reviewBody(review, in: body)
-            actions = [button("Cancel", .cancel, key: "\u{1b}"),
-                       button(review.action.button, .approve, primary: true, answersReturn: review.action != .replace)]
+            let enabled = review.canApprove(acceptsNewSettings: settingsAccepted)
+            let approve = button(review.action.button, .approve, primary: true,
+                                 answersReturn: review.action != .replace && enabled)
+            approve.isEnabled = enabled
+            approve.alphaValue = enabled ? 1 : 0.45
+            actions = [button("Cancel", .cancel, key: "\u{1b}"), approve]
+        case .restoring:
+            heading("Restoring AIRK folders…", in: body)
+            paragraph("Keep this window and the AIRK disk open until the folders are restored.", in: body)
+            progress(in: body)
         case .applying(let action):
             heading(action.progress, in: body)
             paragraph("Keep this window and the AIRK disk open until setup finishes.", in: body)
@@ -190,7 +205,7 @@ struct InstallerView {
                 case .removal:
                     paragraph(message, in: body, limit: 244)
                     paragraph("Use the command instructions in GUIDE.txt on the AIRK disk image to continue.", in: body)
-                case .unconfirmed:
+                case .unconfirmed, .settingsInterrupted:
                     paragraph(kind.explanation, in: body)
                     paragraph(message, in: body, limit: 244)
                 default:
@@ -199,6 +214,8 @@ struct InstallerView {
             }
             actions = [button("Close", .close, key: "\u{1b}")]
             switch kind {
+            case .settingsInterrupted:
+                actions.append(button("Restore Folders", .restoreFolders, primary: true))
             case .wrongDisk, .ejected:
                 actions.append(button("Choose Disk…", .chooseDisk, primary: true))
             case .blocked, .changed, .unconfirmed, .noSpace, .notStarted, .timedOut, .checkTimedOut:
@@ -260,7 +277,9 @@ struct InstallerView {
         case .upgrade: title = "Update AIRK to \(review.version)?"
         case .replace: title = "Replace AIRK\(review.installed.map { " \($0.version)" } ?? "")?"
         case .repair: title = "Repair AIRK \(review.version)?"
+        case .newSettings: title = "Start AIRK with new settings?"
         case .reuse: title = "AIRK \(review.version) is already installed."
+        case .unsupported: title = NoticeKind.unsupportedAction.title
         }
         heading(title, in: body)
         if review.action == .install {
@@ -283,6 +302,12 @@ struct InstallerView {
             append(row, to: folders, width: lineWidth)
         }
         append(folders, to: body, width: lineWidth)
+        if review.action == .newSettings {
+            let agreement = button("I agree to start with new AIRK settings.", .toggleSettingsAgreement)
+            agreement.setButtonType(.switch)
+            agreement.state = settingsAccepted ? .on : .off
+            body.addArrangedSubview(agreement)
+        }
     }
 
     private func finishBody(_ result: Completed, in body: NSStackView) {

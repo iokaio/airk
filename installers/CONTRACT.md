@@ -77,8 +77,25 @@ directly from the review. [Actions and result file](../crates/airk-service/src/s
 - Without an approval, an unattended run over a healthy copy of the same
   release changes nothing and exits 0. `repair` can be approved for a healthy
   copy, and then the files are placed again.
-- Approving an action does not acknowledge a reset. A run that removes an
-  earlier installation still needs its own acknowledgement option.
+- A damaged settings database offers the separate action `new-settings`.
+  Confirm it in the wizard, answer the Terminal prompt, or use
+  `/AIRKAPPROVE=new-settings` or `--approve new-settings` after reviewing it.
+  Native Setup compares its private review with the folders and diagnosis at
+  preparation. The Mac app always sends `--expect-settings-review-sha256` with
+  the native `settings_review_sha256` from its separate review run, or `none`
+  when Setup offered no reset. This binds the placement, installed record,
+  saved folder names and diagnosis across the two runs. A changed offer
+  requires a fresh review. Only damaged settings need the checkbox.
+  Without approval an unattended run refuses to reset a damaged database.
+  Missing settings follow the ordinary repair or update review. Terminal
+  callers may omit the digest; they still need explicit approval for damage.
+  Removing earlier installations still requires its own acknowledgement.
+- The Unix wrappers' `--restore-settings` mode runs only native restoration
+  under the installation lock and returns its exit status. It accepts no
+  placement or result options. The Mac app uses it from Restore Folders and
+  starts a new review only after it succeeds. Interactive Terminal Setup
+  still checks restoration before review. Read-only and ordinary silent
+  runs leave an interrupted, unadmitted operation for explicit restoration.
 - The result goes to a new file. Setup refuses an occupied name, a link and, on
   Linux and macOS, a folder that belongs to another user or that others can
   change. It refuses before it starts anything.
@@ -95,6 +112,8 @@ directly from the review. [Actions and result file](../crates/airk-service/src/s
   interrupted run keeps them for recovery.
 - In interactive setup, a healthy copy offers **Reuse** (the default) and
   **Repair**.
+
+On Windows, Back and Install can retry the same review after Setup is refused. Setup checks that the saved request matches that review byte for byte and takes a fresh wrapper lease for the new attempt. Reviewing a different choice produces a new request. A request that already owns changes remains available for continuation.
 
 Two installers started together use the native setup lock. The wrapper lease and
 the lock share one wait of at most five seconds, on every platform and route. A

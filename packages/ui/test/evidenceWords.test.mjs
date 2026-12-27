@@ -245,7 +245,12 @@ test('each failure gets a title, a plain sentence and one way on, without a code
     [refused('a_later_code', { retryable: true }), 'failed', 'Find did not finish', 'retry'],
     // The service said that the same request fails again, so nothing offers it.
     [refused('a_later_code'), 'failed', 'Find failed', 'diagnostics'],
-    [{ kind: 'cut_off' }, 'revoked', 'Access ended', 'retry'],
+    [refused('catalog_admission_pending', { retryable: true }), 'failed', 'AIRK is saving a change to your folders or access', 'retry'],
+    [refused('catalog_connection_busy', { retryable: true }), 'failed', 'The service is busy', 'retry'],
+    [refused('catalog_clock_pending', { retryable: true }), 'failed', 'The service is busy', 'retry'],
+    [refused('policy_applying', { retryable: true }), 'failed', 'AIRK is applying a change to this folder', 'retry'],
+    [refused('catalog_revision_changed'), 'changed', 'The folder list changed', 'reload'],
+    [{ kind: 'cut_off' }, 'revoked', 'The read was interrupted', 'retry'],
     [{ kind: 'signed_out' }, 'revoked', 'This page is signed out', null],
     [{ kind: 'unreachable' }, 'failed', 'The service did not answer', 'retry'],
     [{ kind: 'not_served' }, 'not_served', 'Find is not yet available', null],
@@ -256,11 +261,22 @@ test('each failure gets a title, a plain sentence and one way on, without a code
     assert.doesNotMatch(problem.title + problem.text, /[a-z]_[a-z]|raw text|undefined/, title);
   }
   assert.equal(words.problemOf({ kind: 'cancelled' }, 'Find'), null);
+  assert.equal(words.problemOf(refused('catalog_admission_pending', { retryable: true }), 'Find').text, 'Try again in a few seconds.');
+  assert.equal(words.problemOf(refused('catalog_revision_changed'), 'Find').text, 'Reload it, then try again.');
+  assert.equal(words.problemOf({ kind: 'cut_off' }, 'Find').text, 'Run a new read.');
   assert.equal(words.problemOf(refused('registry_busy', { retryable: true, retryAfterMs: 250 }), 'Find').text, 'Try again in a second.');
   assert.equal(words.problemOf(refused('registry_busy', { retryable: true, retryAfterMs: 4_200 }), 'Find').text, 'Try again in 5 seconds.');
   assert.deepEqual(words.problemOf(refused('scope_name_ambiguous', { details: { kind: 'candidates', names: ['folder:Specs', 'group:Specs'] } }), 'Find').candidates, ['folder:Specs', 'group:Specs']);
   assert.deepEqual(['source_missing', 'stale', 'scope_refused'].map(code => { const { title, action } = words.previewProblem(refused(code)); return [title, action]; }),
     [['Original unavailable', 'locate'], ['Saved file changed', 'refresh'], ['This file is outside the selected locations', 'where']]);
+});
+
+test('a Rust member gap names a folder policy only when the cause is present', () => {
+  const cases = JSON.parse(readFileSync(new URL('../../contracts-gen/evidence-member-cases.json', import.meta.url), 'utf8'));
+  const status = golden('evidence', 'read_status', 'a protected reply with every detailed gap');
+  const policy = words.gapText(cases.owner, status, NONE);
+  assert.match(policy, /AIRK is applying a change to this folder\. Try again when its job has finished\./);
+  assert.equal(words.gapText(cases.unrecognized_cause, status, NONE), words.gapText(cases.agent, status, NONE));
 });
 
 test('a position of Rust reads as a person would look it up', () => {

@@ -651,6 +651,14 @@ pub(in crate::service::registry) fn require_claim(
     db: &Connection,
     job: Sha256Digest,
 ) -> Result<()> {
+    require_claim_with_recovery(db, job, false)
+}
+
+pub(in crate::service::registry) fn require_claim_with_recovery(
+    db: &Connection,
+    job: Sha256Digest,
+    recovered: bool,
+) -> Result<()> {
     if !live(db)? {
         return Ok(());
     }
@@ -686,6 +694,9 @@ pub(in crate::service::registry) fn require_claim(
         }
     }
     let record = super::super::jobs::record(db, job)?;
+    if recovered && record.kind != JobKind::Configure {
+        return require_ready_source(db, record.project, true);
+    }
     require_ready_registration(db, record.project)
 }
 pub(in crate::service::registry) fn validate_configuration_result(
@@ -790,21 +801,30 @@ pub(in crate::service::registry) fn require_ready_registration(
         return Ok(());
     }
     require_no_native_fence(db)?;
-    let ready:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM index_definitions WHERE active_registration=?1 AND legacy_binding=?1 AND tombstone=0 AND source_import_state='complete')",[project.to_string()],|row|row.get(0))?;
-    ensure!(
-        ready,
-        "registration requires ready canonical source authority"
-    );
-    let id: Option<String> = db
+    require_ready_source(db, project, false)
+}
+
+fn require_ready_source(
+    db: &Connection,
+    project: ProjectBinding,
+    scoped_fence: bool,
+) -> Result<()> {
+    let id: String = db
         .query_row(
-            "SELECT id FROM index_definitions WHERE active_registration=?1",
+            "SELECT id FROM index_definitions WHERE active_registration=?1 AND legacy_binding=?1
+             AND tombstone=0 AND source_import_state='complete'",
             [project.to_string()],
             |row| row.get(0),
         )
-        .optional()?;
-    if let Some(id) = id
-        && let Some(policy) = super::policy::snapshot(db, id.parse()?)?
-    {
+        .optional()?
+        .context("registration requires ready canonical source authority")?;
+    if scoped_fence {
+        ensure!(
+            !super::pending_folder_fence(db, &id)?,
+            "source metadata mutation blocked by pending native authority fence"
+        );
+    }
+    if let Some(policy) = super::policy::snapshot(db, id.parse()?)? {
         ensure!(
             policy.application.is_some(),
             "source policy removal remains pending"

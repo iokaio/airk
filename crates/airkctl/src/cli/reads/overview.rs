@@ -75,12 +75,34 @@ pub(super) struct OverviewPage<'a> {
 
 /// Render one overview page for the command that asked for it. The output
 /// ends with one line feed.
-pub(super) fn render(asked: &Asked<'_>, page: &OverviewPage<'_>, style: Style) -> String {
-    render_in(asked, page, style, Shell::host())
+pub(super) fn render(
+    asked: &Asked<'_>,
+    page: &OverviewPage<'_>,
+    style: Style,
+    folder_names: &std::collections::BTreeMap<IndexId, String>,
+) -> String {
+    render_with_names(asked, page, style, Shell::host(), folder_names)
 }
 
+#[cfg(test)]
 fn render_in(asked: &Asked<'_>, page: &OverviewPage<'_>, style: Style, shell: Shell) -> String {
-    let mut view = View::new(asked, page, style, shell);
+    render_with_names(
+        asked,
+        page,
+        style,
+        shell,
+        &std::collections::BTreeMap::new(),
+    )
+}
+
+fn render_with_names(
+    asked: &Asked<'_>,
+    page: &OverviewPage<'_>,
+    style: Style,
+    shell: Shell,
+    folder_names: &std::collections::BTreeMap<IndexId, String>,
+) -> String {
+    let mut view = View::new(asked, page, style, shell, folder_names);
     view.header();
     view.candidates();
     view.claims();
@@ -96,13 +118,20 @@ struct View<'a> {
     page: &'a OverviewPage<'a>,
     style: Style,
     shell: Shell,
+    folder_names: &'a std::collections::BTreeMap<IndexId, String>,
     /// Every (folder, source root) the page names, in first-seen order.
     roots: Vec<(IndexId, SourceRootId)>,
     out: String,
 }
 
 impl<'a> View<'a> {
-    fn new(asked: &'a Asked<'a>, page: &'a OverviewPage<'a>, style: Style, shell: Shell) -> Self {
+    fn new(
+        asked: &'a Asked<'a>,
+        page: &'a OverviewPage<'a>,
+        style: Style,
+        shell: Shell,
+        folder_names: &'a std::collections::BTreeMap<IndexId, String>,
+    ) -> Self {
         let mut roots = Vec::new();
         for at in page_locations(page) {
             let root = (at.index_id, at.source_root_id);
@@ -115,6 +144,7 @@ impl<'a> View<'a> {
             page,
             style,
             shell,
+            folder_names,
             roots,
             out: String::new(),
         }
@@ -456,6 +486,13 @@ impl<'a> View<'a> {
                     "{} not indexed yet (see {})",
                     folder(index_id),
                     self.code_text(&format!("airk index status --in {index_id}"))
+                ),
+                Some(UnavailableCause::PolicyApplying) => format!(
+                    "{}: {}",
+                    self.folder_names
+                        .get(index_id)
+                        .map_or_else(|| folder(index_id), |name| self.quoted(name)),
+                    airk_core::catalog_management::POLICY_APPLYING_READ_MESSAGE
                 ),
                 None => format!("{} unavailable", folder(index_id)),
             },

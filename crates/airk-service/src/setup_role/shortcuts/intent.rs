@@ -365,7 +365,11 @@ pub(in crate::setup_role) fn load_intent(
     let Some(bytes) = private_record::read_private_at(&root, INTENT, INTENT_LIMIT)? else {
         return Ok(None);
     };
-    let saved: Intent = serde_json::from_slice(&bytes)?;
+    Ok(Some(validate_intent(&bytes, operation_sha256)?))
+}
+
+fn validate_intent(bytes: &[u8], operation_sha256: Sha256Digest) -> Result<Intent> {
+    let saved: Intent = serde_json::from_slice(bytes)?;
     ensure!(
         saved.schema == "airk-cli-alias-intent/1" && saved.operation_sha256 == operation_sha256,
         "CLI alias intent differs from original operation"
@@ -386,7 +390,37 @@ pub(in crate::setup_role) fn load_intent(
         entries <= MAX_PATH_ENTRIES && saved.skipped_paths.keys().all(|index| *index < entries),
         "invalid skipped PATH entry position"
     );
-    Ok(Some(saved))
+    Ok(saved)
+}
+
+#[cfg(windows)]
+pub(in crate::setup_role) fn has_recovery_intent(root: &OpenedDirectory) -> bool {
+    // Refuse a malformed or unowned intent during the authenticated copy.
+    !matches!(
+        private_record::read_private_at(root, INTENT, INTENT_LIMIT),
+        Ok(None)
+    )
+}
+
+#[cfg(windows)]
+pub(in crate::setup_role) fn retain_intent(
+    source: &OpenedDirectory,
+    destination: &OpenedDirectory,
+    operation_sha256: Sha256Digest,
+) -> Result<()> {
+    let bytes = private_record::read_private_at(source, INTENT, INTENT_LIMIT)?
+        .context("the admitted setup shortcut choice disappeared")?;
+    validate_intent(&bytes, operation_sha256)?;
+    if let Some(prior) = private_record::read_private_at(destination, INTENT, INTENT_LIMIT)? {
+        ensure!(
+            prior == bytes,
+            "the continued setup has a different saved shortcut choice"
+        );
+    } else {
+        private_record::write_private_at(destination, INTENT, &bytes, INTENT_LIMIT, false)?;
+        destination.sync_all()?;
+    }
+    Ok(())
 }
 
 pub(in crate::setup_role) fn bind(
@@ -397,20 +431,14 @@ pub(in crate::setup_role) fn bind(
     search_path: Option<&str>,
     admitted: bool,
 ) -> Result<Option<Intent>> {
-    if let Some(saved) = load_intent(operation_path, operation_sha256)? {
-        ensure!(
-            choice.is_none() && search_path.is_none(),
-            "CLI alias choice overrides original intent"
-        );
-        return Ok(Some(saved));
-    }
+    let saved = load_intent(operation_path, operation_sha256)?;
     let Some(choice) = choice else {
         ensure!(search_path.is_none(), "alias search path without selection");
-        return Ok(None); // Historical operation: no implicit alias.
+        return Ok(saved);
     };
     ensure!(
         !admitted,
-        "legacy admitted operation cannot acquire a new alias choice"
+        "CLI alias choice overrides the original admitted setup intent"
     );
     let search_path = match choice {
         CliAliasSelection::None => {
@@ -434,7 +462,7 @@ pub(in crate::setup_role) fn bind(
         INTENT,
         &serde_json::to_vec(&intent)?,
         INTENT_LIMIT,
-        false,
+        saved.is_some(),
     )?;
     Ok(Some(intent))
 }

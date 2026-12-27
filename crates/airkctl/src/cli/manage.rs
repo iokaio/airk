@@ -604,10 +604,9 @@ impl<'a> Pages<'a> {
         until: Option<Instant>,
     ) -> Result<Vec<CatalogItem>, CliFailure> {
         let changed = || {
-            refused(
-                CatalogRevisionChanged::CODE,
-                "The folder library changed while it was read. Run the command again.",
-            )
+            refusal(&ControlResponse::Failure {
+                code: CatalogRevisionChanged::CODE.into(),
+            })
         };
         let mut after: Option<CatalogCursor> = None;
         let mut items = Vec::new();

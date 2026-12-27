@@ -85,6 +85,21 @@ pub(super) fn retained_request(
 }
 
 #[cfg(windows)]
+pub(super) fn retain_recovery_shortcut(
+    pointer: &Path,
+    operation: &SetupOperation,
+    custody: &OpenedDirectory,
+    digest: Sha256Digest,
+) -> Result<()> {
+    if let Some((_, folder)) = retained_request_where(pointer, operation, |_, folder, _| {
+        super::shortcuts::has_recovery_intent(folder)
+    })? {
+        super::shortcuts::retain_intent(&folder, custody, digest)?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
 fn retained_request_where(
     pointer: &Path,
     operation: &SetupOperation,

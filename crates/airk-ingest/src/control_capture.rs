@@ -18,49 +18,42 @@ pub(crate) struct Owner {
 }
 impl Owner {
     pub(crate) fn path(&self, path: &Path) -> Result<ControlPath> {
-        ensure!(
-            path.is_absolute()
-                && path.as_os_str().len() <= 32768
-                && path.components().count() <= 256
-                && path.components().all(|part| !matches!(
-                    part,
-                    std::path::Component::CurDir | std::path::Component::ParentDir
-                )),
-            "invalid control locator"
-        );
+        let captured = strict_path(path)?;
         #[cfg(target_os = "macos")]
-        let anchor = {
-            use std::sync::atomic::Ordering;
-            ensure!(
-                !self.failed.load(Ordering::Acquire),
-                "control anchor previously refused"
-            );
-            let result = (|| -> Result<_> {
-                if !path.starts_with("/etc") {
-                    return Ok(None);
-                }
-                let mut captured = self
-                    .anchor
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("control anchor unavailable"))?;
-                if captured.is_none() {
-                    *captured = macos::SystemEtc::capture()?.map(std::sync::Arc::new);
-                }
-                if let Some(anchor) = captured.as_ref() {
-                    anchor.recheck()?;
-                }
-                Ok(captured.clone())
-            })();
-            if result.is_err() {
-                self.failed.store(true, Ordering::Release);
-            }
-            result?
+        let captured = ControlPath {
+            anchor: self.system_anchor(path)?,
+            ..captured
         };
-        Ok(ControlPath {
-            original: path.to_path_buf(),
-            #[cfg(target_os = "macos")]
-            anchor,
-        })
+        Ok(captured)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn system_anchor(&self, path: &Path) -> Result<Option<std::sync::Arc<macos::SystemEtc>>> {
+        use std::sync::atomic::Ordering;
+        ensure!(
+            !self.failed.load(Ordering::Acquire),
+            "control anchor previously refused"
+        );
+        let result = (|| -> Result<_> {
+            if !path.starts_with("/etc") {
+                return Ok(None);
+            }
+            let mut captured = self
+                .anchor
+                .lock()
+                .map_err(|_| anyhow::anyhow!("control anchor unavailable"))?;
+            if captured.is_none() {
+                *captured = macos::SystemEtc::capture()?.map(std::sync::Arc::new);
+            }
+            if let Some(anchor) = captured.as_ref() {
+                anchor.recheck()?;
+            }
+            Ok(captured.clone())
+        })();
+        if result.is_err() {
+            self.failed.store(true, Ordering::Release);
+        }
+        result
     }
     pub(crate) fn recheck(&self) -> Result<()> {
         #[cfg(target_os = "macos")]
@@ -84,6 +77,25 @@ impl Owner {
         Ok(())
     }
 }
+/// Git references do not inherit the fixed macOS system-control alias.
+pub(crate) fn strict_path(path: &Path) -> Result<ControlPath> {
+    ensure!(
+        path.is_absolute()
+            && path.as_os_str().len() <= 32768
+            && path.components().count() <= 256
+            && path.components().all(|part| !matches!(
+                part,
+                std::path::Component::CurDir | std::path::Component::ParentDir
+            )),
+        "invalid control locator"
+    );
+    Ok(ControlPath {
+        original: path.to_path_buf(),
+        #[cfg(target_os = "macos")]
+        anchor: None,
+    })
+}
+
 pub(crate) struct ControlPath {
     original: PathBuf,
     #[cfg(target_os = "macos")]

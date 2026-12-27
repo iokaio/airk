@@ -20,6 +20,7 @@ final class InstallerController: NSObject, NSApplicationDelegate, NSWindowDelega
     private var details = false
     private var terminal = false
     private var managementFailed = false
+    private var settingsAccepted = false
     private var feedback = ""
     private let icon = Bundle.main.url(forResource: "AIRK", withExtension: "png").flatMap { NSImage(contentsOf: $0) }
 
@@ -86,6 +87,7 @@ final class InstallerController: NSObject, NSApplicationDelegate, NSWindowDelega
         details = false
         terminal = false
         managementFailed = false
+        settingsAccepted = false
         feedback = ""
         render()
     }
@@ -94,7 +96,8 @@ final class InstallerController: NSObject, NSApplicationDelegate, NSWindowDelega
         guard let window else { return }
         let maximum = min(690, (window.screen?.visibleFrame.height ?? 800) - 70)
         let view = InstallerView(page: page, details: details, terminal: terminal, feedback: feedback,
-                                 managementFailed: managementFailed, icon: icon, maximumHeight: maximum) { [weak self] in
+                                 managementFailed: managementFailed, settingsAccepted: settingsAccepted,
+                                 icon: icon, maximumHeight: maximum) { [weak self] in
             self?.handle($0)
         }.make()
         let top = NSPoint(x: window.frame.minX, y: window.frame.maxY)
@@ -113,8 +116,18 @@ final class InstallerController: NSObject, NSApplicationDelegate, NSWindowDelega
             guard activity == .idle else { return }
             if let selected { runReview(selected) } else { findDisk() }
         case .approve:
-            if activity == .idle, case .review(let review) = page, let selected {
-                apply(review, from: selected)
+            if activity == .idle, case .review(let review) = page, let selected,
+               review.canApprove(acceptsNewSettings: settingsAccepted) {
+                apply(review, from: selected, acceptsNewSettings: settingsAccepted)
+            }
+        case .restoreFolders:
+            if activity == .idle, case .notice(.settingsInterrupted, _, _) = page, let selected {
+                restoreSettings(from: selected)
+            }
+        case .toggleSettingsAgreement:
+            if activity == .idle, case .review(let review) = page, review.action == .newSettings {
+                settingsAccepted.toggle()
+                render()
             }
         case .management:
             if case .finished(let result) = page { openManagement(result.installed) }
@@ -213,16 +226,34 @@ final class InstallerController: NSObject, NSApplicationDelegate, NSWindowDelega
         }
     }
 
-    private func apply(_ review: Review, from disk: InstallerDisk) {
+    private func apply(_ review: Review, from disk: InstallerDisk, acceptsNewSettings: Bool) {
         activity = .applying
         show(.applying(review.action))
         let bridge = InstallerBridge(disk: disk, version: version)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let outcome = Result { try bridge.apply(review) }
+            let outcome = Result { try bridge.apply(review, acceptsNewSettings: acceptsNewSettings) }
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.activity = .idle
                 self.showDecision(outcome, after: review, from: disk)
+            }
+        }
+    }
+
+    private func restoreSettings(from disk: InstallerDisk) {
+        activity = .applying
+        attemptedSetup = true
+        show(.restoring)
+        let bridge = InstallerBridge(disk: disk, version: version)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let outcome = Result { try bridge.restoreSettings() }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.activity = .idle
+                switch InstallerDecision.afterRestore(outcome) {
+                case .show(let page): self.show(page)
+                case .reviewAgain: self.runReview(disk)
+                }
             }
         }
     }

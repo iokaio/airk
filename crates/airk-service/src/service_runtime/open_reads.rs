@@ -26,10 +26,13 @@ const REGISTRY_WAIT: Duration = Duration::from_secs(2);
 const MAX_LISTING_PAGES: usize = 4096;
 
 fn refused(code: &str) -> ControlResponse {
-    if code == "registry_busy" {
-        return ControlResponse::registry_busy();
+    match code {
+        airk_core::catalog_management::CATALOG_SAVE_READ_CODE => {
+            ControlResponse::folder_save_busy()
+        }
+        "registry_busy" => ControlResponse::registry_busy(),
+        _ => ControlResponse::Failure { code: code.into() },
     }
-    ControlResponse::Failure { code: code.into() }
 }
 
 /// The catalog at one revision: every index, index set and membership and,
@@ -38,10 +41,12 @@ fn refused(code: &str) -> ControlResponse {
 fn read_listing(
     control: &Path,
     sources: bool,
-    report_busy: bool,
+    audience: Option<airk_core::read_scope::ReadAudience>,
 ) -> Result<CatalogListing, &'static str> {
-    let unavailable = |error| {
-        if report_busy && airk_store::service::registry::is_read_contention(&error) {
+    let unavailable = |error: anyhow::Error| {
+        if error.is::<airk_core::catalog_management::CatalogRevisionChanged>() {
+            airk_core::catalog_management::CatalogRevisionChanged::CODE
+        } else if audience.is_some() && airk_store::service::registry::is_read_contention(&error) {
             "registry_busy"
         } else {
             agent_scope::SCOPE_UNAVAILABLE
@@ -56,10 +61,7 @@ fn read_listing(
         .catalog_state()
         .map_err(unavailable)?
         .ok_or(agent_scope::SCOPE_UNAVAILABLE)?;
-    let pending = registry
-        .catalog_pending_fence()
-        .map_err(unavailable)?
-        .is_some();
+    let pending = registry.catalog_pending_fence().map_err(unavailable)?;
     if !catalog.activated
         || catalog.authority_contract != 1
         || catalog.policy_contract
@@ -67,8 +69,8 @@ fn read_listing(
     {
         return Err(agent_scope::SCOPE_UNAVAILABLE);
     }
-    if pending {
-        return Err("registry_busy");
+    if pending.is_some() {
+        return Err(airk_core::catalog_management::CATALOG_SAVE_READ_CODE);
     }
     let mut page = |kind, index_id| -> Result<Vec<CatalogItem>, &'static str> {
         let mut items = Vec::new();
@@ -85,8 +87,11 @@ fn read_listing(
                     max_bytes: MAX_PAGE_BYTES,
                 })
                 .map_err(unavailable)?;
-            if page.namespace != catalog.namespace || page.revision != catalog.revision {
+            if page.namespace != catalog.namespace {
                 return Err(agent_scope::SCOPE_UNAVAILABLE);
+            }
+            if page.revision != catalog.revision {
+                return Err(airk_core::catalog_management::CatalogRevisionChanged::CODE);
             }
             items.extend(page.items);
             match page.continuation {
@@ -139,29 +144,40 @@ fn read_listing(
 
 pub(super) async fn listing(state: &State, sources: bool) -> Result<CatalogListing, &'static str> {
     let control = state.control_root.clone();
-    tokio::task::spawn_blocking(move || read_listing(&control, sources, false))
+    tokio::task::spawn_blocking(move || read_listing(&control, sources, None))
         .await
         .unwrap_or(Err(agent_scope::SCOPE_UNAVAILABLE))
+}
+
+pub(super) async fn owner_listing(
+    state: &State,
+    sources: bool,
+) -> Result<CatalogListing, &'static str> {
+    let control = state.control_root.clone();
+    tokio::task::spawn_blocking(move || {
+        read_listing(
+            &control,
+            sources,
+            Some(airk_core::read_scope::ReadAudience::Owner),
+        )
+    })
+    .await
+    .unwrap_or(Err(agent_scope::SCOPE_UNAVAILABLE))
 }
 
 /// Only pre-query setup exposes contention as a retryable scope read.
 pub(super) async fn listing_before_query(
     state: &State,
-) -> Result<CatalogListing, tools_call::SelectionRead> {
-    listing_for_query(state, true).await
-}
-
-// Legacy unscoped name resolution uses the metadata roster alone.
-async fn listing_for_query(
-    state: &State,
-    sources: bool,
+    audience: airk_core::read_scope::ReadAudience,
 ) -> Result<CatalogListing, tools_call::SelectionRead> {
     let control = state.control_root.clone();
-    tokio::task::spawn_blocking(move || read_listing(&control, sources, true))
+    tokio::task::spawn_blocking(move || read_listing(&control, true, Some(audience)))
         .await
         .unwrap_or(Err(agent_scope::SCOPE_UNAVAILABLE))
         .map_err(|code| {
-            if code == "registry_busy" {
+            if let Some(read) = airk_core::service::ManagementRetry::for_catalog_read(code) {
+                tools_call::SelectionRead::Retry(read)
+            } else if code == "registry_busy" {
                 tools_call::setup_refusal(
                     tools_call::RegistrySetupBusy(airk_core::service::REGISTRY_BUSY_RETRY_MS)
                         .into(),
@@ -435,8 +451,8 @@ mod retained_source_tests {
             ],
         )?;
         drop(connection);
-        let old = read_listing(first.root(), true, false).map_err(anyhow::Error::msg)?;
-        let new = read_listing(next.root(), true, false).map_err(anyhow::Error::msg)?;
+        let old = read_listing(first.root(), true, None).map_err(anyhow::Error::msg)?;
+        let new = read_listing(next.root(), true, None).map_err(anyhow::Error::msg)?;
         assert_ne!(old.namespace, new.namespace);
         assert!(new.indexes.is_empty());
         assert!(new.projects.is_empty());
@@ -484,6 +500,152 @@ mod retained_source_tests {
     }
 
     #[test]
+    fn a_general_fence_precedes_scope_lookup_and_a_lost_selection_is_still_refused()
+    -> anyhow::Result<()> {
+        use airk_core::{
+            catalog_fences::{FencePlan, FencePreparation, WorkerDrainObligation},
+            catalog_management::{CatalogEntity, CatalogOperation, CatalogRequest},
+            catalog_source_change::IndexRetirementReason,
+            read_scope::ReadAudience,
+            service::{RequestKey, WindowScopeSelection},
+        };
+        use airk_host::catalog_test_fixture::{authority_one, empty_folder};
+
+        let fixture = airk_host::test_support::tempdir()?;
+        let control = fixture.path().join("control");
+        let instance = Incarnation::from_bytes([1; 16]);
+        let mut registry = authority_one(&control, instance)?;
+        let hidden = empty_folder(&mut registry, fixture.path(), 43)?;
+        let allowed = empty_folder(&mut registry, fixture.path(), 44)?;
+        let (target, sibling) = (hidden.index_id, allowed.index_id);
+        let (namespace, epoch) = registry.saved_request_epoch()?;
+        let revision = registry.catalog_state()?.unwrap().revision;
+        let detail =
+            registry.catalog_detail(&CatalogEntity::Index { id: target }, Some(revision))?;
+        let Some(CatalogItem::Index(index)) = detail.item else {
+            anyhow::bail!("fixture folder not registered");
+        };
+        let request = CatalogRequest {
+            caller: Incarnation::from_bytes([2; 16]),
+            key: RequestKey {
+                namespace,
+                epoch,
+                nonce: Incarnation::from_bytes([3; 16]),
+            },
+            expected_catalog_revision: revision,
+            operation: CatalogOperation::RetireIndex {
+                id: target,
+                expected_definition_revision: index.definition_revision,
+                expected_source_revision: index.source_revision,
+                reason: IndexRetirementReason::Explicit,
+            },
+        };
+        let select = |id| WindowScopeSelection {
+            namespace,
+            expected_catalog_revision: revision,
+            index_ids: vec![id],
+            project_ids: vec![],
+        };
+        use airk_core::agent_availability::{AvailabilitySnapshot, FolderPolicy};
+        let folder_policy =
+            |folder: airk_host::catalog_test_fixture::ReviewedFolder, available| FolderPolicy {
+                index_id: folder.index_id,
+                roots: folder.source_ids.into_iter().collect(),
+                available,
+                exclusions: vec![],
+            };
+        let availability = AvailabilitySnapshot::project(
+            revision.get(),
+            &[folder_policy(hidden, false), folder_policy(allowed, true)],
+            &[],
+            &Default::default(),
+        );
+        let agent_lookup = |name: &str| {
+            let listing = read_listing(&control, true, Some(ReadAudience::Agent))?;
+            let index_id = agent_scope::index_by_name(&listing, name)
+                .map_err(|_| agent_scope::SCOPE_UNAVAILABLE)?;
+            let source = listing
+                .sources
+                .iter()
+                .find(|source| source.index_id == index_id)
+                .ok_or(agent_scope::SCOPE_UNAVAILABLE)?;
+            availability
+                .permits(&airk_core::location_selection::Location {
+                    index_id,
+                    source_root_id: source.id,
+                    path: String::new(),
+                })
+                .then_some(index_id)
+                .ok_or(agent_scope::SCOPE_UNAVAILABLE)
+        };
+        assert_eq!(
+            agent_lookup(&target.to_string()),
+            Err("scoped_read_unavailable")
+        );
+        assert_eq!(agent_lookup(&sibling.to_string()), Ok(sibling));
+        assert_eq!(agent_lookup("missing"), Err("scoped_read_unavailable"));
+
+        let preview = registry.catalog_preview(&request)?.identity()?;
+        let plan =
+            FencePlan::new(instance, 1, vec![])?.with_worker_obligation(WorkerDrainObligation {
+                index_id: target,
+                backing: index.backing.binding,
+                workers: vec![],
+                providers: vec![],
+            })?;
+        let FencePreparation::Prepared(intent) =
+            registry.catalog_prepare_fence(&request, preview, &plan)?
+        else {
+            anyhow::bail!("expected a freshly prepared fence");
+        };
+
+        assert_eq!(
+            read_listing(&control, true, Some(ReadAudience::Owner)).unwrap_err(),
+            "catalog_admission_pending"
+        );
+        for name in [target.to_string(), sibling.to_string(), "missing".into()] {
+            let error = agent_lookup(&name).unwrap_err();
+            assert_eq!(error, "catalog_admission_pending", "{name}");
+        }
+        assert_eq!(
+            read_listing(&control, true, None).unwrap_err(),
+            "catalog_admission_pending"
+        );
+        let unavailable = Err("scoped_read_unavailable");
+        assert_eq!(
+            super::super::scope_grant::observe_selection(&mut registry, &select(target), None)?,
+            Err("catalog_admission_pending")
+        );
+        assert_eq!(
+            super::super::scope_grant::observe_selection(&mut registry, &select(sibling), None)?,
+            Err("catalog_admission_pending")
+        );
+        let missing = IndexId::from_identity(Incarnation::from_bytes([99; 16]));
+        assert_eq!(
+            super::super::scope_grant::observe_selection(&mut registry, &select(missing), None)?,
+            unavailable
+        );
+
+        registry.catalog_record_fence_confirmations(
+            request.caller,
+            &request.key,
+            intent.prepared_digest,
+            &[],
+        )?;
+        registry.catalog_apply_fenced(&request, preview, intent.prepared_digest)?;
+        assert!(read_listing(&control, true, Some(ReadAudience::Owner)).is_ok());
+        assert_eq!(
+            super::super::scope_grant::observe_selection(&mut registry, &select(target), None)?,
+            unavailable
+        );
+        assert_eq!(
+            super::super::scope_grant::observe_selection(&mut registry, &select(sibling), None)?,
+            Err("catalog_revision_changed")
+        );
+        Ok(())
+    }
+
+    #[test]
     fn historical_retained_sources_refuse_the_real_open_catalog_listing() -> anyhow::Result<()> {
         for variant in ["ordinary", "source", "root"] {
             let owner = airk_host::test_support::tempdir()?;
@@ -516,13 +678,13 @@ mod retained_source_tests {
                 rusqlite::params![source.to_string(), index.to_string(), source_path],
             )?;
             if variant == "ordinary" {
-                let ordinary = read_listing(control, true, false).map_err(anyhow::Error::msg)?;
+                let ordinary = read_listing(control, true, None).map_err(anyhow::Error::msg)?;
                 assert_eq!(ordinary.sources.len(), 1);
                 assert_eq!(ordinary.sources[0].canonical_path, "/fixture/source");
             } else {
                 assert!(
                     matches!(
-                        read_listing(control, variant == "source", false),
+                        read_listing(control, variant == "source", None),
                         Err(agent_scope::SCOPE_UNAVAILABLE)
                     ),
                     "historical {variant} must refuse"

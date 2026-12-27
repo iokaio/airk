@@ -61,9 +61,14 @@ class PublicationAdapters(unittest.TestCase):
         html=SITE.render_downloads(selected)
         for label in ('VS Code package','Installer','Portable ZIP'):
             self.assertEqual(html.count(f'<h5>{label}</h5>'),4)
-        self.assertEqual(html.count('Developer native payload</a>'),4)
-        for target,platform in (('aarch64-apple-darwin','darwin-arm64'),('x86_64-apple-darwin','darwin-x64'),
-                                ('x86_64-pc-windows-msvc','win32-x64'),('x86_64-unknown-linux-gnu','linux-x64')):
+        self.assertEqual(html.count('>Developer native payload for '),4)
+        for target,platform,where in (
+            ('aarch64-apple-darwin','darwin-arm64','macOS Apple silicon'),
+            ('x86_64-apple-darwin','darwin-x64','macOS Intel x64'),
+            ('x86_64-pc-windows-msvc','win32-x64','Windows x64'),
+            ('x86_64-unknown-linux-gnu','linux-x64','Linux x64'),
+        ):
+            self.assertEqual(html.count(f'>Developer native payload for {where}</a>'),1)
             for name in (f'{platform}.vsix',f'{platform}.vsix-manifest.json',f'{target}-installer.manifest.json',
                          f'{target}-portable.zip',f'{target}-portable.manifest.json'):
                 self.assertIn(f'/airk-1.10.0-{name}"',html)

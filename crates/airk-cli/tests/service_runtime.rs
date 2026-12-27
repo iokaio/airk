@@ -2,6 +2,9 @@
 //! Native process election/control uses its own private fixture, never an installed service.
 #[path = "common/mod.rs"]
 mod common;
+#[cfg(windows)]
+#[path = "common/setup_storage.rs"]
+mod setup_storage;
 use anyhow::{Context, Result, ensure};
 use common::parity::{CLOCK_FIELDS, Parity};
 use common::read_retry;

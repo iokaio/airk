@@ -1,6 +1,6 @@
 # Release records
 
-AIRK 1.10.3 is the current release. Open issues are in [known issues](known-issues.md), which is updated with each release note.
+AIRK 1.10.3 is the latest published release. The workspace contains AIRK 1.10.4. Open issues are in [known issues](known-issues.md), which is updated with each release note.
 
 ## Current: AIRK 1.10
 

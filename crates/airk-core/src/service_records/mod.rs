@@ -174,6 +174,25 @@ pub enum JobOutcome {
     Canceled,
 }
 
+/// The refusal a person can act on after an explicit rebuild failed before work began.
+pub fn rebuild_failure_message(code: &str) -> Option<String> {
+    let setting = match code {
+        "rebuild_index_storage_missing" => return Some(
+            "The stored index of this folder is missing, so AIRK did not rebuild it. Remove the folder, then add it again with a new name.".into(),
+        ),
+        "rebuild_source_folders_unverified" => "source folders",
+        "rebuild_exclusions_unverified" => "exclusions",
+        "rebuild_folder_change_unverified" => "waiting folder change",
+        "rebuild_scan_limits_unverified" => "scan limits",
+        "rebuild_inspection_unverified" => "inspection record",
+        "rebuild_settings_unverified" => "source folders, scan limits, extraction or generated files",
+        _ => return None,
+    };
+    Some(format!(
+        "AIRK could not verify the saved settings of this index ({setting}), so it did not rebuild it. Remove the folder, then add it again with a new name."
+    ))
+}
+
 /// Native classification of what a service job is doing (Decision 196).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]

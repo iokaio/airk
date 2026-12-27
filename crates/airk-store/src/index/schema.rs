@@ -214,6 +214,15 @@ pub(crate) fn is_future_version(path: &Path) -> Result<bool> {
     Ok(app == APPLICATION_ID && version > USER_VERSION)
 }
 
+/// Whether an AIRX database has an older schema number. Used only after a
+/// retired slot's exact owner has already been proved.
+pub(crate) fn is_older_plain_version(path: &Path) -> Result<bool> {
+    let connection = open_read_only(path)?;
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    Ok(application_id(&connection)? == APPLICATION_ID && (1..USER_VERSION).contains(&version))
+}
+
 /// Plain indexes written before source measurements were retired.
 const PREVIOUS_USER_VERSIONS: [i64; 2] = [3, 4];
 

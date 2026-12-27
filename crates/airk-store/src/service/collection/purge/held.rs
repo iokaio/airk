@@ -17,20 +17,31 @@ pub(crate) struct HeldDirectories {
 impl HeldDirectories {
     /// `None` if the collection directory does not exist.
     pub(super) fn open(registration: &ProjectRegistration) -> Result<Option<Self>> {
-        let namespace = Path::new(&registration.data_root).join("collections-1.4");
-        let directory = namespace.join(&registration.collection);
-        crate::managed_collection::validate_ancestors(&directory)?;
-        match fs::symlink_metadata(&directory) {
+        let directory = Path::new(&registration.data_root)
+            .join("collections-1.4")
+            .join(&registration.collection);
+        Self::open_collection(&directory)
+    }
+
+    pub(in crate::service::collection) fn open_collection(
+        directory: &Path,
+    ) -> Result<Option<Self>> {
+        let namespace = directory.parent().context("removal namespace missing")?;
+        let collection = directory
+            .file_name()
+            .context("removed collection name missing")?;
+        crate::managed_collection::validate_ancestors(directory)?;
+        match fs::symlink_metadata(directory) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
             Ok(_) => ensure!(
-                plain(&directory)?.is_dir(),
+                plain(directory)?.is_dir(),
                 "invalid removed collection directory"
             ),
         }
         let namespace = namespace.canonicalize()?;
         let mut held = Self {
-            collection: namespace.join(&registration.collection),
+            collection: namespace.join(collection),
             directories: BTreeMap::new(),
             files: BTreeMap::new(),
         };
@@ -47,7 +58,7 @@ impl HeldDirectories {
     }
 
     /// Opens a child of a held directory.
-    pub(super) fn hold(&mut self, path: &Path) -> Result<()> {
+    pub(in crate::service::collection) fn hold(&mut self, path: &Path) -> Result<()> {
         let (parent, name) = self.entry(path)?;
         let opened = parent.open_dir(name)?;
         self.directories.insert(path.to_path_buf(), opened);
@@ -67,7 +78,7 @@ impl HeldDirectories {
     }
 
     /// Records which file an inventory found under this name.
-    pub(super) fn found(&mut self, path: &Path) -> Result<()> {
+    pub(in crate::service::collection) fn found(&mut self, path: &Path) -> Result<()> {
         let (parent, name) = self.entry(path)?;
         let identity = file_identity(&parent.open_entry(name)?)?;
         self.files.insert(path.to_path_buf(), identity);
@@ -88,7 +99,7 @@ impl HeldDirectories {
         }
     }
 
-    pub(super) fn remove_file(&self, path: &Path) -> Result<()> {
+    pub(in crate::service::collection) fn remove_file(&self, path: &Path) -> Result<()> {
         let (parent, name) = self.entry(path)?;
         let present = parent.open_entry(name)?;
         ensure!(
@@ -100,7 +111,7 @@ impl HeldDirectories {
     }
 
     /// Removes a held directory that has become empty.
-    pub(super) fn remove_directory(&mut self, path: &Path) -> Result<()> {
+    pub(in crate::service::collection) fn remove_directory(&mut self, path: &Path) -> Result<()> {
         let owned = self
             .directories
             .remove(path)
@@ -109,7 +120,7 @@ impl HeldDirectories {
         parent.unlink_empty_dir_if_identity(name, &owned)
     }
 
-    pub(super) fn sync(&self, path: &Path) -> Result<()> {
+    pub(in crate::service::collection) fn sync(&self, path: &Path) -> Result<()> {
         self.directories
             .get(path)
             .context("removal directory is not held")?

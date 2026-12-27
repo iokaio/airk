@@ -11,6 +11,7 @@ use crate::contract::{
 };
 use airk_core::{
     identity::Sha256Digest,
+    index_freshness::FailureCode,
     service::{ControlMethod, ControlResponse, JobOutcome, JobRecord, JobState, ManagementRetry},
 };
 use clap::Subcommand;
@@ -118,9 +119,17 @@ pub(super) fn state(job: &JobRecord) -> &'static str {
     }
 }
 
+/// The words for a failure code, or the code itself when it has none.
+fn failure_text(code: &str) -> String {
+    FailureCode::git_job_message(code)
+        .map(str::to_owned)
+        .or_else(|| airk_core::service::rebuild_failure_message(code))
+        .unwrap_or_else(|| code.to_owned())
+}
+
 fn line(job: &JobRecord) -> String {
     let reason = match &job.outcome {
-        Some(JobOutcome::Failed { code }) => format!(" ({code})"),
+        Some(JobOutcome::Failed { code }) => format!(" ({})", failure_text(code)),
         _ => String::new(),
     };
     format!("{}  {}  {}{reason}", job.id, job.kind.code(), state(job))
@@ -247,7 +256,11 @@ fn settled(job: JobRecord) -> Result<JobRecord, CliFailure> {
                 .to_owned(),
         ),
         (_, Some(JobOutcome::Failed { code })) => {
-            ("job_failed", format!("The job failed: {code}."))
+            let message = match failure_text(code) {
+                text if text == *code => format!("The job failed: {code}."),
+                text => text,
+            };
+            ("job_failed", message)
         }
         _ => ("job_failed", "The job failed.".to_owned()),
     };

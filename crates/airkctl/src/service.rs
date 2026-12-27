@@ -302,8 +302,12 @@ pub fn refusal(response: &ControlResponse) -> ErrorLine {
         }) => {
             let message = match code.as_str() {
                 "registry_busy" => REGISTRY_BUSY_GUIDANCE,
-                "selection_busy" | "publication_busy" => "The service is busy. Try again soon.",
-                _ => code.as_str(),
+                "selection_busy" | "publication_busy" | "catalog_clock_pending" => {
+                    "The service is busy. Try again soon."
+                }
+                _ => {
+                    airk_core::catalog_management::catalog_read_retry_message(code).unwrap_or(code)
+                }
             };
             let mut line = ErrorLine::new(ExitClass::Refused, code, true, message);
             line.retry_after_ms = Some(retry_after_ms.get());
@@ -321,11 +325,21 @@ pub fn refusal(response: &ControlResponse) -> ErrorLine {
             false,
             "The registry did not confirm the request outcome.",
         ),
+        ControlResponse::Failure { code }
+            if code == "catalog_admission_pending" || code == "catalog_clock_pending" =>
+        {
+            let message = if code == "catalog_admission_pending" {
+                airk_core::catalog_management::CATALOG_SAVE_READ_MESSAGE
+            } else {
+                "The service is busy. Try again soon."
+            };
+            ErrorLine::new(ExitClass::Refused, code, true, message)
+        }
         ControlResponse::Failure { code } if code == CatalogRevisionChanged::CODE => {
             ErrorLine::new(
                 ExitClass::Refused,
                 code,
-                false,
+                true,
                 CatalogRevisionChanged::REFRESH_MESSAGE,
             )
         }

@@ -536,6 +536,7 @@ impl Tree {
             index_id: index("1"),
             name: self.name.clone(),
             reply: Some(part(&member)?),
+            unavailable: None,
         }])
     }
 }
@@ -1358,11 +1359,13 @@ fn t07_second_tree_member_reaches_the_directory_bound_on_initial_and_resumed_pag
                 index_id: first_index,
                 name: "First".into(),
                 reply: Some(first),
+                unavailable: None,
             },
             TreeAnswer {
                 index_id: second_index,
                 name: "Second".into(),
                 reply: Some(second),
+                unavailable: None,
             },
         ])?;
         assert_eq!(

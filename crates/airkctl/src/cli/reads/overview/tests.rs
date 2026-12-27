@@ -2995,7 +2995,7 @@ fn the_entry_point_quotes_for_the_host_shell() {
     };
     for style in [Style::Text, Style::Markdown] {
         assert_eq!(
-            render(&asked, &page, style),
+            render(&asked, &page, style, &std::collections::BTreeMap::new()),
             render_in(&asked, &page, style, host)
         );
     }

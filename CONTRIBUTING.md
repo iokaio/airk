@@ -133,11 +133,11 @@ On Unix, inspect the test shell's descriptor limits with `ulimit -Sn` and `ulimi
 
 ## Candidate and release versions
 
-Follow [versioning](docs/development/versioning.md) before distributing a changed installable candidate or preparing a feature/fix PR. The workspace version is **1.10.3**. [Release notes](docs/releases/release-1.10.3.md)
+Follow [versioning](docs/development/versioning.md) before distributing a changed installable candidate or preparing a feature/fix PR. The workspace version is **1.10.4**. [Release notes](docs/releases/README.md)
 
 Records of earlier versions, from 1.8.23 on, are dated history in the [release index](docs/releases/README.md). 1.8.28 was not used.
 
-The workspace, Admin and extension manifests and lockfiles are synchronized at 1.10.3. Verify agreement with `python -B scripts/release-version.py check --expected 1.10.3`. Keep the version for a rebuild of the same candidate from the same commit. Preserve the versions of earlier binaries. The [task ledger](docs/history/campaigns/simplify/one-process-ledger.md#manual-test-installer-correction-10-november-2026) and [release-readiness ledger](docs/history/campaigns/simplify/release-readiness.md) retain exact validation identities and limits. Candidate build, package checks, installed acceptance and platform qualification remain separate. Record the local qualification and successful main checks before nominating the release.
+The workspace, Admin and extension manifests and lockfiles are synchronized at 1.10.4. Verify agreement with `python -B scripts/release-version.py check --expected 1.10.4`. Keep the version for a rebuild of the same candidate from the same commit. Preserve the versions of earlier binaries. The [task ledger](docs/history/campaigns/simplify/one-process-ledger.md#manual-test-installer-correction-10-november-2026) and [release-readiness ledger](docs/history/campaigns/simplify/release-readiness.md) retain exact validation identities and limits. Candidate build, package checks, installed acceptance and platform qualification remain separate. Record the local qualification and successful main checks before nominating the release.
 
 ## Before a release PR
 
@@ -158,6 +158,9 @@ Before creating a release PR, qualify the exact source on Windows, in WSL and on
    - Do not relax deadlines, assertions or retries to pass. A failure that only the small runner shows is a finding to fix, not a reason to loosen the test.
 3. **macOS source qualification on Mac Neo (`192.168.68.60`).** Before the SSH batch, verify that the SSH UID matches the logged-in human's UID. Use the pinned toolchain to run `cargo nextest run --profile ci --workspace --all-features --locked --timings` on the candidate commit. Use a dedicated Cargo target and retain receipts outside it. Verify that the compiler processes have exited and clean that target after the batch, including on failure. [Execution and disk rules](AGENTS.md#working-procedure)
 4. **Installer and installed suite on Windows.**
+   - Run all compiled wrapper scenarios with the [pinned Inno Setup compiler](scripts/inno-setup/README.md): `python -B scripts/check-windows-installer-wrapper.py --iscc $reviewedIscc --output temp/release-windows-wrapper`.
+   - Replay the compiled continuation through native cleanup. Set `$env:AIRK_COMPILED_CONTINUATION = (Resolve-Path temp/release-windows-wrapper/resume-finalization).Path`, then run `cargo test -p airk-service --lib --timings windows_replay_compiled_continuation_cleanup -- --ignored`.
+   - Exercise missing and damaged settings and a stop after settlement in compiled Setup with the native role. Build the `airk-service` library test executable with `cargo test -p airk-service --lib --locked --timings --no-run`, set `$setupTestExe` to its reported path, then run `python -B scripts/check-windows-settings-recovery.py --iscc $reviewedIscc --test-binary $setupTestExe --output (Join-Path $env:TEMP airk-settings-recovery)` with your private test TEMP.
    - Build the signed candidate installer, the portable ZIP and the VSIX ([Local product builds](#local-product-builds)). Verify their signatures, contents and the staged service self-test, and record their SHA-256 values.
    - On this workstation, uninstall the previous AIRK with its own uninstaller. The uninstall must succeed; a failure is a release blocker.
    - Run the guarded integrated suite (`scripts/integrated-suite`) from a disposable install of the candidate. It refuses the default installation by design.

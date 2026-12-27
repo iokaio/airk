@@ -108,12 +108,7 @@ impl AdminPlane {
         let listing = match catalog().await {
             Ok(listing) => listing,
             Err("registry_busy") => return Ok(native(operation, ControlResponse::registry_busy())),
-            Err(code) => {
-                return Ok(native(
-                    operation,
-                    ControlResponse::Failure { code: code.into() },
-                ));
-            }
+            Err(code) => return Ok(native(operation, index_status_refusal(code))),
         };
         let Some(revision) = listing.revision else {
             return Ok(scope_refusal(operation));
@@ -147,7 +142,9 @@ impl AdminPlane {
         let (scope_identity, catalog_revision) =
             match check(selection.clone(), Some(context.clone())).await {
                 Ok(checked) => checked,
-                Err(code) => return Ok(native(operation, ControlResponse::Failure { code })),
+                Err(code) => {
+                    return Ok(native(operation, index_status_refusal(&code)));
+                }
             };
         let random = (self.random)().ok_or(AdminCode::AdminInternal)?;
         let mut nonce = [0; 16];
@@ -187,6 +184,14 @@ impl AdminPlane {
             .boxed()
         }))
     }
+}
+
+fn index_status_refusal(code: &str) -> ControlResponse {
+    use airk_core::service::ManagementRetry;
+    ManagementRetry::for_catalog_read(code).map_or_else(
+        || ControlResponse::Failure { code: code.into() },
+        ControlResponse::Retry,
+    )
 }
 
 fn scope_refusal(operation: &str) -> HttpResponse {

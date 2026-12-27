@@ -590,6 +590,60 @@ fn a_rebuild_that_did_not_succeed_is_a_failure() {
     );
 }
 
+#[test]
+fn a_published_rebuild_reports_pending_cleanup_without_losing_result_data() {
+    let outcome = Some(PlanOutcome::PartialFailure);
+    let Ok(ControlResponse::PlanItems { mut page }) = items(PlanPhase::Finished, outcome, None)
+    else {
+        unreachable!();
+    };
+    let revision = format!("airk-r1:{}:4:{}", "13".repeat(16), "35".repeat(32));
+    page.plan.counts.succeeded = 1;
+    page.plan.counts.cleanup_pending = 1;
+    page.items[0].phase = ItemPhase::Succeeded;
+    page.items[0].cleanup_pending = true;
+    page.items[0].result_revision = Some(revision.parse().unwrap());
+
+    let native = Library::new()
+        .script("plan_create", [planned(PlanPhase::Ready, None)])
+        .script("plan_execute", [planned(PlanPhase::Finished, outcome)])
+        .script("plan_items", [Ok(ControlResponse::PlanItems { page })]);
+    let folder = folders_of(&native, "Docs").remove(0);
+    let answer = rebuild(&native, &folder, Some(None), &mut |_| {}).unwrap();
+    assert_eq!(answer.text, "Rebuilt Docs. Cleanup is still pending.");
+    let document = data(Ok(answer));
+    assert_eq!(document["plan"]["outcome"], "partial_failure");
+    assert_eq!(document["plan"]["counts"]["cleanup_pending"], 1);
+    assert_eq!(document["items"][0]["result_revision"], revision);
+}
+
+#[test]
+fn a_partial_rebuild_requires_a_succeeded_item_and_a_published_revision() {
+    let outcome = Some(PlanOutcome::PartialFailure);
+    for (phase, published) in [(ItemPhase::Failed, true), (ItemPhase::Succeeded, false)] {
+        let Ok(ControlResponse::PlanItems { mut page }) = items(PlanPhase::Finished, outcome, None)
+        else {
+            unreachable!();
+        };
+        page.items[0].phase = phase;
+        page.items[0].cleanup_pending = true;
+        page.items[0].result_revision = published.then(|| {
+            format!("airk-r1:{}:4:{}", "13".repeat(16), "35".repeat(32))
+                .parse()
+                .unwrap()
+        });
+        let native = Library::new()
+            .script("plan_create", [planned(PlanPhase::Ready, None)])
+            .script("plan_execute", [planned(PlanPhase::Finished, outcome)])
+            .script("plan_items", [Ok(ControlResponse::PlanItems { page })]);
+        let folder = folders_of(&native, "Docs").remove(0);
+        let failed = rebuild(&native, &folder, Some(None), &mut |_| {})
+            .err()
+            .unwrap();
+        assert_eq!(failed.error.code, "job_failed");
+    }
+}
+
 fn inspected() -> Value {
     json!({
         "worker": {"service": "0a".repeat(16), "worker": "0d".repeat(16),
