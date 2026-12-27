@@ -189,4 +189,23 @@ After the checklist and candidate review, an authorized maintainer dispatches th
 
 Selecting a publication channel and dispatching with publish enabled is the publication action. Adding this workflow does not publish an extension, create a GitHub Release, tag a version or push repository code. Entra federation and publisher membership, signing and notarization are independent prerequisites where required by the release policy.
 
-If publication is interrupted, retain the signed receipt and check whether Marketplace serves the verified package before resuming the original run.
+If an upload is interrupted, retain the signed receipt and check which packages Marketplace serves before resuming the original run.
+
+After the upload job succeeds, **Verify Marketplace downloads** fetches and
+authenticates the signed assembly again using read permissions. It checks every
+30 seconds for up to 30 minutes and logs the platforms it still needs to verify.
+Missing listings and package downloads may appear during the wait. The check
+also retries temporary network errors, non-JSON lookup responses and cut
+downloads. At the deadline it names the unverified packages and the last read
+error, if any. A wrong channel, mismatched payload, certificate error or
+HTTP 403 fails immediately.
+
+When only **Verify Marketplace downloads** fails, re-run that job in the
+original run with **Re-run failed jobs**. GitHub keeps the successful
+preflight's artifact name, so the check can fetch the same signed producer
+record from the earlier attempt. The upload keeps its successful result.
+The signed producer record and its referenced artifacts must still be available.
+Use **Re-run failed jobs** each time. **Re-run all jobs** can finish green
+without comparing any packages if preflight finds all four already listed.
+In that case preflight warns that the run compared no Marketplace packages.
+[Re-running workflows and jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)

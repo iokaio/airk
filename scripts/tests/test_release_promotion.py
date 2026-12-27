@@ -253,6 +253,37 @@ class PromotionContracts(unittest.TestCase):
         self.assertNotIn("rehearsal_run_id", marketplace)
         self.assertIn("--output artifacts/release --published-only", marketplace)
 
+    def test_marketplace_verification_can_be_rerun_by_itself(self):
+        text = (ROOT / ".github/workflows/extension-release.yml").read_text(encoding="utf-8")
+        publish, verify = text.split("\n  publish:\n", 1)[1].split("\n  verify-marketplace:\n", 1)
+        self.assertIn("node packages/vscode/scripts/publish.cjs", publish)
+        self.assertNotIn("verify-published", publish)
+        self.assertIn("needs: [preflight, publish]", verify)
+        self.assertIn("needs.publish.result == 'success'", verify)
+        self.assertIn("timeout-minutes: 40", verify)
+        self.assertIn("permissions:\n      contents: read\n      actions: read\n", verify)
+        for forbidden in ("environment:", "azure/login", "id-token:", "publish.cjs", "prepare-pr", "upload-artifact"):
+            self.assertNotIn(forbidden, verify)
+        steps = [
+            "needs.preflight.outputs.signed_producer_artifact",
+            "signed-release-download --record artifacts/signed-producer.json",
+            "verify-extension-release.py --directory artifacts/release",
+            "verify-published --destination marketplace",
+        ]
+        offsets = [verify.index(step) for step in steps]
+        self.assertEqual(offsets, sorted(offsets))
+        self.assertIn("--output artifacts/release --published-only", verify)
+        self.assertIn('--commit "$AIRK_COMMIT" --version "$AIRK_VERSION" --channel "$AIRK_CHANNEL"', verify)
+        self.assertIn("signed_producer_artifact: ${{ steps.signed-producer.outputs.artifact }}", text)
+        self.assertNotIn("github.run_attempt", verify)
+        preflight = text.split("\n  preflight:\n", 1)[1].split("\n  version-pr:\n", 1)[0]
+        warning = preflight.split("- name: Warn when no Marketplace packages were compared", 1)[1].split("\n      - ", 1)[0]
+        self.assertIn("inputs.publish && steps.version.outputs.action == 'skip'", warning)
+        self.assertIn("This run compared no Marketplace packages.", warning)
+        self.assertIn("::warning::", warning)
+        self.assertIn("GITHUB_STEP_SUMMARY", warning)
+        self.assertIn("needs.preflight.outputs.action == 'publish'", publish.split("runs-on:", 1)[0])
+
     def test_release_builds_each_package_from_the_one_checked_before_it(self):
         workflow = (ROOT / ".github/workflows/github-release.yml").read_text(encoding="utf-8")
         def job(name, following):

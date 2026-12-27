@@ -3,17 +3,20 @@
 import argparse
 import gzip
 import hashlib
+from http.client import HTTPException, IncompleteRead
 import importlib.util
 import json
 import os
 from pathlib import Path
 import re
+import socket
+import ssl
 import subprocess
 import tempfile
 import time
 import tomllib
 import zipfile
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -191,24 +194,61 @@ def verify_published_payload(archive, receipt):
             raise ValueError("Already-published extension differs from this candidate; use the original candidate")
 
 
+class MarketplaceReadDeadline(TimeoutError):
+    """The deadline elapsed while streaming a published VSIX."""
+
+
+class MarketplaceDownloadBody:
+    """Count HTTP body bytes before decompression and enforce the shared deadline."""
+
+    def __init__(self, response, deadline):
+        self.response = response
+        self.deadline = deadline
+        self.received = 0
+
+    def read(self, size):
+        self.check_time()
+        chunk = self.response.read(size)
+        self.check_time()
+        self.received += len(chunk)
+        return chunk
+
+    def check_time(self):
+        if self.deadline is not None and time.monotonic() >= self.deadline:
+            raise MarketplaceReadDeadline("Marketplace download exceeded its time limit")
+
+
 def download_vsix(response, archive, *, deadline=None):
     encoding = response.headers.get("Content-Encoding", "identity").lower()
     if encoding not in ("identity", "gzip"):
         raise ValueError("Unsupported Marketplace download encoding")
+    length = response.headers.get("Content-Length")
+    if length is not None:
+        length = int(length)
+        if length < 0:
+            raise ValueError("Invalid Marketplace download Content-Length")
     # Marketplace can return a gzip-encoded VSIX even for urllib's identity request.
-    stream = gzip.GzipFile(fileobj=response) if encoding == "gzip" else response
+    body = MarketplaceDownloadBody(response, deadline)
+    stream = gzip.GzipFile(fileobj=body) if encoding == "gzip" else body
     total = 0
     try:
         while chunk := stream.read(1024 * 1024):
-            if deadline is not None and time.monotonic() >= deadline:
-                raise RuntimeError("Marketplace propagation verification exceeded its time limit")
             total += len(chunk)
             if total > 536_870_912:
                 raise ValueError("Published VSIX download exceeds 512 MiB")
             archive.write(chunk)
+    except EOFError as error:
+        if encoding != "gzip":
+            raise
+        raise ConnectionError("Marketplace gzip download ended early") from error
     finally:
-        if stream is not response:
+        if stream is not body:
             stream.close()
+    if length is not None and body.received != length:
+        message = f"Marketplace download received {body.received} of {length} bytes in Content-Length"
+        if body.received < length:
+            raise ConnectionError(message)
+        raise ValueError(message)
     archive.seek(0)
 
 
@@ -246,36 +286,76 @@ def pending_packages(inventory, version, channel, entries):
     return pending
 
 
-def verify_marketplace_publication(inventory, version, channel, *, attempts=7, delay=10, timeout=180):
-    """Read back every platform package and retry only those still absent."""
+MARKETPLACE_READ_ERRORS = (OSError, HTTPException, json.JSONDecodeError, UnicodeDecodeError)
+
+
+def retryable_marketplace_error(error, *, package=False):
+    if isinstance(error, HTTPError):
+        return error.code in (408, 429) or 500 <= error.code < 600 or (package and error.code == 404)
+    closed_tls = (ssl.SSLEOFError, ssl.SSLZeroReturnError)
+    if isinstance(error, URLError):
+        return not isinstance(error.reason, ssl.SSLError) or isinstance(error.reason, closed_tls)
+    if isinstance(error, (TimeoutError, ConnectionError, IncompleteRead, socket.gaierror, *closed_tls)):
+        return True
+    return not package and isinstance(error, (json.JSONDecodeError, UnicodeDecodeError))
+
+
+def verify_marketplace_publication(inventory, version, channel, *, timeout=30 * 60):
+    """Read back each platform once, giving the Marketplace time to list missing packages."""
     paths = package_inventory(inventory, version)
     expected = set(paths)
     deadline = time.monotonic() + timeout
     verified = set()
-    for attempt in range(attempts):
-        def remaining():
-            left = deadline - time.monotonic()
-            if left <= 0:
-                raise RuntimeError("Marketplace propagation verification exceeded its time limit")
-            return min(20, left)
+    last_error = None
 
-        present = market_platforms(marketplace(timeout=remaining()), version, channel)
+    def missing():
+        return ", ".join(sorted(expected - verified))
+
+    def at_deadline():
+        if last_error is not None:
+            return RuntimeError(f"Marketplace packages could not be verified within the time limit: {missing()}. "
+                                f"Last error: {last_error}")
+        return RuntimeError("Marketplace packages did not propagate within the time limit: " + missing())
+
+    def remaining():
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise at_deadline()
+        return left
+
+    def remember(where, error):
+        nonlocal last_error
+        last_error = f"{where}: {type(error).__name__}: {error}"
+        print(f"Waiting after a Marketplace read error: {last_error}", flush=True)
+
+    while True:
+        lookup_timeout = min(20, remaining())
+        # Name an error at the deadline only if it is from the latest round.
+        last_error = None
+        try:
+            entries = marketplace(timeout=lookup_timeout)
+        except MARKETPLACE_READ_ERRORS as error:
+            if not retryable_marketplace_error(error):
+                raise
+            remember("catalog lookup", error)
+            present = set()
+        else:
+            present = market_platforms(entries, version, channel)
         for platform in sorted(present - verified):
             try:
-                verify_marketplace_package(paths[platform], version, timeout=remaining(), deadline=deadline)
-            except HTTPError as error:
-                if error.code != 404:
+                verify_marketplace_package(paths[platform], version, timeout=min(20, remaining()), deadline=deadline)
+            except MARKETPLACE_READ_ERRORS as error:
+                if not retryable_marketplace_error(error, package=True):
                     raise
+                remember(f"{platform} download", error)
             else:
+                remaining()
                 verified.add(platform)
         if verified == expected:
             print(f"Verified all four Marketplace packages: {version} ({channel})")
             return
-        if attempt + 1 < attempts:
-            print("Waiting for Marketplace propagation: " + ", ".join(sorted(expected - verified)))
-            time.sleep(min(delay, remaining()))
-    raise RuntimeError("Marketplace packages did not propagate within the verification bound: "
-                       + ", ".join(sorted(expected - verified)))
+        print("Waiting for Marketplace propagation: " + missing(), flush=True)
+        time.sleep(min(30, remaining()))
 
 
 def prepare_pr(decision, commit):

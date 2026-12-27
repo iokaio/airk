@@ -20,7 +20,7 @@ GPT-6.3 Astra and Fable 5.2 investigated the reports, tried solutions and checke
 | G4 | [#27](https://github.com/iokaio/airk-feedback/issues/27) | **Copy location** gives no confirmation | 2 | Committed. Accepted by its reviewer; the owner approved the pictures and words. The installed check is open |
 | G5 | [#28](https://github.com/iokaio/airk-feedback/issues/28) | "Unknown" after a refresh | 2 | Committed. Accepted by its reviewer; the owner approved the pictures and words. The installed check is open |
 | G6 | [#29](https://github.com/iokaio/airk-feedback/issues/29) | A refresh does not say what it did | 2 | Committed. Accepted by its reviewer; the owner approved the pictures and words. The installed check is open. The Map change part was fixed in 1.10.3 |
-| G7 | Every 1.10 release so far | The Marketplace check fails although the release succeeds | 2 | Corrected after its review, last check running |
+| G7 | Every 1.10 release so far | The Marketplace check fails although the release succeeds | 2 | Committed. Accepted by its reviewer. The next publication will show it at work |
 | G8 | Seen on 26 December 2026 | On the downloads page it is easy to take the installer for the wrong system | 2 | Committed. Accepted by its reviewer after small corrections. The answer of the owner to the pictures is open |
 
 ## G1: A signed installer app for the Mac

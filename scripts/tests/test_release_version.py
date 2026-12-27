@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
+from contextlib import redirect_stdout
+from http.client import HTTPResponse, IncompleteRead, RemoteDisconnected
 import importlib.util
 import io
 import json
 from pathlib import Path
+import ssl
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from urllib.error import URLError
 import zipfile
 
 SPEC = importlib.util.spec_from_file_location("release_version", Path(__file__).parents[1] / "release-version.py")
@@ -25,6 +29,19 @@ PLATFORMS = ("darwin-arm64", "darwin-x64", "linux-x64", "win32-x64")
 
 def entries(number=VERSION, platforms=PLATFORMS):
     return [dict(version=number, targetPlatform=platform, properties=[]) for platform in platforms]
+
+
+def passing_marketplace_errors(*, package):
+    common = (
+        TimeoutError("timed out"), ConnectionResetError("connection reset"),
+        RemoteDisconnected("closed connection"), IncompleteRead(b"half", 4),
+        URLError(OSError("network unavailable")), ssl.SSLEOFError("TLS connection closed early"),
+        *(version.HTTPError("url", code, "passing error", {}, None)
+          for code in (408, 429, 500, 503, 599)),
+    )
+    if package:
+        return (*common, version.HTTPError("url", 404, "package missing", {}, None))
+    return (*common, json.JSONDecodeError("not JSON", "error", 0))
 
 
 class VersionContracts(unittest.TestCase):
@@ -186,14 +203,36 @@ class VersionContracts(unittest.TestCase):
                 self.assertEqual((catalog.call_count, downloads.call_count), (1, 1))
                 sleep.assert_not_called()
 
+    def test_postpublish_waits_for_the_last_platform_at_twelve_minutes(self):
+        with extension.workspace() as temporary:
+            inventory = self.publication_fixture(Path(temporary))
+            now, polls = [0], []
+            def catalog(*, timeout):
+                polls.append(now[0])
+                return entries(platforms=PLATFORMS if now[0] >= 12 * 60 else PLATFORMS[:1])
+            def sleep(seconds):
+                now[0] += seconds
+            with patch.object(version, "marketplace", side_effect=catalog), \
+                    patch.object(version, "verify_marketplace_package") as downloads, \
+                    patch.object(version.time, "monotonic", side_effect=lambda: now[0]), \
+                    patch.object(version.time, "sleep", side_effect=sleep):
+                version.verify_marketplace_publication(inventory, VERSION, "stable")
+            self.assertEqual(polls, list(range(0, 12 * 60 + 1, 30)))
+            self.assertEqual(downloads.call_count, 4)
+
     def test_postpublish_missing_is_bounded_but_payload_or_channel_mismatch_never_retries(self):
         with extension.workspace() as temporary:
             inventory = self.publication_fixture(Path(temporary))
+            now = [0]
+            def sleep_until_next_poll(seconds):
+                now[0] += seconds
             with patch.object(version, "marketplace", return_value=entries("0.0.9")) as catalog, \
-                    patch.object(version.time, "sleep") as sleep:
-                with self.assertRaisesRegex(RuntimeError, "did not propagate"):
-                    version.verify_marketplace_publication(inventory, VERSION, "stable", attempts=3)
-            self.assertEqual((catalog.call_count, sleep.call_count), (3, 2))
+                    patch.object(version.time, "monotonic", side_effect=lambda: now[0]), \
+                    patch.object(version.time, "sleep", side_effect=sleep_until_next_poll) as sleep:
+                names = ", ".join(sorted(PLATFORMS))
+                with self.assertRaisesRegex(RuntimeError, f"did not propagate .*: {names}"):
+                    version.verify_marketplace_publication(inventory, VERSION, "stable")
+            self.assertEqual((catalog.call_count, sleep.call_count, now[0]), (60, 60, 30 * 60))
             for error in (ValueError("payload differs"), version.HTTPError("url", 403, "denied", {}, None)):
                 with patch.object(version, "marketplace", return_value=entries()) as catalog, \
                         patch.object(version, "verify_marketplace_package", side_effect=error), \
@@ -208,7 +247,7 @@ class VersionContracts(unittest.TestCase):
                     version.verify_marketplace_publication(inventory, VERSION, "preview")
                 sleep.assert_not_called()
 
-    def test_postpublish_retries_package_404_only_and_stops_at_time_deadline(self):
+    def test_postpublish_retries_package_404_and_stops_at_time_deadline(self):
         with extension.workspace() as temporary:
             inventory = self.publication_fixture(Path(temporary))
             with patch.object(version, "marketplace", return_value=entries()), \
@@ -217,12 +256,138 @@ class VersionContracts(unittest.TestCase):
                     patch.object(version.time, "sleep") as sleep:
                 version.verify_marketplace_publication(inventory, VERSION, "stable")
                 self.assertEqual(downloads.call_count, 5)
-                sleep.assert_called_once_with(10)
-            with patch.object(version.time, "monotonic", side_effect=[0, 181]), \
+                sleep.assert_called_once_with(30)
+            with patch.object(version.time, "monotonic", side_effect=[0, 1801]), \
                     patch.object(version, "marketplace") as catalog:
                 with self.assertRaisesRegex(RuntimeError, "time limit"):
                     version.verify_marketplace_publication(inventory, VERSION, "stable")
                 catalog.assert_not_called()
+
+
+    def test_postpublish_recovers_from_passing_errors_in_either_phase(self):
+        with extension.workspace() as temporary:
+            inventory = self.publication_fixture(Path(temporary))
+            for phase in ("lookup", "download"):
+                for error in passing_marketplace_errors(package=phase == "download"):
+                    with self.subTest(phase=phase, error=str(error)):
+                        catalog_replies = [error, entries()] if phase == "lookup" else [entries(), entries()]
+                        package_replies = [error, *([None] * 4)] if phase == "download" else [None] * 4
+                        log = io.StringIO()
+                        with patch.object(version, "marketplace", side_effect=catalog_replies) as catalog, \
+                                patch.object(version, "verify_marketplace_package", side_effect=package_replies) as download, \
+                                patch.object(version.time, "sleep") as sleep, redirect_stdout(log):
+                            version.verify_marketplace_publication(inventory, VERSION, "stable")
+                        sleep.assert_called_once_with(30)
+                        self.assertEqual(catalog.call_count, 2)
+                        self.assertEqual(download.call_count, len(package_replies))
+                        self.assertIn(f"{type(error).__name__}: {error}", log.getvalue())
+
+    def test_postpublish_does_not_blame_an_early_error_for_missing_packages(self):
+        with extension.workspace() as temporary:
+            inventory = self.publication_fixture(Path(temporary))
+            now = [0]
+            def advance(seconds):
+                now[0] += seconds
+            passing = version.HTTPError("url", 503, "unavailable", {}, None)
+            replies = [passing, *([entries("0.0.9")] * 60)]
+            with patch.object(version, "marketplace", side_effect=replies), \
+                    patch.object(version.time, "monotonic", side_effect=lambda: now[0]), \
+                    patch.object(version.time, "sleep", side_effect=advance), \
+                    redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(RuntimeError, "did not propagate") as failure:
+                    version.verify_marketplace_publication(inventory, VERSION, "stable")
+            self.assertNotIn("503", str(failure.exception))
+
+    def test_postpublish_names_missing_packages_and_last_error_at_the_limit(self):
+        with extension.workspace() as temporary:
+            inventory = self.publication_fixture(Path(temporary))
+            for phase in ("lookup", "download"):
+                for error in passing_marketplace_errors(package=phase == "download"):
+                    with self.subTest(phase=phase, error=str(error)):
+                        now = [0]
+                        def advance(seconds):
+                            now[0] += seconds
+                        def fail_in_last_second(*args, **kwargs):
+                            if now[0] == 60:
+                                now[0] += kwargs["timeout"]
+                            raise error
+                        catalog_outcome = fail_in_last_second if phase == "lookup" else lambda **_: entries(platforms=PLATFORMS[:1])
+                        with patch.object(version, "marketplace", side_effect=catalog_outcome) as catalog, \
+                                patch.object(version, "verify_marketplace_package", side_effect=fail_in_last_second) as download, \
+                                patch.object(version.time, "monotonic", side_effect=lambda: now[0]), \
+                                patch.object(version.time, "sleep", side_effect=advance) as sleep, \
+                                redirect_stdout(io.StringIO()):
+                            with self.assertRaisesRegex(RuntimeError, "time limit") as failure:
+                                version.verify_marketplace_publication(inventory, VERSION, "stable", timeout=61)
+                        self.assertEqual((catalog.call_count, sleep.call_count, now[0]), (3, 2, 61))
+                        self.assertEqual(download.call_count, 0 if phase == "lookup" else 3)
+                        self.assertIn(", ".join(sorted(PLATFORMS)), str(failure.exception))
+                        self.assertIn(f"{type(error).__name__}: {error}", str(failure.exception))
+
+    def test_postpublish_fails_immediately_on_permanent_transport_errors(self):
+        certificate = ssl.SSLCertVerificationError("untrusted certificate")
+        immediate = (
+            certificate, URLError(certificate),
+            *(version.HTTPError("url", code, "permanent error", {}, None)
+              for code in (400, 401, 403, 410, 451)),
+        )
+        with extension.workspace() as temporary:
+            inventory = self.publication_fixture(Path(temporary))
+            for phase, errors in (
+                ("lookup", (*immediate, version.HTTPError("url", 404, "missing lookup", {}, None))),
+                ("download", immediate),
+            ):
+                for error in errors:
+                    with self.subTest(phase=phase, error=str(error)):
+                        with patch.object(version, "marketplace", return_value=entries(),
+                                          side_effect=error if phase == "lookup" else None) as catalog, \
+                                patch.object(version, "verify_marketplace_package", side_effect=error) as download, \
+                                patch.object(version.time, "sleep") as sleep:
+                            with self.assertRaises(type(error)):
+                                version.verify_marketplace_publication(inventory, VERSION, "stable")
+                        self.assertEqual(catalog.call_count, 1)
+                        self.assertEqual(download.call_count, 0 if phase == "lookup" else 1)
+                        sleep.assert_not_called()
+
+    def test_postpublish_distinguishes_cut_downloads_from_complete_invalid_archives(self):
+        def http_response(body, length=None, encoding="identity"):
+            headers = f"HTTP/1.1 200 OK\r\nContent-Encoding: {encoding}\r\n"
+            if length is not None:
+                headers += f"Content-Length: {length}\r\n"
+            wire = io.BytesIO(headers.encode("ascii") + b"\r\n" + body)
+            sock = Mock()
+            sock.makefile.return_value = wire
+            response = HTTPResponse(sock)
+            response.begin()
+            return response
+
+        with extension.workspace() as temporary:
+            inventory = self.publication_fixture(Path(temporary))
+            url = "url?targetPlatform=" + PLATFORMS[0]
+            archive = self.served(inventory, url).getvalue()
+            compressed = version.gzip.compress(archive)
+            for cut in (
+                http_response(archive[:len(archive) // 2], len(archive)),
+                http_response(compressed[:len(compressed) // 2], len(compressed), "gzip"),
+                http_response(compressed[:-8], encoding="gzip"),
+            ):
+                with self.subTest(headers=dict(cut.headers)):
+                    with patch.object(version, "marketplace", return_value=entries()) as catalog, \
+                            patch.object(version, "urlopen", side_effect=[
+                                cut, *(self.served(inventory, f"url?targetPlatform={name}") for name in PLATFORMS[1:]),
+                                http_response(compressed, len(compressed), "gzip")]) as download, \
+                            patch.object(version.time, "sleep") as sleep, redirect_stdout(io.StringIO()):
+                        version.verify_marketplace_publication(inventory, VERSION, "stable")
+                    self.assertEqual((catalog.call_count, download.call_count), (2, 5))
+                    sleep.assert_called_once_with(30)
+            wrong = b"this complete file is still not a ZIP"
+            with patch.object(version, "marketplace", return_value=entries()) as catalog, \
+                    patch.object(version, "urlopen", return_value=http_response(wrong, len(wrong))) as download, \
+                    patch.object(version.time, "sleep") as sleep:
+                with self.assertRaises(zipfile.BadZipFile):
+                    version.verify_marketplace_publication(inventory, VERSION, "stable")
+            self.assertEqual((catalog.call_count, download.call_count), (1, 1))
+            sleep.assert_not_called()
 
     def test_github_plan_reads_a_published_release(self):
         complete, _ = fixtures.release()
