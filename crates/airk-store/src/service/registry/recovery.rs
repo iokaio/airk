@@ -385,6 +385,70 @@ mod tests {
         ))
     }
     #[test]
+    fn damaged_selection_rebuild_can_requeue_only_its_first_claim() -> Result<()> {
+        let (root, mut registry, lease, key) = fixture()?;
+        let project = lease.identity().0;
+        let service = nonce(1);
+        let job = registry.enqueue(project, nonce(3), &key, JobKind::Rebuild)?;
+        let first = registry.claim_job_id(&lease, job.id)?.unwrap();
+        assert_eq!((first.state, first.attempts), (JobState::Running, 1));
+        assert!(registry.requeue_damaged_selection_rebuild(&lease, job.id, service, digest(8))?);
+        let queued = registry.job(job.id)?;
+        assert_eq!((queued.state, queued.attempts), (JobState::Pending, 1));
+
+        drop(lease);
+        drop(registry);
+        let mut registry = ServiceRegistry::open(root.path(), service)?;
+        let mut successor = ProjectLease::acquire(root.path(), project)?;
+        registry.admit_worker(&mut successor)?;
+        let restarted = registry.claim_job_id(&successor, job.id)?.unwrap();
+        assert_eq!(
+            (restarted.state, restarted.attempts),
+            (JobState::Running, 2)
+        );
+        assert!(
+            !registry.requeue_damaged_selection_rebuild(&successor, job.id, service, digest(8))?,
+            "a second report of selection damage requeued the same job"
+        );
+        let still_running = registry.job(job.id)?;
+        assert_eq!(
+            (still_running.state, still_running.attempts),
+            (JobState::Running, 2)
+        );
+        assert!(registry.next_pending_job(project)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn damaged_selection_report_cannot_requeue_a_rebuild_with_a_cancellation_request() -> Result<()>
+    {
+        let (_root, mut registry, lease, key) = fixture()?;
+        let project = lease.identity().0;
+        let service = nonce(1);
+        let job = registry.enqueue(project, nonce(3), &key, JobKind::Rebuild)?;
+        let first = registry.claim_job_id(&lease, job.id)?.unwrap();
+        assert_eq!((first.state, first.attempts), (JobState::Running, 1));
+
+        assert_eq!(
+            registry.request_user_cancellation(job.id)?.state,
+            JobState::Running
+        );
+        assert!(registry.cancellation_requested(job.id)?);
+        assert!(
+            !registry.requeue_damaged_selection_rebuild(&lease, job.id, service, digest(8))?,
+            "reported selection damage requeued a rebuild after its cancellation request"
+        );
+        assert_eq!(registry.job(job.id)?.state, JobState::Running);
+        assert!(registry.next_pending_job(project)?.is_none());
+
+        registry.complete_job(&lease, job.id, JobOutcome::Canceled)?;
+        let canceled = registry.job(job.id)?;
+        assert_eq!((canceled.state, canceled.attempts), (JobState::Canceled, 1));
+        assert_eq!(canceled.outcome, Some(JobOutcome::Canceled));
+        Ok(())
+    }
+
+    #[test]
     fn deferred_job_keeps_receipt_survives_restart_and_waiting_does_not_consume_attempts()
     -> Result<()> {
         let (root, mut registry, lease, key) = fixture()?;

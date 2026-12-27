@@ -429,6 +429,90 @@ fn review_retirement(fixture: &Fixture) -> Result<RetirementReport> {
 }
 
 #[test]
+fn reviewed_retirement_keeps_an_unproved_copy_on_its_list() -> Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.rebuild(2)?;
+    let old = fixture.collection.slot(slot(1));
+    fs::remove_file(old.join("current-owner.json"))?;
+    fs::remove_file(old.join(crate::index::DATABASE_FILE))?;
+    let objects = old.join("objects/sources");
+    fs::create_dir_all(&objects)?;
+    let object = objects.join(format!("{:064x}", 8));
+    fs::write(&object, b"preserve unproved object")?;
+    let manifest = fixture.collection.directory.join("active.json");
+    let reviewed = fs::read(&manifest)?;
+
+    let error = review_retirement(&fixture)
+        .err()
+        .context("reviewed cleanup forgot an unproved copy")?;
+    let message = format!("{error:#}");
+    assert!(
+        message.contains("retired slot no longer proves index ownership")
+            && message.contains(&old.display().to_string()),
+        "{message}"
+    );
+    assert_eq!(fs::read(&manifest)?, reviewed);
+    assert_eq!(fs::read(&object)?, b"preserve unproved object");
+    fixture.healthy_unchanged()
+}
+
+#[test]
+fn reviewed_retirement_leaves_a_copy_with_the_wrong_owner_file() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let foreign = Fixture::new()?;
+    fixture.rebuild(2)?;
+    let old = fixture.collection.slot(slot(1));
+    let owner = old.join("current-owner.json");
+    let database = old.join(crate::index::DATABASE_FILE);
+    let original = fs::read(&database)?;
+    let manifest = fixture.collection.directory.join("active.json");
+    let reviewed = fs::read(&manifest)?;
+
+    for (identity, source) in [
+        ("another folder", foreign.collection.slot(slot(1))),
+        ("another copy", fixture.collection.slot(slot(2))),
+    ] {
+        let foreign_owner = fs::read(source.join("current-owner.json"))?;
+        fs::write(&owner, &foreign_owner)?;
+        assert!(
+            review_retirement(&fixture).is_err(),
+            "reviewed cleanup accepted an owner file from {identity}"
+        );
+        assert_eq!(fs::read(&owner)?, foreign_owner);
+        assert_eq!(fs::read(&database)?, original);
+        assert_eq!(fs::read(&manifest)?, reviewed);
+    }
+    fixture.healthy_unchanged()
+}
+
+#[test]
+fn reviewed_retirement_keeps_older_airx_without_an_owner_file() -> Result<()> {
+    for version in [2, 4] {
+        let fixture = Fixture::new()?;
+        fixture.rebuild(2)?;
+        let old = fixture.collection.slot(slot(1));
+        let database = old.join(crate::index::DATABASE_FILE);
+        let index = rusqlite::Connection::open(&database)?;
+        index.pragma_update(None, "user_version", version)?;
+        index.pragma_update(None, "application_id", 0x4149_5258)?;
+        drop(index);
+        fs::remove_file(old.join("current-owner.json"))?;
+        let original = fs::read(&database)?;
+        let manifest = fixture.collection.directory.join("active.json");
+        let reviewed = fs::read(&manifest)?;
+
+        assert!(
+            review_retirement(&fixture).is_err(),
+            "reviewed cleanup accepted AIRX version {version} without an owner file"
+        );
+        assert_eq!(fs::read(&database)?, original);
+        assert_eq!(fs::read(&manifest)?, reviewed);
+        fixture.healthy_unchanged()?;
+    }
+    Ok(())
+}
+
+#[test]
 fn reviewed_retirement_keeps_its_receipt_on_refusal_and_a_later_rebuild_can_publish() -> Result<()>
 {
     let fixture = Fixture::new()?;
