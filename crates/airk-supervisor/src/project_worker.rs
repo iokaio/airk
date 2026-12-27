@@ -1353,6 +1353,7 @@ pub(crate) async fn serve(
                 let mut source_in_use = false;
                 let mut verify_admission = None;
                 let mut completed_maintenance = None;
+                let mut applying_source_policy = false;
                 let mut failure_detail = None;
                 let mut oversized_index = None;
                 // The exclusions of a scan of the whole folder that completed.
@@ -1392,6 +1393,10 @@ pub(crate) async fn serve(
                             let mut work = registry
                                 .configuration_work(job.id)?
                                 .context("configuration work missing")?;
+                            applying_source_policy = matches!(
+                                work.request.configuration,
+                                airk_core::service_configuration::ProjectConfiguration::ApplySourcePolicy { .. }
+                            );
                             ensure!(
                                 work.engine == init.engine,
                                 airk_kernel::service_configuration::ConfigurationChanged
@@ -1963,6 +1968,11 @@ pub(crate) async fn serve(
                                 code
                             } else if error.is::<airk_store::current::CurrentReadContention>()
                                 || error.is::<airk_store::current::CurrentOpenContention>()
+                                || (applying_source_policy
+                                    && matches!(
+                                        error.downcast_ref::<airk_store::current::CurrentGateContention>(),
+                                        Some(airk_store::current::CurrentGateContention::Readers)
+                                    ))
                             {
                                 "current_database_admission_busy"
                             } else if error.is::<airk_store::quota::QuotaContention>() {

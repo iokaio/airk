@@ -188,6 +188,14 @@ When the folder is gone but the folder above it is still there, AIRK removes it 
 
 **Status.** Open in 1.10.4.
 
+### An exclusion can stop while AIRK is still reading the folder
+
+**Affects:** 1.10.3, on all platforms, and in rare cases 1.10.4. If a search or another read of the folder is still running when AIRK applies an exclusion, the exclusion can stop. This can also happen with an exclusion that AIRK adds by itself. The folder then cannot be searched, its status is not available, and further changes to it are refused. The excluded files stay hidden.
+
+**Workaround.** Run `airk index refresh --in folder:<name>`. AIRK applies the exclusion again.
+
+**Status.** Improved in 1.10.4. AIRK now tries up to three times, over about 10 seconds. Only a read that runs longer than that can still stop the exclusion. The workaround is the same.
+
 ### An index with about 50 automatic exclusions cannot always move
 
 **Affects:** 1.10.3, an index out of which AIRK left about 50 subfolders because of the size, when the path of the source folder is long. AIRK refuses to move the index with `index_setup_too_many_exclusions` and changes nothing.

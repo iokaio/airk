@@ -29,6 +29,7 @@ GPT-6.3 Astra and Fable 5.2 investigated the reports, tried solutions and checke
 | G13 | Known issue, older than 1.10.3 | A Git worktree or submodule cannot be indexed with an exclusion | 2 | Committed. Accepted by its reviewer on Windows. Linux and the Mac on the committed source are open |
 | G14 | Known issue of 1.10.3 | The message for reads during a folder change does not say that trying again helps | 2 | Committed. The code is accepted by its reviewer on Windows. A read over HTTP that is already running can still be cut without a message, which is a known issue |
 | G15 | [Decision 203](../workbench-v2/decisions.md#decision-203--what-1103-leaves-for-1104) | Four small faults of the 1.10.3 review | 1 and 2 | Committed. Accepted by their reviewers |
+| G16 | Found in the review of G14, older than 1.10.4 | An exclusion stops while the folder is still being read | 2 | Committed. Accepted by its reviewer on Windows. Linux and the Mac are open |
 
 For G9 to G15 the owner approved the new windows and texts in advance on 26 December 2026. They have not seen the pictures yet.
 
@@ -138,6 +139,19 @@ The known issues of 1.10.3 name six faults that are planned for 1.10.4. On 26 De
 - The owner sees new windows and texts. The known issues, Help and contracts follow each correction.
 
 **Not in 1.10.4:** taking over an installation without any record of it, which was planned together with G11 but was never announced.
+
+## G16: An exclusion while the folder is being read
+
+**Cause.** AIRK applies an exclusion only when nobody reads the previous index. If a read was still running, the job failed at once and nothing repeated it. The folder then stayed unavailable and refused further changes until a refresh. AIRK 1.10.3 has the same fault. The reviewer met it in 13 of 15 rounds without the correction and in none of 15 with it.
+
+**Result.** AIRK tries the same exclusion again, three times in all, over about 10 seconds. The excluded files stay hidden during that time.
+
+**Acceptance**
+
+- A read that ends in time no longer stops an exclusion. The same job finishes, without a refresh.
+- The attempts end at three and do not use up the budget of the folder for ordinary indexing.
+- While the job waits, no search, read, tree or agent tool returns an excluded file.
+- [Known issues](../../releases/known-issues.md#an-exclusion-can-stop-while-airk-is-still-reading-the-folder) says what remains: a read that runs longer than that.
 
 ## Before a release
 

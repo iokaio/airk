@@ -946,7 +946,36 @@ fn publication_retries_keep_exact_cursor_revision_and_retained_bytes() -> Result
         "read-retry",
     )?
     .selected_store()?;
-    let held = store.lock()?;
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(5);
+    let initial_backoff = Duration::from_millis(1);
+    let mut backoff = initial_backoff;
+    // A worker may take the writer for follow-up maintenance after the index job settles.
+    let held = loop {
+        match store.lock() {
+            Ok(writer) => break writer,
+            Err(error)
+                if matches!(
+                    error.downcast_ref::<std::fs::TryLockError>(),
+                    Some(std::fs::TryLockError::WouldBlock)
+                ) =>
+            {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                std::thread::park_timeout(backoff.min(remaining));
+                if Instant::now() >= deadline {
+                    return Err(error).context("waiting for the fixture's index writer");
+                }
+                backoff = (backoff * 2).min(Duration::from_millis(25));
+            }
+            Err(error) => return Err(error),
+        }
+    };
+    if backoff > initial_backoff {
+        eprintln!(
+            "fixture writer became available after {:?}",
+            started.elapsed()
+        );
+    }
     assert!(store.lock().is_err(), "the writer lock was not held");
     fs::write(root.path().join("one.txt"), b"LIVE_UNINDEXED_SENTINEL\n")?;
     let next = service

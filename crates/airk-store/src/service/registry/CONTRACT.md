@@ -1032,6 +1032,9 @@ reviewed folder changes (`ChangeIndexPolicy`, `BeginIndexSourceChange`, and
   (`recover_committed_jobs` resets interrupted exclusions to `pending` up to 3
   attempts, then `failed` with `configuration_outcome_unknown_reinspect`),
   watchdog drain, and folder removal (`RetireIndex`) remain unaffected.
+  A retained reader that blocks the native publication gate defers the same
+  exclusion job using its existing three-attempt budget. The accepted deny and
+  operation identity stay in force while the worker waits for another attempt.
 - **Settings diagnosis (Decision 205).** Setup may inspect an existing private
   control directory without creating ownership files or opening the source
   database for write. Match all existing service and worker locks and the

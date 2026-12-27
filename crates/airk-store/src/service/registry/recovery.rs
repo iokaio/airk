@@ -1343,14 +1343,14 @@ impl ServiceRegistry {
             JobKind::Index | JobKind::Reconcile | JobKind::Recover
         ) || (job.kind == JobKind::Configure
             && (config_work.as_ref().is_some_and(|w| w.request.prepare)
-                || (is_apply_source_policy && code == "work_stalled")));
+                || (is_apply_source_policy
+                    && matches!(code, "work_stalled" | "current_database_admission_busy"))));
         let canceled:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM service_job_cancellation WHERE job=?1) OR NOT EXISTS(SELECT 1 FROM projects WHERE binding=?2 AND registered=1)",params![id.to_string(),job.project.to_string()],|r|r.get(0))?;
         if !safe || canceled || job.attempts >= limit {
             return Ok(false);
         }
-        // C5: ApplySourcePolicy work_stalled counts only the policy job's own
-        // attempts (up to 3 in all) and neither reads nor charges the shared
-        // work:{project} recovery budget.
+        // Retrying an accepted exclusion charges only its own attempts (up to
+        // three in all). It does not share the folder's scan recovery budget.
         if !is_apply_source_policy {
             // Source edits can create new jobs; they cannot replenish a failure budget.
             let scope = format!("work:{}", job.project);

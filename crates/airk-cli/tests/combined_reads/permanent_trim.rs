@@ -1079,3 +1079,78 @@ async fn t07_permanent_restriction_hides_whether_unsupported_inputs_exist() -> R
     assert_eq!(run(false).await?, run(true).await?);
     Ok(())
 }
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+#[tokio::test]
+async fn an_exclusion_retries_after_a_retained_reader_drains() -> Result<()> {
+    let f = Fixture::new(true)?;
+    let registration = &f.registrations[2];
+    let root = Path::new(&registration.root);
+    let folder = f.indexes[2].to_string();
+    let blocked = root.join("private/hidden.rs");
+    fs::write(
+        &blocked,
+        "// P9_BLOCKED_SENTINEL\npub fn hiddenneedle() {}\n",
+    )?;
+    airk_kernel::Kernel::open_service_collection(
+        root,
+        Some(registration.data_root.clone().into()),
+        &registration.collection,
+    )?
+    .index()?;
+
+    let service = f.start().await?;
+    let read =
+        json!({"op":"read","input":{"path":"private/hidden.rs","lines":{"start":1,"end":2}}});
+    let before = common::native::owner_evidence(&f.control, &folder, read.clone(), None, None)
+        .await?
+        .map_err(|error| anyhow::anyhow!("unexcluded source unavailable: {error:?}"))?;
+    assert!(serde_json::to_string(&before)?.contains("P9_BLOCKED_SENTINEL"));
+    let draft = policy_draft(&f, 81, trim_selector()).await?;
+    let selected = airk_store::service::collection::Collection::existing(
+        Path::new(&registration.data_root),
+        &registration.root,
+        &registration.collection,
+    )?
+    .select()?;
+    let current = selected
+        .store
+        .current_scope(&registration.root, &registration.collection)?
+        .context("fixture publication")?;
+    let retained = selected.store.current_read(&current)?;
+    drop(selected);
+    apply_policy(&f, &draft).await?;
+
+    use airk_core::service::JobState;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let (policy, first_attempt) = loop {
+        let registry = ServiceRegistry::open_saved(&f.control)?;
+        let policy = registry
+            .catalog_policy_status(f.indexes[2])?
+            .context("accepted policy receipt")?;
+        let job = registry.job(policy.job)?;
+        if job.attempts > 0 && job.state != JobState::Running {
+            break (policy, job);
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "the exclusion was never attempted: {job:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    drop(retained);
+
+    assert_eq!(
+        first_attempt.state,
+        JobState::Pending,
+        "transient publication contention ended the exclusion instead of deferring the same job"
+    );
+    let applied = wait_policy(&f).await?;
+    assert_eq!(applied.job, first_attempt.id);
+    assert_eq!(applied.operation_id, policy.operation_id);
+    assert_eq!(applied.policy, policy.policy);
+    assert!(applied.application.is_some());
+    assert!(blocked.is_file());
+    drop(service);
+    Ok(())
+}

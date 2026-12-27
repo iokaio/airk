@@ -1854,7 +1854,7 @@ fn b5_apply_source_policy_work_stalled_retries_across_cooperative_and_forced_sto
     let claimed1 = registry.claim_job_id(&lease1, job_id)?.unwrap();
     assert_eq!(claimed1.attempts, 1);
     assert_eq!(claimed1.retry, Some(JobRetry::Automatic));
-    // Non-work_stalled codes must NOT be widened to defer ApplySourcePolicy.
+    // A full disk still does not defer ApplySourcePolicy.
     assert!(
         !registry.defer_job_failure(
             &lease1,
@@ -1863,7 +1863,7 @@ fn b5_apply_source_policy_work_stalled_retries_across_cooperative_and_forced_sto
             &crate::service::registry::RecoveryCondition::Delay,
             1_000,
         )?,
-        "B5: non-work_stalled failure codes must not defer ApplySourcePolicy"
+        "B5: filesystem_storage_full must not defer ApplySourcePolicy"
     );
     // Cooperative work_stalled on attempt 1 MUST defer (keep same job pending).
     assert!(
@@ -2010,6 +2010,11 @@ fn b5_apply_source_policy_work_stalled_retries_across_cooperative_and_forced_sto
 #[test]
 fn c5_exclusion_attempts_are_independent_of_work_budget_console_limit_is_3_and_waiting_retry_is_automatic()
 -> Result<()> {
+    assert_exclusion_attempt_budget("work_stalled")?;
+    assert_exclusion_attempt_budget("current_database_admission_busy")
+}
+
+fn assert_exclusion_attempt_budget(code: &str) -> Result<()> {
     use airk_core::service_progress::{JobRetry, WorkPhase, WorkProgress};
     let (_temp, mut registry, trim_request) = fixture()?;
     let id = index(&trim_request);
@@ -2080,7 +2085,7 @@ fn c5_exclusion_attempts_are_independent_of_work_budget_console_limit_is_3_and_w
         "C5: new policy job must report retry=Automatic regardless of prior Index work: budget"
     );
 
-    // Attempt 1: cooperative work_stalled -> MUST defer, leaving work:{project} == 2 untouched!
+    // Attempt 1 defers without changing the shared folder budget.
     let mut lease1 = crate::service::ProjectLease::acquire(&registry.root, binding)?;
     registry.admit_worker(&mut lease1)?;
     let a1 = registry.claim_job_id(&lease1, policy_job_id)?.unwrap();
@@ -2090,16 +2095,16 @@ fn c5_exclusion_attempts_are_independent_of_work_budget_console_limit_is_3_and_w
         registry.defer_job_failure(
             &lease1,
             policy_job_id,
-            "work_stalled",
+            code,
             &crate::service::registry::RecoveryCondition::Delay,
             10_000,
         )?,
-        "C5: policy attempt 1 stall must defer despite pre-charged work: budget"
+        "C5: policy attempt 1 with {code} must defer despite the pre-charged folder budget"
     );
     assert_eq!(
         work_failures(&registry)?,
         2,
-        "C5: policy stall must not charge work: budget"
+        "C5: policy retry for {code} must not charge the folder budget"
     );
     let obs1 = registry.recovery_observations(binding)?;
     let stall_obs1 = obs1
@@ -2108,7 +2113,7 @@ fn c5_exclusion_attempts_are_independent_of_work_budget_console_limit_is_3_and_w
         .expect("policy recovery observation");
     assert_eq!(
         stall_obs1.limit, 3,
-        "C5: console limit for policy work_stalled must be 3"
+        "C5: console limit for {code} must be 3"
     );
     assert_eq!(stall_obs1.attempts, 1);
     let waiting_after1 = registry.job(policy_job_id)?;
@@ -2205,19 +2210,20 @@ fn c5_exclusion_attempts_are_independent_of_work_budget_console_limit_is_3_and_w
         (3, 3),
         "C5: attempt 3 must show 3 of 3, never 3 of 2"
     );
-    assert!(!registry.defer_job_failure(
-        &lease3,
-        policy_job_id,
-        "work_stalled",
-        &crate::service::registry::RecoveryCondition::Delay,
-        30_000,
-    )?);
+    assert!(
+        !registry.defer_job_failure(
+            &lease3,
+            policy_job_id,
+            code,
+            &crate::service::registry::RecoveryCondition::Delay,
+            30_000,
+        )?,
+        "C5: the third attempt with {code} must exhaust the policy job"
+    );
     registry.complete_job(
         &lease3,
         policy_job_id,
-        JobOutcome::Failed {
-            code: "work_stalled".into(),
-        },
+        JobOutcome::Failed { code: code.into() },
     )?;
     drop(lease3);
 
