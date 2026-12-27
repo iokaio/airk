@@ -106,7 +106,7 @@ The full table of words is in [words.md](words.md). JSON, agent replies and stor
 - The name of the system is part of each download link, also for a screen reader.
 - The page works without scripts, and then highlights nothing. It sends nothing and asks no other server. All downloads stay visible on every computer.
 - An unknown system, a phone or a wrong guess hides nothing and says nothing false.
-- The owner sees pictures for Windows, Mac and Linux before it is done. The page goes live only with a release.
+- The owner sees pictures for Windows, Mac and Linux before it is done. The page goes live when the release pull request is merged, shortly before the new files are published. It must therefore be right for the release published before it as well.
 
 ## Before a release
 
