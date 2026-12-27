@@ -72,11 +72,9 @@ class ReleaseFiles(unittest.TestCase):
             with self.subTest(tag=tag):
                 item, record = release(**options)
                 html = site.render_downloads(site.select_releases([item], lambda _: record))
-                self.assertEqual([html.count(f">{text} <span") for text in
-                                  ("Download VSIX", "Download installer", "Download ZIP")], [4, 4, 4])
                 self.assertEqual([html.count(f"<h5>{name}</h5>") for name in
                                   ("VS Code package", "Installer", "Portable ZIP")], [4, 4, 4])
-                cards = html.split('<article class="download-card">')[1:]
+                cards = html.split('<article class="download-card"')[1:]
                 self.assertEqual(len(cards), 4)
                 # No package depends on another one, so a card has choices and no numbered steps.
                 self.assertNotIn("Step ", html)
@@ -95,6 +93,26 @@ class ReleaseFiles(unittest.TestCase):
                 self.assertIn("The VS Code package and the installer share one AIRK installation. Use either first.", html)
                 self.assertNotIn("not verified", html)
                 self.assertNotIn("airk-1.10.0.vsix", html)
+
+    def test_download_choices_name_their_system_for_current_and_next_release(self):
+        platforms = (("win32", "Windows x64"), ("darwin", "macOS Apple silicon"),
+                     ("darwin", "macOS Intel x64"), ("linux", "Linux x64"))
+        for version in ("1.10.3", "1.10.4"):
+            with self.subTest(version=version):
+                item, record = release(version=version)
+                html = site.render_downloads(site.select_releases([item], lambda _: record))
+                cards = html.split('<article class="download-card"')[1:]
+                self.assertEqual(len(cards), len(platforms))
+                for (platform, where), card in zip(platforms, cards):
+                    self.assertTrue(card.startswith(f' data-download-platform="{platform}"'))
+                    for label in ("Download VSIX", "Download installer", "Download ZIP"):
+                        button = f"{label} for {where}"
+                        self.assertIn(f">{button} <span", card)
+                        self.assertIn(f'aria-label="{button} (stable)"', card)
+                    self.assertIn(f">Build record for {where}</a>", card)
+                    self.assertIn(f">Developer native payload for {where}</a>", card)
+                    self.assertIn(f">Native payload build and signing record for {where}</a>", card)
+                    self.assertIn(f"/releases/download/v{version}/", card)
 
     def test_assets_without_their_verified_build_record_are_not_advertised(self):
         item, _ = release()
@@ -178,7 +196,7 @@ class BuiltPage(unittest.TestCase):
             output = Path(temporary) / "site"
             site.build([item], output, lambda _: record, fetch_screenshot=fetch, published_tag="v1.10.0")
             self.assertEqual({path.name for path in output.iterdir()},
-                             {"index.html", "style.css", "favicon.svg", "screenshots", "help"})
+                             {"index.html", "style.css", "favicon.svg", "download-platform.js", "screenshots", "help"})
             self.assertEqual({path.name for path in (output / "screenshots").iterdir()}, set(SCREENSHOTS))
             html = (output / "index.html").read_text(encoding="utf-8")
             for number, name in enumerate(SCREENSHOTS):
@@ -190,6 +208,11 @@ class BuiltPage(unittest.TestCase):
             self.assertIn('alt="AIRK Admin in the browser showing three indexed folders of a fictional payout project"', html)
             self.assertNotIn("<!-- PRODUCT_SCREENSHOTS -->", html)
             self.assertNotIn("placeholder", html.lower())
+            self.assertIn('<script src="./download-platform.js" defer></script>', html)
+            self.assertIn("<strong>About This Mac</strong>", html)
+            self.assertIn("<strong>Chip</strong>", html)
+            self.assertIn("<strong>Processor</strong>", html)
+            self.assertIn('name="description" content="AIRK searches code and documents locally', html)
             self.assertIn("https://airk.ioka.io/", html)
             self.assertIn("Follow your VS Code theme or choose Light or Dark", html)
             self.assertIn("Indexing and search run on your computer.", html)

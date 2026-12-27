@@ -17,11 +17,11 @@ GPT-6.3 Astra and Fable 5.2 investigated the reports, tried solutions and checke
 | G1 | [#25](https://github.com/iokaio/airk-feedback/issues/25) | macOS blocks the installer | 1 | The app works on the Mac Neo. Its window is being reworked, and five findings of the review are being corrected |
 | G2 | [#26](https://github.com/iokaio/airk-feedback/issues/26) | `airk` is not found in new Terminal windows | 1 | Committed. Accepted by its reviewer and by the owner. An installation from the finished image is open |
 | G3 | Found in the tests | Removal succeeds and then says that it was refused | 1 | Committed and accepted by its reviewer. The removal on a Mac and on Linux is open |
-| G4 | [#27](https://github.com/iokaio/airk-feedback/issues/27) | **Copy location** gives no confirmation | 2 | In review for the second time. The owner approved the pictures and words |
-| G5 | [#28](https://github.com/iokaio/airk-feedback/issues/28) | "Unknown" after a refresh | 2 | In review for the second time. The owner approved the pictures and words |
-| G6 | [#29](https://github.com/iokaio/airk-feedback/issues/29) | A refresh does not say what it did | 2 | In review for the second time. The owner approved the pictures and words. The Map change part was fixed in 1.10.3 |
-| G7 | Every 1.10 release so far | The Marketplace check fails although the release succeeds | 2 | Written, in review |
-| G8 | Seen on 26 December 2026 | On the downloads page it is easy to take the installer for the wrong system | 2 | In work |
+| G4 | [#27](https://github.com/iokaio/airk-feedback/issues/27) | **Copy location** gives no confirmation | 2 | Committed. Accepted by its reviewer; the owner approved the pictures and words. The installed check is open |
+| G5 | [#28](https://github.com/iokaio/airk-feedback/issues/28) | "Unknown" after a refresh | 2 | Committed. Accepted by its reviewer; the owner approved the pictures and words. The installed check is open |
+| G6 | [#29](https://github.com/iokaio/airk-feedback/issues/29) | A refresh does not say what it did | 2 | Committed. Accepted by its reviewer; the owner approved the pictures and words. The installed check is open. The Map change part was fixed in 1.10.3 |
+| G7 | Every 1.10 release so far | The Marketplace check fails although the release succeeds | 2 | Corrected after its review, last check running |
+| G8 | Seen on 26 December 2026 | On the downloads page it is easy to take the installer for the wrong system | 2 | Committed. Accepted by its reviewer after small corrections. The answer of the owner to the pictures is open |
 
 ## G1: A signed installer app for the Mac
 

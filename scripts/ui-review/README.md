@@ -11,6 +11,10 @@ These scripts use the browser pages the way a person does: they press visible co
 | `admin-captures.mjs`, `workbench-captures.mjs` | Pictures of each designed view, wide and narrow, light and dark, from fictional replies |
 | `usage-captures.mjs` | Browser and VS Code Management Usage captures at 1440 × 960 and 390 × 960, using the Payments study |
 
+## Downloads page
+
+Run `node scripts/tests/downloads-site-browser.mjs <built-downloads-directory>` to check the built page with desktop and mobile browser profiles and with scripts disabled. The check opens a local HTTP fixture and verifies that it requests only static assets. Add `--pictures <existing-directory>` for the Windows, Mac and Linux captures. For a build of the page before platform suggestions, use `--baseline <existing-directory>` to capture its common view.
+
 ## The browser journey
 
 The journey adds the folders of a fictional payout investigation in Admin, makes a group, finds and maps evidence, compares a cited passage with its file, joins short pages, opens a workbook cell and compares the results with the command line. It adds and renames source files to check that nothing is claimed before a refresh. It moves one index to other storage. It then works by keyboard at 200 percent and in high contrast, shares a folder with AI agents and withdraws it again, removes a folder, installs two skills in a private profile and removes one, signs out, and ends with a stopped service. At each step it reads what the page says.

@@ -92,7 +92,11 @@ nav a:hover { text-decoration: underline; }
 .release-heading > p { font-size: .8rem; color: var(--muted); }
 .download-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .download-card { border: 1px solid var(--line); border-top: 2px solid var(--accent); padding: 22px; background: white; display: flex; flex-direction: column; }
-.os-mark { font: 12px var(--mono); margin-bottom: 35px; color: var(--muted); }
+.download-card.is-suggested { border-color: var(--link); box-shadow: inset 0 0 0 1px var(--link); background: #f2f8f8; }
+.download-card-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 35px; min-height: 22px; }
+.os-mark { font: 12px var(--mono); color: var(--muted); }
+.download-suggestion { padding: 2px 6px; border: 1px solid var(--link); color: var(--link); font-size: .68rem; font-weight: 650; line-height: 1.4; }
+.mac-download-help { margin: 0 0 18px; color: var(--muted); font-size: .85rem; }
 .download-card p { font-size: .85rem; color: var(--muted); margin: 6px 0 22px; }
 .download-card .button { margin-top: auto; padding: 11px 13px; font-size: .8rem; }
 .download-card .native-link { font-size: .75rem; margin-top: 14px; text-align: center; }
@@ -218,3 +222,24 @@ code { font-family: var(--mono); font-size: .9em; }
 @media (max-width: 1100px) { .feature-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 760px) { .preview-grid.preview-grid { grid-template-columns: 1fr; } }
 @media (max-width: 520px) { .feature-list { grid-template-columns: 1fr; } }
+
+@media (width > 800px) {
+  @supports (grid-template-rows: subgrid) {
+    .download-grid { row-gap: 0; }
+    .download-card,
+    .package-choice,
+    .download-card .file-list,
+    .file-list li {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: subgrid;
+    }
+    /* Card heading, system and architecture, then three five-row packages and two two-row records. */
+    .download-card { grid-row: span 22; }
+    .package-choice { grid-row: span 5; }
+    .download-card .button { margin-top: 0; }
+    .download-card .file-list { grid-row: span 4; row-gap: 0; }
+    .file-list li { grid-row: span 2; }
+    .file-list li + li { padding-top: 10px; }
+  }
+}
