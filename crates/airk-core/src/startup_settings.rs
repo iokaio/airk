@@ -23,7 +23,7 @@ pub fn startup_refusal_guidance(code: &str) -> Option<&'static str> {
         "review_changed" => "The setting changed. Review it again.",
         "review_expired" => "This review expired. Review the setting again.",
         "login_startup_in_use" => {
-            "AIRK was started at sign-in. Run airk service stop, then airk service start, then airk service settings --login off."
+            "AIRK was started at sign-in. To turn this off, run `airk service settings --login off`. AIRK then restarts once."
         }
         "login_startup_not_installed" => {
             "This service does not run from an AIRK installation's state folder. Open the intended installation to change sign-in startup."

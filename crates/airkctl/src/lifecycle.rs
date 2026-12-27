@@ -29,7 +29,18 @@ fn unknown(code: &str, message: impl Into<String>) -> ErrorLine {
 /// Stop the service owning `control` (or drain it for a restart) and wait for
 /// its process to exit.
 pub fn stop(control: &Path, version: &str, action: LifecycleAction) -> Result<Stopped, ErrorLine> {
-    stop_target(control, version, action, None)
+    stop_target(control, version, action, None, None)
+}
+
+/// As [`stop`], for one instance: another one that answers now is refused
+/// (`service_instance_changed`) and keeps running.
+pub(crate) fn stop_instance(
+    control: &Path,
+    version: &str,
+    action: LifecycleAction,
+    expected: Option<Incarnation>,
+) -> Result<Stopped, ErrorLine> {
+    stop_target(control, version, action, expected, None)
 }
 
 pub(crate) fn stop_portable(
@@ -66,6 +77,7 @@ pub(crate) fn stop_portable(
         &control,
         version,
         LifecycleAction::Stop,
+        None,
         Some(package.service_digest()),
     )?;
     #[cfg(unix)]
@@ -91,6 +103,7 @@ fn stop_target(
     control: &Path,
     version: &str,
     action: LifecycleAction,
+    expected_instance: Option<Incarnation>,
     expected_image: Option<airk_core::identity::Sha256Digest>,
 ) -> Result<Stopped, ErrorLine> {
     let health = if expected_image.is_some() {
@@ -116,6 +129,9 @@ fn stop_target(
         }
         other => return Err(crate::service::refusal(&other)),
     };
+    if expected_instance.is_some_and(|expected| expected != instance) {
+        return Err(crate::service::instance_changed());
+    }
     let (namespace, epoch) = match crate::service::request_fenced(
         control,
         ControlMethod::RequestEpoch,

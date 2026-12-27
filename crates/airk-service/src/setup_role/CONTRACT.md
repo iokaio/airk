@@ -1379,7 +1379,9 @@ so they never interleave with a setup or removal) and call the same
 `ServiceManager::for_installation` identity. Both converge
 (`already_registered`, `absent`). `login_uninstall` refuses
 (`login_startup_in_use`) while the registration's own instance runs, because
-removing it ends that instance, which is the serving service.
+removing it ends that instance, which is the serving service. The refusal comes
+before the full check. `airk service settings --login off` then restarts the
+service once and asks again.
 
 ## T0
 
@@ -1422,8 +1424,20 @@ status|register|unregister [--operation <absolute-original-request>]` runs only
 from the exact placed I4 AIRK.app. A setup request must match the durable active
 owner and original receipt/roots; ordinary service mutations acquire install.lock
 and refuse any unsettled owner. Status cannot authorize mutation. The same
-SMAppService Objective-C bridge validates the exact split plist dictionary;
-legacy managed plists keep their original branch. RequiresApproval is reported
+SMAppService Objective-C bridge validates the exact split plist dictionary for
+the app's own version; its `ProcessType` is `Interactive` from 1.10.4 and
+`Background` before (Decision 209). Legacy managed plists keep their original
+branch. Showing the setting reads the record, the executing path and the bridge;
+every change also verifies signatures, bytes and the app seal. An in-place
+update across the plist change registers an enabled entry again before it
+closes; it may read and register, never unregister. It does not do so when a
+step failed or the requested start did not become healthy. A setup without a
+start (`--no-start`, or a saved Stop) renews too. The receipt step
+`login_registered`/`renewed` keeps a resumed setup from registering twice, and
+`login_failed` keeps the cause of a refusal, while the report names only the
+remedy. A later setup in place renews also when the receipt of the setup that
+placed the present app shows that it did not finish and has no
+`login_registered` step. RequiresApproval is reported
 as consent-required. Setup accepts the Service Management `Submitted` observation
 only for the expected channel, bundle identifier, executable identifier and role
 arguments, with either the current user's running process at the exact installed

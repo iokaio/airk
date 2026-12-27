@@ -613,6 +613,28 @@ pub(crate) fn forget_login(state: &Path, install_id: Incarnation) -> Result<()> 
     airk_installer::service_manager::forget_login_choice(state, &install_id.to_string())
 }
 
+/// Register an entry that is on again, for its changed definition. An entry
+/// that is off, or that the person turned off in System Settings, stays off.
+pub(crate) fn renew_mac_login(
+    airk: &Path,
+    install_id: Incarnation,
+    operation: &Path,
+) -> Result<bool> {
+    renew_enabled(|action| super::mac_login::apply(airk, install_id, action, Some(operation)))
+}
+
+pub(super) fn renew_enabled(
+    login: impl Fn(&str) -> Result<airk_installer::service_manager::MacLoginState>,
+) -> Result<bool> {
+    use airk_installer::service_manager::MacLoginState::Enabled;
+    if login("status")? != Enabled {
+        return Ok(false);
+    }
+    let state = login("register")?;
+    ensure!(state == Enabled, "SMAppService registration is {state:?}");
+    Ok(true)
+}
+
 /// Remove the installation's own login registration; `Err` leaves it.
 pub(crate) fn unregister_login(
     host: Host,
@@ -628,10 +650,12 @@ pub(crate) fn unregister_login(
     );
     if host == Host::Macos {
         use airk_installer::service_manager::MacLoginState::{NotFound, NotRegistered};
-        if matches!(
-            super::mac_login::apply(airk, install_id, "status", operation)?,
-            NotRegistered | NotFound
-        ) {
+        let observed = if operation.is_none() {
+            super::mac_login::status(install_id)?
+        } else {
+            super::mac_login::apply(airk, install_id, "status", operation)?
+        };
+        if matches!(observed, NotRegistered | NotFound) {
             return Ok("absent");
         }
         return match super::mac_login::apply(airk, install_id, "unregister", operation)? {

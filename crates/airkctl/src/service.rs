@@ -167,7 +167,6 @@ impl ServiceControl {
             .ok()
     }
 
-    #[cfg(all(test, windows))]
     pub(crate) fn instance(&self) -> Option<Incarnation> {
         self.instance
     }
@@ -182,7 +181,7 @@ impl From<BoundService> for ServiceControl {
     }
 }
 
-fn instance_changed() -> ErrorLine {
+pub(crate) fn instance_changed() -> ErrorLine {
     refusal(&ControlResponse::Failure {
         code: "service_instance_changed".into(),
     })

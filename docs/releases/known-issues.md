@@ -22,6 +22,14 @@ For maintainers: this page owns the list of open issues, and other pages link to
 
 **Status.** In 1.10.4, macOS normally asks once per location for AIRK itself. A permission you gave another app does not cover AIRK. If macOS cannot ask for AIRK itself, it still asks for the app that started AIRK.
 
+### On a Mac, AIRK is slow after it starts at sign-in
+
+**Affects:** In 1.9.0 through 1.10.3, when Start at sign-in is on, macOS limits AIRK’s speed. Searches and indexing can take several times longer. `airk service settings` can time out, and AIRK Management may be unable to show the sign-in setting.
+
+**Workaround.** After signing in, run `airk service stop` and then `airk service start`.
+
+**Status.** The 1.10.4 update restarts AIRK at full speed and corrects how it starts the next time you sign in.
+
 ### Windows uninstall can stop part way
 
 **Affects:** Windows. The uninstaller reports `inno_program_cleanup_incomplete`.

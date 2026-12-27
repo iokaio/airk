@@ -282,13 +282,69 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
         specification = importlib.util.spec_from_file_location("current_mac_login_builder", script)
         builder = importlib.util.module_from_spec(specification)
         specification.loader.exec_module(builder)
-        expected = (script.parents[1] / "fixtures/split/i4/macos_current_login.plist").read_bytes()
-        resources = builder.macos_bundle_files("1.9.0")
-        self.assertEqual(resources["AIRK.app/Contents/Library/LaunchAgents/io.iokaio.airk.service.stable.plist"], expected)
+        fixtures = script.parents[1] / "fixtures/split/i4"
+        stable = "AIRK.app/Contents/Library/LaunchAgents/io.iokaio.airk.service.stable.plist"
+        for versions, name in (
+            (("1.9.0", "1.10.3"), "macos_login_before_1_10_4.plist"),
+            (("1.10.4", "1.11.0"), "macos_current_login.plist"),
+        ):
+            for version in versions:
+                resources = builder.macos_bundle_files(version)
+                self.assertEqual(resources[stable], (fixtures / name).read_bytes(), version)
         for channel in ("stable", "preview"):
             observed = plistlib.loads(resources[f"AIRK.app/Contents/Library/LaunchAgents/io.iokaio.airk.service.{channel}.plist"])
             self.assertEqual(observed["ProgramArguments"], ["airksvc", "__airk_role", "service-login-current"])
             self.assertEqual(observed["Label"], "io.iokaio.airk.service." + channel)
+
+    @unittest.skipUnless(sys.platform == "darwin", "runs the native macOS sign-in check")
+    def test_mac_app_accepts_its_own_sign_in_entry_and_no_other(self):
+        """The built entry and the check in the app name the same settings."""
+        script = Path(__file__).resolve().parents[1] / "build-service-runtime.py"
+        specification = importlib.util.spec_from_file_location("mac_login_check_builder", script)
+        builder = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(builder)
+        main = """
+#include <stdint.h>
+#include <stdio.h>
+int airk_macos_login(int, int, const char *, const char *, int *, int64_t *);
+int main(int count, char **values) {
+    int observed; int64_t error;
+    int result = count == 2 ? airk_macos_login(0, 1, "io.iokaio.airk.service.stable.plist", values[1], &observed, &error) : 1;
+    printf("%d", result);
+}
+"""
+        source = script.parents[1] / "crates/airk-installer/src/service_manager_macos.m"
+        # Status only: nothing is registered, and the unsigned app is never installed.
+        for version, entry_version, expected in (
+            ("1.10.4", "1.10.4", "0"),
+            ("1.10.4", "1.10.3", "-2"),
+            ("1.10.3", "1.10.3", "0"),
+            ("1.10.3", "1.10.4", "-2"),
+        ):
+            with self.subTest(version=version, entry=entry_version), \
+                    tempfile.TemporaryDirectory(prefix="airk-login-check-") as temporary:
+                # Foundation names a temporary folder without /private.
+                root = Path(os.path.realpath(temporary).removeprefix("/private"))
+                files = builder.macos_bundle_files(version)
+                files.update({
+                    name: data for name, data in builder.macos_bundle_files(entry_version).items()
+                    if "/LaunchAgents/" in name
+                })
+                for name, data in files.items():
+                    (root / name).parent.mkdir(parents=True, exist_ok=True)
+                    (root / name).write_bytes(data)
+                program = root / "AIRK.app/Contents/MacOS/airksvc"
+                program.parent.mkdir(parents=True, exist_ok=True)
+                (root / "main.m").write_text(main, encoding="utf-8")
+                subprocess.run(
+                    ["/usr/bin/clang", "-fobjc-arc", str(root / "main.m"), str(source), "-framework", "Foundation",
+                     "-framework", "ServiceManagement", "-o", str(program)],
+                    check=True, capture_output=True,
+                )
+                observed = subprocess.run(
+                    [str(program), str(root / "AIRK.app")], check=True, capture_output=True, text=True,
+                )
+                self.assertEqual(observed.stdout, expected)
 
     def test_mac_app_says_why_it_asks_for_a_folder(self):
         script = Path(__file__).resolve().parents[1] / "build-service-runtime.py"
@@ -339,7 +395,7 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
         specification = importlib.util.spec_from_file_location("service_runtime_builder", script)
         builder = importlib.util.module_from_spec(specification)
         specification.loader.exec_module(builder)
-        for version, arguments in (("1.8.13", ["airk", "runtime", "login-foreground"]), ("1.8.14", ["airk", "runtime", "login-serve"]), ("1.8.99", ["airk", "runtime", "login-serve"]), ("1.9.0", ["airksvc", "__airk_role", "service-login-current"]), ("1.9.1", ["airksvc", "__airk_role", "service-login-current"])):
+        for version, arguments in (("1.8.13", ["airk", "runtime", "login-foreground"]), ("1.8.14", ["airk", "runtime", "login-serve"]), ("1.8.99", ["airk", "runtime", "login-serve"]), ("1.9.0", ["airksvc", "__airk_role", "service-login-current"]), ("1.9.1", ["airksvc", "__airk_role", "service-login-current"]), ("1.10.4", ["airksvc", "__airk_role", "service-login-current"])):
             resources = builder.macos_bundle_files(version)
             for channel in ("stable", "preview"):
                 name = f"AIRK.app/Contents/Library/LaunchAgents/io.iokaio.airk.service.{channel}.plist"
@@ -347,9 +403,9 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
                 self.assertEqual(definition, {
                     "Label": f"io.iokaio.airk.service.{channel}",
                     "BundleProgram": "Contents/MacOS/" + arguments[0],
-                    "ProgramArguments": arguments if version in ("1.9.0", "1.9.1") else arguments + ["--channel", channel],
+                    "ProgramArguments": arguments if version in ("1.9.0", "1.9.1", "1.10.4") else arguments + ["--channel", channel],
                     "RunAtLoad": True, "KeepAlive": {"SuccessfulExit": False},
-                    "ThrottleInterval": 30, "ProcessType": "Background",
+                    "ThrottleInterval": 30, "ProcessType": "Interactive" if version == "1.10.4" else "Background",
                 })
 
     def test_changed_source_discards_owned_staging_and_preserves_inputs(self):

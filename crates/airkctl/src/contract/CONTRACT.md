@@ -549,7 +549,7 @@ then the best guide for a question with up to four others. Nothing found is
 | `scope_name_unknown`, `scope_name_ambiguous`, `location_not_found`, `rule_not_found`, `invalid_name` | A name, path or rule that does not match one thing |
 | `job_failed`, `job_canceled`, `job_wait_timeout` (retryable), `job_already_finished`, `unknown_job` | Job results |
 | `login_startup_unchanged` | The operating system kept its login setting |
-| `login_startup_in_use` | The sign-in entry started the running service. Run `airk service stop`, `airk service start`, then `airk service settings --login off` |
+| `login_startup_in_use` | The sign-in entry started the running service, so that service cannot remove the entry. `airk service settings --login off` restarts AIRK once and removes the entry; a reviewed change (`--setup`) and AIRK Management answer with this code |
 | `login_startup_unsupported` | A change of sign-in startup was asked for where AIRK has none to change: Linux after the installation, or a portable copy. Nothing changed. Without `--login`, the same place answers `login.supported: false` and exit 0 |
 | `settings_changed` | Another program changed keep running at the same time |
 | `native_owner_required` | The command needs a process that the caller started itself. A session cannot relay it |
@@ -842,6 +842,12 @@ These commands differ, each for its own reason:
 
 - `service start` waits for a new instance, and `service restart` replaces one.
   The stop request of a restart names the old instance.
+- `service settings --login off` restarts AIRK once if the running instance
+  refuses with `login_startup_in_use`. The restart stops only that instance
+  and starts the program that passed the full check. The command then selects
+  the instance that the start reports, compares it with the same record, and
+  names it in every later request. A further replacement still ends the
+  command with `service_instance_changed`.
 - `open` asks once for the service's loopback HTTP address. The rest goes over
   HTTP, which `expected_instance` does not cover.
 - `session` outlives one instance.

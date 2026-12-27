@@ -228,14 +228,19 @@ fn system_clock() -> u64 {
         .unwrap_or_default()
 }
 
-/// The canonical image of this process and its SHA-256.
-fn own_image() -> Result<(PathBuf, Sha256Digest)> {
+/// The canonical image path of this process.
+fn own_path() -> Result<PathBuf> {
     let path = std::env::current_exe()?;
     #[cfg(all(test, windows))]
     let path = in_place_journey::own_image().unwrap_or(path);
     #[cfg(all(test, target_os = "macos"))]
     let path = mac_settings_journey::own_image().unwrap_or(path);
-    let path = path.canonicalize()?;
+    Ok(path.canonicalize()?)
+}
+
+/// The canonical image of this process and its SHA-256.
+fn own_image() -> Result<(PathBuf, Sha256Digest)> {
+    let path = own_path()?;
     let (digest, _) = files::digest_file(&path)?;
     Ok((path, digest))
 }
@@ -3495,6 +3500,57 @@ impl Setup {
         self.record(phase, outcome, detail)
     }
 
+    /// macOS starts a changed sign-in entry only after it was registered again.
+    /// Without this, AIRK could stay off after the next sign-in, or keep
+    /// running at the low speed of the earlier entry. A setup that failed, or
+    /// whose service did not start, leaves the entry to the setup that repairs
+    /// it. The receipt keeps a finished renewal, so a resumed setup does not
+    /// ask macOS a second time.
+    fn renew_mac_login(
+        &mut self,
+        renew: impl FnOnce(&Path, Incarnation, &Path) -> Result<bool>,
+    ) -> Result<()> {
+        const ITEM: &str = "AIRK sign-in startup";
+        const REFUSED: &str = "AIRK may not start when you sign in. To update the sign-in setting, run `airk service settings --login off` and then `airk service settings --login on`.";
+        // New storage makes a new installation; its report names the entry.
+        if self.host != Host::Macos
+            || self.storage_predecessor().is_some()
+            || self.readiness.is_some()
+            || self.receipt.failure.is_some()
+            || self.receipt.reached(SetupPhase::LoginRegistered)
+            || !self
+                .owner
+                .as_ref()
+                .is_some_and(transaction::Owner::renews_login)
+        {
+            return Ok(());
+        }
+        let renewed = self
+            .installed_airk()
+            .and_then(|(airk, install_id)| renew(&airk, install_id, &self.operation_path));
+        match renewed {
+            Ok(false) => Ok(()),
+            Ok(true) => {
+                self.receipt
+                    .leftovers
+                    .retain(|left| left.item != ITEM || left.reason != REFUSED);
+                self.record(SetupPhase::LoginRegistered, "renewed", "")
+            }
+            Err(error) => {
+                self.leave_once(ITEM, REFUSED);
+                if self.receipt.reached(SetupPhase::LoginFailed) {
+                    return Ok(());
+                }
+                // The report has no room for the cause; the receipt keeps it.
+                self.record(
+                    SetupPhase::LoginFailed,
+                    "login_failed",
+                    format!("{error:#}"),
+                )
+            }
+        }
+    }
+
     /// Record the sign-in startup of the installation this one replaces, while
     /// nothing is published. A resumed Prepare looks again.
     fn observe_login(&self) -> Result<()> {
@@ -4545,6 +4601,7 @@ impl Setup {
     fn close(&mut self) -> Result<()> {
         if self.unix_replacement() {
             unix_replacement::finish_app(self);
+            self.renew_mac_login(effects::renew_mac_login)?;
         }
         if !plan::removes(self.operation.kind)
             && !self.operation.options.login_startup
@@ -5330,7 +5387,7 @@ pub(crate) fn login_registered(target: &LoginTarget) -> Result<bool> {
         return Ok(registered);
     }
     if cfg!(target_os = "macos") {
-        return Ok(mac_login::direct(target.install_id, "status")?
+        return Ok(mac_login::status(target.install_id)?
             == airk_installer::service_manager::MacLoginState::Enabled);
     }
     target.manager()?.owned_registration_exists()
@@ -5448,12 +5505,15 @@ pub(crate) fn login_uninstall(
 ) -> Result<&'static str> {
     let _lock = files::lock()?;
     transaction::ordinary_management_allowed(&files::pointer_path()?)?;
+    // A refusal changes nothing, so it does not wait for the full check.
+    ensure!(
+        !cfg!(target_os = "macos")
+            || !started_by_login(std::env::args_os().skip(1))
+            || !login_registered(target)?,
+        "login_startup_in_use: the sign-in entry started this service, and removing the entry ends it"
+    );
     require_current_login_target(target)?;
     if cfg!(target_os = "macos") {
-        ensure!(
-            !started_by_login(std::env::args_os().skip(1)) || !login_registered(target)?,
-            "login_startup_in_use: run airk service stop, then airk service start, then airk service settings --login off"
-        );
         check()?;
         return effects::unregister_login(
             Host::current(),

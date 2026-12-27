@@ -6,28 +6,42 @@
 #include <errno.h>
 #include <stdlib.h>
 
-// Historical sealed definitions keep their decoder; new registrations launch
-// the selected main as the service itself, without a foreground child wrapper.
-static NSString *loginEntry(NSString *version) {
-    if (![version isKindOfClass:[NSString class]] || version.length > 64) return nil;
+static BOOL releaseVersion(NSString *version, unsigned long long values[3]) {
+    if (![version isKindOfClass:[NSString class]] || version.length > 64) return NO;
     NSArray<NSString *> *parts = [version componentsSeparatedByString:@"."];
-    if (parts.count != 3) return nil;
-    unsigned long long values[3];
+    if (parts.count != 3) return NO;
     for (NSUInteger index = 0; index < 3; index++) {
         NSString *part = parts[index];
-        if (part.length == 0 || (part.length > 1 && [part hasPrefix:@"0"])) return nil;
+        if (part.length == 0 || (part.length > 1 && [part hasPrefix:@"0"])) return NO;
         const char *bytes = part.UTF8String;
         for (NSUInteger digit = 0; digit < part.length; digit++) {
-            if (bytes[digit] < '0' || bytes[digit] > '9') return nil;
+            if (bytes[digit] < '0' || bytes[digit] > '9') return NO;
         }
         errno = 0;
         char *end = NULL;
         values[index] = strtoull(bytes, &end, 10);
-        if (errno != 0 || end == bytes || *end != '\0') return nil;
+        if (errno != 0 || end == bytes || *end != '\0') return NO;
     }
-    BOOL direct = values[0] > 1 ||
-        (values[0] == 1 && (values[1] > 8 || (values[1] == 8 && values[2] >= 14)));
-    return direct ? @"login-serve" : @"login-foreground";
+    return YES;
+}
+
+static BOOL atLeast(const unsigned long long values[3], unsigned long long major,
+                    unsigned long long minor, unsigned long long patch) {
+    if (values[0] != major) return values[0] > major;
+    if (values[1] != minor) return values[1] > minor;
+    return values[2] >= patch;
+}
+
+// Historical sealed definitions keep their decoder; new registrations launch
+// the selected main as the service itself, without a foreground child wrapper.
+static NSString *loginEntry(const unsigned long long values[3]) {
+    return atLeast(values, 1, 8, 14) ? @"login-serve" : @"login-foreground";
+}
+
+// Until 1.10.4 the entry was Background, which limits the service's CPU and
+// disk use to a small part of what a normal start has.
+static NSString *processType(int split, const unsigned long long values[3]) {
+    return split == 1 && atLeast(values, 1, 10, 4) ? @"Interactive" : @"Background";
 }
 
 int airk_macos_login(int action, int split, const char *plist_name, const char *expected_bundle,
@@ -40,10 +54,11 @@ int airk_macos_login(int action, int split, const char *plist_name, const char *
             NSString *expected = [NSString stringWithUTF8String:expected_bundle];
             NSBundle *bundle = [NSBundle mainBundle];
             NSString *version = bundle.infoDictionary[@"CFBundleVersion"];
-            NSString *entry = loginEntry(version);
+            unsigned long long release[3];
+            BOOL released = releaseVersion(version, release);
             NSString *executable = split == 1 ? @"airksvc" : @"airk";
             if ((split != 0 && split != 1) || expected == nil || plist == nil ||
-                entry == nil || ![version isEqual:bundle.infoDictionary[@"CFBundleShortVersionString"]] ||
+                !released || ![version isEqual:bundle.infoDictionary[@"CFBundleShortVersionString"]] ||
                 ![bundle.bundleIdentifier isEqualToString:@"io.iokaio.airk.service"] ||
                 ![bundle.infoDictionary[@"CFBundleExecutable"] isEqualToString:executable] ||
                 ![bundle.bundleURL.path.stringByResolvingSymlinksInPath isEqualToString:expected] ||
@@ -68,9 +83,9 @@ int airk_macos_login(int action, int split, const char *plist_name, const char *
             NSDictionary *expectedDefinition = @{
                 @"Label": [@"io.iokaio.airk.service." stringByAppendingString:channel],
                 @"BundleProgram": [@"Contents/MacOS/" stringByAppendingString:executable],
-                @"ProgramArguments": split == 1 ? @[executable, @"__airk_role", @"service-login-current"] : @[@"airk", @"runtime", entry, @"--channel", channel],
+                @"ProgramArguments": split == 1 ? @[executable, @"__airk_role", @"service-login-current"] : @[@"airk", @"runtime", loginEntry(release), @"--channel", channel],
                 @"RunAtLoad": @YES, @"KeepAlive": @{@"SuccessfulExit": @NO},
-                @"ThrottleInterval": @30, @"ProcessType": @"Background"
+                @"ThrottleInterval": @30, @"ProcessType": processType(split, release)
             };
             if (![definition isKindOfClass:[NSDictionary class]] ||
                 ![(NSDictionary *)definition isEqualToDictionary:expectedDefinition]) {

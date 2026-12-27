@@ -538,7 +538,9 @@ def macos_bundle_files(version):
                                  if direct
                                  else ["airk", "runtime", entry, "--channel", channel]),
             "RunAtLoad": True, "KeepAlive": {"SuccessfulExit": False},
-            "ThrottleInterval": 30, "ProcessType": "Background",
+            # Background limits CPU and disk use to a small part of the Mac.
+            "ThrottleInterval": 30,
+            "ProcessType": "Interactive" if tuple(map(int, version.split("."))) >= (1, 10, 4) else "Background",
         }, sort_keys=True)
     return files
 

@@ -42,6 +42,13 @@ pub(super) fn interrupt_at(step: &str) {
     }
 }
 
+pub(super) fn with_own_image<T>(image: &Path, check: impl FnOnce() -> T) -> T {
+    NATIVE_WRAPPER_IMAGE.with_borrow_mut(|value| *value = Some(image.to_owned()));
+    let checked = check();
+    NATIVE_WRAPPER_IMAGE.with_borrow_mut(|value| *value = None);
+    checked
+}
+
 fn run_wrapper_role(root: &Path) -> Result<()> {
     let args = std::env::var("AIRK_TEST_MAC_SETUP_ARGV")?;
     let args: Vec<_> = args
@@ -277,12 +284,19 @@ fn run_private_setup() -> Result<()> {
 
 #[test]
 fn mac_native_settings_refuse_approve_finish_and_add_folder() -> Result<()> {
-    settings_journey(None, false, false)
+    settings_journey(None, false, false, VERSION)
+}
+
+/// macOS keeps a checksum of the sign-in entry's file. The update from a
+/// version with another entry registers it again.
+#[test]
+fn mac_update_registers_a_changed_sign_in_entry_again() -> Result<()> {
+    settings_journey(None, false, false, OLDER)
 }
 
 #[test]
 fn mac_native_settings_with_damaged_pages_offers_and_completes_recovery() -> Result<()> {
-    settings_journey(None, true, false)
+    settings_journey(None, true, false, VERSION)
 }
 
 #[test]
@@ -293,14 +307,19 @@ fn mac_app_restores_interruptions_through_the_wrapper() -> Result<()> {
             .context("missing Swift test executable")?,
     );
     for stop in ["first-rename", "second-rename"] {
-        settings_journey(Some((&swift, stop)), stop == "second-rename", false)?;
+        settings_journey(
+            Some((&swift, stop)),
+            stop == "second-rename",
+            false,
+            VERSION,
+        )?;
     }
     Ok(())
 }
 
 #[test]
 fn mac_native_settings_reset_allows_purge_and_keeps_the_earlier_folders() -> Result<()> {
-    settings_journey(None, false, true)
+    settings_journey(None, false, true, VERSION)
 }
 
 /// A settled installation in private folders, with a package beside it.
@@ -538,9 +557,10 @@ fn settings_journey(
     through_wrapper: Option<(&Path, &str)>,
     damaged_pages: bool,
     remove_after_reset: bool,
+    earlier: &str,
 ) -> Result<()> {
     let installation = install(
-        VERSION,
+        earlier,
         Stand {
             wrapper: through_wrapper.is_some(),
             compiled_client: remove_after_reset,
@@ -561,6 +581,11 @@ fn settings_journey(
         namespace: old_namespace,
     } = &installation;
     let (digest, old_namespace) = (*digest, *old_namespace);
+    // The entry is on, and the service that it started has been stopped.
+    let sign_in = fixture.pointer.with_file_name("fixture-login");
+    if !remove_after_reset {
+        write(&sign_in, b"idle")?;
+    }
     let database = state.join("service-1.4.sqlite3");
     let damage = if damaged_pages {
         {
@@ -620,7 +645,12 @@ fn settings_journey(
         run_mac_bridge(root, package, digest, swift, stop)?;
     } else {
         let mut repair = original.clone();
-        repair.kind = OperationKind::Repair;
+        repair.payload_inventory_sha256 = digest;
+        repair.kind = if earlier == VERSION {
+            OperationKind::Repair
+        } else {
+            OperationKind::Upgrade
+        };
         repair.operation_id = Incarnation::from_bytes([0x9c; 16]);
         let request = request_folder.join("operation.json");
         write(&request, &canonical(&repair))?;
@@ -644,6 +674,14 @@ fn settings_journey(
         let actual = files::read_installation_at_pointer(&fixture.pointer, false)?
             .context("fixture installation missing")?;
         assert_eq!(actual.record.installed_by.operation_id, repair.operation_id);
+        assert_eq!(actual.record.version, VERSION);
+        if !remove_after_reset {
+            let renewed = earlier != VERSION;
+            assert_eq!(
+                fs::read_to_string(&sign_in)?,
+                if renewed { "renewed" } else { "idle" }
+            );
+        }
     }
     let actual = files::read_installation_at_pointer(&fixture.pointer, false)?
         .context("fixture installation missing")?;
@@ -765,6 +803,9 @@ fn prepared_upgrade() -> Result<Upgrade> {
     write(&login.join("zsh"), LOGIN_SHELL.as_bytes())?;
     fs::set_permissions(login.join("zsh"), fs::Permissions::from_mode(0o700))?;
     write(&login.join(".zprofile"), b"# mine\n")?;
+    // This update renews an enabled sign-in entry. The marker keeps that private.
+    let sign_in = installation.fixture.pointer.with_file_name("fixture-login");
+    write(&sign_in, b"idle")?;
     let mut operation = installation.original.clone();
     operation.kind = OperationKind::Upgrade;
     operation.operation_id = Incarnation::from_bytes([0x9d; 16]);
@@ -900,6 +941,7 @@ fn mac_continued_settlement_keeps_the_result_and_the_terminal_notice_apart() -> 
         let receipt = fs::read(upgrade.receipt())?;
         let closed: SetupReceipt = serde_json::from_slice(&receipt)?;
         assert!(closed.closed && closed.failure.is_none());
+        assert!(closed.reached(SetupPhase::LoginRegistered));
 
         let mut finish = upgrade.finish()?;
         if opted_out {

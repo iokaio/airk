@@ -1097,7 +1097,7 @@ airk service logs --limit 20
 ```
 
 - `airk open` and a search start the service when it is needed. After `airk service stop` it stays stopped until you start it.
-- Sign-in startup is off for a new installation. On Windows or macOS use `airk service settings --login on` or `--login off`. If sign-in started AIRK on macOS, run `airk service stop` and `airk service start` before setting `--login off`. On Linux use the fresh installer's `--login-startup` option. An upgrade keeps your choice.
+- Sign-in startup is off for a new installation. On Windows or macOS use `airk service settings --login on` or `--login off`. If sign-in started AIRK, `--login off` restarts it once. On Linux use the fresh installer's `--login-startup` option. An upgrade keeps your choice.
 - AIRK stays on when idle by default. Use `airk service settings --keep-running off` to let it exit after three idle minutes. An open connection, an active request or a watched folder keeps it running. `airk service settings` names what needs it now.
 - macOS may ask for permission before AIRK can read a folder in Documents, Desktop, Downloads, iCloud Drive or other cloud storage, or on an external or network drive. It normally asks once for each place, for AIRK. If the question names the app that started AIRK, macOS may ask again when a different app starts AIRK. To change your answer, open System Settings > Privacy & Security > Files & Folders.
 - If Windows keeps AIRK in a job that can stop it when the program that started it closes, AIRK warns when it starts. This can happen even with Keep running on.

@@ -641,6 +641,10 @@ pub(super) fn login(
                 write(&marker, b"absent")?;
                 Ok(NotRegistered)
             }
+            ("register", "idle") => {
+                write(&marker, b"renewed")?;
+                Ok(Enabled)
+            }
             _ => bail!("unexpected fixture login action"),
         }
     })())
@@ -650,7 +654,7 @@ pub(super) fn login(
 pub(super) fn login_image_still_open(images: &[PathBuf]) -> bool {
     pointer()
         .and_then(|pointer| fs::read_to_string(pointer.with_file_name("fixture-login")).ok())
-        .is_some_and(|state| state != "absent")
+        .is_some_and(|state| !matches!(state.as_str(), "absent" | "idle" | "renewed"))
         && images
             .iter()
             .any(|image| image.ends_with("AIRK.app/Contents/MacOS/airksvc"))

@@ -12,7 +12,7 @@
 	<key>Label</key>
 	<string>io.iokaio.airk.service.stable</string>
 	<key>ProcessType</key>
-	<string>Background</string>
+	<string>Interactive</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>airksvc</string>

@@ -1266,6 +1266,301 @@ fn os_management_refuses_unsettled_and_wrong_operation_or_stage() -> Result<()> 
     Ok(())
 }
 
+/// An update may register the sign-in entry again only across the version that
+/// changed the entry, only for the published installation, and never remove it.
+#[test]
+fn an_update_may_renew_only_a_changed_sign_in_entry() -> Result<()> {
+    for (prior, candidate, renews) in [
+        ("1.10.3", "1.10.4", true),
+        ("1.10.4", "1.10.4", false),
+        ("1.10.4", "1.10.5", false),
+    ] {
+        let mut f = fixture(false)?;
+        f.operation.options.login_startup = false;
+        for (image, version) in [(&mut f.original, prior), (&mut f.candidate, candidate)] {
+            image.record.version = version.into();
+            image.pointer.version = version.into();
+            image.pointer.record_sha256 = files::digest_bytes(&canonical(&image.record));
+        }
+        let record = Path::new(&f.operation.locations.program).join(RECORD_FILE);
+        write(&record, &canonical(&f.original.record))?;
+        write(&f.pointer, &canonical(&f.original.pointer))?;
+        let mut owner = admit(&f, false)?;
+        assert_eq!(owner.renews_login(), renews, "{prior} to {candidate}");
+        let id = f.candidate.record.install_id;
+        owner.ensure_roots()?;
+        assert!(owner.authorize_login(id, "register").is_err());
+        owner.advance(Stage::Prepared)?;
+        assert!(owner.authorize_login(id, "register").is_err());
+        write(&record, &canonical(&f.candidate.record))?;
+        write(&f.pointer, &canonical(&f.candidate.pointer))?;
+        owner.advance(Stage::PairPublished)?;
+        for action in ["status", "register"] {
+            assert_eq!(
+                owner.authorize_login(id, action).is_ok(),
+                renews,
+                "{prior} to {candidate}: {action}"
+            );
+        }
+        assert!(owner.authorize_login(id, "unregister").is_err());
+        let other = Incarnation::from_bytes([0x99; 16]);
+        assert!(owner.authorize_login(other, "register").is_err());
+    }
+    Ok(())
+}
+
+/// The setup that installed what a [`published_mac_update`] replaces.
+const EARLIER_SETUP: Incarnation = Incarnation::from_bytes([0x0d; 16]);
+
+/// A published Mac update from `prior` to `candidate`, just before it closes.
+fn published_mac_update(
+    f: &mut Fixture,
+    prior: &str,
+    candidate: &str,
+) -> Result<super::super::Setup> {
+    f.operation.options.login_startup = false;
+    f.original.record.installed_by.operation_id = EARLIER_SETUP;
+    for (image, version) in [(&mut f.original, prior), (&mut f.candidate, candidate)] {
+        image.record.version = version.into();
+        image.record.contracts.state = super::super::STATE_CONTRACT.into();
+        image.pointer.version = version.into();
+        image.pointer.record_sha256 = files::digest_bytes(&canonical(&image.record));
+    }
+    let record = Path::new(&f.operation.locations.program).join(RECORD_FILE);
+    write(&record, &canonical(&f.original.record))?;
+    write(&f.pointer, &canonical(&f.original.pointer))?;
+    let mut owner = admit(f, false)?;
+    owner.ensure_roots()?;
+    owner.advance(Stage::Prepared)?;
+    write(&record, &canonical(&f.candidate.record))?;
+    write(&f.pointer, &canonical(&f.candidate.pointer))?;
+    owner.advance(Stage::PairPublished)?;
+    let (images, record) = (&f.candidate.record.executables, &f.candidate.record);
+    let image = |image: &airk_core::install_record::Executable| json!({"bytes": image.bytes, "sha256": image.sha256});
+    let inventory = serde_json::to_vec(&json!({
+        "schema": "airk-service-payload/1", "version": candidate, "channel": "stable",
+        "target": record.target,
+        "executables": {"airk": images.airk.path, "airkctl": images.airkctl.path},
+        "files": {&images.airk.path: image(&images.airk), &images.airkctl.path: image(&images.airkctl)},
+        "admin_assets": record.admin_assets, "signing": record.signing,
+    }))?;
+    let mut receipt = failed_receipt(&f.operation);
+    receipt.steps.clear();
+    receipt.failure = None;
+    receipt.closed = false;
+    Ok(super::super::Setup {
+        receipt,
+        operation: f.operation.clone(),
+        operation_path: f.pointer.with_file_name("operation.json"),
+        mode: plan::Mode::Complete,
+        inventory: files::PayloadInventory::decode(&inventory, files::digest_bytes(&inventory))?,
+        existing: Some(Installed {
+            pointer: f.candidate.pointer.clone(),
+            record: f.candidate.record.clone(),
+        }),
+        clock: || 1_800_000_000_001,
+        host: plan::Host::Macos,
+        readiness: None,
+        owner: Some(owner),
+        purge_control: None,
+        purged_data_root: None,
+        takeover: None,
+    })
+}
+
+/// What the renewal did: the calls to the entry, then the outcome of each
+/// sign-in step in the receipt on disk and the reported lines.
+fn renew(
+    setup: &mut super::super::Setup,
+    answer: Result<bool>,
+) -> Result<(usize, Vec<String>, Vec<String>)> {
+    let mut calls = 0;
+    setup.renew_mac_login(|_, _, _| {
+        calls += 1;
+        answer
+    })?;
+    setup.save_receipt()?;
+    // Setup starts again from the receipt on disk.
+    setup.receipt = files::read_receipt(&setup.state(), &setup.operation.operation_id)?
+        .context("receipt missing")?;
+    let steps = &setup.receipt.steps;
+    Ok((
+        calls,
+        steps
+            .iter()
+            .filter(|step| {
+                matches!(
+                    step.phase,
+                    SetupPhase::LoginRegistered | SetupPhase::LoginFailed
+                )
+            })
+            .map(|step| step.outcome.clone())
+            .collect(),
+        setup
+            .receipt
+            .leftovers
+            .iter()
+            .map(|left| format!("{}: {}", left.item, left.reason))
+            .collect(),
+    ))
+}
+
+const LOGIN_NOT_RENEWED: &str = "AIRK sign-in startup: AIRK may not start when you sign in. To update the sign-in setting, run `airk service settings --login off` and then `airk service settings --login on`.";
+
+/// The earlier entry keeps working with the earlier app until the new service
+/// has started, so a failed start leaves it alone.
+#[test]
+fn a_sign_in_entry_is_not_renewed_after_a_failed_start() -> Result<()> {
+    let mut f = fixture(false)?;
+    let mut setup = published_mac_update(&mut f, "1.10.3", "1.10.4")?;
+    setup.readiness = Some(("service_not_healthy".into(), "no answer".into()));
+    assert_eq!(renew(&mut setup, Ok(true))?, (0, vec![], vec![]));
+    setup.readiness = None;
+    setup.receipt.failure = failed_receipt(&f.operation).failure;
+    setup.receipt.closed = true;
+    assert_eq!(renew(&mut setup, Ok(true))?.0, 0);
+    Ok(())
+}
+
+#[test]
+fn an_interrupted_update_renews_the_sign_in_entry_only_once() -> Result<()> {
+    let mut f = fixture(false)?;
+    let mut setup = published_mac_update(&mut f, "1.10.3", "1.10.4")?;
+    let renewed = vec!["renewed".to_owned()];
+    assert_eq!(
+        renew(&mut setup, Ok(true))?,
+        (1, renewed.clone(), vec![]),
+        "first attempt"
+    );
+    assert_eq!(
+        renew(&mut setup, Err(anyhow::anyhow!("already registered")))?,
+        (0, renewed, vec![]),
+        "after an interruption"
+    );
+    // An entry that is off leaves nothing to report.
+    let mut f = fixture(false)?;
+    let mut setup = published_mac_update(&mut f, "1.10.3", "1.10.4")?;
+    assert_eq!(renew(&mut setup, Ok(false))?, (1, vec![], vec![]));
+    Ok(())
+}
+
+/// Only an entry that is on is registered again.
+#[test]
+fn a_sign_in_entry_that_is_off_stays_off() -> Result<()> {
+    use airk_installer::service_manager::MacLoginState::{
+        Enabled, NotFound, NotRegistered, RequiresApproval,
+    };
+    use std::cell::RefCell;
+    for (status, registered, renewed, asked) in [
+        (Enabled, Enabled, Some(true), &["status", "register"][..]),
+        (Enabled, RequiresApproval, None, &["status", "register"]),
+        (NotRegistered, Enabled, Some(false), &["status"]),
+        (NotFound, Enabled, Some(false), &["status"]),
+        (RequiresApproval, Enabled, Some(false), &["status"]),
+    ] {
+        let calls = RefCell::new(Vec::new());
+        let result = super::super::effects::renew_enabled(|action| {
+            calls.borrow_mut().push(action.to_owned());
+            Ok(if action == "status" {
+                status
+            } else {
+                registered
+            })
+        });
+        assert_eq!(result.ok(), renewed, "{status:?} then {registered:?}");
+        assert_eq!(calls.into_inner(), asked, "{status:?} then {registered:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_refused_sign_in_renewal_is_told_in_plain_words_until_a_retry_succeeds() -> Result<()> {
+    let mut f = fixture(false)?;
+    let mut setup = published_mac_update(&mut f, "1.10.3", "1.10.4")?;
+    let refused = || {
+        Err(anyhow::anyhow!(
+            "login_startup_failed: SMAppService registration is NotFound"
+        ))
+    };
+    for _ in 0..2 {
+        let (calls, steps, told) = renew(&mut setup, refused())?;
+        assert_eq!((calls, told), (1, vec![LOGIN_NOT_RENEWED.to_owned()]));
+        assert_eq!(steps, ["login_failed"]);
+    }
+    let detail = &setup.receipt.steps.last().unwrap().detail;
+    assert!(detail.contains("SMAppService registration is NotFound"));
+    let (calls, steps, told) = renew(&mut setup, Ok(true))?;
+    assert_eq!((calls, told), (1, vec![]));
+    assert_eq!(steps, ["login_failed", "renewed"]);
+    Ok(())
+}
+
+/// A second setup finds the new version in place when the first one failed
+/// after publishing it. Only the first one's receipt then says that the entry
+/// may still be the earlier one.
+#[test]
+fn a_setup_after_a_failed_one_renews_the_entry_that_the_failed_one_left() -> Result<()> {
+    let step = |phase, outcome: &str| SetupStep {
+        phase,
+        outcome: outcome.into(),
+        at_unix_ms: 1_800_000_000_000,
+        detail: String::new(),
+    };
+    for (name, failed, steps, renews) in [
+        (
+            "failed start",
+            Some(true),
+            vec![step(SetupPhase::Started, "failed")],
+            true,
+        ),
+        (
+            "interrupted",
+            None,
+            vec![step(SetupPhase::Started, "started")],
+            true,
+        ),
+        (
+            "finished",
+            Some(false),
+            vec![step(SetupPhase::Complete, "closed")],
+            false,
+        ),
+        (
+            "failed after the renewal",
+            Some(true),
+            vec![step(SetupPhase::LoginRegistered, "renewed")],
+            false,
+        ),
+    ] {
+        let mut f = fixture(false)?;
+        let mut first = f.operation.clone();
+        first.operation_id = EARLIER_SETUP;
+        let mut receipt = failed_receipt(&first);
+        receipt.closed = failed.is_some();
+        if failed != Some(true) {
+            receipt.failure = None;
+        }
+        receipt.steps = steps;
+        let state = OpenedDirectory::open(Path::new(&f.operation.locations.state))?;
+        files::write_receipt(&state, &receipt)?;
+        let mut setup = published_mac_update(&mut f, "1.10.4", "1.10.4")?;
+        assert_eq!(
+            renew(&mut setup, Ok(true))?.0,
+            usize::from(renews),
+            "{name}"
+        );
+        let owner = setup.owner.as_mut().unwrap();
+        let id = f.candidate.record.install_id;
+        assert_eq!(
+            owner.authorize_login(id, "register").is_ok(),
+            renews,
+            "{name}"
+        );
+        assert!(owner.authorize_login(id, "unregister").is_err(), "{name}");
+    }
+    Ok(())
+}
+
 #[test]
 fn moved_program_retains_original_inventory_before_any_cleanup_and_resumes_without_it() -> Result<()>
 {

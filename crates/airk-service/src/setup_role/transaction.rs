@@ -5,8 +5,8 @@ use super::{Installed, files, in_place, plan};
 use airk_core::{
     identity::Incarnation,
     install_record::{
-        Locations, MAX_POINTER_BYTES, MAX_RECORD_BYTES, RECORD_FILE, SetupOperation, SetupReceipt,
-        canonical,
+        InstallRecord, Locations, MAX_POINTER_BYTES, MAX_RECORD_BYTES, RECORD_FILE, SetupOperation,
+        SetupReceipt, canonical,
         setup_recovery::{
             InstallationImage, MAX_RECOVERY_BYTES, PublicationPosition, PublicationReceipt,
             RetainedRoots, RootIdentity, RootObservation,
@@ -1797,6 +1797,49 @@ impl Owner {
         }
     }
 
+    /// Whether this update replaces an app in place whose sign-in entry may
+    /// still be another one: the versions differ in it, or the setup that
+    /// placed the present app did not get to renew it.
+    pub fn renews_login(&self) -> bool {
+        matches!(&self.active.target, Target::Place { publication }
+        if publication.prior.as_ref().is_some_and(|prior| {
+            prior.pointer.program == publication.candidate.pointer.program
+                && (super::mac_login::entry_changed(
+                    &prior.record.version,
+                    &publication.candidate.record.version,
+                ) || self.prior_left_login(&prior.record))
+        }))
+    }
+
+    /// Whether the receipt of the setup that placed `prior` shows that it did
+    /// not finish and did not register the sign-in entry. No readable receipt
+    /// is no proof.
+    fn prior_left_login(&self, prior: &InstallRecord) -> bool {
+        let id = prior.installed_by.operation_id;
+        self.prior_state(prior)
+            .and_then(|state| files::read_receipt(&state, &id))
+            .ok()
+            .flatten()
+            .is_some_and(|receipt| {
+                receipt.operation_id == id
+                    && (!receipt.closed || receipt.failure.is_some())
+                    && !receipt.reached(airk_core::install_record::SetupPhase::LoginRegistered)
+            })
+    }
+
+    /// The state folder of the replaced installation. A settings reset in this
+    /// setup has moved it.
+    fn prior_state(&self, prior: &InstallRecord) -> Result<PathBuf> {
+        Ok(
+            super::settings_reset::Pending::load(&self.folder.join("current.json"))?
+                .filter(|reset| reset.selected_by(&self.active))
+                .map(|reset| reset.previous_state())
+                .transpose()?
+                .flatten()
+                .unwrap_or_else(|| PathBuf::from(&prior.locations.state)),
+        )
+    }
+
     pub fn authorize_login(&mut self, install_id: Incarnation, action: &str) -> Result<()> {
         use airk_core::install_record::setup_recovery::active::Stage;
         match &self.active.target {
@@ -1804,7 +1847,7 @@ impl Owner {
                 let candidate = self.active.stage == Stage::PairPublished
                     && publication.candidate.record.install_id == install_id
                     && matches!(action, "status" | "register")
-                    && self.active.operation.options.login_startup;
+                    && (self.active.operation.options.login_startup || self.renews_login());
                 let prior = matches!(self.active.stage, Stage::Admitted | Stage::Prepared)
                     && matches!(action, "status" | "unregister")
                     && publication.prior.as_ref().is_some_and(|prior| {
@@ -1854,12 +1897,7 @@ impl Owner {
                     if publication.candidate == image(installed)),
             "original placement history does not match the admitted installation"
         );
-        let state = super::settings_reset::Pending::load(&self.folder.join("current.json"))?
-            .filter(|reset| reset.selected_by(&self.active))
-            .map(|reset| reset.previous_state())
-            .transpose()?
-            .flatten()
-            .unwrap_or_else(|| PathBuf::from(&installed.record.locations.state));
+        let state = self.prior_state(&installed.record)?;
         let receipt =
             files::read_receipt(&state, &id)?.context("original placement receipt is missing")?;
         previous.validate_settlement(&receipt).map_err(refusal)?;
