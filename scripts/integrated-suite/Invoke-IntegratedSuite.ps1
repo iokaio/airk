@@ -506,6 +506,17 @@ function Check-StartState([bool]$PreInstall) {
     } | Out-Null
 }
 
+# The number of sign-in tasks that the installation must have. A new installation does not register
+# startup at sign-in, and Setup keeps the choice of the installation it works on (installers/CONTRACT.md).
+# AIRK before 1.9.202 registered it, so a seed of such a version still has its task after a replacement.
+# The receipt written at the creation of the seed names that version. Without one the seed must be new.
+function Get-ExpectedLoginTasks {
+    if (!$SeedReceipt) { return 0 }
+    Assert-SeedCreation $SeedReceipt (Read-SlotInstallation $env:LOCALAPPDATA) $DisposableInstallId $installRoot
+    $created = (Read-Json ([IO.File]::ReadAllText($SeedReceipt))).version
+    if ([version]$created -lt [version]'1.9.202') { 1 } else { 0 }
+}
+
 function Check-Installed {
     Run-Native '1.4-path' 'where.exe' @('airk') $empty {
         param($s)
@@ -532,7 +543,10 @@ function Check-Installed {
         Skip-Step '1.5-inventory' 'Read-only verification requires a running service for inventory.'
     }
     Air '1.7-login' @('service','settings') $empty {
-        param($d) Require ($d.login.supported -eq $true -and $d.keep_running -eq $true) 'The service settings differ from a new installation.'
+        param($d)
+        $registered = (Get-ExpectedLoginTasks) -eq 1
+        Require ($d.login.supported -eq $true -and $d.keep_running -eq $true) 'The service settings differ from a new installation.'
+        Require ($d.login.registered -is [bool] -and $d.login.registered -eq $registered) "Expected login.registered to be $registered for this seed. A seed from before 1.9.202 needs its -SeedReceipt."
     } | Out-Null
     $program = if ($inventory) { Get-StoragePath $inventory.data 'program' }
     if (!$WhatIf -and (!$program -or !$health.data.service.health.process_id)) {
@@ -549,7 +563,9 @@ function Check-Installed {
         $tasks = @(Get-ScheduledTask | Where-Object { $_.TaskName -match '^airksvc-|^airk-' } | Where-Object {
             $_.Principal.UserId -in $identity.UserName, $sid, $env:USERNAME
         })
-        Require ($owner.Sid -eq $sid -and $serviceProcesses.Count -eq 1 -and $tasks.Count -eq 1) 'Service image ownership or AIRK login/process count differs.'
+        $expectedTasks = Get-ExpectedLoginTasks
+        Require ($owner.Sid -eq $sid -and $serviceProcesses.Count -eq 1) 'Service image ownership or AIRK process count differs.'
+        Require ($tasks.Count -eq $expectedTasks) "Expected $expectedTasks AIRK sign-in tasks, found $($tasks.Count)."
         @{ processes = $serviceProcesses | Select-Object Name, ProcessId, ParentProcessId, ExecutablePath; owner_sid = $owner.Sid; tasks = $tasks | Select-Object TaskName,TaskPath,State }
     } | Out-Null
     Check-InstalledCpu $program $health.data.service.health

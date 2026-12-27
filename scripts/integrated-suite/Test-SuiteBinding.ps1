@@ -556,19 +556,37 @@ function Public-Error([string]$Command, [string]$Code, [bool]$Retryable) {
         Refuses { Require-Search $broken $false } $case.code
     }
     Refuses { Require-Search (New-Search) $true } 'absent term returned results'
-    $partial = New-Search
-    $partial.coverage = 'partial'
-    $partial.coverage_gaps = @(@{files=25;index_id='idx';reason='unsupported_format'})
-    Assert-SearchCoverage $partial 25
-    foreach ($field in 'files','index_id','reason') {
-        $changed = $partial.Clone()
-        $changed.coverage_gaps = @($partial.coverage_gaps[0].Clone())
-        $changed.coverage_gaps[0][$field] = 'wrong'
-        Refuses { Assert-SearchCoverage $changed 25 } 'expected unsupported formats'
+    # Git tracks 247 files in unsupported formats at this revision of the Munarium fixture.
+    $cases = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'munarium-queries.json') -Raw | ConvertFrom-Json -AsHashtable
+    $counted = $cases.unsupportedFormatFixture
+    if ($cases.unsupportedFormatFiles -ne 247 -or $counted.revision -cne 'e84cb7774099812378bc056d132d2782fa1b9e81' -or
+        ($counted.filesByExtension.Values | Measure-Object -Sum).Sum -ne 247) { throw 'The expected coverage gap differs from the counted fixture.' }
+    function New-Partial {
+        $body = New-Search
+        $body.coverage = 'partial'
+        $body.coverage_gaps = @(@{files=247;index_id='idx';reason='unsupported_format'})
+        $body
     }
-    $extra = $partial.Clone()
-    $extra.coverage_gaps = $partial.coverage_gaps + @(@{files=1;index_id='other';reason='unsupported_format'})
-    Refuses { Assert-SearchCoverage $extra 25 } 'expected unsupported formats'
+    if (@(Require-Search (New-Partial) $false).Count -ne 1) { throw 'A cited result of the counted fixture was lost' }
+    foreach ($case in @(
+        @{ change={ $args[0].coverage_gaps[0].files = 246 } }
+        @{ change={ $args[0].coverage_gaps[0].files = 248 } }
+        @{ change={ $args[0].coverage_gaps[0].files = 25 } }
+        @{ change={ $args[0].coverage_gaps[0].files = '247' } }
+        @{ change={ $args[0].coverage_gaps[0].reason = 'file_too_large' } }
+        @{ change={ $args[0].coverage_gaps[0].index_id = 'other' } }
+        @{ change={ $args[0].coverage_gaps += @{files=1;index_id='idx';reason='file_too_large'} } }
+        @{ change={ $args[0].coverage_gaps += @{files=1;index_id='other';reason='unsupported_format'} } }
+        @{ change={ $args[0].coverage_gaps = @() } }
+        @{ change={ $args[0].coverage = 'complete' } }
+        # A second source is partial instead of Munarium, or the only source is not Munarium.
+        @{ change={ $args[0].members += @{index_id='other';name='smoke';revision='r1'}; $args[0].coverage_gaps[0].index_id = 'other' } }
+        @{ change={ $args[0].members[0].name = 'smoke' }; code='whole selection' }
+    )) {
+        $broken = New-Partial
+        & $case.change $broken
+        Refuses { Require-Search $broken $false } ($case.code ?? 'expected unsupported formats')
+    }
     # The cited lines are compared with the file itself.
     $repo = Join-Path ([IO.Path]::GetTempPath()) "airk-suite-control-$([guid]::NewGuid().ToString('N'))"
     [IO.Directory]::CreateDirectory($repo) | Out-Null
@@ -583,7 +601,7 @@ function Public-Error([string]$Command, [string]$Code, [bool]$Retryable) {
         $found[0].citation.location = @{ Page=@{ number=1 } }
         Refuses { Assert-CitedText $found 'a.py' 'needle' } 'covers a line'
     } finally { Remove-Item -LiteralPath $repo -Recurse }
-    Write-Host 'Search evidence controls passed (23 cases).'
+    Write-Host 'Search evidence controls passed (32 cases).'
 }
 
 # A cited line is read where the search found it, and the read must return the same citation.
@@ -739,6 +757,96 @@ function Public-Error([string]$Command, [string]$Code, [bool]$Retryable) {
         if (Test-Path -LiteralPath $base) { Remove-Item -LiteralPath $base -Recurse }
     }
     Write-Host 'Seed creation controls passed (17 cases).'
+}
+
+# Case 1.7 on recorded facts. The seed's creation receipt says which sign-in choice must be there.
+& {
+    . (Import-SuiteFunctions @('Check-Installed','Get-ExpectedLoginTasks','Check-DoctorStorage','Check-Inventory','Get-StoragePath','Contains-Path','Read-Json','Require'))
+    $whatIf = $verifyInstalledOnly = $false
+    $version = '1.10.4'; $sid = 'S-1-5-21-1-2-3-1002'; $identity = @{ UserName='HOST\tester' }
+    $empty = 'C:\unindexed'; $cli = $expectedCli = 'C:\seed\program\bin\airk.exe'
+    $installRoot = 'C:\seed'; $disposableInstallId = $id
+    $seedFile = Join-Path ([IO.Path]::GetTempPath()) "airk-suite-control-$([guid]::NewGuid().ToString('N')).json"
+    $folders = Get-StorageFolders $version $id
+    $live = @{ install_id=$id; version=$version; program='C:\seed\program'
+        descriptor=@{ install_id=$id; version=$version; locations=@{ program='C:\seed\program' } } }
+    foreach ($kind in $folders.Keys) { $live.descriptor.locations[$kind] = Join-Path $installRoot $folders[$kind] }
+    $locations = @($live.descriptor.locations.GetEnumerator() | ForEach-Object { @{ kind=$_.Key; path=$_.Value } })
+    function Record([string]$Step, [scriptblock]$Body) {
+        try { $steps[$Step] = 'PASS'; & $Body | Out-Null } catch { $steps[$Step] = $_.Exception.Message }
+    }
+    function Read-SlotInstallation { $live }
+    function Run-Native { }
+    function Check-InstalledCpu { }
+    function Air-Health { @{ data=@{ service=@{ health=@{ process_id=23 } } } } }
+    function Air([string]$Id, [string[]]$Words, [string]$Directory, [scriptblock]$Check) {
+        $data = switch ($Id) {
+            '1.4-version' { @{ version=$version; installation=@{ state='complete'; pair='exact' } } }
+            '1.5-status' { @{ service=@{ state='running' } } }
+            '1.5-inventory' { @{ storage=@{ state='available'; inventory=@{ locations=$locations } } } }
+            '1.7-login' { $facts.settings }
+        }
+        Record $Id { & $Check $data }
+        @{ id=$Id; data=$data }
+    }
+    function Observe([string]$Id, [string]$Command, [scriptblock]$Action) { Record $Id $Action }
+    function Get-CimInstance { $facts.processes }
+    function Invoke-CimMethod { @{ Sid=$facts.owner } }
+    function Get-ScheduledTask { $facts.tasks }
+    function New-Task([string]$Name, [string]$User = 'HOST\tester') { [pscustomobject]@{ TaskName=$Name; TaskPath='\'; State='Ready'; Principal=@{ UserId=$User } } }
+    function New-Process([int]$ProcessId = 23, [string]$Image = 'C:\seed\program\service\airksvc.exe') {
+        [pscustomobject]@{ ProcessId=$ProcessId; ParentProcessId=1; Name='airksvc.exe'; ExecutablePath=$Image; CommandLine='managed-serve' }
+    }
+    $task = "airk-service-$id"
+    $settings = 'Expected login.registered'; $count = 'AIRK sign-in tasks'; $process = 'AIRK process count'
+    try {
+        foreach ($case in @(
+            # No receipt, or a seed created with the default of today: off, and no task.
+            @{ }
+            @{ seed='1.10.4' }
+            @{ seed='1.9.202' }
+            @{ on=$true; login=$settings }
+            @{ tasks=1; processes=$count }
+            @{ tasks=2; processes=$count }
+            @{ on=$true; tasks=1; login=$settings; processes=$count }
+            @{ seed='1.10.4'; on=$true; tasks=1; login=$settings; processes=$count }
+            @{ change={ $args[0].settings.login.Remove('registered') }; login=$settings }
+            @{ change={ $args[0].settings.login.registered = 'False' }; login=$settings }
+            @{ change={ $args[0].settings.login.registered = 0 }; login=$settings }
+            # Setup keeps the choice of a seed that registered its startup.
+            @{ seed='1.9.15'; on=$true; tasks=1 }
+            @{ seed='1.9.15'; login=$settings; processes=$count }
+            @{ seed='1.9.15'; on=$true; processes=$count }
+            @{ seed='1.9.15'; on=$true; tasks=2; processes=$count }
+            @{ seed='1.9.15'; on=$true; tasks=1; id=('b' * 32); login='seed_creation_mismatch'; processes='seed_creation_mismatch' }
+            # The other facts still decide the case.
+            @{ change={ $args[0].settings.login.supported = $false }; login='differ from a new installation' }
+            @{ change={ $args[0].settings.keep_running = $false }; login='differ from a new installation' }
+            @{ change={ $args[0].owner = 'S-1-5-18' }; processes=$process }
+            @{ change={ $args[0].processes += New-Process 24 }; processes=$process }
+            @{ change={ $args[0].processes = @(New-Process 24) }; processes='not the installed service image' }
+            @{ change={ $args[0].processes = @(New-Process 23 'C:\elsewhere\airksvc.exe') }; processes='not the installed service image' }
+            @{ change={ $args[0].tasks = @((New-Task 'Backup'), (New-Task $task 'another')) } }
+            @{ change={ $args[0].tasks = @(New-Task $task $sid) }; processes=$count }
+        )) {
+            $facts = @{ settings=@{ keep_running=$true; login=@{ supported=$true; registered=[bool]$case.on } }
+                processes=@(New-Process); owner=$sid; tasks=@(for ($n = 0; $n -lt $case.tasks; $n++) { New-Task "$task$('x' * $n)" }) }
+            if ($case.change) { & $case.change $facts }
+            $seedReceipt = if ($case.seed) { $seedFile }
+            if ($case.seed) {
+                [IO.File]::WriteAllText($seedFile, (@{ schema='airk-suite-seed/1'; install_id=($case.id ?? $id); version=$case.seed; root=$installRoot
+                    record_sha256=('d' * 64); installer_sha256=('e' * 64); created_utc='2026-12-27T00:00:00Z' } | ConvertTo-Json))
+            }
+            $steps = @{}
+            Check-Installed
+            foreach ($pair in @(@('1.7-login',$case.login), @('1.7-processes',$case.processes))) {
+                $wanted = $pair[1] ? "*$($pair[1])*" : 'PASS'
+                if ($steps[$pair[0]] -notlike $wanted) { throw "$($pair[0]) gave '$($steps[$pair[0]])' instead of '$wanted' for seed '$($case.seed)', registered '$($case.on)', tasks '$($case.tasks)' $($case.change)" }
+            }
+            foreach ($other in '1.4-version','1.5-status','1.5-inventory') { if ($steps[$other] -cne 'PASS') { throw "$other failed: $($steps[$other])" } }
+        }
+    } finally { if (Test-Path -LiteralPath $seedFile) { Remove-Item -LiteralPath $seedFile } }
+    Write-Host 'Sign-in startup controls passed (24 cases).'
 }
 
 # Setup leaves a healthy copy of the same version unchanged, so only that case approves a repair.
