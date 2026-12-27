@@ -171,6 +171,10 @@ STARTS = {
     ("crates/airk-process/src/child_job/atomic.rs", "spawn_guarded_command"):
         "primitive: Windows start assigned to its job at creation, with one stderr pipe; "
         "only the installed-product test fixture calls it",
+    ("crates/airk-process/src/own_identity.rs", "spawn_once"):
+        "primitive: macOS start of the installed service that answers for its own folder "
+        "access; only `launch` in crates/airkctl/src/start.rs calls it, with the verified "
+        "`airksvc` that it already names",
     ("crates/airk-process/src/signature.rs", "codesign"):
         "external: /usr/bin/codesign --verify --strict against the C10 team requirement "
         "through the bounded native command runner (macOS I4 reader and setup, step 3b.1c-sig)",

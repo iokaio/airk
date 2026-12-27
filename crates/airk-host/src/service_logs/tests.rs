@@ -82,6 +82,28 @@ fn legacy_predecessor_is_recovered_before_the_new_start_without_a_pid() -> Resul
 }
 
 #[test]
+fn a_start_record_names_how_the_service_was_started() -> Result<()> {
+    let owner = private_root()?;
+    let root = owner.path();
+    for (number, code) in [(4, None), (5, Some("mac_identity_own"))] {
+        let instance = Incarnation::from_bytes([number; 16]);
+        let (_, writer) = ResidentStart::prepare(root.to_path_buf(), instance)
+            .with_code(code)
+            .start();
+        drop(writer);
+        let page = recent(root, 32)?;
+        let start = page
+            .records
+            .iter()
+            .rfind(|record| record.kind == LogKind::ServiceStarted)
+            .context("missing start record")?;
+        assert_eq!((start.instance, start.code.as_deref()), (instance, code));
+        assert_eq!(page.malformed_records, 0);
+    }
+    Ok(())
+}
+
+#[test]
 fn recovery_stays_visible_when_the_start_marker_cannot_be_appended() -> Result<()> {
     let owner = private_root()?;
     let root = owner.path();

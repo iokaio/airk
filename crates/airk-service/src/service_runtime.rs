@@ -1549,7 +1549,8 @@ async fn serve_once(
     let instance = new_instance_id()?;
     // A legacy control ownership receipt may need to open the registry.
     let startup =
-        airk_host::service_logs::ResidentStart::prepare(lease.root().to_path_buf(), instance);
+        airk_host::service_logs::ResidentStart::prepare(lease.root().to_path_buf(), instance)
+            .with_code(start_identity(source));
     airk_host::install_layout::record_control_root(&lease)?;
     if let Err(error) =
         airk_store::service::registry::ServiceRegistry::recover_wal_after_stop(&lease)
@@ -1602,6 +1603,17 @@ async fn serve_once(
         return result;
     }
     terminal::record(&log, result)
+}
+
+/// Under which identity macOS runs this installed service (Decision 208).
+fn start_identity(source: ServiceSource<'_>) -> Option<&'static str> {
+    use airk_process::own_identity::{StartIdentity, VARIABLE};
+    if !cfg!(target_os = "macos") || !matches!(source, ServiceSource::Standard) {
+        return None;
+    }
+    let by_sign_in = crate::setup_role::started_by_login(std::env::args_os().skip(1));
+    StartIdentity::observed(by_sign_in, std::env::var_os(VARIABLE).as_deref())
+        .map(StartIdentity::code)
 }
 
 fn service_startup_diagnostic(started: Instant, phase: &'static str) {

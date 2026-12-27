@@ -5429,7 +5429,7 @@ pub(crate) fn login_install(
     Ok(outcome)
 }
 
-fn started_by_login(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> bool {
+pub(crate) fn started_by_login(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> bool {
     arguments
         .next()
         .is_some_and(|selector| selector == "__airk_role")

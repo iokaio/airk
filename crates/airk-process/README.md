@@ -22,5 +22,20 @@ as such, and Windows uses the older identifier only where the volume does not
 support the newer query. Every other failure is returned. The module
 documentation lists what each system cannot tell apart.
 
+`own_identity::spawn_service` starts the installed macOS service detached and
+as its own responsible process, so that macOS normally asks for folder access
+in AIRK's name whoever starts it. It uses one private macOS call, looked up at
+run time (Decision 208). Without the call, or when it fails, the service starts
+as a plain child, and macOS asks in the name of the starter. `StartIdentity`
+names the way that was used. The service writes it as the `code` of its
+`service_started` log record:
+
+| Code | Meaning |
+|---|---|
+| `mac_identity_own` | The service is its own responsible process |
+| `mac_identity_starter_call_missing` | This macOS has no such call. macOS counts the service as part of its starter |
+| `mac_identity_starter_call_failed` | The call or the start with it failed. macOS counts the service as part of its starter |
+| `mac_identity_sign_in` | launchd started the service from the sign-in entry, under AIRK's own identity |
+
 See the [child job contract](src/child_job/CONTRACT.md) and the
 [opened directory contract](src/directory/CONTRACT.md) for those APIs.

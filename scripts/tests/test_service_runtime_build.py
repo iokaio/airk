@@ -290,6 +290,25 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
             self.assertEqual(observed["ProgramArguments"], ["airksvc", "__airk_role", "service-login-current"])
             self.assertEqual(observed["Label"], "io.iokaio.airk.service." + channel)
 
+    def test_mac_app_says_why_it_asks_for_a_folder(self):
+        script = Path(__file__).resolve().parents[1] / "build-service-runtime.py"
+        specification = importlib.util.spec_from_file_location("mac_app_information_builder", script)
+        builder = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(builder)
+        information = plistlib.loads(builder.macos_bundle_files("1.10.4")["AIRK.app/Contents/Info.plist"])
+        sentence = "AIRK reads the folders you add, so that it can index and search them."
+        self.assertEqual(
+            {name: text for name, text in information.items() if name.endswith("UsageDescription")},
+            {
+                "NSDocumentsFolderUsageDescription": sentence,
+                "NSDesktopFolderUsageDescription": sentence,
+                "NSDownloadsFolderUsageDescription": sentence,
+                "NSRemovableVolumesUsageDescription": sentence,
+                "NSNetworkVolumesUsageDescription": sentence,
+                "NSFileProviderDomainUsageDescription": sentence,
+            },
+        )
+
     def test_packaged_mac_resources_match_cleanup_inventory_and_v1102(self):
         script = Path(__file__).resolve().parents[1] / "build-service-runtime.py"
         specification = importlib.util.spec_from_file_location("mac_bundle_builder", script)

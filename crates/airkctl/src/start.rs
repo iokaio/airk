@@ -231,7 +231,9 @@ fn write_request(
 struct Launched {
     #[cfg(windows)]
     child: airk_process::detached::DetachedChild,
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
+    child: airk_process::own_identity::ServiceChild,
+    #[cfg(all(unix, not(target_os = "macos")))]
     child: std::process::Child,
 }
 
@@ -340,10 +342,19 @@ fn launch(
     let child = {
         let directory = airk_process::detached::service_working_directory()
             .map_err(|error| failed(format!("service working directory: {error}")))?;
+        // macOS asks for folder access in the name of the responsible app. The
+        // installed service answers for itself, whoever starts it.
+        #[cfg(target_os = "macos")]
+        if !portable {
+            return airk_process::own_identity::spawn_service(airk, &arguments, &directory)
+                .map(|(child, _)| Launched { child })
+                .map_err(|error| failed(format!("{}: {error}", airk.display())));
+        }
         let mut command = std::process::Command::new(airk);
         command
             .current_dir(directory)
             .args(&arguments)
+            .env_remove(airk_process::own_identity::VARIABLE)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
@@ -352,7 +363,12 @@ fn launch(
             .and_then(|()| airk_process::detached::without_error_dialogs(|| command.spawn()))
     };
     child
-        .map(|child| Launched { child })
+        .map(|child| Launched {
+            #[cfg(target_os = "macos")]
+            child: child.into(),
+            #[cfg(not(target_os = "macos"))]
+            child,
+        })
         .map_err(|error| failed(format!("{}: {error}", airk.display())))
 }
 

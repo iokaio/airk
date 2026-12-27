@@ -14,6 +14,14 @@ For maintainers: this page owns the list of open issues, and other pages link to
 
 **Status.** Open. No change planned yet.
 
+### On a Mac, macOS asks for folder access more than once
+
+**Affects:** In 1.10.3 and earlier, macOS asks for access on behalf of the app that started AIRK. If you start AIRK from a different app, you may see another question for the same place.
+
+**Workaround.** Check which app macOS names and which place it wants to read before you decide.
+
+**Status.** In 1.10.4, macOS normally asks once per location for AIRK itself. A permission you gave another app does not cover AIRK. If macOS cannot ask for AIRK itself, it still asks for the app that started AIRK.
+
 ### Windows uninstall can stop part way
 
 **Affects:** Windows. The uninstaller reports `inno_program_cleanup_incomplete`.

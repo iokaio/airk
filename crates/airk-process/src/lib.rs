@@ -11,6 +11,7 @@ pub mod file_values;
 pub mod monotonic;
 #[cfg(windows)]
 pub mod named_mutex;
+pub mod own_identity;
 pub mod private_stdio;
 pub mod root_identity;
 pub mod signature;

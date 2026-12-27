@@ -661,3 +661,15 @@ The present rule that a file notification cannot renew the failure limit was mad
 - **The whole storage folder is missing.** A rebuild refuses and asks the user to remove the folder and add it again with a new name. A refresh or an automatic check still creates such an index again, but without its scan limits, its rule for generated files and its additional folders, as in 1.10.3. This is a known issue for 1.10.4, because it is rare and not new.
 - **Cleanup after a finished rebuild.** If only the removal of the old copies is still pending, no client calls the rebuild failed.
 - **Rejected.** Opening the damaged index with exceptions in at least seven places of the worker's start.
+
+## Decision 208 · On a Mac, the installed service answers for itself
+
+**27 December 2026.** Draft, approved by the coordinator for 1.10.4. macOS asks for Documents, Desktop and similar places in the name of the responsible process and keeps the answer for that app. A plain child belongs to its starter. After one installation, a person could be asked for Install AIRK, for Terminal, for an agent and for AIRK.
+
+- **Every start of the installed service makes it its own responsible process.** This covers Setup, `airk service start`, `airk open`, agents, VS Code, restart, repair and update. macOS then normally keeps one answer for each place for AIRK's signed app, across later starts and updates. macOS decides when it asks, so no text promises a single question. A start by launchd from the sign-in entry already has this identity.
+- **A private call.** Apple offers no public way that keeps **Start at sign-in** off by default. AIRK uses `responsibility_spawnattrs_setdisclaim`, which has been in macOS since 10.14 and which Chromium, Firefox and LLDB use too. AIRK looks it up at run time and does not link to it. Apple does not document it and can change it.
+- **Fallback.** If the call is missing or fails, or macOS refuses the start that uses it, the service starts as a plain child, as before. macOS then asks in the name of the starter and can ask again for another starter. A start never fails because of the call. The `service_started` record in the service log names the way that was used.
+- **If Apple removes the call.** The replacement is a launch agent that AIRK writes for its own user and starts on demand, without starting it at sign-in.
+- **Rejected.** `SMAppService` alone, because registering is the sign-in entry itself, and unregistering stops the service. Opening the app through LaunchServices, because the start then cannot return an error, and the app does not get the single-use request and the environment in a dependable way.
+- **The question.** The app says why it asks: "AIRK reads the folders you add, so that it can index and search them." The same sentence covers Documents, Desktop, Downloads, removable volumes, network volumes and the folders of cloud storage such as iCloud Drive (`NSFileProviderDomainUsageDescription`). A key gives no access by itself.
+- **Not included.** Portable copies and development builds start as before.
