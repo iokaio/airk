@@ -22,13 +22,15 @@ GPT-6.3 Astra and Fable 5.2 investigated the reports, tried solutions and checke
 | G6 | [#29](https://github.com/iokaio/airk-feedback/issues/29) | A refresh does not say what it did | 2 | Committed. Accepted by its reviewer; the owner approved the pictures and words. The installed check is open. The Map change part was fixed in 1.10.3 |
 | G7 | Every 1.10 release so far | The Marketplace check fails although the release succeeds | 2 | Committed. Accepted by its reviewer. The next publication will show it at work |
 | G8 | Seen on 26 December 2026 | On the downloads page it is easy to take the installer for the wrong system | 2 | Committed. Accepted by its reviewer after small corrections. The owner approved the pictures |
-| G9 | [Known issue](../../releases/known-issues.md) of 1.10.3 | Windows: **Back** and then **Install** fail after Setup was refused | 1 | Planned |
-| G10 | Known issue of 1.10.3 | Windows: the folder of a setup that failed and was continued stays | 1 | Planned |
-| G11 | Known issue of 1.10.3 | Setup stops when the settings database is missing or damaged | 1 | In work |
-| G12 | Known issue of 1.10.3 | The rebuild of an unreadable index can fail | 2 | Planned |
-| G13 | Known issue, older than 1.10.3 | A Git worktree or submodule cannot be indexed with an exclusion | 2 | Planned |
-| G14 | Known issue of 1.10.3 | The message for reads during a folder change does not say that trying again helps | 2 | Planned |
-| G15 | [Decision 203](../workbench-v2/decisions.md#decision-203--what-1103-leaves-for-1104) | Four small faults of the 1.10.3 review | 1 and 2 | Planned, last |
+| G9 | [Known issue](../../releases/known-issues.md) of 1.10.3 | Windows: **Back** and then **Install** fail after Setup was refused | 1 | Committed. Accepted by its reviewer. The installed check is open |
+| G10 | Known issue of 1.10.3 | Windows: the folder of a setup that failed and was continued stays | 1 | Committed. Accepted by its reviewer. The installed check is open |
+| G11 | Known issue of 1.10.3 | Setup stops when the settings database is missing or damaged | 1 | Committed. Accepted by its reviewer. The installed check, and Linux and the Mac on the committed source, are open |
+| G12 | Known issue of 1.10.3 | The rebuild of an unreadable index can fail | 2 | Committed. Accepted by its reviewer on Windows. Linux and the Mac on the committed source are open |
+| G13 | Known issue, older than 1.10.3 | A Git worktree or submodule cannot be indexed with an exclusion | 2 | Committed. Accepted by its reviewer on Windows. Linux and the Mac on the committed source are open |
+| G14 | Known issue of 1.10.3 | The message for reads during a folder change does not say that trying again helps | 2 | Committed. The code is accepted by its reviewer on Windows. A read over HTTP that is already running can still be cut without a message, which is a known issue |
+| G15 | [Decision 203](../workbench-v2/decisions.md#decision-203--what-1103-leaves-for-1104) | Four small faults of the 1.10.3 review | 1 and 2 | Committed. Accepted by their reviewers |
+
+For G9 to G15 the owner approved the new windows and texts in advance on 26 December 2026. They have not seen the pictures yet.
 
 ## G1: A signed installer app for the Mac
 

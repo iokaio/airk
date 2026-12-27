@@ -1,0 +1,43 @@
+# AIRK 1.10.4
+
+Not yet published
+
+## Install on a Mac
+
+- The disk image has a new app, **Install AIRK**. Open the image, double-click it, read what Setup will do and select **Install**, **Update**, **Replace** or **Repair**. You need no Terminal and no administrator password. The app is signed and checked by Apple. Earlier images asked you to open `Install AIRK.command`, which macOS refused. The command is still on the image for Terminal and automation. See [Mac installation](../../installers/guide/installation.md#install-the-standalone-package-on-a-mac).
+- After an installation, Setup shows full commands that work in every new Terminal window, each with a copy button in the app. If the short name `airk` is not found, it says why and what to do. The guide shows how to make the short name permanent. See [the short name in Terminal](../../installers/guide/installation.md#use-a-permanent-short-name-in-terminal-on-macos).
+- Removing AIRK on Linux or a Mac no longer ends with `setup_operation_refused` after the removal has succeeded.
+
+## Repair AIRK with Setup
+
+- If AIRK's settings database is missing or damaged, Setup can start with new settings. It keeps your earlier settings and index folders under new names, shows you both names, and deletes nothing. For a damaged database it asks you first. Add your folders again in AIRK Management afterward. If Setup is interrupted while it changes the folders, the next Setup puts them back or finishes the change. On a Mac, select **Restore Folders**. Setup still cannot continue if the whole settings folder was deleted; see [known issues](known-issues.md#setup-cannot-repair-a-deleted-state-folder).
+- On Windows, if Setup stops before it changes anything, for example because an index is in use, you can now select **Back** and then **Install** to try again in the same window.
+- After you finish a setup that had failed, Setup removes the recovery folder of the failed attempt, which could hold about 220 MB. If it cannot verify the folder or remove its files, for example because one is in use, it keeps the folder and names it.
+- Setup no longer reports a missing index for a folder whose first indexing failed. It says that AIRK has not indexed the folder yet.
+
+## Folders and indexing
+
+- **Rebuild** now works for an index whose files or saved selection are damaged or partly missing. AIRK verifies the folder's saved settings first and keeps its exclusions, limits and additional folders. If it cannot verify them, it changes nothing and says why. If the whole index folder is gone, remove the folder and add it again with a new name; see [known issues](known-issues.md#rebuild-cannot-restore-an-entire-missing-index-folder).
+- Git worktrees and submodules can now be indexed with exclusions, including worktrees of a bare repository and folders inside a worktree. If AIRK cannot use a Git folder, it says whether a link is broken, the layout is not supported, or the files could not be read at that moment.
+- When you search or read while AIRK saves a change to folders or access, it says so and asks you to try again. Before, it could say that your locations were no longer available. If an agent is already reading over HTTP when the change is saved, the reply can still end without a message; see [known issues](known-issues.md#an-agents-read-over-http-can-end-without-a-reply-while-airk-saves-a-folder-change).
+- Automatic updates of a folder no longer stop when AIRK's record of its next attempt is damaged.
+- If AIRK stops at the end of a rebuild, it still tries again soon for files that another program had open.
+
+## Workbench, Admin and the command line
+
+- For a folder that AIRK does not watch, or cannot watch completely, results now say when AIRK last checked it, if it has a complete check on record. An example is **Last checked 2 min ago · Watching off**. Before, results said **Freshness unknown**. Copied citations and briefings give the time of the check.
+- The first search after a pause says so too. Before, it could say that the state is unknown.
+- **Copy location** shows whether the location was copied. If the browser does not allow it, Workbench shows the location so that you can select it.
+- A finished refresh says so in Workbench, in Admin and in `airk index refresh --wait`. The command gives the number of files in the index when it knows it.
+
+## Downloads page
+
+- Every download button names its system. The page highlights the cards that fit your computer and says how to find out which kind of Mac you have. It decides this in your browser and sends nothing.
+
+## Install or upgrade
+
+An ordinary upgrade from AIRK 1.10 keeps your folders, indexes and settings. If you use AIRK 1.9, follow the [upgrade instructions](release-1.10.0.md#install-or-upgrade).
+
+## Known issues
+
+See [known issues](known-issues.md).
