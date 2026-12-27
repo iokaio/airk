@@ -636,6 +636,7 @@ The present rule that a file notification cannot renew the failure limit was mad
 - **Left out.** Taking over an installation that has no record at all. It was planned together with the settings database, but was never announced.
 - **Old data folder.** When Setup starts with new settings, it also renames the old data folder, because that folder still belongs to the old settings, and creates a new one. It deletes nothing. The review and the report name both renamed folders. Rejected: new folders in another place, because a repair would then move the installation, and leaving the data folder as it is, because AIRK could not add a folder afterward.
 - **Recovery record.** Setup keeps a private, versioned record of the two renames under its existing lock, before it admits the setup. After a stop, the next Setup continues or undoes the renames. A record that is damaged, foreign or of an unknown version stops Setup and is named.
+- **Not in 1.10.4: a deleted settings folder.** If the whole state folder is gone, its setup receipt is gone too, and Setup cannot prove which installation it would replace. It asks for the original folder and changes nothing. The known issues give tested steps for a fresh installation on Windows.
 
 ## Decision 206 · A read says that a change is being saved
 
@@ -645,6 +646,7 @@ The present rule that a file notification cannot renew the failure limit was mad
 - **Agents.** An agent may receive the code, because this state names no folder and is checked before any folder is looked up. A hidden, a missing and an allowed folder give the same answer. The state of a single folder stays hidden from agents.
 - **Combined reads.** The optional cause of a `member_unavailable` gap gets the value `policy_applying`. Only replies to people carry it. The reply to an agent does not change.
 - **Git links.** A worktree of a bare repository, a bare repository beside its worktrees and a submodule in a linked worktree are supported too. The proof is Git's link back to the folder, never the name of the Git folder. A failure says whether the link is broken, the layout is not supported, or the files could not be read at that moment.
+- **Reasons in the folder status.** The closed list of refresh failures gets three reasons: the Git link is broken, the layout is not supported, and the Git files could not be read at that moment. They carry no path and no other content. A folder name that AIRK cannot compare safely counts as a layout that is not supported, and the job says so in its own sentence.
 
 ## Decision 207 · Repair the selection before an unreadable index is rebuilt
 
@@ -655,4 +657,7 @@ The present rule that a file notification cannot renew the failure limit was mad
 - **No defaults.** If the settings cannot be proven, the job stops, changes nothing and names them.
 - **Missing selection file.** Existing slots without `active.json` are damage. Before, a rebuild reported success, but lost additional folders and limits, and no search worked.
 - **Failed starts.** An explicit rebuild clears the limit on failed starts. Otherwise it would never reach the worker.
+- **Source not reachable.** If the source is offline after the selection was repaired, the same rebuild waits for the source instead of failing. The repaired selection stays, and searches keep saying that the folder is not indexed yet.
+- **The whole storage folder is missing.** A rebuild refuses and asks the user to remove the folder and add it again with a new name. A refresh or an automatic check still creates such an index again, but without its scan limits, its rule for generated files and its additional folders, as in 1.10.3. This is a known issue for 1.10.4, because it is rare and not new.
+- **Cleanup after a finished rebuild.** If only the removal of the old copies is still pending, no client calls the rebuild failed.
 - **Rejected.** Opening the damaged index with exceptions in at least seven places of the worker's start.
