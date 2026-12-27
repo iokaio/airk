@@ -997,6 +997,8 @@ async fn a_waiting_folder_change_refuses_rebuild_before_selection_or_source_work
 
 #[tokio::test]
 async fn a_recovered_selection_keeps_its_settings_while_the_source_is_offline() -> Result<()> {
+    use rusqlite::{Connection, OpenFlags, OptionalExtension};
+
     for finish in ["return", "cancel", "remove"] {
         let mut fixture = Fixture::new(true)?;
         drop(fixture.index(true).await?);
@@ -1013,6 +1015,25 @@ async fn a_recovered_selection_keeps_its_settings_while_the_source_is_offline() 
             .join(saved.snapshot.incarnation.to_string());
         damage_selection(&fixture, "missing manifest")?;
         fs::rename(&source, &unplugged)?;
+        let cancel_queue = if finish == "cancel" {
+            let db = Connection::open_with_flags(
+                fixture.control.join("service-1.4.sqlite3"),
+                OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )?;
+            // Initial indexing can leave an automatic check queued before this rebuild.
+            let prior_verify = db
+                .query_row(
+                    "SELECT j.id FROM service_background_audit a JOIN service_jobs j ON j.id=a.job
+                     WHERE a.project=?1 AND a.manual=0 AND j.project=a.project
+                       AND j.kind='verify' AND j.state IN ('pending','running')",
+                    [project.to_string()],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?;
+            Some((db, prior_verify))
+        } else {
+            None
+        };
         let rebuild = fixture.enqueue(JobKind::Rebuild)?;
         let engine = airk_host::runtime_pair::engine_identity()?;
         let work_budget = format!("work:{project}");
@@ -1121,7 +1142,29 @@ async fn a_recovered_selection_keeps_its_settings_while_the_source_is_offline() 
             fixture.check_search(true)?;
         } else {
             assert_eq!(fixture.registry.job(rebuild.id)?.state, JobState::Canceled);
-            assert!(!fixture.registry.has_unsettled_work(project)?);
+            if let Some((db, prior_verify)) = cancel_queue {
+                let mut jobs = db.prepare(
+                    "SELECT id,kind,state FROM service_jobs
+                     WHERE project=?1 AND state IN ('pending','running') ORDER BY seq",
+                )?;
+                let unsettled = jobs
+                    .query_map([project.to_string()], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                        ))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                assert!(
+                    unsettled.iter().all(|(id, kind, _)| {
+                        prior_verify.as_deref() == Some(id.as_str()) && kind == "verify"
+                    }),
+                    "cancel left unexpected unsettled work: {unsettled:?}, prior Verify: {prior_verify:?}"
+                );
+            } else {
+                assert!(!fixture.registry.has_unsettled_work(project)?);
+            }
             assert!(
                 !fixture
                     .registry
