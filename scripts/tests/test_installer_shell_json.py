@@ -486,6 +486,17 @@ exit 9
                     ]
                     self.assertEqual(paths, [expected_path], role)
 
+    def test_readmes_match_what_setup_does_to_startup_files(self):
+        unchanged = "No shell startup file is edited."
+        readmes = {
+            platform: " ".join((ROOT / "installers" / platform / "README.txt.in").read_text(encoding="utf-8").split())
+            for platform in ("linux", "macos")
+        }
+        self.assertIn(unchanged, readmes["linux"])
+        self.assertNotIn(unchanged, readmes["macos"])
+        self.assertIn("The review names the login startup file when Setup will edit it.", readmes["macos"])
+        self.assertIn("the lines Setup added to your login startup file", readmes["macos"])
+
     def test_real_finish_states_against_private_commands(self):
         finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
         shell = installer_shell(self, "installers/linux/install.sh.in")
@@ -616,7 +627,7 @@ airkctl_relative=AIRK.app/Contents/MacOS/airk
                 if name_taken:
                     self.assertIn("Another command uses the name airk.", output)
                     self.assertNotIn("  export ", output)
-                if link_kind in ("missing", "owned", "path-collision"):
+                if link_kind in ("missing", "owned", "path-collision", "absent"):
                     self.assertEqual(link.readlink(), cli)
                     expected = link
                     if kind == "install":
@@ -649,6 +660,131 @@ airkctl_relative=AIRK.app/Contents/MacOS/airk
                             capture_output=True, text=True, check=True, timeout=10,
                         )
                         self.assertEqual(lookup.stdout.strip(), str(expected))
+
+    def test_macos_ready_profile_suppresses_the_single_window_export(self):
+        wrapper = "installers/macos/Install AIRK.command.in"
+        source = wrapper_source(wrapper)
+        helpers = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
+        self.assertIn("--no-terminal-path) skip_terminal_path=true", source)
+        script = helpers + '''
+terminal_path_ready=true
+airk_macos_next_steps "/fixture/program/airk" "" "" "/fixture/link"
+'''
+        result = subprocess.run(
+            [installer_shell(self, wrapper), "-s"], input=script,
+            capture_output=True, text=True, check=True, timeout=10,
+        )
+        self.assertIn("In a new Terminal window you can also type just airk.", result.stdout)
+        self.assertNotIn("export PATH=", result.stdout)
+        self.assertIn("  '/fixture/program/airk' service status", result.stdout)
+
+    def test_macos_guidance_follows_the_observed_login_shell(self):
+        wrapper = "installers/macos/Install AIRK.command.in"
+        source = wrapper_source(wrapper)
+        reuse = source[source.index("airk_macos_reuse_next_steps() ("):]
+        reuse = reuse[:reuse.index("\n)\n") + 3]
+        finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
+        new_window = "In a new Terminal window you can also type just airk."
+        taken = "Another command uses the name airk. Keep using the full path above."
+        knows = "New Terminal windows know the airk command. If Terminal is open, open a new window."
+        already = "New Terminal windows already know the airk command."
+        foreign = "Another command uses the name airk. Use the full path in Try AIRK in Terminal."
+        # The app starts the wrapper with the system PATH, so airk is never on it.
+        for run, notice, expected in (
+            ("reuse", already, new_window),
+            ("reuse", foreign, taken),
+            ("reuse", "", None),
+            ("complete", knows, new_window),
+            ("complete", foreign, taken),
+            ("complete", "Setup left your shell settings unchanged.", None),
+        ):
+            with self.subTest(run=run, notice=notice), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "plan-action.txt").write_bytes(b"reuse\n")
+                (root / "plan-location-program.txt").write_bytes(b"/Example/AIRK\n")
+                (root / "plan.txt").write_bytes(f"AIRK is installed.\r\n{notice}\r\n".encode())
+                image = root / "native.sh"
+                image.write_text(f"#!/bin/sh\nprintf '%s\\n' '{notice}'\n", encoding="utf-8", newline="\n")
+                image.chmod(0o700)
+                action = (
+                    "airk_macos_reuse_next_steps\n" if run == "reuse" else
+                    'report_complete\nairk_macos_next_steps /Example/AIRK/$airkctl_relative "" "" "$folder/link"\n'
+                )
+                result = subprocess.run(
+                    [installer_shell(self, wrapper), "-s", "--", root.as_posix()],
+                    input=(
+                        "set -euo pipefail\nfolder=$1; work=$1; home=$1; image=$1/native.sh\n"
+                        "recovery_request=request; invoking_path=/usr/bin:/bin\n"
+                        "airkctl_relative=AIRK.app/Contents/MacOS/airk\n" + finish + "\n" + reuse + action
+                    ), capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual((result.returncode, result.stderr), (0, ""))
+                for sentence in (new_window, taken):
+                    self.assertEqual(result.stdout.count(sentence), int(sentence == expected), result.stdout)
+                self.assertEqual(result.stdout.count("  export PATH="), int(expected is None), result.stdout)
+
+    def test_macos_review_observation_stays_out_of_messages(self):
+        wrapper = "installers/macos/Install AIRK.command.in"
+        source = wrapper_source(wrapper)
+        [visible] = [line for line in source.splitlines() if line.startswith("visible_setup_errors() {")]
+        marker = "__AIRK_MAC_TERMINAL_REVIEW__=" + "a" * 64
+        for call in ("setup_failure", 'show_completion "$folder" true'):
+            with self.subTest(call=call), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "setup.out").touch()
+                (root / "setup.err").write_bytes(f"Keep this line.\n{marker}\nKeep this too.\n".encode())
+                result = subprocess.run(
+                    [installer_shell(self, wrapper), "-s", "--", root.as_posix()],
+                    input="\n".join((
+                        "set -euo pipefail; work=$1; folder=$1", visible, function(source, "setup_failure"),
+                        source[source.index("show_completion() {"):source.index("\n}", source.index("show_completion() {")) + 2],
+                        call, "",
+                    )), capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, "Keep this line.\nKeep this too.\n")
+
+    def test_macos_profile_lines_work_in_real_shells(self):
+        rust = (ROOT / "crates/airk-service/src/setup_role/mac_terminal.rs").read_text(encoding="utf-8")
+
+        def constant(name):
+            start = rust.index(f'const {name}: &[u8] = b"') + len(f'const {name}: &[u8] = b"')
+            return rust[start:rust.index('";', start)].replace('\\"', '"')
+
+        marker, path_line, last = (constant(name) for name in ("MARKER", "PATH_LINE", "LAST_LINE"))
+        shells = [[installer_shell(self, "installers/macos/Install AIRK.command.in"), "--noprofile", "--norc"]]
+        # Git's bash for Windows drops a carriage return that a Mac shell keeps.
+        # The dash beside it keeps the byte, as zsh and bash do on a Mac.
+        if dash := shutil.which("dash") or shutil.which("dash", path=str(Path(shells[0][0]).parents[1] / "usr/bin")):
+            shells.append([dash])
+        if os.name == "posix" and shutil.which("zsh"):
+            shells.append([shutil.which("zsh"), "-f"])
+        for shell, ending, final_newline in itertools.product(shells, ("\n", "\r\n"), (True, False)):
+            with self.subTest(shell=shell[0], ending=ending, final_newline=final_newline), \
+                    tempfile.TemporaryDirectory() as directory:
+                home = Path(directory)
+                command = home / ".local/bin/airk"
+                command.parent.mkdir(parents=True)
+                command.write_text("#!/bin/sh\nprintf fixture\n", encoding="utf-8", newline="\n")
+                command.chmod(0o700)
+                # The value of the last setting shows a separator that changes it.
+                settings = f"# My settings{ending}export KEPT=value"
+                origin = " existing)" if final_newline else " existing without newline)"
+                block = ending.join((marker + origin, path_line, last, ""))
+                (home / ".profile").write_bytes(
+                    (settings + (" # end" + ending if final_newline else "\n") + block).encode()
+                )
+                result = subprocess.run(
+                    [*shell, "-c", '\n'.join((
+                        'HOME=$(cd "$1" && pwd -P); PATH=/usr/bin:/bin; export HOME PATH',
+                        '. "$HOME/.profile"; . "$HOME/.profile"',
+                        'printf "%s|%s|" "$KEPT" "${PATH#"$HOME"}"; airk',
+                    )), "fixture", home.as_posix()],
+                    env={key: value for key, value in os.environ.items() if key not in ("BASH_ENV", "ENV", "ZDOTDIR")},
+                    capture_output=True, timeout=10,
+                )
+                self.assertEqual((result.returncode, result.stderr), (0, b""))
+                self.assertEqual(result.stdout, b"value|/.local/bin:/usr/bin:/bin|fixture")
 
     @unittest.skipUnless(os.name == "posix", "requires Unix links")
     def test_macos_short_name_review_cases(self):
@@ -995,6 +1131,7 @@ airkctl_relative=AIRK.app/Contents/MacOS/airk
                     script = (
                         'set -eu\nfolder=$1; program="$folder/program"; home="$folder/home"\n'
                         'data=$program; state=$program; cache=$program; logs=$program\n'
+                        'work=$folder; review_only=false; : >"$work/setup.err"\n'
                         'start=true; version=1.9.201; interactive=false; needs_acknowledgement=false\n'
                         'restore_interrupted_settings() { :; }\n'
                         'run_placement_review() { :; }\n'

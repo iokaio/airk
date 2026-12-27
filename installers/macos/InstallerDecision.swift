@@ -28,7 +28,8 @@ func installerSentences(_ text: String) -> String {
                 sentence = String(sentence.dropFirst(prefix.count))
             }
             let trimmed = sentence.trimmingCharacters(in: .whitespaces)
-            if isCode(trimmed) || trimmed.range(of: #"^Exit [0-9]+$"#, options: .regularExpression) != nil {
+            if trimmed.hasPrefix(terminalReviewPrefix) || isCode(trimmed) ||
+                trimmed.range(of: #"^Exit [0-9]+$"#, options: .regularExpression) != nil {
                 return nil
             }
             var message = trimmed
@@ -48,7 +49,7 @@ func recoveryInstruction(_ line: String) -> (command: String, canCopy: Bool)? {
     // Both arguments use Setup's POSIX single-quote form (including embedded apostrophes).
     let quotedPath = #"'/[^'\r\n]*(?:(?:'"'"'|'\\'')[^'\r\n]*)*"#
     let operation = quotedPath + #"/operation-request\.json'"#
-    let native = quotedPath + #"/airksvc'"# + resumeSetup + operation
+    let native = "(?:AIRK_MAC_SKIP_TERMINAL_PATH=1 )?" + quotedPath + #"/airksvc'"# + resumeSetup + operation
     let wrapper = quotedPath + #"/Install AIRK\.command' --resume "# + operation
     let relativeWrapper = #"'\./Install AIRK\.command' --resume "# + operation
     if command.range(of: "^(" + native + "|" + wrapper + ")$", options: .regularExpression) != nil {
@@ -64,7 +65,7 @@ func completedSetupWarnings(_ text: String, repeatingSummary summary: String? = 
     let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
     let summaryLines = summary?.replacingOccurrences(of: "\r\n", with: "\n")
         .trimmingCharacters(in: .newlines).components(separatedBy: "\n") ?? []
-    let savedFolders = summaryLines.dropFirst()
+    let savedFolders = summaryLines.dropFirst().prefix { !$0.isEmpty }
     let duplicateSettings = savedFolders.first?.hasPrefix("Setup kept the earlier folder") == true
         ? ["AIRK uses new settings."] + savedFolders : []
     var duplicateIndexNotices = Set(summaryLines.filter {
@@ -115,6 +116,25 @@ func completedSetupWarnings(_ text: String, repeatingSummary summary: String? = 
         index += 1
     }
     return visible.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+// What native Setup confirmed about a new Terminal window. Both sentences come
+// from it as whole lines.
+private let terminalResults = [
+    "New Terminal windows already know the airk command.",
+    "Another command uses the name airk. Use the full path in Try AIRK in Terminal."
+]
+
+extension Completed {
+    /// The text below the heading. The summary of a reused installation offers
+    /// a repair that this window cannot make and can name files, so only an
+    /// exact Terminal result is taken from it. Details keep the whole summary.
+    var outcome: String {
+        guard reused else { return summary }
+        let lines = summary.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        let result = terminalResults.first { lines.contains($0) }
+        return ["It passed its check. Nothing was changed.", result].compactMap { $0 }.joined(separator: "\n")
+    }
 }
 
 enum InstallerDecision {

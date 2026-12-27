@@ -142,9 +142,7 @@ private func scenes() throws -> [Scene] {
     For example, type cd "$HOME/Documents" if you indexed Documents.
       \(quoted) open workbench
 
-    To type just airk, open a new window and try it. If Terminal can't find it, paste this line.
-      export PATH='/Users/Example/.local/bin':"$PATH"
-    It lasts only in that window. Setup did not change your shell settings.
+    In a new Terminal window you can also type just airk.
     For more help, see GUIDE.txt on the AIRK disk image.
     For VS Code, add the AIRK extension. It reuses this installation.
     """
@@ -186,8 +184,17 @@ private func scenes() throws -> [Scene] {
         return try JSONDecoder().decode(NativeResult.self, from: JSONSerialization.data(withJSONObject: native))
     }
 
-    func review(_ action: SetupAction, paths: [String: String] = stored, summary: String? = nil) throws -> Review {
-        let native = summary ?? reviewSummary[action] ?? reviewSummary[.install]!
+    let nameKnown = "New Terminal windows already know the airk command."
+    let nameTaken = "Another command uses the name airk. Use the full path in Try AIRK in Terminal."
+    func review(_ action: SetupAction, paths: [String: String] = stored, summary: String? = nil,
+                terminalResult: String = nameKnown) throws -> Review {
+        var native = summary ?? reviewSummary[action] ?? reviewSummary[.install]!
+        if action == .reuse {
+            native += "\n" + terminalResult
+        }
+        if action == .install || action == .upgrade || action == .replace {
+            native += "\nSetup will add the airk command to new Terminal windows by updating \(home)/.zprofile."
+        }
         let prior = action == .replace ? "1.9.0" : action == .upgrade ? "1.10.3" : version
         let output = native + "\nReview finished. Nothing was changed.\n" +
             (action == .reuse ? "\nTry AIRK in Terminal\n" + terminal : "")
@@ -198,8 +205,10 @@ private func scenes() throws -> [Scene] {
 
     func finished(_ plan: Review, paths: [String: String] = stored, summary: String = report,
                   transcript: Transcript = completion) throws -> Completed {
-        try Completed(result: result(plan.resultAction, state: "complete", paths: paths, summary: summary),
-                      review: plan, transcript: transcript)
+        let terminalReady = "New Terminal windows know the airk command. If Terminal is open, open a new window."
+        return try Completed(result: result(plan.resultAction, state: "complete", paths: paths,
+                                            summary: summary + "\n" + terminalReady),
+                             review: plan, transcript: transcript)
     }
 
     let fresh = try review(.install)
@@ -239,8 +248,14 @@ private func scenes() throws -> [Scene] {
         Afterwards, approve your source folders again and review agent access.
         """, transcript: receipt(.replace))
     let updated = try finished(upgrade, transcript: receipt(.upgrade))
-    let repair = try finished(repaired, summary: "AIRK \(version) was repaired. Your indexes and saved service settings were kept.",
-                              transcript: receipt(.repair))
+    let repair = try Completed(
+        result: result(repaired.resultAction, state: "complete", paths: stored, summary: """
+            AIRK \(version) was repaired. Your indexes and saved service settings were kept.
+            Setup left your shell settings unchanged.
+            To make airk available in new Terminal windows, add this line to your login shell's startup file:
+              export PATH="$HOME/.local/bin:$PATH"
+            """),
+        review: repaired, transcript: receipt(.repair))
     var moved = allocated
     moved["cache"] = home + "/Storage/AIRK/trim/\(nextAllocation)/state-3/cache/service"
     let changed = try finished(fresh, paths: moved, summary: "AIRK \(version) is installed with new, empty storage.")
@@ -256,6 +271,11 @@ private func scenes() throws -> [Scene] {
         throw InstallerProblem(code: "snapshot_folder_comparison_failed")
     }
     let reuse = try Completed(reusing: review(.reuse))
+    let reuseNameTaken = try Completed(reusing: review(.reuse, terminalResult: nameTaken))
+    let takenRows = terminalRows.map { row in
+        row.text == "In a new Terminal window you can also type just airk."
+            ? TerminalLine(text: "Another command uses the name airk. Keep using the full path above.") : row
+    }
     let fallback = try finished(upgrade, transcript: Transcript(status: 0, output: "", errors: ""))
 
     var states = [
@@ -307,6 +327,10 @@ private func scenes() throws -> [Scene] {
         Scene(name: "finished-service-stopped", page: .finished(stopped)),
         Scene(name: "finished-folders-changed", page: .finished(changed), details: true),
         Scene(name: "already-installed", page: .finished(reuse)),
+        Scene(name: "already-installed-details", page: .finished(reuse), details: true),
+        Scene(name: "already-installed-name-taken", page: .finished(reuseNameTaken)),
+        Scene(name: "already-installed-name-taken-expanded", page: .finished(reuseNameTaken),
+              terminal: true, terminalLines: takenRows),
         Scene(name: "terminal-expanded", page: .finished(updated), terminal: true, terminalLines: terminalRows),
         Scene(name: "terminal-fallback", page: .finished(fallback), terminal: true),
         Scene(name: "finished-details", page: .finished(updated), details: true),

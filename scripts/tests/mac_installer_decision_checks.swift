@@ -37,6 +37,37 @@ struct InstallerDecisionChecks {
         let version = "1.10.4"
         let reviewed = InstallerDecision.assess(invocation(0, fixture), version: version)
         guard case .show(.review(let plan)) = reviewed else { throw InstallerProblem(code: "review_not_displayed") }
+        let profileToken = String(repeating: "a", count: 64)
+        let profileMarker = terminalReviewPrefix + profileToken
+        let withTerminal = Invocation(
+            transcript: Transcript(status: 0, output: "", errors: profileMarker),
+            bytes: fixture, version: version)
+        guard case .show(.review(let terminalPlan)) = InstallerDecision.assess(withTerminal, version: version),
+              terminalPlan.terminalReview == profileToken,
+              plan.terminalReview == "skip",
+              installerSentences(profileMarker + "\nKeep this message.") == "Keep this message." else {
+            throw InstallerProblem(code: "terminal_review_custody")
+        }
+        // The observation stays available to approval and out of every text.
+        let mixed = Transcript(status: 0, output: "Review text", errors: "Keep one.\r\n\(profileMarker)\r\nKeep two.")
+        let blocked = InstallerDecision.assess(
+            Invocation(transcript: Transcript(status: 1, output: "", errors: mixed.errors), bytes: nil, version: version),
+            version: version)
+        guard mixed.errors.contains(profileToken), mixed.details == "Keep one.\nKeep two.\n\nReview text",
+              !terminalPlan.details.contains(profileToken),
+              !terminalPlan.details.contains(terminalReviewPrefix),
+              case .show(.notice(.blocked, let blockedDetails, let blockedText)) = blocked,
+              blockedDetails.contains("Keep one."), !blockedDetails.contains(profileToken),
+              !blockedText.contains(profileToken) else {
+            throw InstallerProblem(code: "terminal_review_visible")
+        }
+        let duplicate = Invocation(
+            transcript: Transcript(status: 0, output: "", errors: profileMarker + "\n" + profileMarker),
+            bytes: fixture, version: version)
+        guard case .show(.review(let duplicatePlan)) = InstallerDecision.assess(duplicate, version: version),
+              duplicatePlan.terminalReview == "skip" else {
+            throw InstallerProblem(code: "duplicate_terminal_review")
+        }
         func after(_ run: Invocation, _ expected: String, _ test: String) throws {
             try require(InstallerDecision.assess(run, version: version, after: plan), expected, test)
         }
@@ -59,6 +90,34 @@ struct InstallerDecisionChecks {
                                                     errors: "AIRK installer: setup_action_changed: reviewed folders no longer match"),
                              bytes: nil, version: version), "changed", "Refused reviewed folders before placement")
         try after(sample(0, ["action": "reuse", "installed": installed]), "reviewAgain", "Concurrent reuse")
+        // Only an exact native result joins the fixed sentence, once.
+        let unchanged = "It passed its check. Nothing was changed."
+        let nameKnown = "New Terminal windows already know the airk command."
+        let nameTaken = "Another command uses the name airk. Use the full path in Try AIRK in Terminal."
+        let repairNote = "Choose repair only to place its files again."
+        let secondFile = "Setup found /Users/Example/.zprofile.airk-new and left it alone. Check it before changing /Users/Example/.zprofile."
+        let reuseRows: [(String, [String], [String])] = [
+            ("available", [repairNote, nameKnown], [unchanged, nameKnown]),
+            ("foreign", [repairNote, nameTaken], [unchanged, nameTaken]),
+            ("repeated", [nameKnown, nameKnown], [unchanged, nameKnown]),
+            ("absent", [repairNote], [unchanged]),
+            ("unrelated", ["Note: \(nameKnown)", "\(nameTaken) /usr/local/bin/airk", secondFile, profileMarker], [unchanged]),
+            ("beside unrelated", [secondFile, nameKnown, profileMarker], [unchanged, nameKnown])
+        ]
+        for (name, native, expected) in reuseRows {
+            for ending in ["\n", "\r\n"] {
+                let reuse = try sample(0, ["action": "reuse", "installed": installed,
+                                           "summary": native.joined(separator: ending)])
+                guard case .show(.finished(let page)) = InstallerDecision.assess(reuse, version: version),
+                      page.outcome == expected.joined(separator: "\n") else {
+                    throw InstallerProblem(code: "reuse_outcome: \(name)")
+                }
+            }
+        }
+        guard case .show(.finished(let placed)) = try InstallerDecision.assess(sample(0, complete), version: version, after: plan),
+              placed.outcome == "Setup finished." else {
+            throw InstallerProblem(code: "completed_outcome")
+        }
         try after(sample(1, ["blockers": ["occupied"]]), "changed", "Blocker in applying recheck")
         try after(sample(1, ["needs_acknowledgement": true]), "changed", "Acknowledgement in applying recheck")
         try require(InstallerDecision.assess(sample(0, ["needs_acknowledgement": true]), version: version),

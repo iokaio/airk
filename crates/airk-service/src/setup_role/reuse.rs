@@ -341,6 +341,36 @@ pub(super) fn report(request: &Path, failed: bool) -> Result<()> {
         &operation.operation_id,
     )?
     .context("setup_result_refused: the setup receipt is missing")?;
+    let summary = kept::completed_text(
+        &operation,
+        publication.prior.as_ref(),
+        &installed.record,
+        &receipt,
+    );
+    #[cfg(target_os = "macos")]
+    let summary = if operation.requested_by == "dmg" {
+        let prior = publication.prior.as_ref().map(|image| &image.record);
+        let cli = Path::new(&installed.record.locations.program)
+            .join(&installed.record.executables.airkctl.path);
+        if let Some(notice) = mac_terminal::apply(
+            operation.kind == OperationKind::Install
+                || prior.is_some_and(in_place::replaces_storage),
+            prior.map(|record| record.version.as_str()),
+            &cli,
+            None,
+        ) {
+            println!("{notice}");
+            format!(
+                "{}\r\n\r\n{}\r\n",
+                summary.trim_end(),
+                notice.replace('\n', "\r\n")
+            )
+        } else {
+            summary
+        }
+    } else {
+        summary
+    };
     publish(
         folder,
         json!({
@@ -353,12 +383,7 @@ pub(super) fn report(request: &Path, failed: bool) -> Result<()> {
             "package_version": installed.record.version,
             "locations": operation.locations,
             "installed": installation(&installed.record),
-            "summary": kept::completed_text(
-                &operation,
-                publication.prior.as_ref(),
-                &installed.record,
-                &receipt,
-            ),
+            "summary": summary,
         }),
     )
 }

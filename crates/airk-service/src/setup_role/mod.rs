@@ -24,6 +24,8 @@ mod leftovers;
 mod mac_login;
 #[cfg(all(test, target_os = "macos"))]
 mod mac_settings_journey;
+#[cfg(any(target_os = "macos", test))]
+mod mac_terminal;
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 pub mod portable_fixture;
 mod predecessor_roster;
@@ -641,15 +643,14 @@ async fn run_with_placement(
             &image,
             clock(),
         )? {
-            let image = Setup::posix_quote(&pending.setup_image.display().to_string());
-            let operation = Setup::posix_quote(&pending.operation.display().to_string());
+            let command = unix_replacement::recovery_command(&pending);
             let guidance = pending
                 .recovery_note
                 .as_deref()
                 .unwrap_or("To finish it, run:");
             bail!(
                 "An unfinished AIRK {} replacement still owns setup. {guidance}\n\
-                 {image} __airk_role setup --operation {operation}\n\
+                 {command}\n\
                  installation_in_progress",
                 pending.version
             );
@@ -1195,6 +1196,14 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
             &receipt.leftovers,
             Path::new(&files_receipt_path(&state, receipt.operation_id)),
         )?;
+        #[cfg(target_os = "macos")]
+        if unix_outer
+            && !inherited
+            && let Some(notice) = setup.finish_mac_terminal(None)
+        {
+            // Standard output holds only the JSON result here.
+            eprintln!("{notice}");
+        }
         print_setup_result(&state, &receipt);
         return Ok(());
     }
@@ -1700,6 +1709,10 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         );
         return Ok(());
     }
+    #[cfg(target_os = "macos")]
+    let startup_file = (unix_outer && !inherited && request.mode == SetupMode::Complete)
+        .then(mac_terminal::observe)
+        .flatten();
     if !removing {
         reuse::withdraw_review(&request.operation)?;
     }
@@ -1810,6 +1823,10 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         && setup.readiness.is_none()
     {
         unix_replacement::show_completion(&setup);
+        #[cfg(target_os = "macos")]
+        if let Some(notice) = setup.finish_mac_terminal(startup_file) {
+            println!("{notice}");
+        }
         return Ok(());
     }
     print_setup_result(&state, &setup.receipt);
@@ -2009,6 +2026,27 @@ fn bounded(text: String) -> String {
 }
 
 impl Setup {
+    /// The Terminal step of a direct continuation. It compares with the
+    /// installed client, so it runs after placement.
+    #[cfg(target_os = "macos")]
+    fn finish_mac_terminal(&self, startup_file: Option<String>) -> Option<String> {
+        use airk_core::install_record::{OperationKind, setup_recovery::active::Target};
+        let Target::Place { publication } = &self.owner.as_ref()?.active.target else {
+            return None;
+        };
+        if self.operation.requested_by != "dmg" {
+            return None;
+        }
+        let prior = publication.prior.as_ref().map(|image| &image.record);
+        mac_terminal::apply(
+            self.operation.kind == OperationKind::Install
+                || prior.is_some_and(in_place::replaces_storage),
+            prior.map(|record| record.version.as_str()),
+            &self.program().join(&self.inventory.executables.airkctl),
+            startup_file,
+        )
+    }
+
     fn recorded(&self) -> Vec<SetupPhase> {
         self.receipt.steps.iter().map(|step| step.phase).collect()
     }
@@ -4597,6 +4635,8 @@ impl Setup {
             return Ok(());
         }
         self.clear_settled_login()?;
+        #[cfg(all(test, target_os = "macos"))]
+        mac_settings_journey::interrupt_at("before-settle");
         self.owner
             .as_mut()
             .context("setup owner missing")?
@@ -4987,6 +5027,29 @@ impl Setup {
             for blocker in &blockers {
                 text.push_str(&format!("  - {blocker}\r\n"));
             }
+        }
+        #[cfg(target_os = "macos")]
+        if self.operation.requested_by == "dmg"
+            && !removal
+            && blockers.is_empty()
+            && problems.is_empty()
+            && let Some(terminal) = match (offer, &self.existing) {
+                (Some(reuse::Offer::Reuse), Some(installed)) => mac_terminal::reused(
+                    &Path::new(&installed.record.locations.program)
+                        .join(&installed.record.executables.airkctl.path),
+                ),
+                (None | Some(reuse::Offer::Reuse), _) => None,
+                (Some(_), installed) => mac_terminal::review(
+                    managed_plan.is_some_and(|plan| plan.transition != Transition::Retain),
+                    installed
+                        .as_ref()
+                        .map(|installed| installed.record.version.as_str()),
+                    &self.program().join(&self.inventory.executables.airkctl),
+                ),
+            }
+        {
+            text.push_str(&terminal.replace('\n', "\r\n"));
+            text.push_str("\r\n");
         }
         let report = json!({
             "schema": "airk-setup-plan/1",

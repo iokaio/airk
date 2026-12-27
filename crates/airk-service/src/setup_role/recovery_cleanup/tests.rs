@@ -22,6 +22,24 @@ fn file(folder: &Path, name: &str, bytes: &[u8]) -> Result<()> {
 }
 
 #[test]
+fn only_the_last_cleanup_of_a_mac_removal_clears_the_terminal_lines() -> Result<()> {
+    use airk_core::install_record::{Installer, setup_recovery::active::Target};
+    let mut installation = transaction::tests::fixture(true)?.original;
+    let clears = |installation: &_, inherited| {
+        let target = Target::Remove {
+            installation: Box::new(Clone::clone(installation)),
+        };
+        clears_terminal_lines(&target, inherited)
+    };
+    assert!(!clears(&installation, false));
+    installation.record.installed_by.installer = Installer::Dmg;
+    // The wrapper runs the cleanup inside its lease and again after it.
+    assert!(!clears(&installation, true));
+    assert!(clears(&installation, false));
+    Ok(())
+}
+
+#[test]
 fn recovery_names_are_exact_and_checkpoint_names_are_distinct() {
     for (host, accepted) in [
         (Host::Windows, WINDOWS),

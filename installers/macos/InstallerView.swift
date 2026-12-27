@@ -283,7 +283,7 @@ struct InstallerView {
         }
         heading(title, in: body)
         if review.action == .install {
-            paragraph("Setup installs AIRK for this account and starts AIRK Service. It won't change your shell settings or start AIRK at sign-in.", in: body)
+            paragraph("Setup installs AIRK for this account and starts AIRK Service. AIRK won't start at sign-in.", in: body)
         }
         paragraph(review.summary, in: body, limit: 244)
         section(review.action.createsStorage ? "AIRK creates its own folders in:" : "Folders", in: body)
@@ -313,7 +313,7 @@ struct InstallerView {
     private func finishBody(_ result: Completed, in body: NSStackView) {
         let version = result.installed.version
         heading(result.reused ? "AIRK \(version) is already installed." : "AIRK Service \(version) is installed.", in: body)
-        paragraph(result.reused ? "It passed its check. Nothing was changed." : result.summary, in: body, limit: 180)
+        paragraph(result.outcome, in: body, limit: 180)
         paragraph(installerSentences(result.warnings), in: body, limit: 150)
         if result.locationsChanged {
             paragraph("The final locations differ from the review. Open Details to see where AIRK was installed.", in: body)

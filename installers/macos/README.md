@@ -65,7 +65,8 @@ xcrun swiftc -target arm64-apple-macosx13.3 -j 2 -D AIRK_INSTALLER_SNAPSHOTS \
 That mode creates light and dark PNGs from the same AppKit views, using
 fictitious native results. The settings scenes show a missing database,
 a damaged database before and after consent, a completed reset and an
-unknown action. It renders outside the visible desktop and has no
+unknown action. The `already-installed` scenes show each confirmed result for
+the `airk` name, with the Terminal section closed and open. It renders outside the visible desktop and has no
 actions attached to its controls. The ordinary application build omits
 `AIRK_INSTALLER_SNAPSHOTS`.
 

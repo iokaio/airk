@@ -215,11 +215,14 @@ fn run_private_setup() -> Result<()> {
             }
             std::process::exit(if result.is_ok() { 0 } else { 96 });
         }
+        // Like the wrapper's adapter, a direct continuation ends the process
+        // itself, so that its output has no last line from the test runner.
+        let direct = mode == "continue";
         let approve = mode == "approve";
         let mode = match mode.as_str() {
             "review" => SetupMode::Plan,
-            "refuse" | "approve" => SetupMode::Prepare,
-            "finish" => SetupMode::Complete,
+            "prepare" | "refuse" | "approve" => SetupMode::Prepare,
+            "finish" | "continue" => SetupMode::Complete,
             _ => bail!("unexpected fixture mode"),
         };
         let operation = if mode == SetupMode::Complete {
@@ -241,25 +244,34 @@ fn run_private_setup() -> Result<()> {
             unchosen: [true; 4],
             program_explicit: false,
         });
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?
-            .block_on(run_with_placement(
-                SetupRequest {
-                    operation,
-                    mode,
-                    wrapper_script: None,
-                    wrapper_silent: true,
-                    confirm_settings_reset: approve,
-                    cli_alias: None,
-                    cli_alias_search_path: None,
-                    managed_placement: None,
-                    wait_until: None,
-                },
-                system_clock,
-                placement,
-                false,
-            ))
+        let result = mac_terminal::with_login_home(&root, || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(run_with_placement(
+                    SetupRequest {
+                        operation,
+                        mode,
+                        wrapper_script: None,
+                        wrapper_silent: true,
+                        confirm_settings_reset: approve,
+                        cli_alias: None,
+                        cli_alias_search_path: None,
+                        managed_placement: None,
+                        wait_until: None,
+                    },
+                    system_clock,
+                    placement,
+                    false,
+                ))
+        });
+        if direct {
+            if let Err(error) = &result {
+                eprintln!("{error:#}");
+            }
+            std::process::exit(if result.is_ok() { 0 } else { 96 });
+        }
+        result
     })
 }
 
@@ -291,15 +303,36 @@ fn mac_native_settings_reset_allows_purge_and_keeps_the_earlier_folders() -> Res
     settings_journey(None, false, true)
 }
 
-fn settings_journey(
-    through_wrapper: Option<(&Path, &str)>,
-    damaged_pages: bool,
-    remove_after_reset: bool,
-) -> Result<()> {
+/// A settled installation in private folders, with a package beside it.
+struct Prepared {
+    fixture: transaction::tests::Fixture,
+    root: PathBuf,
+    program: PathBuf,
+    state: PathBuf,
+    data: PathBuf,
+    package: PathBuf,
+    request_folder: PathBuf,
+    native_paths: (&'static str, &'static str),
+    image: PathBuf,
+    /// The inventory of the package.
+    digest: Sha256Digest,
+    /// The operation that placed the installation.
+    original: SetupOperation,
+    namespace: Incarnation,
+}
+
+/// The files that each folder gets in place of a signed package.
+#[derive(Clone, Copy)]
+struct Stand {
+    wrapper: bool,
+    compiled_client: bool,
+}
+
+fn install(version: &str, stand: Stand) -> Result<Prepared> {
     let fixture = fixture(true)?;
     let root = fixture.pointer.parent().unwrap().parent().unwrap();
     let mut record = fixture.original.record.clone();
-    record.version = VERSION.into();
+    record.version = version.into();
     record.installed_by.installer = Installer::Dmg;
     record.installed_by.operation_id = Incarnation::from_bytes([0x9b; 16]);
     record.install_id = plan::fresh_install_id(record.installed_by.operation_id);
@@ -324,58 +357,63 @@ fn settings_journey(
     let native_paths = airk_core::install_record::standalone_executables("macos")
         .context("native Mac executable paths")?;
     let image = std::env::current_exe()?.canonicalize()?;
-    let mut listed = serde_json::Map::new();
-    for (entry, relative) in [
-        (&mut record.executables.airk, native_paths.0),
-        (&mut record.executables.airkctl, native_paths.1),
-    ] {
-        for location in [&program, &package] {
+    let (inventory_sha256, bundle_sha256) = airk_https::admin_plane::embedded_asset_digests();
+    record.admin_assets = serde_json::from_value(json!({
+        "inventory_sha256": inventory_sha256, "bundle_sha256": bundle_sha256
+    }))?;
+    let fill = |location: &Path, version: &str| -> Result<(Executables, Vec<u8>)> {
+        let mut executables = record.executables.clone();
+        let mut listed = serde_json::Map::new();
+        for (entry, relative) in [
+            (&mut executables.airk, native_paths.0),
+            (&mut executables.airkctl, native_paths.1),
+        ] {
             let destination = location.join(relative);
             airk_ipc::endpoint::prepare_root(
                 destination.parent().context("fixture program parent")?,
             )?;
             if relative == native_paths.0 {
-                if through_wrapper.is_some() {
+                if stand.wrapper {
                     write(&destination, wrapper_launcher(root, &image)?.as_bytes())?;
                 } else {
                     fs::copy(&image, &destination)?;
                 }
-            } else if remove_after_reset {
-                if location == &program {
+            } else if stand.compiled_client {
+                if location == program {
                     unix_removal_journey::compile_client(&destination)?;
                 } else {
                     fs::copy(program.join(relative), &destination)?;
                 }
             } else {
                 let script = format!(
-                    "#!/bin/sh\n[ \"$#\" -eq 1 ] && [ \"$1\" = --version ] || exit 64\nprintf '%s\\n' 'airk {VERSION}'\n"
+                    "#!/bin/sh\n[ \"$#\" -eq 1 ] && [ \"$1\" = --version ] || exit 64\nprintf '%s\\n' 'airk {version}'\n"
                 );
                 write(&destination, script.as_bytes())?;
             }
             fs::set_permissions(&destination, fs::Permissions::from_mode(0o755))?;
+            let (digest, size) = files::digest_file(&destination)?;
+            entry.path = relative.into();
+            entry.sha256 = digest;
+            entry.bytes = size;
+            listed.insert(relative.into(), json!({"sha256":digest, "bytes":size}));
         }
-        let (digest, size) = files::digest_file(&package.join(relative))?;
-        entry.path = relative.into();
-        entry.sha256 = digest;
-        entry.bytes = size;
-        listed.insert(relative.into(), json!({"sha256":digest, "bytes":size}));
-    }
-    let (inventory_sha256, bundle_sha256) = airk_https::admin_plane::embedded_asset_digests();
-    record.admin_assets = serde_json::from_value(json!({
-        "inventory_sha256": inventory_sha256, "bundle_sha256": bundle_sha256
-    }))?;
-    let inventory_bytes = serde_json::to_vec(&json!({
-        "schema": INVENTORY_SCHEMA,
-        "version": VERSION, "channel": record.channel, "target": record.target,
-        "executables": {"airk": native_paths.0, "airkctl": native_paths.1}, "files": listed,
-        "admin_assets": record.admin_assets, "signing": record.signing,
-    }))?;
-    let digest = files::digest_bytes(&inventory_bytes);
+        let inventory = serde_json::to_vec(&json!({
+            "schema": INVENTORY_SCHEMA,
+            "version": version, "channel": record.channel, "target": record.target,
+            "executables": {"airk": native_paths.0, "airkctl": native_paths.1}, "files": listed,
+            "admin_assets": record.admin_assets, "signing": record.signing,
+        }))?;
+        write(&location.join(INVENTORY_FILE), &inventory)?;
+        Ok((executables, inventory))
+    };
+    // The package copies a compiled client from the installation.
+    let (executables, installed) = fill(&program, version)?;
+    let (_, packaged) = fill(&package, VERSION)?;
+    record.executables = executables;
+    let digest = files::digest_bytes(&packaged);
     let request_folder = root.join("request");
     airk_ipc::endpoint::prepare_root(&request_folder)?;
-    for location in [&program, &package, &request_folder] {
-        write(&location.join(INVENTORY_FILE), &inventory_bytes)?;
-    }
+    write(&request_folder.join(INVENTORY_FILE), &packaged)?;
     let mut original = fixture.operation.clone();
     original.kind = OperationKind::Install;
     original.requested_by = "dmg".into();
@@ -383,7 +421,7 @@ fn settings_journey(
     original.created_unix_ms = system_clock();
     original.expires_unix_ms = original.created_unix_ms + 120_000;
     original.locations = record.locations.clone();
-    original.payload_inventory_sha256 = digest;
+    original.payload_inventory_sha256 = files::digest_bytes(&installed);
     original.options.start = false;
     original.options.login_startup = false;
     original.options.trust = None;
@@ -444,12 +482,85 @@ fn settings_journey(
     owner.advance(Stage::Settled)?;
     drop(owner);
 
-    let old_namespace = {
+    let namespace = {
         let lease = ServiceLease::acquire(&state)?;
         ServiceRegistry::open_for_service(&lease, Incarnation::from_bytes([7; 16]))?
             .incarnation()?
     };
-    let _ = data_scope::bind(&data, &state, old_namespace)?;
+    let _ = data_scope::bind(&data, &state, namespace)?;
+    Ok(Prepared {
+        root: root.to_owned(),
+        fixture,
+        program,
+        state,
+        data,
+        package,
+        request_folder,
+        native_paths,
+        image,
+        digest,
+        original,
+        namespace,
+    })
+}
+
+/// Setup as a real child process, from the package or from its staged copy.
+fn setup_child(installation: &Prepared, mode: &str, staged: Option<&Path>) -> Result<Command> {
+    let payload = match staged {
+        Some(request) => request
+            .parent()
+            .context("staged request folder")?
+            .join("payload"),
+        None => installation.package.clone(),
+    };
+    let mut command = Command::new(payload.join(installation.native_paths.0));
+    command
+        .env(ROOT, &installation.root)
+        .env("AIRK_TEST_MAC_SETTINGS_MODE", mode);
+    if let Some(request) = staged {
+        command.env("AIRK_TEST_MAC_SETTINGS_REQUEST", request);
+    }
+    command.args(["--exact", CHILD, "--ignored", "--nocapture"]);
+    Ok(command)
+}
+
+fn check(result: Output) -> Result<Output> {
+    ensure!(
+        result.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    Ok(result)
+}
+
+fn settings_journey(
+    through_wrapper: Option<(&Path, &str)>,
+    damaged_pages: bool,
+    remove_after_reset: bool,
+) -> Result<()> {
+    let installation = install(
+        VERSION,
+        Stand {
+            wrapper: through_wrapper.is_some(),
+            compiled_client: remove_after_reset,
+        },
+    )?;
+    let Prepared {
+        fixture,
+        root,
+        program,
+        state,
+        data,
+        package,
+        request_folder,
+        native_paths,
+        image,
+        digest,
+        original,
+        namespace: old_namespace,
+    } = &installation;
+    let (digest, old_namespace) = (*digest, *old_namespace);
     let database = state.join("service-1.4.sqlite3");
     let damage = if damaged_pages {
         {
@@ -491,7 +602,7 @@ fn settings_journey(
         removal.operation_id = Incarnation::from_bytes([0x98; 16]);
         let client = program.join(native_paths.1);
         let original_pointer = fs::read(&fixture.pointer)?;
-        let refused = purge_with_installed_client(&fixture.pointer, &client, &image, &removal)?;
+        let refused = purge_with_installed_client(&fixture.pointer, &client, image, &removal)?;
         assert!(
             !refused.success && refused.text.contains("file is not a database"),
             "{}",
@@ -506,43 +617,15 @@ fn settings_journey(
         None
     };
     if let Some((swift, stop)) = through_wrapper {
-        run_mac_bridge(root, &package, digest, swift, stop)?;
+        run_mac_bridge(root, package, digest, swift, stop)?;
     } else {
-        let mut repair = original;
+        let mut repair = original.clone();
         repair.kind = OperationKind::Repair;
         repair.operation_id = Incarnation::from_bytes([0x9c; 16]);
         let request = request_folder.join("operation.json");
         write(&request, &canonical(&repair))?;
         let run = |mode: &str, staged: Option<&Path>| -> Result<Output> {
-            let source = staged.map_or_else(
-                || package.join(native_paths.0),
-                |request| {
-                    request
-                        .parent()
-                        .unwrap()
-                        .join("payload")
-                        .join(native_paths.0)
-                },
-            );
-            let mut command = Command::new(source);
-            command
-                .env(ROOT, root)
-                .env("AIRK_TEST_MAC_SETTINGS_MODE", mode);
-            if let Some(request) = staged {
-                command.env("AIRK_TEST_MAC_SETTINGS_REQUEST", request);
-            }
-            Ok(command
-                .args(["--exact", CHILD, "--ignored", "--nocapture"])
-                .output()?)
-        };
-        let check = |result: Output| -> Result<()> {
-            ensure!(
-                result.status.success(),
-                "{}\n{}",
-                String::from_utf8_lossy(&result.stdout),
-                String::from_utf8_lossy(&result.stderr)
-            );
-            Ok(())
+            Ok(setup_child(&installation, mode, staged)?.output()?)
         };
         check(run("review", None)?)?;
         let plan: Value =
@@ -583,16 +666,16 @@ fn settings_journey(
     let source = root.join("source");
     airk_ipc::endpoint::prepare_root(&source)?;
     write(&source.join("note.txt"), b"index after settings repair")?;
-    let lease = ServiceLease::acquire(&state)?;
+    let lease = ServiceLease::acquire(state)?;
     let namespace = Incarnation::from_bytes([8; 16]);
     let mut registry = ServiceRegistry::open_for_service(&lease, namespace)?;
     let new_namespace = registry.incarnation()?;
     assert_ne!(new_namespace, old_namespace);
-    let _ = data_scope::bind(&data, &state, new_namespace)?;
+    let _ = data_scope::bind(data, state, new_namespace)?;
     if removal.is_none() {
         let registration = airk_core::service::ProjectRegistration::new(
             display_path(&source),
-            display_path(&data),
+            display_path(data),
             "new-folder".into(),
         )?;
         registry.register_with_setup(&registration, Some(false))?;
@@ -603,9 +686,9 @@ fn settings_journey(
 
     if let Some((mut removal, client)) = removal {
         removal.operation_id = Incarnation::from_bytes([0x99; 16]);
-        let removed = purge_with_installed_client(&fixture.pointer, &client, &image, &removal)?;
+        let removed = purge_with_installed_client(&fixture.pointer, &client, image, &removal)?;
         assert!(removed.success, "{}", removed.text);
-        let receipt = files::read_receipt(&state, &removal.operation_id)?
+        let receipt = files::read_receipt(state, &removal.operation_id)?
             .context("missing receipt for removal after the reset")?;
         assert!(
             receipt.closed && receipt.failure.is_none() && receipt.reached(SetupPhase::DataPurged)
@@ -640,6 +723,215 @@ fn settings_journey(
         println!(
             "After Setup started with new settings, removal finished and named both untouched earlier folders."
         );
+    }
+    Ok(())
+}
+
+const OLDER: &str = "1.10.3";
+const READY: &str =
+    "New Terminal windows know the airk command. If Terminal is open, open a new window.";
+/// What each login check found: the installed client, and Setup's lines in the
+/// startup file. A marker file makes the second check save a line of its own.
+const LOGIN_SHELL: &str = r#"#!/bin/sh
+client=$("$HOME/../program/AIRK.app/Contents/MacOS/airk" --version)
+lines=$(grep -c '^# AIRK CLI PATH (managed macOS:' "$HOME/.zprofile" 2>/dev/null)
+printf '%s|%s\n' "$client" "${lines:-0}" >>"$HOME/checks"
+if [ -f "$HOME/save-at-second-check" ] && [ "$(grep -c '' "$HOME/checks")" -eq 2 ]; then
+    printf '%s\n' '# saved meanwhile' >>"$HOME/.zprofile"
+fi
+[ ! -f "$HOME/.zprofile" ] || . "$HOME/.zprofile"
+printf 'AIRK\0%s\0%s\0' "$PATH" "$HOME"
+"#;
+
+/// A prepared upgrade from the release before Setup edited startup files. A
+/// person ends it with the printed command, without the wrapper.
+struct Upgrade {
+    installation: Prepared,
+    operation: SetupOperation,
+    login: PathBuf,
+    staged: PathBuf,
+}
+
+fn prepared_upgrade() -> Result<Upgrade> {
+    let installation = install(
+        OLDER,
+        Stand {
+            wrapper: false,
+            compiled_client: false,
+        },
+    )?;
+    let login = installation.root.join("login-home");
+    airk_ipc::endpoint::prepare_root(&login)?;
+    write(&login.join("zsh"), LOGIN_SHELL.as_bytes())?;
+    fs::set_permissions(login.join("zsh"), fs::Permissions::from_mode(0o700))?;
+    write(&login.join(".zprofile"), b"# mine\n")?;
+    let mut operation = installation.original.clone();
+    operation.kind = OperationKind::Upgrade;
+    operation.operation_id = Incarnation::from_bytes([0x9d; 16]);
+    operation.payload_inventory_sha256 = installation.digest;
+    operation.created_unix_ms = system_clock();
+    operation.expires_unix_ms = operation.created_unix_ms + 120_000;
+    write(
+        &installation.request_folder.join("operation.json"),
+        &canonical(&operation),
+    )?;
+    let staged = installation
+        .program
+        .join(unix_replacement::stage_name(&operation))
+        .join("operation-request.json");
+    let upgrade = Upgrade {
+        installation,
+        operation,
+        login,
+        staged,
+    };
+    check(upgrade.child("prepare", None)?.output()?)?;
+    ensure!(
+        !upgrade.login.join("checks").exists(),
+        "preparation looked at the login shell"
+    );
+    Ok(upgrade)
+}
+
+impl Upgrade {
+    fn child(&self, mode: &str, staged: Option<&Path>) -> Result<Command> {
+        let mut command = setup_child(&self.installation, mode, staged)?;
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("AIRK_MAC_") {
+                command.env_remove(name);
+            }
+        }
+        command.env_remove("ZDOTDIR").env("HOME", &self.login);
+        Ok(command)
+    }
+
+    fn finish(&self) -> Result<Command> {
+        self.child("continue", Some(&self.staged))
+    }
+
+    fn profile(&self) -> Result<String> {
+        Ok(fs::read_to_string(self.login.join(".zprofile"))?)
+    }
+
+    fn receipt(&self) -> PathBuf {
+        PathBuf::from(files_receipt_path(
+            &self.installation.state,
+            self.operation.operation_id,
+        ))
+    }
+
+    fn stage(&self) -> Result<Stage> {
+        let (active, _) = transaction::read_active(&self.installation.fixture.pointer)?
+            .context("setup owner missing")?;
+        ensure!(
+            active.operation.operation_id == self.operation.operation_id,
+            "another setup owns the fixture"
+        );
+        Ok(active.stage)
+    }
+}
+
+/// The output without the first lines of the test runner.
+fn own_output(output: &[u8]) -> Result<String> {
+    Ok(std::str::from_utf8(output)?
+        .lines()
+        .filter(|line| !line.is_empty() && *line != "running 1 test")
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+#[test]
+fn mac_direct_continuation_checks_the_startup_file_before_and_after_placement() -> Result<()> {
+    let upgrade = prepared_upgrade()?;
+    let output = check(upgrade.finish()?.output()?)?;
+    let shown = own_output(&output.stdout)?;
+    assert_eq!(
+        fs::read_to_string(upgrade.login.join("checks"))?,
+        format!("airk {OLDER}|0\nairk {VERSION}|0\nairk {VERSION}|1\n")
+    );
+    let profile = upgrade.profile()?;
+    assert!(profile.starts_with("# mine\n# AIRK CLI PATH (managed macOS: existing)\n"));
+    assert_eq!(profile.matches("# AIRK CLI PATH").count(), 1);
+    assert_eq!(
+        fs::read_link(upgrade.login.join(".local/bin/airk"))?,
+        upgrade
+            .installation
+            .program
+            .join(upgrade.installation.native_paths.1)
+    );
+    // This path prints text for a person, and the notice ends it.
+    assert_eq!(shown.lines().last(), Some(READY), "{shown}");
+    assert_eq!(shown.matches(READY).count(), 1);
+    assert!(!shown.contains("airk-setup-result/1"), "{shown}");
+    assert!(!String::from_utf8(output.stderr)?.contains(READY));
+    assert_eq!(upgrade.stage()?, Stage::Settled);
+
+    // A save after the first check is newer than what Setup looked at.
+    let upgrade = prepared_upgrade()?;
+    write(&upgrade.login.join("save-at-second-check"), b"")?;
+    let output = check(upgrade.finish()?.output()?)?;
+    let shown = own_output(&output.stdout)?;
+    assert!(
+        shown.contains("unchanged because it changed during Setup."),
+        "{shown}"
+    );
+    assert_eq!(upgrade.profile()?, "# mine\n# saved meanwhile\n");
+    assert_eq!(
+        fs::read_to_string(upgrade.login.join("checks"))?,
+        format!("airk {OLDER}|0\nairk {VERSION}|0\n")
+    );
+    Ok(())
+}
+
+#[test]
+fn mac_continued_settlement_keeps_the_result_and_the_terminal_notice_apart() -> Result<()> {
+    for opted_out in [false, true] {
+        let upgrade = prepared_upgrade()?;
+        write(&upgrade.installation.root.join("stop-at"), b"before-settle")?;
+        let stopped = upgrade.finish()?.output()?;
+        assert_eq!(
+            stopped.status.code(),
+            Some(91),
+            "{}",
+            String::from_utf8_lossy(&stopped.stderr)
+        );
+        assert_eq!(upgrade.stage()?, Stage::PairPublished);
+        assert_eq!(upgrade.profile()?, "# mine\n");
+        let receipt = fs::read(upgrade.receipt())?;
+        let closed: SetupReceipt = serde_json::from_slice(&receipt)?;
+        assert!(closed.closed && closed.failure.is_none());
+
+        let mut finish = upgrade.finish()?;
+        if opted_out {
+            finish.env("AIRK_MAC_SKIP_TERMINAL_PATH", "1");
+        }
+        let output = check(finish.output()?)?;
+        // All of standard output is the one result that a program reads.
+        let result: Value = serde_json::from_str(&own_output(&output.stdout)?)?;
+        assert_eq!(result["schema"], "airk-setup-result/1");
+        assert_eq!(result["status"], "complete");
+        assert_eq!(
+            result["operation_id"],
+            json!(upgrade.operation.operation_id)
+        );
+        let notice = if opted_out {
+            format!(
+                "Setup left {}/.zprofile unchanged because you used --no-terminal-path.\n",
+                display_path(&upgrade.login)
+            )
+        } else {
+            format!("{READY}\n")
+        };
+        let errors = String::from_utf8(output.stderr)?;
+        assert_eq!(errors.matches(&notice).count(), 1, "{errors}");
+        let profile = upgrade.profile()?;
+        if opted_out {
+            assert_eq!(profile, "# mine\n");
+        } else {
+            assert_eq!(profile.matches("# AIRK CLI PATH").count(), 1);
+        }
+        assert_eq!(upgrade.stage()?, Stage::Settled);
+        assert_eq!(fs::read(upgrade.receipt())?, receipt);
     }
     Ok(())
 }

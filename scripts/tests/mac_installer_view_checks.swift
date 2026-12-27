@@ -261,6 +261,20 @@ struct InstallerViewChecks {
             reuseWindow.contains("Choose repair") || !reuseDetails.contains(reuseSummary) {
             missing.append("Reuse must keep the native repair instructions in Details only.")
         }
+        // The confirmed name shows once while the Terminal section is closed.
+        for sentence in ["New Terminal windows already know the airk command.",
+                         "Another command uses the name airk. Use the full path in Try AIRK in Terminal."] {
+            let named = try page(status: 0, fields: [
+                "action": "reuse", "summary": reuseSummary + "\r\n" + sentence,
+                "installed": ["program": program, "version": version,
+                              "cli": program + "/AIRK.app/Contents/MacOS/airk"]
+            ])
+            let window = strings(in: InstallerView(page: named) { _ in }.make()).joined(separator: "\n")
+            if window.components(separatedBy: sentence).count != 2 ||
+                !window.contains("It passed its check. Nothing was changed.") || window.contains("Choose repair") {
+                missing.append("Reuse must show this Terminal result once: \(sentence)")
+            }
+        }
         guard missing.isEmpty else { throw InstallerProblem(code: missing.joined(separator: "\n")) }
     }
 }

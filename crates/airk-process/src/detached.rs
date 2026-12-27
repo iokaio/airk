@@ -511,22 +511,8 @@ fn spawn_fixture_command(
     })
 }
 
-/// Start the child in a new session (`setsid` before exec), as the service's
-/// on-demand start does on Unix.
 #[cfg(unix)]
-pub fn new_session(command: &mut std::process::Command) {
-    use std::os::unix::process::CommandExt;
-    // SAFETY: setsid has no pointer arguments and runs before exec in the child.
-    unsafe {
-        command.pre_exec(|| {
-            if libc::setsid() == -1 {
-                Err(std::io::Error::last_os_error())
-            } else {
-                Ok(())
-            }
-        });
-    }
-}
+pub use crate::child_group::new_session;
 
 /// Wait up to `timeout` for the process `pid` to exit; `true` once it has.
 /// The process need not be a child (split step 3b.1e: `airk` observes the

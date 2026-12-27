@@ -69,6 +69,9 @@ STARTS = {
     ("crates/airk-service/src/setup_role/effects.rs", "start"):
         "external: the installed airk `service start` from the setup role's start step "
         "(U94: one start implementation); setup waits for it",
+    ("crates/airk-service/src/setup_role/mac_terminal/native/mod.rs", "observe"):
+        "external: the native account's macOS login shell with null input, no controlling "
+        "terminal, bounded capture and a process-group deadline to check Terminal command visibility",
     ("crates/airk-service/src/setup_role/mac_login.rs", "checked"):
         "external: /usr/bin/codesign --verify --strict on the exact C10/I4/hash-"
         "verified placed AIRK.app; bounded awaited resource-signature observation",
@@ -163,7 +166,7 @@ STARTS = {
         "`airksvc` as the private `service-detached` role. The package role verifies both "
         "images and the private control path before it consumes the single-use request. "
         "The single-instance lease refuses a second resident on the same control root.",
-    ("crates/airk-process/src/child_group.rs", "spawn"):
+    ("crates/airk-process/src/child_group.rs", "spawn_with_session"):
         "primitive: Unix owned process group start",
     ("crates/airk-process/src/child_job/atomic.rs", "spawn_guarded_command"):
         "primitive: Windows start assigned to its job at creation, with one stderr pipe; "

@@ -88,11 +88,33 @@ publish_result() {
     return "$result_named"
 }
 
+# Native setup checks what a new Terminal window finds. Follow its observation,
+# because this shell's PATH can differ.
+read_terminal_notice() {
+    [ -f "$1" ] || return 0
+    if command tr -d '\r' <"$1" | command grep -Fx \
+        -e 'New Terminal windows know the airk command. If Terminal is open, open a new window.' \
+        -e 'New Terminal windows already know the airk command.' >/dev/null; then
+        terminal_path_ready=true
+    elif command tr -d '\r' <"$1" | command grep -Fx \
+        -e 'Another command uses the name airk. Use the full path in Try AIRK in Terminal.' >/dev/null; then
+        terminal_name_taken=true
+    fi
+}
+
 # Every platform step is done. Native setup confirms it and writes the result.
 report_complete() {
+    local report_output=/dev/null
+    if [ "${airkctl_relative:-}" = AIRK.app/Contents/MacOS/airk ]; then
+        report_output="$work/setup.out"
+    fi
     if "$image" __airk_role setup --operation "$recovery_request" --report-complete \
-        >/dev/null 2>"$work/report.err"; then
+        >"$report_output" 2>"$work/report.err"; then
         wrapper_finished=true
+        if [ "$report_output" != /dev/null ]; then
+            read_terminal_notice "$report_output"
+            command cat "$report_output"
+        fi
     else
         command cat "$work/report.err" >&2
     fi
@@ -296,7 +318,11 @@ airk_macos_next_steps() (
     printf '%s\n' 'After indexing, go to your folder in Terminal and open Workbench.' \
         'For example, type cd "$HOME/Documents" if you indexed Documents.'
     printf '  %s open workbench\n' "$quoted"
-    if [ -n "$found" ] && [ "$found" -ef "$cli" ]; then
+    if [ "${terminal_path_ready:-false}" = true ]; then
+        printf '%s\n' 'In a new Terminal window you can also type just airk.'
+    elif [ "${terminal_name_taken:-false}" = true ]; then
+        printf '%s\n' 'Another command uses the name airk. Keep using the full path above.'
+    elif [ -n "$found" ] && [ "$found" -ef "$cli" ]; then
         printf '%s\n' "You can also type just airk. If a new window can't find it, see GUIDE.txt."
     elif { [ -n "$found" ] && ! [ "$found" -ef "$cli" ]; } ||
         { [ -e "$link" ] && ! [ "$link" -ef "$cli" ]; }; then
@@ -306,7 +332,7 @@ airk_macos_next_steps() (
     else
         printf '\n%s\n' "To type just airk, open a new window and try it. If Terminal can't find it, paste this line."
         printf '  export PATH=%s:"$PATH"\n' "$(airk_shell_quote "${executable%/*}")"
-        printf '%s\n' 'It lasts only in that window. Setup did not change your shell settings.'
+        printf '%s\n' 'It lasts only in that window.'
     fi
     printf '%s\n' 'For more help, see GUIDE.txt on the AIRK disk image.'
     printf '%s\n' 'For VS Code, add the AIRK extension. It reuses this installation.'

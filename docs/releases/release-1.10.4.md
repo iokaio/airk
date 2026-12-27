@@ -5,7 +5,7 @@ Not yet published
 ## Install on a Mac
 
 - The disk image has a new app, **Install AIRK**. Open the image, double-click it, read what Setup will do and select **Install**, **Update**, **Replace** or **Repair**. You need no Terminal and no administrator password. The app is signed and checked by Apple. Earlier images asked you to open `Install AIRK.command`, which macOS refused. The command is still on the image for Terminal and automation. See [Mac installation](../../installers/guide/installation.md#install-the-standalone-package-on-a-mac).
-- After an installation, Setup shows full commands that work in every new Terminal window, each with a copy button in the app. If the short name `airk` is not found, it says why and what to do. The guide shows how to make the short name permanent. See [the short name in Terminal](../../installers/guide/installation.md#use-a-permanent-short-name-in-terminal-on-macos).
+- After a fresh Mac installation, replacement or update from AIRK 1.10.3, open a new Terminal window and type `airk`. Setup adds the command through your login startup file when it can do so safely. The review names that file. Setup explains how to use the full commands or add the short name yourself if it could not add it. See [the short name in Terminal](../../installers/guide/installation.md#use-a-permanent-short-name-in-terminal-on-macos).
 - Removing AIRK on Linux or a Mac no longer ends with `setup_operation_refused` after the removal has succeeded.
 
 ## Repair AIRK with Setup

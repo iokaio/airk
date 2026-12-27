@@ -107,7 +107,99 @@ complete mode from it with the same operation.
 
 The link receipt `airkctl-link-owner.txt` is three lines:
 `airk-airkctl-link/1`, the absolute `…/.local/bin/airk` link path, and its
-target (this installation's `airk`). No wrapper edits a shell startup file.
+target (this installation's `airk`). On macOS, the verified Setup role can also
+add a marked block to the account's login profile. Linux and Windows wrappers do
+not edit shell startup files.
+
+For a fresh macOS installation, a replacement, or an update of a verified
+installation older than 1.10.4, Setup may add the block. A repair or update of
+1.10.4 or newer leaves an absent block absent. Setup uses the native account's
+login shell and runs a bounded, noninteractive login probe in a private process
+session with null input. A failed or noisy probe yields the full command. Setup
+does no profile work when HOME is not the native account's home, so a private
+HOME never reaches the account's own startup file.
+
+Setup looks at the name before it offers anything. If the login shell finds
+another `airk`, or `~/.local/bin/airk` runs another program, Setup says so in
+every shell and mode and suggests no PATH line. Review reports the proposed
+profile without an edit and says what Setup will leave. A completed run says
+what it left. Reusing an installation edits nothing and reports only a definite
+result, checked against the installed client. zsh uses .zprofile at the observed
+ZDOTDIR or home. Bash uses its existing .bash_profile, .bash_login or .profile
+in precedence order, or creates .profile if all are absent. An unsafe earlier
+file never causes Setup to create a file that hides a later one.
+
+The wrapper passes the profile observation for the applying run through its
+inherited environment. Setup repeats the check before writing, including the
+directory and file identities, bytes and metadata. It writes a complete sibling
+with the original mode, owner and extended attributes, and exchanges it with the
+startup file as described below. Setup skips unsafe, changed or unavailable files and a PATH that already
+contains the directory. The exact managed block distinguishes existing files,
+a separator inserted after a missing newline, and files Setup created. The
+block uses the file's last line ending. The separator is always a single LF,
+because a login shell would read a carriage return there as part of the person's
+last setting. No
+additional ownership receipt or installer result fields are used. The original
+installation in the admitted publication determines migration on continuation.
+An opt-out applies to the wrapper and its re-exec. When resuming with a new
+shell, repeat `--no-terminal-path` if you used it earlier. The printed command
+for finishing a replacement already carries the choice.
+
+A direct native continuation observes the startup file before it changes the
+installation and runs the Terminal step after placement, against the placed
+client. It creates a missing link and `airkctl-link-owner.txt` first. The program
+folder may be listed by others but not changed by them. The receipt stays private
+to the account (0600). If the continuation settles an earlier result, standard
+output holds only the JSON result and the Terminal notice goes to standard error.
+The review observation is a line for the wrapper and the app. Neither shows it.
+
+An exact finished macOS removal can take back the exact block during cleanup.
+The last cleanup pass, outside the wrapper's lease, does this once. It names a
+file only if the file still holds AIRK command lines that Setup cannot remove.
+An unedited block is removed from the active profile and the home login
+profiles. If a file created by Setup contains only that block, Setup removes the
+file. A modified block is kept and named. A former custom ZDOTDIR that is no
+longer discoverable needs manual cleanup. Profile work is best-effort and does
+not change the installation or removal result.
+
+### A save during the edit of a startup file
+
+Setup never replaces a startup file. It writes its text to one sibling,
+`<file>.airk-new`, created only if that name is free, and exchanges the two names
+in one native step (`RENAME_SWAP`). A volume that cannot do this keeps its file
+and Setup shows the manual line. A new startup file is moved to its name only if
+the name is free (`RENAME_EXCL`). A file that Setup created and that holds only
+its block is moved to the second name in the same way before it is deleted.
+
+After each step Setup looks at both names, not at the reported result:
+
+| Startup file | `<file>.airk-new` | Setup |
+|---|---|---|
+| Setup's text | exact original | the edit stands |
+| Setup's text | anything else | exchanges back once, reports the change |
+| a newer save | exact original | keeps the newer save |
+| a newer save | anything else | touches neither and names both |
+| missing | anything | restores nothing and names the second file |
+
+The exact original is the same file (device and inode) with the same owner,
+group, mode, size, modification time and bytes, still not writable by another
+account. The change time is left out because an exchange may set it. Setup never
+exchanges a third time. It deletes only its own file and the exact original, each
+checked immediately before. The login check runs only after the displaced file
+is proved, and never reads the second name. Setup looks at both names once more
+after that check, or after the last startup file during a removal, and only then
+deletes the original.
+
+A `<file>.airk-new` that Setup finds can hold the only copy of somebody's work,
+also after an interruption. Setup does not claim it, does not edit the startup
+file beside it and never deletes it. A completed run, a removal, a reused
+installation and a review that would otherwise offer the edit name it.
+
+These limits remain. macOS cannot delete an open file by its descriptor, so an
+editor that holds the original open and writes after the second look loses that
+write. The same is true of a program that exchanges files between a look and the
+deletion after it. A change of extended attributes alone is not noticed. An
+editor with an older copy can later save over Setup's block.
 
 Admin asset digests (I4 `admin_assets`) frame every embedded asset in name
 order with `airk_core::identity::framed_digest`: `inventory_sha256` over
@@ -1634,7 +1726,9 @@ private receipt and updated/removed only from exact original bytes; unowned or
 modified notes are preserved. Installers display it and conditional manual PATH
 guidance. They do not infer original PATH from the resumed wrapper's restricted
 tool PATH, claim bare commands work when the directory is absent from PATH,
-or edit shell profiles. Shell aliases/functions may still shadow executables.
+or edit shell profiles for optional aliases. The macOS installer can add the
+canonical airk directory as described under Platform wrappers. Shell
+aliases/functions may still shadow executables.
 
 ### Obsolete VS Code command on Windows
 

@@ -128,6 +128,12 @@ pub fn home() -> Result<PathBuf> {
     unix_account(|_, password| checked(PathBuf::from(passwd_value(password.pw_dir)?)))
 }
 
+/// The native account database's login shell for this macOS user.
+#[cfg(target_os = "macos")]
+pub fn login_shell() -> Result<PathBuf> {
+    unix_account(|_, password| checked(PathBuf::from(passwd_value(password.pw_shell)?)))
+}
+
 /// Whether `gid` is the account's own private group: its primary group, with
 /// the account's name and no other member. Debian, Ubuntu and Fedora create
 /// one for each user and then let the group write by default. The members are

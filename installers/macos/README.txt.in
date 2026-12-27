@@ -70,7 +70,13 @@ you made. An update that needs new storage replaces AIRK.app and does not check
 this choice: look at Login Items after it. AIRK Management uses plain HTTP on
 127.0.0.1. No certificate approval is needed. A new installation can create
 ~/.local/bin and add an airk link if the folder and name are safe to use.
-The finish text gives you the command path. No shell startup file is edited.
+The finish text gives you the command path.
+
+On a fresh install, replacement or update from AIRK 1.10.3, Setup can make the
+airk command available in new Terminal windows. The review names the login
+startup file when Setup will edit it. If Terminal is already open, open a new
+window. The Terminal installer accepts --no-terminal-path to leave that file
+alone. See GUIDE.txt if the command is still missing.
 
 After setup, the app's Try AIRK in Terminal section shows the full commands.
 The Terminal installer prints the same guidance. When your folder is indexed,
@@ -83,8 +89,9 @@ To uninstall and remove the indexes, run:
   airk service uninstall --yes --purge-indexes
 
 Uninstall removes the install record and pointer (and an HTTPS build's owned
-certificate trust), the placed files and the owned airk link. Eject this disk
-image after setup.
+certificate trust), the placed files, the owned airk link and the lines Setup
+added to your login startup file. If you edited those lines, uninstall leaves
+them and names the file. Eject this disk image after setup.
 
 The disk image and AIRK.app use Ioka LLC's Developer ID Application signature
 and Apple notarization. From AIRK 1.10.4, the Install AIRK app has its own

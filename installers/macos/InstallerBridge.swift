@@ -120,6 +120,8 @@ struct InstallerProblem: Error {
     let code: String
 }
 
+let terminalReviewPrefix = "__AIRK_MAC_TERMINAL_REVIEW__="
+
 struct Review {
     let version: String
     let action: SetupAction
@@ -131,6 +133,7 @@ struct Review {
     let needsAcknowledgement: Bool
     let terminalOutput: String
     let resultAction: SetupAction
+    let terminalReview: String
     private let settingsReviewSHA256: String?
 
     init(result: NativeResult, version: String, transcript: Transcript) throws {
@@ -170,6 +173,14 @@ struct Review {
         self.blockers = blockers
         needsAcknowledgement = acknowledgement
         terminalOutput = transcript.output
+        let tokens = transcript.errors.components(separatedBy: .newlines)
+            .filter { $0.hasPrefix(terminalReviewPrefix) }
+            .map { String($0.dropFirst(terminalReviewPrefix.count)) }
+        if tokens.count == 1, let token = tokens.first, isHex(token, count: 64) {
+            terminalReview = token
+        } else {
+            terminalReview = "skip"
+        }
     }
 
     var reviewFolders: Locations {
@@ -234,7 +245,7 @@ struct Completed {
         details = transcript.details
         terminalOutput = transcript.output
         reused = false
-        warnings = completedSetupWarnings(transcript.errors, repeatingSummary: summary)
+        warnings = completedSetupWarnings(transcript.visibleErrors, repeatingSummary: summary)
         reviewedLocations = review.reviewFolders
         if review.action.createsStorage {
             locationsChanged = (try? locations.storageParents()) != reviewedLocations
@@ -354,8 +365,15 @@ struct Transcript {
     let status: Int32
     let output, errors: String
 
+    /// The review observation is for the approving run, not for people.
+    var visibleErrors: String {
+        guard errors.contains(terminalReviewPrefix) else { return errors }
+        return errors.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+            .filter { !$0.hasPrefix(terminalReviewPrefix) }.joined(separator: "\n")
+    }
+
     var details: String {
-        [errors, output].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        [visibleErrors, output].filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 }
 
@@ -447,7 +465,7 @@ struct InstallerBridge {
         let activity = ProcessInfo.processInfo.beginActivity(options: .idleSystemSleepDisabled,
                                                              reason: "Finishing AIRK setup")
         defer { ProcessInfo.processInfo.endActivity(activity) }
-        return try run(arguments)
+        return try run(arguments, approvedTerminalReview: review.terminalReview)
     }
 
     func restoreSettings() throws -> Invocation {
@@ -458,7 +476,8 @@ struct InstallerBridge {
     }
 
     private func run(_ arguments: [String], cancellation: ReviewCancellation? = nil,
-                     timeout: Int = 0, deliversResult: Bool = true) throws -> Invocation {
+                     timeout: Int = 0, deliversResult: Bool = true,
+                     approvedTerminalReview: String? = nil) throws -> Invocation {
         try disk.verify(answeringReview: cancellation == nil)
         let temporary = try nativeTemporaryDirectory()
         let tmp = temporary.appendingPathComponent("airk-installer.XXXXXX")
@@ -480,7 +499,11 @@ struct InstallerBridge {
         process.executableURL = URL(fileURLWithPath: "/bin/bash")
         process.arguments = [disk.script.path] + arguments + (deliversResult ? ["--result", target.path] : [])
         process.currentDirectoryURL = disk.root
-        process.environment = ["HOME": NSHomeDirectory(), "PATH": osPath, "TMPDIR": temporary.path]
+        var environment = ["HOME": NSHomeDirectory(), "PATH": osPath, "TMPDIR": temporary.path]
+        environment["ZDOTDIR"] = ProcessInfo.processInfo.environment["ZDOTDIR"]
+        if cancellation != nil { environment["AIRK_MAC_APP_TERMINAL_REVIEW"] = "1" }
+        environment["AIRK_MAC_APPROVED_TERMINAL_REVIEW"] = approvedTerminalReview
+        process.environment = environment
         process.standardInput = FileHandle.nullDevice
         let stdout = Pipe(), stderr = Pipe()
         process.standardOutput = stdout

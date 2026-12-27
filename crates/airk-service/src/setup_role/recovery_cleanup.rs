@@ -1054,6 +1054,19 @@ fn checkpoint_proof(
     Ok(())
 }
 
+/// A removal through the wrapper cleans up twice: inside its lease and once
+/// more after it. The startup files, and what stays in them, belong to the last.
+#[cfg(any(target_os = "macos", test))]
+fn clears_terminal_lines(
+    target: &airk_core::install_record::setup_recovery::active::Target,
+    inherited: bool,
+) -> bool {
+    use airk_core::install_record::{Installer, setup_recovery::active::Target};
+    !inherited
+        && matches!(target, Target::Remove { installation }
+            if installation.record.installed_by.installer == Installer::Dmg)
+}
+
 pub(super) fn run(request: &Path, notice_folder: Option<&Path>) -> Result<()> {
     #[cfg(unix)]
     let inherited = super::wrapper_lease::inherited()?;
@@ -1081,6 +1094,12 @@ pub(super) fn run(request: &Path, notice_folder: Option<&Path>) -> Result<()> {
         finished_receipt(&receipt, &operation, active.operation_sha256),
         "native operation did not finish"
     );
+    #[cfg(target_os = "macos")]
+    if clears_terminal_lines(&active.target, inherited) {
+        for note in super::mac_terminal::remove() {
+            warn(format_args!("{note}\n"));
+        }
+    }
     let host = Host::current();
     let base = if host == Host::Windows {
         pointer

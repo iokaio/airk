@@ -30,7 +30,7 @@ GPT-6.3 Astra and Fable 5.2 investigated the reports, tried solutions and checke
 | G14 | Known issue of 1.10.3 | The message for reads during a folder change does not say that trying again helps | 2 | Committed. The code is accepted by its reviewer on Windows. A read over HTTP that is already running can still be cut without a message, which is a known issue |
 | G15 | [Decision 203](../workbench-v2/decisions.md#decision-203--what-1103-leaves-for-1104) | Four small faults of the 1.10.3 review | 1 and 2 | Committed. Accepted by their reviewers |
 | G16 | Found in the review of G14, older than 1.10.4 | An exclusion stops while the folder is still being read | 2 | Committed. Accepted by its reviewer on Windows. Linux and the Mac are open |
-| G17 | Mac installation test | Make `airk` available in new Terminal windows by default | Setup | Under correction after review. Native shell and signed installer checks are open |
+| G17 | Mac installation test | Make `airk` available in new Terminal windows by default | Setup | Committed after source review and owner approval. Native Mac shell, Swift and signed installer checks are open |
 | G18 | Mac removal test | Explain how to repair a damaged installation before removal | Setup | Under correction after review |
 | G19 | Removal tests | Discard a refused removal’s own temporary copy safely | Setup | Under correction after review. Older recovery copies are outside this fix |
 | G20 | Mac folder test | Explain what watching can confirm | Folders | Committed after source review and owner approval. Live watch observation is open |
@@ -68,7 +68,7 @@ For G9 to G15 the owner approved the new windows and texts in advance on 26 Dece
 
 **Cause.** Setup creates `~/.local/bin/airk`, but macOS does not look there. The `export` line that Setup prints works in one window only, and Setup prints it in a window that has finished. After an update or repair it prints nothing about it.
 
-**Result.** Setup leads with the full command, which works in any window. It explains the short name, and the guide shows how to make it permanent and how to undo that. Setup still edits no shell startup file.
+**Result.** Setup leads with the full command, which works in any window. It explains the short name, and the guide shows how to make it permanent and how to undo that. On a Mac, Setup can also make the short name permanent through the login startup file that its review names.
 
 **Acceptance**
 

@@ -40,7 +40,7 @@ The VS Code package and standalone installer share one AIRK installation. See `a
 
 ### Standalone installer
 
-On a Mac, open the AIRK disk image. For AIRK 1.10.4 or later, double-click **Install AIRK**. Review the folders, select **Install**, then choose **Open AIRK Management** to add your first folder.
+On a Mac, open the AIRK disk image. For AIRK 1.10.4 or later, double-click **Install AIRK**. Review the folders, select **Install**, then choose **Open AIRK Management** to add your first folder. Setup can make the `airk` command available in new Terminal windows by updating your login startup file. The review names the file when Setup will edit it.
 
 If macOS says it cannot verify **Install AIRK**, close the alert and download a fresh disk image for your Mac from https://airk.ioka.io/#downloads. If the alert returns, stop and report the message.
 

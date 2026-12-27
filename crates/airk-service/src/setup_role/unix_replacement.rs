@@ -10,6 +10,8 @@ mod place;
 #[cfg(all(test, windows))]
 mod tests;
 
+#[cfg(target_os = "macos")]
+pub(super) use place::swap_entries;
 pub(super) use place::{install, preflight_swap};
 
 const REQUEST: &str = "operation-request.json";
@@ -598,9 +600,21 @@ pub(super) fn pending(
 }
 
 pub(super) fn recovery_command(stage: &Pending) -> String {
+    let opted_out =
+        cfg!(target_os = "macos") && std::env::var_os("AIRK_MAC_SKIP_TERMINAL_PATH").is_some();
+    continuation(stage, opted_out)
+}
+
+/// The command keeps the choice to leave the Mac login startup file alone.
+fn continuation(stage: &Pending, opted_out: bool) -> String {
     let image = Setup::posix_quote(&stage.setup_image.display().to_string());
     let operation = Setup::posix_quote(&stage.operation.display().to_string());
-    format!("{image} __airk_role setup --operation {operation}")
+    let kept_choice = if opted_out {
+        "AIRK_MAC_SKIP_TERMINAL_PATH=1 "
+    } else {
+        ""
+    };
+    format!("{kept_choice}{image} __airk_role setup --operation {operation}")
 }
 
 /// After a failure, how to finish a replacement that already owns the installation.
@@ -714,6 +728,23 @@ fn completion_text(
 }
 
 #[cfg(test)]
+#[test]
+fn a_continuation_command_keeps_the_terminal_choice() {
+    let pending = Pending {
+        version: "1.10.4".into(),
+        setup_image: "/tmp/My stage/airk".into(),
+        operation: "/tmp/My stage/operation.json".into(),
+        recovery_note: None,
+    };
+    let command =
+        "'/tmp/My stage/airk' __airk_role setup --operation '/tmp/My stage/operation.json'";
+    assert_eq!(continuation(&pending, false), command);
+    assert_eq!(
+        continuation(&pending, true),
+        format!("AIRK_MAC_SKIP_TERMINAL_PATH=1 {command}")
+    );
+}
+
 #[test]
 fn direct_completion_prints_the_short_unix_recovery_commands() {
     let client = Path::new("/tmp/My AIRK/bin/airk");
