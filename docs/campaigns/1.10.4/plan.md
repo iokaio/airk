@@ -21,6 +21,7 @@ GPT-6.3 Astra and Fable 5.2 investigated the reports, tried solutions and checke
 | G5 | [#28](https://github.com/iokaio/airk-feedback/issues/28) | "Unknown" after a refresh | 2 | Trial exists |
 | G6 | [#29](https://github.com/iokaio/airk-feedback/issues/29) | A refresh does not say what it did | 2 | Trial exists. The Map change part was fixed in 1.10.3 |
 | G7 | Every 1.10 release so far | The Marketplace check fails although the release succeeds | 2 | Added by the owner on 26 December 2026 |
+| G8 | Seen on 26 December 2026 | On the downloads page it is easy to take the installer for the wrong system | 2 | Ready to start |
 
 ## G1: A signed installer app for the Mac
 
@@ -93,6 +94,19 @@ The full table of words is in [words.md](words.md). JSON, agent replies and stor
 - A wrong package, a wrong channel or a refused download fails at once.
 - The upload job is green when the upload succeeded. Running the failed check again uploads nothing and opens no pull request.
 - [The release procedure](../../development/release-workflow.md) says what to do when the check fails.
+
+## G8: The right download for this computer
+
+**What went wrong.** During a test on the Mac Neo the owner downloaded the Linux installer first. The four cards of the downloads page look alike, and all their buttons say **Download installer**.
+
+**Result.** Each button names its system. The page highlights the card that fits the visitor's computer. On a Mac it highlights both Mac cards and says how to find out which processor the Mac has.
+
+**Acceptance**
+
+- The name of the system is part of each download link, also for a screen reader.
+- The page works without scripts, and then highlights nothing. It sends nothing and asks no other server. All downloads stay visible on every computer.
+- An unknown system, a phone or a wrong guess hides nothing and says nothing false.
+- The owner sees pictures for Windows, Mac and Linux before it is done. The page goes live only with a release.
 
 ## Before a release
 
