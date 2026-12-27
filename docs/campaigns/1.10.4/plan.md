@@ -30,14 +30,14 @@ GPT-6.3 Astra and Fable 5.2 investigated the reports, tried solutions and checke
 | G14 | Known issue of 1.10.3 | The message for reads during a folder change does not say that trying again helps | 2 | Committed. The code is accepted by its reviewer on Windows. A read over HTTP that is already running can still be cut without a message, which is a known issue |
 | G15 | [Decision 203](../workbench-v2/decisions.md#decision-203--what-1103-leaves-for-1104) | Four small faults of the 1.10.3 review | 1 and 2 | Committed. Accepted by their reviewers |
 | G16 | Found in the review of G14, older than 1.10.4 | An exclusion stops while the folder is still being read | 2 | Committed. Accepted by its reviewer on Windows. Linux and the Mac are open |
-| G17 | Mac installation test | Make `airk` available in new Terminal windows by default | Setup | Committed after source review and owner approval. Native Mac shell, Swift and signed installer checks are open |
+| G17 | Mac installation test | Make `airk` available in new Terminal windows by default | Setup | The shell, Swift, upgrade and recovery tests passed on Apple silicon. The tests caught all three deliberate faults. Intel and signed installer checks remain open |
 | G18 | Mac removal test | Explain how to repair a damaged installation before removal | Setup | Under correction after review |
 | G19 | Removal tests | Discard a refused removal’s own temporary copy safely | Setup | Under correction after review. Older recovery copies are outside this fix |
 | G20 | Mac folder test | Explain what watching can confirm | Folders | Committed after source review and owner approval. Live watch observation is open |
 | G21 | Mac folder test | Find free storage for an automatically named index | Folders | Committed after source review and owner approval. Installed checks are open |
 | G22 | Mac permission test and review | Keep the index when access fails and explain a failed read | Folders | Git control fix and approved Help committed. Windows regressions passed. Linux, macOS and the read message remain open |
-| G23 | Mac permission test | Have macOS ask for access under AIRK’s name | Service | Committed after source review. Native and signed AIRK checks are open |
-| G24 | Mac sign-in test | Restore normal speed and allow sign-in startup to be switched off | Service | Committed after source review. Native, sign-in and upgrade checks are open |
+| G23 | Mac permission test | Have macOS ask for access under AIRK’s name | Service | The process identity tests passed on Apple silicon. The access prompts still need verification with signed AIRK |
+| G24 | Mac sign-in test | Restore normal speed and allow sign-in startup to be switched off | Service | The status, sign-in renewal and interrupted upgrade tests passed on Apple silicon. Live sign-in, speed and opt-out checks remain open |
 | G25 | [#31](https://github.com/iokaio/airk-feedback/issues/31) | Keep individually excluded folders out after a rename or move | Folders | Reproduced on Windows. The owner approved the scope, private record, owner reply and wording. Implementation and review are open |
 
 For G9 to G15 the owner approved the new windows and texts in advance on 26 December 2026. They have not seen the pictures yet.
