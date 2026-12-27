@@ -142,13 +142,24 @@ class MainReleaseFixture(unittest.TestCase):
 
 
 class ServicePairReleaseContracts(MainReleaseFixture):
-    def standalone_fixture(self, directory, target, version=None, make_pair=None, split_options=None):
+    def standalone_fixture(self, directory, target, version=None, make_pair=None, split_options=None,
+                           omit_installer_app=False):
         version = version or SPLIT
         files, runtime, _ = (make_pair or split_fixture)(directory / "native", target, target in release.SIGNED_TARGETS, version)
         output = directory / "installer"
         output.mkdir()
         artifact = release.standalone.artifact(version, target)
         payload = split_installer_payload(files, target, version, artifact, **(split_options or {}))
+        if "apple" in target and version == "1.10.4" and not omit_installer_app:
+            mac = release.module("test_standalone_mac", "package-standalone-macos.py")
+            script_hash = release.hashlib.sha256(payload["Install AIRK.command"]).hexdigest()
+            payload.update({f"Install AIRK.app/{path}": data
+                            for path, data in mac.installer_app_resources(version, script_hash).items()})
+            payload.update({
+                "Install AIRK.app/Contents/MacOS/Install AIRK": b"fictional executable",
+                "Install AIRK.app/Contents/_CodeSignature/CodeResources": b"fictional seal",
+                "Install AIRK.app/Contents/CodeResources": b"fictional app ticket",
+            })
         if "linux" in target:
             with tarfile.open(output / artifact, "w:gz", format=tarfile.GNU_FORMAT) as archive:
                 for name, encoded in payload.items():
@@ -178,6 +189,11 @@ class ServicePairReleaseContracts(MainReleaseFixture):
                     "certificate_sha256": "4260bd90b8623e45da6d67144a2bff4fd8fa0a8186c7281c0125e39877c3f5c1",
                     "trust": "apple_developer_id", "timestamp_present": True,
                     "notarization": {"id": "fictional-notary-job", "status": "Accepted", "stapled": True, "scope": artifact}})
+            if "Install AIRK.app/Contents/CodeResources" in payload:
+                architecture = "arm64" if target.startswith("aarch64") else "x86_64"
+                receipt["installer_app"] = dict(receipt["signing"], hardened_runtime=True, mounted_verified=True,
+                    architecture=architecture, notarization={"id": "fictional-app-job", "status": "Accepted",
+                                                             "stapled": True, "scope": "Install AIRK.app"})
         else:
             receipt["signing"] = {"platform": "Linux", "trust": "unsigned"}
             receipt["native_archive_sha256"] = runtime["archive_sha256"]
@@ -218,6 +234,48 @@ class ServicePairReleaseContracts(MainReleaseFixture):
                 self.write_installer(output, wrong)
                 with self.assertRaisesRegex(ValueError, "different native runtime"):
                     release.verify_installer(output, target, COMMIT, SPLIT, native)
+
+    def test_1104_release_rejects_a_disk_image_without_the_installer_app(self):
+        target, version = "aarch64-apple-darwin", "1.10.4"
+        with tempfile.TemporaryDirectory() as directory:
+            output, native, _ = self.standalone_fixture(Path(directory), target, version, omit_installer_app=True)
+            with self.assertRaisesRegex(ValueError, "installer app roster"):
+                release.verify_installer(output, target, COMMIT, version, native)
+
+    def test_1104_release_requires_mounted_notarized_app_evidence_for_both_macos_targets(self):
+        for target in ("aarch64-apple-darwin", "x86_64-apple-darwin"):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as directory:
+                version = "1.10.4"
+                output, native, receipt = self.standalone_fixture(Path(directory), target, version)
+                self.assertEqual(release.verify_installer(output, target, COMMIT, version, native)[0], receipt)
+                for field, replacement, reason in (
+                        ("mounted_verified", False, "mounted assessment"),
+                        ("architecture", "wrong", "mounted assessment"),
+                        ("hardened_runtime", False, "mounted assessment"),
+                        ("notarization", {"status": "Accepted", "id": "fixture", "stapled": False,
+                                          "scope": "Install AIRK.app"}, "notarization")):
+                    wrong = copy.deepcopy(receipt)
+                    wrong["installer_app"][field] = replacement
+                    self.write_installer(output, wrong)
+                    with self.subTest(field=field), self.assertRaisesRegex(ValueError, reason):
+                        release.verify_installer(output, target, COMMIT, version, native)
+                wrong = copy.deepcopy(receipt)
+                wrong["installer_app"]["notarization"]["id"] = wrong["signing"]["notarization"]["id"]
+                self.write_installer(output, wrong)
+                with self.assertRaisesRegex(ValueError, "distinct notarization"):
+                    release.verify_installer(output, target, COMMIT, version, native)
+                for path, replacement, reason in (
+                        ("Contents/Resources/script.sha256", "0" * 64, "resource provenance"),
+                        ("Contents/CodeResources", None, "installer app roster")):
+                    wrong = copy.deepcopy(receipt)
+                    path = f"Install AIRK.app/{path}"
+                    if replacement is None:
+                        del wrong["payload"][path]
+                    else:
+                        wrong["payload"][path] = replacement
+                    self.write_installer(output, wrong)
+                    with self.assertRaisesRegex(ValueError, reason):
+                        release.verify_installer(output, target, COMMIT, version, native)
 
     def test_current_windows_installer_assembly_requires_pinned_compiler_receipt(self):
         target = "x86_64-pc-windows-msvc"

@@ -71,6 +71,12 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund --prefix packages/admin
       - run: npm ci --ignore-scripts --no-audit --no-fund --prefix packages/vscode
       - run: npm run compile --prefix packages/vscode
+      - name: Build and check the macOS installer window
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          if [[ "$(uname -m)" = arm64 ]]; then target=aarch64-apple-darwin; else target=x86_64-apple-darwin; fi
+          python -B scripts/check-macos-installer-app.py --target "$target" --temp-parent "$RUNNER_TEMP"
       - name: Test repository contracts with canonical temporary paths
         shell: python
         run: |

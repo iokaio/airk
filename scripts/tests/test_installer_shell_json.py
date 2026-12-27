@@ -133,6 +133,34 @@ class ShellOriginalRecovery(unittest.TestCase):
                                     "Fix the problem shown above, then run the command shown above.")
                     self.assertEqual(last, f"AIRK installer: {expected}")
 
+    def test_approved_macos_wrapper_rechecks_program_and_storage_mismatch(self):
+        wrapper = "installers/macos/Install AIRK.command.in"
+        text = wrapper_source(wrapper)
+        start = text.index("if ! run_placement_review; then")
+        check = text[start:text.index('\n/usr/bin/tr', start)]
+        for code, approved, source, stale in (
+            ("in_place_locations_mismatch", "repair", "error.txt", True),
+            ("in_place_program_mismatch", "upgrade", "setup.err", True),
+            ("in_place_program_mismatch", "", "error.txt", False),
+            ("setup_lock_busy", "upgrade", "setup.err", False),
+        ):
+            with self.subTest(code=code, approved=approved, source=source):
+                result = subprocess.run(
+                    [installer_shell(self, wrapper), "-s", "--", approved, code, source],
+                    input=(
+                        'work="$PWD"; folder="$work"\n'
+                        'approved_action=$1; code=$2; source=$3\n'
+                        'run_placement_review() { printf "%s: native diagnostic\\n" "$code" >"$source"; return 1; }\n'
+                        'setup_failure() { /bin/cat "$source" >&2; }\n'
+                        'fail() { printf "AIRK installer: %s\\n" "$*" >&2; exit 83; }\n' + check + "\n"
+                    ), cwd=self.enterContext(tempfile.TemporaryDirectory()), capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, 83)
+                self.assertIn(code + ": native diagnostic", result.stderr)
+                expected = ("setup_action_changed: the approved folders no longer match. Review setup again."
+                            if stale else "setup could not review this installation.")
+                self.assertTrue(result.stderr.endswith("AIRK installer: " + expected + "\n"), result.stderr)
+
     def test_native_location_scalar_preserves_trailing_lf_empty_and_failure(self):
         for wrapper in ['installers/linux/install.sh.in', 'installers/macos/Install AIRK.command.in']:
             for value in ['', '/original/root\n', '/original/root.\n\n', '/original/root.', '/original/\u00e9-\u65e5\U0001f642']:

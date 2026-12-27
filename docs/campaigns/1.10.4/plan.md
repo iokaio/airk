@@ -14,7 +14,7 @@ GPT-6.3 Astra and Fable 5.2 investigated the reports, tried solutions and checke
 
 | Fix | Report | Subject | Pair | State |
 | --- | --- | --- | --- | --- |
-| G1 | [#25](https://github.com/iokaio/airk-feedback/issues/25) | macOS blocks the installer | 1 | The app works on the Mac Neo. The owner approved its window. The last review, packaging and signing are open |
+| G1 | [#25](https://github.com/iokaio/airk-feedback/issues/25) | macOS blocks the installer | 1 | Committed. Accepted by its reviewer; the owner approved the window. Real signing, the test in Finder and a start on an Intel Mac are open |
 | G2 | [#26](https://github.com/iokaio/airk-feedback/issues/26) | `airk` is not found in new Terminal windows | 1 | Committed. Accepted by its reviewer and by the owner. An installation from the finished image is open |
 | G3 | Found in the tests | Removal succeeds and then says that it was refused | 1 | Committed and accepted by its reviewer. The removal on a Mac and on Linux is open |
 | G4 | [#27](https://github.com/iokaio/airk-feedback/issues/27) | **Copy location** gives no confirmation | 2 | Committed. Accepted by its reviewer; the owner approved the pictures and words. The installed check is open |

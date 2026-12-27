@@ -55,7 +55,16 @@ On macOS, a fresh installation uses the same receipt-owned link step with or wit
 
 The extension and `airk service repair` drive the same installers as a person.
 Setup owns the decision; the caller shows it and passes back what the user
-approved. [Actions and result file](../crates/airk-service/src/setup_role/CONTRACT.md#reuse-repair-and-the-installer-result-1100)
+approved. The Mac app runs the digest-verified script on its read-only image.
+It displays the native review in full and passes the reviewed action and
+placement choices back to the script. The app cannot acknowledge earlier
+installation removal. A complete result must match the reviewed action, and
+the window displays any differences in final locations. The window shows Setup's
+complete outcome and human-readable warnings. After success, preparation-only
+interruption guidance and verified internal diagnostics remain in Details. A
+recovery command with absolute paths can be copied from a failed run. A healthy reuse shows a short
+confirmation and keeps the native review in Details. Its Terminal guidance comes
+directly from the review. [Actions and result file](../crates/airk-service/src/setup_role/CONTRACT.md#reuse-repair-and-the-installer-result-1100)
 
 | Purpose | Windows, with `--silent` | Linux and macOS |
 | --- | --- | --- |

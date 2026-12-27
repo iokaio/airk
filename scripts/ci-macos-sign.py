@@ -293,6 +293,13 @@ def package_standalone_installer(target, identity_sha1, keychain):
         "--output", f"artifacts/standalone/{target}"], cwd=ROOT, check=True)
 
 
+def qualify_signed_installer(target):
+    output = ROOT / "artifacts/standalone" / target
+    subprocess.run([sys.executable, str(ROOT / "scripts/check-macos-installer-app.py"),
+                    "--target", target, "--temp-parent", str(output), "--candidate", str(output / "publish")],
+                   cwd=ROOT, check=True)
+
+
 def sign(target, paired=False, standalone=False):
     if standalone and not paired:
         raise ValueError("Standalone installer packaging requires a complete native runtime")
@@ -342,6 +349,8 @@ def sign(target, paired=False, standalone=False):
     # Both hosted signing callers share this gate. In particular, no model or
     # installation subprocess runs while the imported signing keychain exists.
     qualify_signed_runtime(ROOT / "artifacts/signed" / target, paired, target)
+    if standalone:
+        qualify_signed_installer(target)
 
 
 def main():

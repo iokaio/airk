@@ -59,9 +59,11 @@ Add a folder of your own code the same way.
 | Your computer | Standalone installer on [Downloads](https://airk.ioka.io/#downloads) | To install |
 | --- | --- | --- |
 | Windows x64 | `airk-<version>-x86_64-pc-windows-msvc-installer.exe` | Run the file |
-| Mac with Apple silicon | `airk-<version>-aarch64-apple-darwin-installer.dmg` | Open the disk image, then open **Install AIRK.command** |
-| Mac with an Intel processor | `airk-<version>-x86_64-apple-darwin-installer.dmg` | The same |
+| Mac with Apple silicon | `airk-<version>-aarch64-apple-darwin-installer.dmg` | For 1.10.4 or later, open the disk image and double-click **Install AIRK** |
+| Mac with an Intel processor | `airk-<version>-x86_64-apple-darwin-installer.dmg` | For 1.10.4 or later, open the disk image and double-click **Install AIRK** |
 | Linux x64, or Ubuntu under WSL | `airk-<version>-x86_64-unknown-linux-gnu-installer.tar.gz` | `tar -xzf <file>`, `cd` into the extracted folder, then `./install.sh` |
+
+If macOS says it cannot verify **Install AIRK**, close the alert and download a fresh disk image for your Mac. If the alert returns, stop and report the message. For AIRK 1.10.3 and earlier, or to install from Terminal, use the [Mac installation steps](installers/guide/installation.md#install-the-standalone-package-on-a-mac).
 
 No installer needs an administrator password or `sudo`. On a new Linux installation with a working systemd user manager, `./install.sh --login-startup` makes AIRK start when you sign in. To start it yourself, run `airk service start`. The Linux archive and the Mac disk image each hold a README with the full steps. The VSIX and the portable ZIP carry the same platform name. Opening a folder in VS Code does not index it: add it in Admin under **Folders** or with `airk folder add`. [Installation guide](installers/guide/installation.md) · [Upgrades](installers/guide/upgrades.md) · [Installation and recovery](docs/product/setup/service-installation.md)
 

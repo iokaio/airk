@@ -6,6 +6,18 @@ If you are moving from a published AIRK 1.9 release, start with the next section
 
 The VS Code extension cannot use or upgrade AIRK 1.9. Download the AIRK 1.10 standalone installer for your computer from https://airk.ioka.io/#downloads and run it. If you use VS Code, return to it and select Check again. Setup replaces the 1.9 program and creates new storage. Earlier indexes and settings stay in their original folders. Approve your source folders again, review agent access, and let AIRK build new indexes. Search has no results until they are built. A new portable ZIP always starts with its own storage.
 
+## When setup asks to remove older installations on a Mac
+
+If Install AIRK asks for separate approval, leave the AIRK disk image mounted and open Terminal. In the command below, replace <image> with the mounted disk image folder.
+
+```
+/bin/bash "<image>/Install AIRK.command"
+```
+
+Read the list of older installations that Setup will remove. To approve those removals, type "yes" and press Return. To keep them, close Terminal at the approval prompt.
+
+For an unattended run, review the list first, then add --acknowledge-reset to the Terminal command to approve the listed removals.
+
 ## Updating a compatible installation
 
 An update needs stored data that the new version can read. If setup stops with service_registry_schema_unsupported, it changed nothing. The setup review explains when a predecessor uses an unsupported storage format. Uninstall AIRK with Remove everything, install it again and add your folders. All choices are then new.
@@ -20,7 +32,7 @@ Update the extension in VS Code. Offline, open Extensions, choose Install from V
 
 ## The standalone installer came first
 
-Run the newer installer for the same platform. It offers Upgrade at the recorded location. If you also use the extension, open Admin in VS Code and check compatibility. When both packages are new, the second one finds the finished upgrade and reuses it.
+Run the newer installer for the same platform. On a Mac, follow Install the standalone package on a Mac above for the version on your disk image. The Install AIRK app shows the recorded folders and offers Update. If you also use the extension, open Admin in VS Code and check compatibility. When both packages are new, the second one finds the finished upgrade and reuses it.
 
 ## Portable ZIP
 

@@ -67,14 +67,23 @@ Both routes use the same installation for your account.
 
 ### Install the service alone
 
-You need a browser and a terminal. Use PowerShell on Windows or bash or zsh on macOS or Ubuntu. Run the
-installer as yourself.
+Use a browser and a terminal for the AIRK 1.10.3 exercises below. If you are testing a signed
+AIRK 1.10.4 Mac candidate, use the [Mac installer checklist](macos-installer.md) first. It starts in
+Finder. Run the installer as yourself.
 
 - **Windows** — Open the `.exe`. Review the program and data folders and shortcut, then finish setup. Leave
   **Open AIRK Management to add your first folder** selected to open Admin. Open a new PowerShell window.
-- **macOS** — Open the `.dmg` and double-click `Install AIRK.command`. Terminal asks for the program folder
-  and four storage folders. Press Enter at each to keep the location shown in brackets. Setup then prints
-  its plan and installs. Eject the disk image when it finishes.
+- **macOS** — Use the AIRK 1.10.3 disk image from AIRK's release. Check its SHA-256 against
+  `SHA256SUMS` on that release page, then open the image. Open **Terminal** from **Applications →
+  Utilities**. Paste this command and replace `<image>` with the mounted folder, usually
+  `/Volumes/AIRK 1.10.3`. Keep the quotes and press Return.
+
+  ```sh
+  /bin/bash "<image>/Install AIRK.command"
+  ```
+
+  Press Return at each folder prompt to keep the suggested location. Review Setup's plan. Eject the
+  disk image after Setup finishes.
 - **Ubuntu** — Open a terminal in the download folder. Run these commands without `sudo`. Press Enter at
   each folder question to keep the location shown in brackets, then press Enter at `Continue? [Y/n]`.
 

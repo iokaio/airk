@@ -7,9 +7,9 @@ VSIX, installed service, source directory or OS trust store is touched.
 The AIRK Service pair is staged as payload/AIRK.app (airksvc and airk in Contents/MacOS),
 payload/notices/ and payload/payload-inventory.json (`airk-service-payload/1`), beside
 installers/macos/Install AIRK.command.in, which verifies the payload and hands every other
-step to airk's private setup role. The notices sit beside the bundle, not inside it: the
-signed runtime seals AIRK.app before packaging. Staging runs on any host; the DMG,
-its signature and notarization only on the Mac runner.
+step to airk's private setup role. The separately signed and stapled Install AIRK.app
+pins the wrapper. The notices sit beside the unchanged AIRK.app seal. The unsigned
+service layout can be staged on any host. The Installer app and DMG build on a Mac.
 """
 import argparse
 import hashlib
@@ -24,6 +24,14 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {"aarch64-apple-darwin": "arm64", "x86_64-apple-darwin": "x86_64"}
+INSTALLER_APP = "Install AIRK.app"
+INSTALLER_EXECUTABLE = "Contents/MacOS/Install AIRK"
+SNAPSHOT_MARKER = b"airk_installer_snapshot_directory_unavailable"
+INSTALLER_SIGNED_FILES = frozenset({
+    INSTALLER_EXECUTABLE, "Contents/Info.plist", "Contents/Resources/AIRK.png",
+    "Contents/Resources/script.sha256", "Contents/_CodeSignature/CodeResources",
+    "Contents/CodeResources",
+})
 
 
 def module(name, filename):
@@ -40,15 +48,18 @@ CERTIFICATE_SHA256 = SIGNING_POLICY["certificate_sha256"]
 
 def digest(path):
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        result = hashlib.sha256()
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            result.update(block)
+        return result.hexdigest()
 
 
-def run(arguments, timeout=180):
+def run(arguments, timeout=180, *, include_stderr=False):
     result = subprocess.run(list(map(str, arguments)), cwd=ROOT, capture_output=True,
                             text=True, encoding="utf-8", errors="replace", timeout=timeout)
     if result.returncode:
         raise RuntimeError(f"{Path(str(arguments[0])).name} failed ({result.returncode}): " + result.stderr[-4096:])
-    return result.stdout
+    return f"{result.stdout}\n{result.stderr}" if include_stderr else result.stdout
 
 
 def template(filename, **values):
@@ -130,16 +141,134 @@ def stage_service(runtime, contents, files, version, target, admin_assets):
     return inventory, wrappers
 
 
-def verify_image_signature(image, identity, team, keychain):
+def requires_installer_app(version):
+    return tuple(map(int, version.split("."))) >= (1, 10, 4)
+
+
+def installer_app_resources(version, script_sha256):
+    """Canonical resources shared by the builder and the release verifier."""
+    if (not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)
+            or not isinstance(script_sha256, str) or not SHA256.fullmatch(script_sha256)):
+        raise ValueError("Invalid installer app version or script digest")
+    return {
+        "Contents/Info.plist": template("InstallerInfo.plist.in", VERSION=version),
+        "Contents/Resources/AIRK.png": (ROOT / "packages/vscode/images/icon.png").read_bytes(),
+        "Contents/Resources/script.sha256": (script_sha256 + "\n").encode("ascii"),
+    }
+
+
+def stage_installer_app(contents, version, target, work):
+    resources = installer_app_resources(version, digest(contents / "Install AIRK.command"))
+    app = contents / INSTALLER_APP
+    for name, data in resources.items():
+        destination = app / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(data)
+    executable = app / INSTALLER_EXECUTABLE
+    executable.parent.mkdir()
+    work.mkdir()
+    builder = module("installer_app_build", "check-macos-installer-app.py")
+    builder.build_installer(executable, work, target)
+    executable.chmod(0o755)
+    verify_installer_app_build(contents, version, target)
+    return app
+
+
+def verify_installer_app_build(contents, version, target):
+    """Check the app's immutable contents before consulting any signing tools."""
+    app = contents / INSTALLER_APP
+    executable = app / INSTALLER_EXECUTABLE
+    resources = installer_app_resources(version, digest(contents / "Install AIRK.command"))
+    for name, data in resources.items():
+        path = app / name
+        if path.is_symlink() or not path.is_file() or path.read_bytes() != data:
+            raise ValueError(f"Installer app resource {name} differs from reviewed source or script")
+    if executable.is_symlink() or not executable.is_file() or not executable.stat().st_mode & 0o111:
+        raise ValueError("Installer app executable is missing, linked or lacks execute permission")
+    if run(["/usr/bin/xcrun", "lipo", "-archs", executable]).strip() != TARGETS[target]:
+        raise ValueError("Installer app architecture differs from the disk image")
+    if SNAPSHOT_MARKER in executable.read_bytes():
+        raise ValueError("Installer app contains the snapshot entry point")
+
+
+def assess_gatekeeper(path, kind, *options):
+    assessment = run(["/usr/sbin/spctl", "--assess", "-vv", "--type", kind, *options, path],
+                     include_stderr=True)
+    if "source=Notarized Developer ID" not in assessment.splitlines():
+        raise ValueError(f"Gatekeeper did not identify {path.name} as Notarized Developer ID")
+
+
+def assess_installable_app(app):
+    run(["/usr/bin/xcrun", "stapler", "validate", app])
+    assess_gatekeeper(app, "execute")
+
+
+def notarize(path, scope, args):
+    result = json.loads(run(["/usr/bin/xcrun", "notarytool", "submit", path,
+        "--keychain-profile", args.notary_profile, "--keychain", args.keychain, "--wait", "--timeout", "20m",
+        "--output-format", "json"], timeout=1250))
+    if result.get("status") != "Accepted" or not isinstance(result.get("id"), str) or not result["id"]:
+        raise RuntimeError(f"Apple notarization for {scope} did not return Accepted")
+    return {"id": result["id"], "status": "Accepted", "stapled": True, "scope": scope}
+
+
+def sign_installer_app(app, work, args):
+    run(["/usr/bin/codesign", "--sign", args.identity, "--options", "runtime", "--timestamp",
+         "--keychain", args.keychain, app])
+    check = verify_image_signature(app, args.identity, args.team_id, args.keychain, hardened=True)
+    archive = work / "installer-app-for-notary.zip"
+    run(["/usr/bin/ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app, archive])
+    check["notarization"] = notarize(archive, app.name, args)
+    run(["/usr/bin/xcrun", "stapler", "staple", app])
+    return check
+
+
+def verify_installer_app_receipt(receipt, payload, identity, version, target):
+    """Validate the retained native assessments and the outer inventory on any OS."""
+    actual = {name for name in payload if name.startswith(INSTALLER_APP + "/")}
+    if actual != {f"{INSTALLER_APP}/{name}" for name in INSTALLER_SIGNED_FILES}:
+        raise ValueError("Standalone Mac installer app roster differs")
+    resources = installer_app_resources(version, payload["Install AIRK.command"])
+    if any(payload[f"{INSTALLER_APP}/{name}"] != hashlib.sha256(data).hexdigest()
+           for name, data in resources.items()):
+        raise ValueError("Standalone Mac installer app resource provenance differs")
+    required = {"platform": "Darwin", "trust": "apple_developer_id", "identity": identity,
+                "team_id": TEAM, "certificate_sha256": CERTIFICATE_SHA256, "timestamp_present": True,
+                "hardened_runtime": True, "architecture": TARGETS[target], "mounted_verified": True}
+    if not isinstance(receipt, dict) or any(receipt.get(key) != value for key, value in required.items()):
+        raise ValueError("Standalone Mac installer app signature or mounted assessment differs")
+    note = receipt.get("notarization")
+    if (not isinstance(note, dict) or note.get("status") != "Accepted" or note.get("stapled") is not True
+            or note.get("scope") != INSTALLER_APP or not isinstance(note.get("id"), str) or not note["id"]):
+        raise ValueError("Standalone Mac installer app notarization evidence differs")
+
+
+def verify_signed_mounted_app(mount, identity, team):
+    app = mount / INSTALLER_APP
+    for name in ("Contents/_CodeSignature/CodeResources", "Contents/CodeResources"):
+        member = app / name
+        if member.is_symlink() or not member.is_file():
+            raise ValueError(f"Installer app lacks signed or stapled resource {name}")
+    verify_image_signature(app, identity, team, None, hardened=True)
+    assess_installable_app(app)
+    service = mount / "payload" / "AIRK.app"
+    verify_image_signature(service, identity, team, None)
+    assess_installable_app(service)
+
+
+def verify_image_signature(image, identity, team, keychain, *, hardened=False):
     requirement = (f'=anchor apple generic and certificate leaf[subject.OU] = "{team}" '
                    'and certificate leaf[field.1.2.840.113635.100.6.1.13] exists '
                    f'and certificate leaf = H"{identity}"')
     run(["/usr/bin/codesign", "--verify", "--strict", "--verbose=2", "-R", requirement, image])
     result = subprocess.run(["/usr/bin/codesign", "--display", "--verbose=4", str(image)],
                             capture_output=True, text=True, encoding="utf-8", timeout=30, check=True)
-    if ("Authority=Developer ID Application:" not in result.stderr
-            or f"TeamIdentifier={team}" not in result.stderr or "Timestamp=" not in result.stderr):
+    display = result.stderr.splitlines()
+    if (not any(line.startswith("Authority=Developer ID Application:") for line in display)
+            or f"TeamIdentifier={team}" not in display or not any(line.startswith("Timestamp=") for line in display)):
         raise ValueError("Installer lacks the expected Developer ID and trusted timestamp")
+    if hardened and not any(re.search(r"\bflags=0x[0-9a-f]+\([^)]*\bruntime\b", line) for line in display):
+        raise ValueError("Installer app lacks the hardened runtime")
     # The same reviewed public leaf pin used by ci-macos-sign.py binds the outer
     # installer too. Only public certificate material enters this temporary path.
     with tempfile.TemporaryDirectory(prefix="airk-installer-certificate-") as temporary:
@@ -150,25 +279,34 @@ def verify_image_signature(image, identity, team, keychain):
                 or digest(leaf) != CERTIFICATE_SHA256
                 or hashlib.sha1(leaf.read_bytes()).hexdigest() != identity.lower()):
             raise ValueError("Installer certificate differs from the reviewed signing pin")
-    return {"platform": "Darwin", "identity": identity.lower(), "team_id": team,
-            "certificate_sha256": CERTIFICATE_SHA256, "trust": "apple_developer_id",
-            "timestamp_present": True}
+    result = {"platform": "Darwin", "identity": identity.lower(), "team_id": team,
+              "certificate_sha256": CERTIFICATE_SHA256, "trust": "apple_developer_id",
+              "timestamp_present": True}
+    if hardened:
+        result["hardened_runtime"] = True
+    return result
 
 
-def verify_mounted_payload(image, mount, files, wrappers, package):
+def create_disk_image(contents, image, volume):
+    run(["/usr/bin/hdiutil", "create", "-quiet", "-format", "UDZO", "-fs", "HFS+",
+         "-volname", volume, "-srcfolder", contents, image], timeout=600)
+
+
+def verify_mounted_payload(image, mount, files, package, *, version, target, identity=None, probe=None):
     mount.mkdir()
     attached = False
     try:
         run(["/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, image])
         attached = True
-        if package.inventory(mount / "payload") != files:
-            raise ValueError("Disk image native payload differs from the verified runtime")
-        for name, expected in wrappers.items():
-            path = mount / name
-            if path.is_symlink() or not path.is_file() or path.read_bytes() != expected:
-                raise ValueError("Disk image bootstrap or instructions differ")
+        if package.inventory(mount) != files:
+            raise ValueError("Exact mounted disk image roster differs from the staged image")
         if not (mount / "Install AIRK.command").stat().st_mode & 0o111:
             raise ValueError("Disk image bootstrap is not executable")
+        verify_installer_app_build(mount, version, target)
+        if identity:
+            verify_signed_mounted_app(mount, identity, TEAM)
+        if probe:
+            probe(mount / INSTALLER_APP / INSTALLER_EXECUTABLE)
     finally:
         if attached or mount.is_mount():
             run(["/usr/bin/hdiutil", "detach", mount])
@@ -196,7 +334,10 @@ def package_installer(args):
     metadata = package.bounded_json(runtime / "airk-install.json")
     build = package.bounded_json(runtime / "airk-build.json")
     version = metadata["version"]
-    files, _ = package.validate_runtime(runtime, version, args.target, build["source"])
+    expected_source = package.runtime_builder().source_identity()
+    if build["source"] != expected_source:
+        raise ValueError("Signed runtime source differs from the packaging checkout")
+    files, _ = package.validate_runtime(runtime, version, args.target, expected_source)
     manifest_sha256 = digest(runtime / "airk-install.json")
     output = (args.output or ROOT / "artifacts/standalone" / args.target).resolve()
     artifacts = (ROOT / "artifacts").resolve()
@@ -206,36 +347,36 @@ def package_installer(args):
     publish = output / "publish"
     publish.mkdir()
     contents = output / "contents"
-    _, wrappers = stage_service(runtime, contents, files, version, args.target, build["admin_assets"])
+    stage_service(runtime, contents, files, version, args.target, build["admin_assets"])
     placed = package.inventory(contents / "payload")
+    work = output / "installer-app-build"
+    app = stage_installer_app(contents, version, args.target, work)
+    app_claim = sign_installer_app(app, work, args)
+    payload = package.inventory(contents)
     if package.inventory(runtime) != files or package.inventory(contents / "payload") != placed:
         raise ValueError("Signed native input changed during installer staging")
     image = publish / f"airk-{version}-{args.target}-installer.dmg"
-    run(["/usr/bin/hdiutil", "create", "-quiet", "-format", "UDZO", "-fs", "HFS+",
-         "-volname", f"AIRK {version}", "-srcfolder", contents, image], timeout=600)
+    create_disk_image(contents, image, f"AIRK {version}")
     keychain = ["--keychain", str(args.keychain)]
     run(["/usr/bin/codesign", "--sign", args.identity, "--timestamp", *keychain, image])
     verification = verify_image_signature(image, args.identity, args.team_id, args.keychain)
-    notarization = json.loads(run(["/usr/bin/xcrun", "notarytool", "submit", image,
-        "--keychain-profile", args.notary_profile, *keychain, "--wait", "--timeout", "20m",
-        "--output-format", "json"], timeout=1250))
-    if notarization.get("status") != "Accepted" or not notarization.get("id"):
-        raise RuntimeError("Apple standalone installer notarization did not return Accepted")
+    verification["notarization"] = notarize(image, image.name, args)
     run(["/usr/bin/xcrun", "stapler", "staple", image])
     run(["/usr/bin/xcrun", "stapler", "validate", image])
     verify_image_signature(image, args.identity, args.team_id, args.keychain)
-    run(["/usr/sbin/spctl", "--assess", "--type", "open", "--context", "context:primary-signature", image])
-    verify_mounted_payload(image, output / "verify-mount", placed, wrappers, package)
+    assess_gatekeeper(image, "open", "--context", "context:primary-signature")
+    verify_mounted_payload(image, output / "verify-mount", payload, package, version=version,
+                           target=args.target, identity=args.identity)
+    app_claim.update(architecture=TARGETS[args.target], mounted_verified=True)
+    verify_installer_app_receipt(app_claim, payload, args.identity.lower(), version, args.target)
     if package.inventory(runtime) != files:
         raise ValueError("Installer packaging changed its signed native input")
-    verification["notarization"] = {"id": notarization["id"], "status": "Accepted", "stapled": True,
-                                    "scope": image.name}
     receipt = {"schema": "airk-standalone-installer/1", "version": version, "target": args.target,
         "commit": commit, "cargo_lock_sha256": lock_digest, "runtime_install_sha256": manifest_sha256,
         "runtime_source": build["source"], "runtime_signing_sha256": digest(signed / "signing.json"),
         "artifact": image.name, "artifact_sha256": digest(image), "installer_kind": "macos_dmg",
-        "signing": verification, "runtime_signing": signing,
-        "payload": package.inventory(contents),
+        "signing": verification, "runtime_signing": signing, "installer_app": app_claim,
+        "payload": payload,
         "payload_schema": "airk-service-payload/1",
         "payload_inventory_sha256": digest(contents / "payload/payload-inventory.json"),
         "qualification": "signed and notarized installer payload; installed guided setup is a separate acceptance"}

@@ -30,23 +30,31 @@ Next: `airk help indexing`, `airk help searching`, `airk help map-change`.
 action: Install AIRK
 words: install, setup, set up, download, installer, vsix, extension, zip, linux, macos, windows, silent, unattended, without prompts, offline, which package, shortcut, rk
 
-AIRK comes in three forms for each platform. Each one works offline and needs nothing else from AIRK.
+Choose an offline package for your platform.
 
-- **VS Code package (.vsix):** the extension with AIRK setup inside it.
-- **Standalone installer:** the AIRK service, the `airk` command and the browser pages. VS Code is not needed.
-- **Portable ZIP:** extract it and run it. It installs nothing: `airk help portable`.
+- **VS Code package (.vsix):** the extension with AIRK setup.
+- **Standalone installer:** the service, `airk` and browser pages.
+- **Portable ZIP:** run from an extracted folder. See `airk help portable`.
 
-The VS Code package and the standalone installer share one AIRK installation. Use either first. The second one finds the installation and reuses it. If you already have the extension, see `airk help existing-vsix`.
+The VS Code package and standalone installer share one AIRK installation. See `airk help existing-vsix` if the extension came first.
 
 ### Standalone installer
 
-Run the installer for your platform and review the program folder, the data folder and the short command name. Setup can add `rk` as a short name for `airk`. If another program already uses that name, setup offers a different one or none.
+On a Mac, open the AIRK disk image. For AIRK 1.10.4 or later, double-click **Install AIRK**. Review the folders, select **Install**, then choose **Open AIRK Management** to add your first folder.
 
-On Linux and macOS, use `--login-startup` during a fresh installation to start AIRK at sign-in. On macOS, someone must be there to answer the installer. Compatible upgrades keep the existing sign-in choice.
+If macOS says it cannot verify **Install AIRK**, close the alert and download a fresh disk image for your Mac from https://airk.ioka.io/#downloads. If the alert returns, stop and report the message.
+
+For AIRK 1.10.3 or earlier on a Mac, or if you use Terminal or automation, use the command on the mounted image. Use a disk image from the AIRK release and replace `<image>` with its mounted folder, such as `/Volumes/AIRK 1.10.3`.
+
+```
+/bin/bash "<image>/Install AIRK.command"
+```
+
+On Windows and Linux, review the folders and shortcut in the installer. The Mac Terminal installer can offer `rk`. For a fresh Linux or Mac Terminal installation, `--login-startup` starts AIRK at sign-in. On Mac it needs someone present. Compatible updates keep the sign-in choice.
 
 ### Check the result
 
-Run `airk doctor` for the versions and service status, or `airk doctor --json` for the exact installed paths under `data.location`. Installing AIRK indexes nothing. Approve each folder yourself: `airk help indexing`. If a program file is missing or changed: `airk help repair`.
+Run `airk doctor` for versions and service status. With `airk doctor --json`, find paths under `data.location`. Choose what to index with `airk help indexing`. For damaged program files, see `airk help repair`.
 
 ## existing-vsix
 action: If you already installed the VS Code extension
@@ -135,7 +143,7 @@ If Setup names a second file, back it up the same way. Keep the extracted folder
 action: Upgrade with the standalone installer
 words: upgrade installer, newer installer, run setup again, upgrade at the recorded location, linux upgrade, mac upgrade, windows upgrade
 
-Run the newer installer for the same platform. It offers **Upgrade** at the recorded location. If you also use the extension, open **Admin** in VS Code and check compatibility. When both packages are new, the second one finds the finished upgrade and reuses it.
+Run the newer installer for the same platform. For Mac steps by version, see `airk help installation`. Review the recorded folders and approve the update. If you also use the extension, open **Admin** in VS Code and check compatibility. When both packages are new, the second one finds the finished upgrade and reuses it.
 
 If another tab, such as Chat, disappears when you select AIRK, right-click the tab row and select that tab in the list. VS Code hides an unticked tab while another tab is open.
 

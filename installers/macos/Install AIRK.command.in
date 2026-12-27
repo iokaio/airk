@@ -103,7 +103,7 @@ while [[ $# -gt 0 ]]; do
         --no-start) overrides=true; start=false; shift ;;
         -h|--help)
             cat <<'EOF'
-Usage: ./"Install AIRK.command" [options]
+Usage: /bin/bash "<image>/Install AIRK.command" [options]
 
   --resume FILE       resume the original private operation; no option overrides
   --program-dir DIR   program folder (default ~/Library/Application Support/AIRK/program)
@@ -471,7 +471,14 @@ if [ -n "$resume" ]; then
     fi
 else
 write_operation install false false false preview
-run_placement_review || { setup_failure; fail 'setup could not review this installation.'; }
+if ! run_placement_review; then
+    setup_failure
+    if [ -n "$approved_action" ] &&
+        /usr/bin/grep -Eq '^in_place_(locations|program)_mismatch:' "$folder/error.txt" "$work/setup.err" 2>/dev/null; then
+        fail 'setup_action_changed: the approved folders no longer match. Review setup again.'
+    fi
+    fail 'setup could not review this installation.'
+fi
 /usr/bin/tr -d '\r' < "$folder/plan.txt"
 read_placement_review
 case $setup_kind in

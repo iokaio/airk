@@ -428,7 +428,7 @@ def verify_installer(directory, target, commit, version, runtime, *, published=F
         signing = receipt.get("signing", {})
         notarization = signing.get("notarization", {})
         mac_wrappers = {"Install AIRK.command", "README.txt", "GUIDE.txt", "payload.sha256"}
-        if (wrappers != mac_wrappers
+        if (not mac_wrappers <= wrappers
                 or receipt.get("runtime_signing") != runtime.get("signing")
                 or not re.fullmatch(r"[0-9a-f]{64}", receipt.get("runtime_signing_sha256", ""))
                 or signing.get("platform") != "Darwin" or signing.get("trust") != "apple_developer_id"
@@ -446,6 +446,15 @@ def verify_installer(directory, target, commit, version, runtime, *, published=F
         for path, encoded in bootstrap.items():
             if payload[path] != hashlib.sha256(encoded).hexdigest():
                 raise ValueError("Standalone Mac installer bootstrap differs from reviewed source")
+        app_claim = receipt.get("installer_app")
+        has_app = any(path.startswith(mac.INSTALLER_APP + "/") for path in wrappers)
+        if mac.requires_installer_app(version) or app_claim is not None or has_app:
+            mac.verify_installer_app_receipt(app_claim, payload, signing["identity"], version, target)
+            app_wrappers = {f"{mac.INSTALLER_APP}/{path}" for path in mac.INSTALLER_SIGNED_FILES}
+            if wrappers != mac_wrappers | app_wrappers or app_claim["notarization"]["id"] == notarization["id"]:
+                raise ValueError("Standalone Mac installer app roster or distinct notarization differs")
+        elif wrappers != mac_wrappers:
+            raise ValueError("Standalone Mac wrapper payload roster differs")
     else:
         if (wrappers != {"install.sh", "README.txt", "GUIDE.txt", "payload.sha256"}
                 or receipt.get("signing") != {"platform": "Linux", "trust": "unsigned"}):

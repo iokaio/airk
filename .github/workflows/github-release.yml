@@ -247,7 +247,7 @@ jobs:
       contents: read
       actions: read
       id-token: write
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -272,6 +272,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python scripts/github-release.py stage-signing --directory artifacts/tested-native --target ${{ matrix.target }}
       # Sign a separate copy. The downloaded and tested pair stays in place.
+      - name: Check the Mac installer app before using signing credentials
+        if: runner.os == 'macOS'
+        run: python -B scripts/check-macos-installer-app.py --target ${{ matrix.target }} --temp-parent "$RUNNER_TEMP"
       - name: Stage Windows signing copy
         if: runner.os == 'Windows'
         run: python scripts/ci-windows-sign.py prepare --pair
@@ -377,7 +380,7 @@ jobs:
       - name: Use TCP for Apple ticket requests on Mac runners
         if: runner.os == 'macOS'
         uses: ./.github/actions/macos-ticket-network
-      - name: Sign and notarize Mac helper in an isolated keychain
+      - name: Sign and notarize Mac runtime and installer in an isolated keychain
         if: runner.os == 'macOS'
         env:
           MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}

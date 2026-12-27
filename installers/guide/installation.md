@@ -8,11 +8,27 @@ AIRK comes in three forms for each platform. Each one works offline and needs no
 
 The VS Code package and the standalone installer share one AIRK installation. Use either first. The second one finds the installation and reuses it. For new storage, Setup creates the index, service state, cache and log folders below trim in the chosen parent folders. For the exact paths after setup, run airk doctor --json and look under data.location.
 
+## Install the standalone package on a Mac
+
+Open the AIRK disk image. For AIRK 1.10.4 or later, double-click Install AIRK. Review the folders before you select Install. When setup finishes, choose Open AIRK Management to add or review your folders.
+
+If macOS says it cannot verify Install AIRK, close the alert and download a fresh disk image for your Mac from https://airk.ioka.io/#downloads. If the alert returns, stop and report the message.
+
+If Install AIRK asks you to choose a disk, select the mounted AIRK disk in the Finder sidebar under Locations. Keep it mounted until setup finishes.
+
+For AIRK 1.10.3 and earlier, use Terminal. You can also use Terminal or automation with a verified disk image from a newer AIRK release. Check its SHA-256 against SHA256SUMS on the release page. In Terminal, replace <image> with the mounted folder. For example, a disk named AIRK 1.10.3 is usually at /Volumes/AIRK 1.10.3.
+
+```
+/bin/bash "<image>/Install AIRK.command"
+```
+
+Press Return at the folder prompts to keep the suggested locations. For automation and recovery options, see README.txt on the disk image.
+
 ## If you already installed the VS Code extension
 
 In a local VS Code window, select AIRK Nav in the Activity Bar, then Open Admin. Check the extension version, the service version, the program folder and the service status. Then choose the case that matches.
 
-- The service is running and compatible. Select Open Workbench. The airk command and the browser pages are ready. If you run the matching standalone installer, it offers Reuse and keeps your locations, settings, indexes and shortcut.
+- The service is running and compatible. Select Open Workbench. The airk command and the browser pages are ready. If you run the matching standalone installer, it reuses the healthy installation and keeps your locations, settings, indexes and shortcut.
 - The service and the airk command are missing. Approve the setup shown in Admin. You can also run the standalone installer once and then select Check again.
 - The service is stopped. Select Start. A stopped service never needs a new installation.
 - The installation is damaged. Review Repair at the recorded location.
@@ -21,6 +37,8 @@ In a local VS Code window, select AIRK Nav in the Activity Bar, then Open Admin.
 - You want to try the portable ZIP. Stop the installed service first and close AIRK windows. Your installed copy keeps its own indexes and settings.
 
 ## Use a permanent short name in Terminal on macOS
+
+Use airk after installation. If you used the Install AIRK app, open Try AIRK in Terminal to see the full commands. The Terminal installer also offers the optional rk shortcut.
 
 Keep the setup window open until you have copied the full commands. They work in new Terminal windows. Try typing airk in a new window first. If it works already, you can stop here. If another command uses the name airk, keep using the full commands from Setup.
 
