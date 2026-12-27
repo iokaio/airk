@@ -2,6 +2,7 @@
 """Compare retained CLI reads and construct the disposable future-format registry."""
 
 from contextlib import closing
+from copy import deepcopy
 import json
 from itertools import islice
 from pathlib import Path
@@ -14,10 +15,31 @@ reads = import_module("compare-reads")
 # `airk_core::index_catalog::REGISTRY_SCHEMA`, the only version this AIRK reads.
 CURRENT_VERSION = 15
 FUTURE_VERSION = 777077
+# The states whose `checked_unix_ms` is the time of the report itself. For
+# `current` it is the completion time of the reconciliation, which kept data
+# keeps (docs/architecture/service/service-freshness.md).
+REPORT_TIMED = ("unknown", "changes_detected", "refreshing")
+
+
+def set_report_times_aside(search):
+    """A copy of one search without the time at which it reported each folder's freshness."""
+    search = deepcopy(search)
+    for place, folder in enumerate(search["data"].get("folders", [])):
+        checked = folder.get("checked_unix_ms") if isinstance(folder, dict) else None
+        # An unsigned 64-bit time that is set. Two equal invalid times prove no observation.
+        if type(checked) is not int or not 0 < checked < 2**64:
+            raise ValueError(f"A search has no valid time at /data/folders/{place}/checked_unix_ms.")
+        if folder.get("state") in REPORT_TIMED:
+            folder["checked_unix_ms"] = "<report time>"
+    return search
 
 
 def compare_controls(path):
-    """The complete replies to the same searches before and after, with nothing normalized."""
+    """The complete replies to the same searches before and after.
+
+    Each search reports the freshness of its folders anew. Only the time of that
+    report may differ. Every other field is compared exactly.
+    """
     controls = reads.load(path)
     if not controls["before"]:
         raise ValueError("The controls contain no search.")
@@ -27,6 +49,7 @@ def compare_controls(path):
             results = (side.get("data") or {}).get("results")
             if not side.get("query") or not results or not all(row.get("citation") for row in results):
                 raise ValueError("A control is not a search with cited results.")
+        before, after = set_report_times_aside(before), set_report_times_aside(after)
         differences = list(islice(reads.difference_paths(before, after), 12))
         if differences:
             raise ValueError("Search result changed at " + ", ".join(differences))
