@@ -2,7 +2,7 @@
 //! Native resource ownership after a child exits; never an authorization ledger.
 use super::{ChildWorker, Incarnation, WorkerIdentity};
 use anyhow::{Context, Result, ensure};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_DRAINING_WORKERS: usize = 128;
 
@@ -18,9 +18,26 @@ struct ResourceOwner {
 #[derive(Default)]
 pub(super) struct WorkerResourceDrains {
     owners: BTreeMap<Incarnation, ResourceOwner>,
+    /// The projects whose last start gave no answer. An owner without an
+    /// identity is no entry of `owners`, and one that answered the first step
+    /// can still hang in the second, so neither can stand for this.
+    unanswered: BTreeSet<airk_core::service::ProjectBinding>,
 }
 
 impl WorkerResourceDrains {
+    /// How the last start of `project` ended. The next start replaces it.
+    pub fn start_ended(&mut self, project: airk_core::service::ProjectBinding, unanswered: bool) {
+        if unanswered {
+            self.unanswered.insert(project);
+        } else {
+            self.unanswered.remove(&project);
+        }
+    }
+
+    pub fn start_unanswered(&self, project: airk_core::service::ProjectBinding) -> bool {
+        self.unanswered.contains(&project)
+    }
+
     /// Reserve before losing the original ChildWorker. The caller then marks
     /// that child as exiting, preventing new jobs/grants/provider deliveries.
     /// Capacity errors leave the original owning child and charges intact.

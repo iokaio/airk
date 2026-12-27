@@ -272,6 +272,138 @@ fn a_worker_that_cannot_start_refuses_only_a_read_without_any_answer() {
     assert_eq!(with(&[]), None);
 }
 
+const NOT_STARTED: &str = "AIRK could not start reading this folder. On a Mac, check whether macOS is asking for access, then try again.";
+
+fn wait(milliseconds: u64) -> Option<std::num::NonZeroU64> {
+    std::num::NonZeroU64::new(milliseconds)
+}
+
+/// The only folder of an owner's read did not answer its last start. The owner
+/// gets the approved text, whether the refusal can pass, and nothing about any
+/// evidence. No text of a lower layer goes further.
+#[test]
+fn a_folder_that_did_not_start_is_named_when_it_is_the_only_one() {
+    let setup = |retryable: bool| {
+        let mut error = json!({"code": "project_restart_backoff", "retryable": retryable,
+            "query_submitted": false, "message": "C:/private/path"});
+        if retryable {
+            error["retry_after_ms"] = json!(100);
+        }
+        [
+            json!({"isError": true, "structuredContent": {"error": error}}),
+            json!({"isError": true, "content": [
+                {"type": "text", "text": json!({"error": error}).to_string()}]}),
+        ]
+    };
+    for (retryable, expected) in [
+        (
+            false,
+            json!({"code": "project_restart_backoff", "message": NOT_STARTED,
+                "retryable": false}),
+        ),
+        (
+            true,
+            json!({"code": "project_restart_backoff", "message": NOT_STARTED,
+                "retryable": true, "retry_after_ms": 100}),
+        ),
+    ] {
+        for envelope in setup(retryable) {
+            let silence = member_reply(envelope).unwrap().unwrap_err();
+            let mut read = Evaluated::default();
+            read.add(index(1), Err(silence));
+            let error = read.unanswered().unwrap();
+            assert_eq!(serde_json::to_value(&error).unwrap(), expected);
+            assert!(evidence_free(&error));
+            // It is not asked for a second time in the same read.
+            assert_eq!(read.not_started(index(1)), Some(silence));
+            assert_eq!(read.not_started(index(2)), None);
+        }
+    }
+    let mut lost = Evaluated::default();
+    lost.add(index(1), Err(Silence::Lost));
+    assert!(lost.unanswered().is_none() && lost.not_started(index(1)).is_none());
+}
+
+/// Beside other folders it is the plain gap, with no cause, for each folder
+/// that did not start, also when none answered. An exhausted start keeps its
+/// own refusal.
+#[test]
+fn a_folder_that_did_not_start_is_a_gap_of_a_group() {
+    let owner = Reader { agent: false };
+    let (stuck, later) = (Silence::NotStarted(wait(100)), Silence::NotStarted(None));
+    let mut read = Evaluated::default();
+    read.add(index(1), Err(stuck));
+    read.add(index(2), Err(later));
+    assert!(read.unanswered().is_none());
+    let gaps = [read.unread(index(1), &owner), read.unread(index(2), &owner)];
+    assert_eq!(gaps, [unread(1), unread(2)]);
+    let empty = merged(0, 8, false, &[None, None]);
+    assert!(empty.output.results.is_empty() && empty.next.is_none());
+    assert_eq!(empty.output.total, ResultTotal::AtLeast { count: 0 });
+    assert_eq!(empty.gaps, gaps.into());
+
+    read.add(index(3), Ok(Some(revision(1))));
+    assert!(read.unanswered().is_none());
+    assert_eq!(read.state(SCOPE), None, "nothing is decided about a page");
+
+    let mut third = Evaluated::default();
+    third.add(index(1), Err(stuck));
+    third.add(index(2), Err(Silence::Exhausted));
+    assert_eq!(third.unanswered().unwrap().code, "worker_start_exhausted");
+}
+
+/// When the place of a read may be in a folder that did not start, the read is
+/// not decided. One folder is named. Several keep the replies they had, which
+/// say nothing about a permission.
+#[test]
+fn a_place_that_may_be_in_a_folder_that_did_not_start_is_not_missing() {
+    let context =
+        ReadAttemptContext::new(Instant::now() + Duration::from_secs(1), Default::default());
+    let request = request();
+    let digest = request.digest(&request.check().unwrap()).unwrap();
+    let reader = Reader { agent: false };
+    let judged = |evaluated: &Evaluated, code: EvidenceRefused| {
+        let call = Call {
+            request: &request,
+            request_digest: &digest,
+            reader: &reader,
+            max_bytes: 65_536,
+            shape: Shape::Native,
+            context: &context,
+            cited: None,
+        };
+        let error = unproven(call, Unresolved::Location(code.into()), false, evaluated);
+        serde_json::to_value(&error).unwrap()
+    };
+    let undecided = EvidenceRefused::ScopedReadUnavailable;
+    let mut read = Evaluated::default();
+    read.add(index(1), Err(Silence::NotStarted(wait(100))));
+    assert_eq!(
+        judged(&read, undecided),
+        json!({"code": "project_restart_backoff", "message": NOT_STARTED,
+            "retryable": true, "retry_after_ms": 100})
+    );
+    read.add(index(2), Ok(Some(revision(1))));
+    assert_eq!(
+        judged(&read, undecided),
+        json!({"code": "scoped_connection_unavailable",
+            "message": "the service is busy. Try again",
+            "retryable": true, "retry_after_ms": 100})
+    );
+    read.add(index(1), Err(Silence::NotStarted(None)));
+    assert_eq!(
+        judged(&read, undecided),
+        serde_json::to_value(undecided.error()).unwrap()
+    );
+    // A folder that answered proved the absence, and that stands.
+    let mut proved = Evaluated::default();
+    proved.add(index(1), Ok(Some(revision(1))));
+    assert_eq!(
+        judged(&proved, EvidenceRefused::LocationNotFound)["code"],
+        "location_not_found"
+    );
+}
+
 fn request() -> EvidenceReadRequest {
     serde_json::from_value(json!({
         "base": {"kind": "named", "name": "group:Payouts"},

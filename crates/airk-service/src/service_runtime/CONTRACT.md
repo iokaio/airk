@@ -664,6 +664,44 @@ cause. The gate still cuts a reply whose delivery has begun, and the client
 discards the evidence. None of these advisories grants access or allows
 automatic replay of a completed or interrupted request.
 
+## A folder that did not start
+
+`project_restart_backoff` tells the owner that the last start of a folder's
+worker gave no answer: in the read that met it, while its owner is leaving, and
+before the next start. Its message is
+`service_resources::PROJECT_RESTART_BACKOFF_MESSAGE`. The only evidence is the
+supervisor's `ProjectStartUnanswered`. `admission_failure` turns it into
+`FolderNotStarted` for `ReadAudience::Owner` alone. For an agent, and for a
+session without an audience, the reply is the one without the mark. The service
+cannot see why the worker waited, so no reply says that a system asks for
+access. The code is not new, and it is no `UnavailableCause`.
+
+- One folder: evidence reads refuse with the code, its message, the existing
+  `retryable` and wait, and no `context`. The folder tree answers with `Retry`
+  while the earlier start is leaving and with `Failure` otherwise. The folder
+  status carries the code in its error body. A saved reason for a rebuild still
+  wins over a final refusal there.
+- Several folders: such a folder is a `member_unavailable` gap without a cause,
+  the others keep their rows, the total is `at_least` and there is no page token.
+  When no folder answers, the reply has the gaps and no rows. The folder is not
+  asked a second time in the same read. An exhausted start keeps its priority.
+- When the last allowed start gave no answer and its worker has not left, the
+  supervisor sends `LastStartUnanswered`. `admission_failure` turns it into
+  `FolderStartsUsedUp` for the owner alone. After the usual wait for that worker
+  the owner gets `worker_start_exhausted` or the gap of such a folder, as after
+  the worker has left. An agent is refused as during any such wait.
+- When a place or a page token of several folders cannot be decided without such
+  a folder, the refusal is the one from before: `scoped_connection_unavailable`
+  while the earlier start is leaving, and `scoped_read_unavailable` otherwise.
+- An agent that reads several folders is refused as before.
+- Each folder uses the existing setup attempts and the time left of the read. No
+  deadline is longer. A document read has less time than one start, so it can
+  still end as `read_attempt_expired`, and so can a group with many such folders.
+- A start that waits holds up new connections to every folder for its 10 seconds.
+  A read that asks for another folder meanwhile can be refused with
+  `registry_busy`, as before. The folders of one group are asked in turn, so a
+  group read alone does not meet this.
+
 ## Corpus status and diagnostics (Workbench decision 38)
 
 For Status and Diagnostics, the admitted project and index selection must
@@ -1073,7 +1111,7 @@ section 5). `evidence_read.rs` is its only executor. Each read follows one order
   such a folder succeeds with that status and no rows, and a read of a document
   in it is the retryable `index_unavailable`. An agent never sees the cause: it
   gets the plain gap, and `scoped_read_unavailable` for the document. A worker
-  that failed has no cause.
+  that failed or did not start has no cause.
 - `hid_every_match` is said only of a finished search, with a complete count and a
   settled order in every member. The hidden categories are named either way.
 - A folder whose worker used up its starts is such a gap while another folder
@@ -1416,7 +1454,8 @@ ceiling refuses with `invalid_arguments`.
   and no rows. One that names a location or a parent refuses with
   `scoped_read_unavailable`, because the first publication may bring the place.
   When a fault stopped every folder, the read fails, and with
-  `worker_start_exhausted` when a worker used up its starts.
+  `worker_start_exhausted` when a worker used up its starts. Folders that only
+  [did not start](#a-folder-that-did-not-start) are gaps for the owner of a group.
 - While a folder did not answer, nothing is decided about a page token: the
   resumed page is partial, with no rows and no token. A folder that answers
   without a publication after it proved the selection from one has changed, so

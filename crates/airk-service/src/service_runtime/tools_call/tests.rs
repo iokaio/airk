@@ -280,6 +280,96 @@ fn selection_setup_keeps_typed_transients_and_refuses_the_rest() {
     );
 }
 
+/// Only the owner learns that the last start of a folder gave no answer, and
+/// only from the supervisor's typed evidence. What the marker is put on stays
+/// readable, so the retries and the log keep their classes.
+#[test]
+fn only_an_owner_learns_that_a_folder_did_not_start() {
+    use airk_core::{scoped_reads::ScopeReadRefused, service_resources::FolderNotStarted};
+    use airk_supervisor::project_supervisor::{
+        ConnectionSetupPending as Pending, ProjectStartUnanswered, WorkerStartFailed,
+    };
+    let owner = Some(ReadAudience::Owner);
+    type Failure = fn() -> anyhow::Error;
+    let states: [(&str, Failure); 3] = [
+        ("the failed start", || {
+            anyhow::Error::new(std::sync::mpsc::RecvTimeoutError::Timeout)
+                .context(WorkerStartFailed)
+        }),
+        ("its owner has not left", || Pending::Draining.into()),
+        ("the wait before the next start", || {
+            Pending::RestartBackoff.into()
+        }),
+    ];
+    for (state, error) in states {
+        let unanswered = || error().context(ProjectStartUnanswered);
+        let named = admission_failure(unanswered(), owner);
+        assert!(named.is::<FolderNotStarted>(), "{state}");
+        assert_eq!(
+            named
+                .downcast_ref::<Pending>()
+                .map(|pending| pending.code()),
+            error()
+                .downcast_ref::<Pending>()
+                .map(|pending| pending.code()),
+            "{state}"
+        );
+        assert_eq!(
+            named.is::<WorkerStartFailed>(),
+            error().is::<WorkerStartFailed>()
+        );
+        for audience in [Some(ReadAudience::Agent), None] {
+            let kept = admission_failure(unanswered(), audience);
+            assert!(!kept.is::<FolderNotStarted>(), "{state} {audience:?}");
+        }
+        // The same state without that evidence is an ordinary stop, another
+        // failure or a held index.
+        assert!(!admission_failure(error(), owner).is::<FolderNotStarted>());
+    }
+    for other in [
+        Pending::RestartExhausted.into(),
+        Pending::Queue.into(),
+        Pending::ResidentTurn.into(),
+        Pending::ResidentCapacity.into(),
+        ScopeReadRefused.into(),
+        anyhow::anyhow!("project_restart_backoff"),
+        anyhow::anyhow!("the last project start gave no answer"),
+    ] {
+        assert!(!admission_failure(other, owner).is::<FolderNotStarted>());
+    }
+}
+
+/// The same evidence for the last allowed start is told to the owner alone, as
+/// used up starts. The wait for that worker stays readable below it. An applying
+/// policy comes first, and an ordinary wait is not marked.
+#[test]
+fn only_an_owner_learns_that_the_last_start_did_not_answer() {
+    use airk_catalog_control::catalog_authority::PolicyApplying;
+    use airk_core::{
+        catalog_management::FolderSaveReadPending,
+        service_resources::{FolderNotStarted, FolderStartsUsedUp},
+    };
+    use airk_supervisor::project_supervisor::{
+        ConnectionSetupPending as Pending, LastStartUnanswered,
+    };
+    let owner = Some(ReadAudience::Owner);
+    let last = || anyhow::Error::new(Pending::Draining).context(LastStartUnanswered);
+    let named = admission_failure(last(), owner);
+    assert!(named.is::<FolderStartsUsedUp>() && !named.is::<FolderNotStarted>());
+    assert!(matches!(named.downcast_ref(), Some(Pending::Draining)));
+    for audience in [Some(ReadAudience::Agent), None] {
+        let kept = admission_failure(last(), audience);
+        assert!(!kept.is::<FolderStartsUsedUp>(), "{audience:?}");
+        assert!(matches!(kept.downcast_ref(), Some(Pending::Draining)));
+    }
+    for other in [Pending::Draining, Pending::RestartExhausted] {
+        assert!(!admission_failure(other.into(), owner).is::<FolderStartsUsedUp>());
+    }
+    let applying = last().context(PolicyApplying);
+    let applying = admission_failure(applying, owner);
+    assert!(applying.is::<FolderSaveReadPending>() && !applying.is::<FolderStartsUsedUp>());
+}
+
 /// While a folder's exclusions are being applied, its owner is told to try
 /// again. An already-authorized agent member can become an ordinary gap.
 #[test]

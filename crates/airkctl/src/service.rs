@@ -293,7 +293,10 @@ pub fn refusal(response: &ControlResponse) -> ErrorLine {
             "Unexpected private native response was refused.",
         );
     }
-    use airk_core::catalog_management::CatalogRevisionChanged;
+    use airk_core::{
+        catalog_management::CatalogRevisionChanged,
+        service_resources::{PROJECT_RESTART_BACKOFF, PROJECT_RESTART_BACKOFF_MESSAGE},
+    };
     let mut line = match response {
         ControlResponse::Retry(airk_core::service::ManagementRetry {
             code,
@@ -304,6 +307,7 @@ pub fn refusal(response: &ControlResponse) -> ErrorLine {
                 "selection_busy" | "publication_busy" | "catalog_clock_pending" => {
                     "The service is busy. Try again soon."
                 }
+                PROJECT_RESTART_BACKOFF => PROJECT_RESTART_BACKOFF_MESSAGE,
                 _ => {
                     airk_core::catalog_management::catalog_read_retry_message(code).unwrap_or(code)
                 }
@@ -342,6 +346,12 @@ pub fn refusal(response: &ControlResponse) -> ErrorLine {
                 CatalogRevisionChanged::REFRESH_MESSAGE,
             )
         }
+        ControlResponse::Failure { code } if code == PROJECT_RESTART_BACKOFF => ErrorLine::new(
+            ExitClass::Refused,
+            code,
+            false,
+            PROJECT_RESTART_BACKOFF_MESSAGE,
+        ),
         ControlResponse::Failure { code } if code == "not_yet_served" => ErrorLine::new(
             ExitClass::UnsupportedCapability,
             code,

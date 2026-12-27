@@ -91,6 +91,18 @@ automatic restart budget is unchanged. Test:
 `a_restart_backoff_after_a_failed_start_is_final_like_the_failed_start`;
 integration: `combined_reads` `deleted_source_recovery`.
 
+A selection setup that carries the service's `FolderNotStarted` mark is refused
+with `project_restart_backoff` instead of the general
+`scoped_connection_unavailable`. The mark is attached for the owner only, so an
+agent and a session without an audience keep the general code. The mark is judged
+last: an exhausted start, a folder save, an applying policy and a busy registry
+keep their own codes. `retryable`, the wait, the number of attempts, their
+sleeps and the log code are those of the error below the mark. A read that is
+retried until its deadline still ends as `read_attempt_expired`. The service's
+`FolderStartsUsedUp` mark is judged after it by the same rules and gives the
+refusal of an exhausted circuit, which is final. Test:
+`a_folder_that_did_not_start_is_named_only_when_marked_for_the_owner`.
+
 A native selection setup owns its resident demand across fresh-grant retries.
 When setup ends, its demand ends even if the caller sent no separate cancel
 message. An earlier waiting folder can reserve one free place for up to

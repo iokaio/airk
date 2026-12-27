@@ -29,7 +29,10 @@ use airk_core::{
         RepairRequest, RepairSelection,
     },
     service_progress::{ProgressObservation, WorkActivity, WorkPhase, WorkProgress},
-    service_resources::{WORKER_START_EXHAUSTED, WORKER_START_EXHAUSTED_MESSAGE},
+    service_resources::{
+        PROJECT_RESTART_BACKOFF, PROJECT_RESTART_BACKOFF_MESSAGE, WORKER_START_EXHAUSTED,
+        WORKER_START_EXHAUSTED_MESSAGE,
+    },
     service_watch::{WatchBackend, WatchFailure, WatchObservation},
     size_exclusions::SizeLimit,
     source_policy::{LeftOutFolder, LeftOutForSize, largest_first},
@@ -270,7 +273,8 @@ fn index_status(
         ControlResponse::ToolResult { result } => result,
         ControlResponse::Retry(retry)
             if airk_core::catalog_management::catalog_read_retry_message(&retry.code).is_some()
-                || retry.code == "catalog_clock_pending" =>
+                || retry.code == "catalog_clock_pending"
+                || retry.code == PROJECT_RESTART_BACKOFF =>
         {
             return Err(refusal(&ControlResponse::Retry(retry)));
         }
@@ -308,13 +312,15 @@ fn index_status(
         if code != WORKER_START_EXHAUSTED && error["retryable"] == true {
             failure.error.retryable = true;
             failure.error.retry_after_ms = error["retry_after_ms"].as_u64();
-            failure.error.message = match error["resident_limit"]
-                .as_u64()
-                .and_then(|limit| usize::try_from(limit).ok())
-            {
-                Some(limit) => airk_core::service_resources::resident_capacity_message(limit),
-                None => format!("The index of {} is busy. Try again soon.", folder.name),
-            };
+            if code != PROJECT_RESTART_BACKOFF {
+                failure.error.message = match error["resident_limit"]
+                    .as_u64()
+                    .and_then(|limit| usize::try_from(limit).ok())
+                {
+                    Some(limit) => airk_core::service_resources::resident_capacity_message(limit),
+                    None => format!("The index of {} is busy. Try again soon.", folder.name),
+                };
+            }
         }
         return Err(failure);
     }
@@ -354,6 +360,9 @@ pub(super) fn cause(
 }
 
 fn status_unavailable(folder: &Folder, code: &str) -> CliFailure {
+    if code == PROJECT_RESTART_BACKOFF {
+        return refused(code, PROJECT_RESTART_BACKOFF_MESSAGE);
+    }
     let mut message = format!("The index status of {} is not available.", folder.name);
     if code == WORKER_START_EXHAUSTED {
         message.push(' ');

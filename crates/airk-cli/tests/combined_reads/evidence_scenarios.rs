@@ -862,6 +862,554 @@ async fn a_worker_that_cannot_start_says_so_and_leaves_the_others_their_rows() -
     Ok(())
 }
 
+/// Holds the start of one folder's worker as a call to the system that does not
+/// return. The real worker opens its own ownership file first of all, and a batch
+/// lock on that file makes Windows wait with the open until this value is gone.
+/// Nothing in the service knows about it.
+struct HeldStart {
+    file: fs::File,
+    wait: Box<windows_sys::Win32::System::IO::OVERLAPPED>,
+}
+impl HeldStart {
+    fn new(fixture: &Fixture, folder: usize) -> Result<Self> {
+        let binding = fixture.registrations[folder].binding;
+        Self::at(&fixture.control.join(format!("worker-1.4-{binding}.lock")))
+    }
+
+    /// The service itself opens the ownership file when a third start failed. A
+    /// lock file of the index is opened by the worker alone, later in its start.
+    fn in_index(fixture: &Fixture, folder: usize) -> Result<Self> {
+        let saved = &fixture.registrations[folder];
+        let index = Path::new(&saved.data_root).join("collections-1.4");
+        Self::at(&index.join(&saved.collection).join("manifest.lock"))
+    }
+
+    fn at(path: &Path) -> Result<Self> {
+        use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+        use windows_sys::Win32::{
+            Foundation::{ERROR_IO_PENDING, GetLastError},
+            Storage::FileSystem::{
+                FILE_FLAG_OVERLAPPED, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+            },
+            System::IO::DeviceIoControl,
+        };
+        const FSCTL_REQUEST_BATCH_OPLOCK: u32 = 0x0009_0008;
+        if !path.try_exists()? {
+            fs::write(path, [])?;
+        }
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .custom_flags(FILE_FLAG_OVERLAPPED)
+            .open(path)?;
+        let mut wait = Box::new(windows_sys::Win32::System::IO::OVERLAPPED::default());
+        // SAFETY: The handle is open for overlapped calls. The request has no
+        // buffers, and `wait` stays in place until Drop has seen it completed.
+        let (granted, error) = unsafe {
+            let done = DeviceIoControl(
+                file.as_raw_handle(),
+                FSCTL_REQUEST_BATCH_OPLOCK,
+                std::ptr::null(),
+                0,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                &mut *wait,
+            );
+            (done, GetLastError())
+        };
+        ensure!(
+            granted == 0 && error == ERROR_IO_PENDING,
+            "{} could not be held: {error}",
+            path.display()
+        );
+        Ok(Self { file, wait })
+    }
+
+    /// Whether the worker has reached the file and waits there.
+    fn reached(&self) -> bool {
+        use std::os::windows::io::AsRawHandle;
+        let mut count = 0;
+        // SAFETY: Both the handle and the pending request belong to this value.
+        unsafe {
+            windows_sys::Win32::System::IO::GetOverlappedResult(
+                self.file.as_raw_handle(),
+                &*self.wait,
+                &mut count,
+                0,
+            ) != 0
+        }
+    }
+}
+impl Drop for HeldStart {
+    fn drop(&mut self) {
+        use std::os::windows::io::AsRawHandle;
+        let mut count = 0;
+        // SAFETY: The request is cancelled and waited for, so the system no longer
+        // writes to `wait` when it is freed. Closing the file lets the worker go on.
+        unsafe {
+            windows_sys::Win32::System::IO::CancelIoEx(self.file.as_raw_handle(), &*self.wait);
+            windows_sys::Win32::System::IO::GetOverlappedResult(
+                self.file.as_raw_handle(),
+                &*self.wait,
+                &mut count,
+                1,
+            );
+        }
+    }
+}
+
+const NOT_STARTED: &str = "AIRK could not start reading this folder. On a Mac, check whether macOS is asking for access, then try again.";
+
+/// The unshaped reply to one tree read of the owner.
+async fn raw_tree(fixture: &Fixture, mut request: Value) -> Result<Value> {
+    request["read_attempt"] = attempt(LONG)?;
+    let method = ControlMethod::LocationTree {
+        request: Box::new(serde_json::from_value(request)?),
+    };
+    Ok(serde_json::to_value(
+        crate::common::registry::request(&fixture.control, method).await?,
+    )?)
+}
+
+/// The start of a folder gives no answer. Its owner is told so on every read of
+/// that folder alone, and a group keeps the folders that answer. An agent keeps
+/// the replies it had, and nobody learns of a folder that is not theirs to read.
+#[tokio::test]
+async fn a_folder_whose_start_gives_no_answer_is_named_to_its_owner_alone() -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
+    let _service = fixture.start().await?;
+    publish(&fixture, 2, &PAGES).await?;
+    set_rules(
+        &fixture,
+        1,
+        2,
+        &[(0, "api", RuleMode::Subtree), (2, "", RuleMode::Subtree)],
+    )
+    .await?;
+    let all = [
+        (0, "api", RuleMode::Subtree),
+        (1, "api", RuleMode::Subtree),
+        (2, "", RuleMode::Subtree),
+    ];
+    set_rules(&fixture, 3, 1, &all).await?;
+    let ids = fixture
+        .indexes
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    let folder = |at: usize| json!({"kind":"named","name":fixture.indexes[at]});
+    let group = |at: usize| json!({"kind":"named","name":fixture.projects[at]});
+    let owner = |base: Value| json!({"base":base,"operation":pages(8)});
+    // Folder 1 is not for agents, and no agent reply may name it.
+    apply(
+        &fixture,
+        2,
+        CatalogOperation::SetAgentAvailability {
+            id: fixture.indexes[1],
+            expected_revision: Some(CatalogRevision::INITIAL),
+            enabled: false,
+            exclusions: Vec::new(),
+        },
+    )
+    .await?;
+    let holds = [HeldStart::new(&fixture, 0)?, HeldStart::new(&fixture, 1)?];
+
+    // The read that meets the failed start waits as long as before, and no longer.
+    let begun = Instant::now();
+    let first = refusal(&fixture, owner(folder(0))).await?;
+    let first_wait = begun.elapsed();
+    ensure!(holds[0].reached(), "the start was not the one that waited");
+    assert_eq!(
+        serde_json::to_value(&first)?,
+        json!({"code":"project_restart_backoff","retryable":false,"message":NOT_STARTED})
+    );
+    assert!(
+        (Duration::from_secs(9)..Duration::from_secs(14)).contains(&first_wait),
+        "{first_wait:?}"
+    );
+
+    // The worker still waits, so each of these meets the earlier start.
+    let begun = Instant::now();
+    let definition = json!({"query":"wb_page","kind":"definition"});
+    let agent = |selection| pipe_read(&fixture, selection, "search", &definition);
+    let groups = fixture
+        .projects
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    let tree_input = json!({"depth":2,"limit":100});
+    let id = ids[0].as_str();
+    let find = ["search", "wb_page", "--in", id];
+    let state = ["index", "status", "--in", id, "--json"];
+    let (one, short, two, tree_one, tree_two, agent_one, agent_two, agent_none, text, status) = tokio::join!(
+        refusal(&fixture, owner(folder(0))),
+        async {
+            let reply = ask(&fixture, owner(group(2)), Duration::from_secs(5)).await;
+            (reply, begun.elapsed())
+        },
+        found(&fixture, owner(group(2))),
+        raw_tree(&fixture, json!({"base":folder(0),"input":tree_input})),
+        raw_tree(&fixture, json!({"base":group(2),"input":tree_input})),
+        agent(open_selection(&[id], &[])),
+        agent(open_selection(&[], &[groups[2].as_str()])),
+        agent(open_selection(&[], &[groups[0].as_str()])),
+        public(&fixture, &find),
+        public(&fixture, &state),
+    );
+    let waited = begun.elapsed();
+    eprintln!("the first read ended after {first_wait:?}, the others after {waited:?}");
+
+    // Agents first: these replies are the ones they had before.
+    for (reply, name) in [
+        (agent_one?, "folder"),
+        (agent_two?, "group"),
+        (agent_none?, "two"),
+    ] {
+        let shown = match &reply {
+            Ok(reply) | Err(reply) => reply.to_string(),
+        };
+        eprintln!("agent {name}: {shown}");
+        for private in ["project_restart_backoff", "macOS", ids[1].as_str()] {
+            ensure!(!shown.contains(private), "{name} names {private}: {shown}");
+        }
+        let body = match &reply {
+            Ok(reply) => &reply["structuredContent"]["error"],
+            Err(reply) => reply,
+        };
+        assert_eq!(
+            body["code"], "scoped_connection_unavailable",
+            "{name}: {shown}"
+        );
+        assert_eq!(body["retryable"], true, "{name}: {shown}");
+    }
+
+    assert_eq!(
+        serde_json::to_value(one?)?,
+        json!({"code":"project_restart_backoff","retryable":true,"retry_after_ms":100,"message":NOT_STARTED})
+    );
+    // The deadline of a read ends it as before, also in a group. The client keeps
+    // the same deadline, so either side can be the first to say it.
+    let (short, ended) = short;
+    match short {
+        Ok(reply) => {
+            let error = reply.err().context("a read outlived its deadline")?;
+            assert_eq!(error.code, "read_attempt_expired");
+        }
+        Err(error) => assert!(format!("{error:#}").contains("deadline"), "{error:#}"),
+    }
+    assert!(
+        (Duration::from_secs(4)..Duration::from_secs(9)).contains(&ended),
+        "{ended:?}"
+    );
+
+    let two = two?;
+    assert_eq!(
+        paths(&two)?,
+        ["api/page_a.rs", "api/page_b.rs", "svc/page_c.rs"]
+    );
+    assert_eq!(search(&two)?.total, ResultTotal::AtLeast { count: 3 });
+    assert_eq!(two.continuation, None);
+    let told = serde_json::to_value(&two)?;
+    assert_eq!(told["status"]["coverage"], "partial");
+    assert_eq!(
+        told["status"]["coverage_gaps"],
+        json!([{"reason":"member_unavailable","index_id":ids[0]}])
+    );
+    ensure!(
+        !told.to_string().contains(&ids[1]),
+        "another group's folder: {told}"
+    );
+
+    // One after another: a start that waits holds up every new connection, and a
+    // healthy folder asked meanwhile is busy, as it always was. The group of three
+    // meets the earlier start of folder 0 and then the first one of folder 1.
+    let begun = Instant::now();
+    let three = found(&fixture, owner(group(1))).await?;
+    let three_wait = begun.elapsed();
+    ensure!(holds[1].reached(), "folder 1 was not started");
+    assert_eq!(paths(&three)?, paths(&two)?);
+    assert_eq!(search(&three)?.total, ResultTotal::AtLeast { count: 3 });
+    let both = json!([
+        {"reason":"member_unavailable","index_id":ids[0]},
+        {"reason":"member_unavailable","index_id":ids[1]}
+    ]);
+    let told = serde_json::to_value(&three)?;
+    assert_eq!(told["status"]["coverage_gaps"], both);
+
+    let begun = Instant::now();
+    let none = found(&fixture, owner(group(0))).await?;
+    let none_wait = begun.elapsed();
+    eprintln!("two blocked folders: {three_wait:?} with a healthy one, {none_wait:?} alone");
+    for wait in [three_wait, none_wait] {
+        assert!(wait < Duration::from_secs(45), "{wait:?}");
+    }
+    assert!(search(&none)?.results.is_empty());
+    assert_eq!(search(&none)?.total, ResultTotal::AtLeast { count: 0 });
+    assert_eq!(none.continuation, None);
+    let told = serde_json::to_value(&none)?;
+    assert_eq!(told["status"]["members"], json!([]));
+    assert_eq!(told["status"]["coverage_gaps"], both);
+    ensure!(
+        !told.to_string().contains(&ids[2]),
+        "another group's folder: {told}"
+    );
+
+    assert_eq!(
+        tree_one?,
+        json!({"status":"retry","code":"project_restart_backoff","retry_after_ms":100})
+    );
+    let tree_two = tree_two?;
+    let reply = &tree_two["reply"];
+    assert_eq!(
+        reply["status"]["coverage_gaps"],
+        json!([{"reason":"member_unavailable","index_id":ids[0]}]),
+        "{tree_two}"
+    );
+    let rows = reply["rows"].as_array().context("tree rows")?;
+    assert!(
+        !rows.is_empty()
+            && rows
+                .iter()
+                .all(|row| row["at"]["index_id"] == json!(ids[2]))
+    );
+
+    let text = text?;
+    let shown = String::from_utf8(text.stderr)?;
+    assert_eq!(text.status.code(), Some(1), "{shown}");
+    assert!(shown.contains(NOT_STARTED), "{shown}");
+    // The status makes shorter waits of its own, so it ends within its 3 seconds.
+    let status = status?;
+    assert_eq!(status.status.code(), Some(1));
+    let told: Value = serde_json::from_slice(&status.stdout)?;
+    eprintln!("index status: {told}");
+    assert_eq!(told["error"]["code"], "project_restart_backoff", "{told}");
+    assert_eq!(told["error"]["message"], NOT_STARTED, "{told}");
+    assert!(waited < Duration::from_secs(45), "{waited:?}");
+    drop(holds);
+    Ok(())
+}
+
+/// The first read of an agent meets the failed start and learns nothing new. Its
+/// owner is told while the next start waits, and trying again then works.
+#[tokio::test]
+async fn a_folder_that_did_not_start_answers_when_it_is_tried_again() -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
+    let _service = fixture.start().await?;
+    let id = fixture.indexes[0].to_string();
+    let held = HeldStart::new(&fixture, 0)?;
+    let mut mcp = McpSession::start_configured(&fixture, &id)?;
+    let reply = mcp.call_mcp(2, "search", json!({"query":"boundaryneedle","limit":1}))?;
+    ensure!(held.reached(), "the start was not the one that waited");
+    drop(held);
+    let met = Instant::now();
+    assert_eq!(
+        reply["result"]["structuredContent"],
+        super::agent_tools::unavailable(),
+        "{reply}"
+    );
+    let request = json!({"base":{"kind":"named","name":id},
+        "operation":{"op":"search","input":{"query":"boundaryneedle","limit":1}}});
+    let status = public(&fixture, &["index", "status", "--in", &id]).await?;
+    let next = ask(&fixture, request.clone(), LONG).await?;
+    // The next start waits at least 2 seconds, and a slow computer can pass them.
+    if met.elapsed() < Duration::from_millis(1_900) {
+        let next = next
+            .err()
+            .context("a folder answered before its next start")?;
+        assert_eq!(
+            serde_json::to_value(&next)?,
+            json!({"code":"project_restart_backoff","retryable":false,"message":NOT_STARTED})
+        );
+        let status = String::from_utf8(status.stderr)?;
+        assert!(status.contains(NOT_STARTED), "{status}");
+    } else {
+        eprintln!("the wait before the next start passed unseen");
+    }
+    let until = Instant::now() + LONG;
+    let answered = loop {
+        match ask(&fixture, request.clone(), LONG).await? {
+            Ok(reply) => break reply,
+            Err(error) => {
+                ensure!(
+                    Instant::now() < until,
+                    "the folder never answered: {error:?}"
+                );
+                assert_eq!(error.code, "project_restart_backoff");
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        }
+    };
+    assert!(!search(&answered)?.results.is_empty());
+    assert_eq!(
+        serde_json::to_value(&answered.status)?["coverage"],
+        "complete"
+    );
+    fixture.assert_sources_unchanged()
+}
+
+const USED_UP: &str = "Restore access to the folder and its index storage, then use Restart project to retry. If the worker still fails to start, review its startup log.";
+
+/// The third start of a folder gives no answer either, so its starts are used up
+/// while that worker has not left. Its owner is told the same then as afterwards,
+/// and a group keeps the folder that answers. Agents keep the replies they had,
+/// and no read charges another start.
+#[tokio::test]
+async fn a_folder_that_used_up_its_starts_says_so_while_the_last_one_hangs() -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
+    let engine = airk_cli::runtime_pair::engine_identity_at(&fixture.candidate)?;
+    let scope = fixture.registrations[0].binding.to_string();
+    {
+        let namespace = ServiceRegistry::open_saved(&fixture.control)?.incarnation()?;
+        let mut registry = ServiceRegistry::open(&fixture.control, namespace)?;
+        for attempt in 1..=2 {
+            registry.recovery_failed(&scope, engine, attempt)?;
+        }
+    }
+    let failures = || -> Result<u32> {
+        let saved = ServiceRegistry::open_saved(&fixture.control)?;
+        Ok(saved.recovery_budget(&scope, engine)?.failures)
+    };
+
+    let _service = fixture.start().await?;
+    publish(&fixture, 2, &PAGES).await?;
+    let rules = [(0, "api", RuleMode::Subtree), (2, "", RuleMode::Subtree)];
+    set_rules(&fixture, 1, 2, &rules).await?;
+    let ids = fixture
+        .indexes
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    let (id, set) = (ids[0].as_str(), fixture.projects[2].to_string());
+    let (one, group) = (
+        json!({"kind":"named","name":id}),
+        json!({"kind":"named","name":set}),
+    );
+    let api = json!({"include":[{"mode":"subtree","at":{"path":"api"}}]});
+    let input = json!({"depth":2,"limit":100});
+    let definition = json!({"query":"wb_page","kind":"definition"});
+    let state = ["index", "status", "--in", id, "--json"];
+    let gap = json!([{"reason":"member_unavailable","index_id":id}]);
+    let used_up = json!({"code":"worker_start_exhausted","retryable":false,"message":USED_UP});
+
+    let held = HeldStart::in_index(&fixture, 0)?;
+    let third = refusal(&fixture, json!({"base":one,"operation":pages(8)})).await?;
+    ensure!(held.reached(), "the start was not the one that waited");
+    assert_eq!(serde_json::to_value(&third)?, used_up);
+    assert_eq!(failures()?, 3);
+
+    let agent = |selection| pipe_read(&fixture, selection, "search", &definition);
+    let mut held = Some(held);
+    for last_start_hangs in [true, false] {
+        if !last_start_hangs {
+            // An agent waits for that worker until the service has seen it leave.
+            drop(held.take());
+            let until = Instant::now() + LONG;
+            loop {
+                let (Ok(told) | Err(told)) = agent(open_selection(&[id], &[])).await?;
+                if !told.to_string().contains("scoped_connection_unavailable") {
+                    break;
+                }
+                ensure!(Instant::now() < until, "the worker never left");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+        let begun = Instant::now();
+        let (
+            search_one,
+            search_group,
+            placed,
+            tree_one,
+            tree_group,
+            status,
+            agent_one,
+            agent_group,
+        ) = tokio::join!(
+            refusal(&fixture, json!({"base":one,"operation":pages(8)})),
+            found(&fixture, json!({"base":group,"operation":pages(8)})),
+            ask(
+                &fixture,
+                json!({"base":group,"operation":pages(8),"locations":api}),
+                LONG
+            ),
+            raw_tree(&fixture, json!({"base":one,"input":input})),
+            raw_tree(&fixture, json!({"base":group,"input":input})),
+            public(&fixture, &state),
+            agent(open_selection(&[id], &[])),
+            agent(open_selection(&[], &[set.as_str()])),
+        );
+        eprintln!("hangs: {last_start_hangs}, waited {:?}", begun.elapsed());
+
+        // Agents first: these replies are the ones they had before.
+        for (reply, name) in [(agent_one?, "folder"), (agent_group?, "group")] {
+            let shown = match &reply {
+                Ok(reply) | Err(reply) => reply.to_string(),
+            };
+            eprintln!("agent {name}: {shown}");
+            for private in [
+                "worker_start_exhausted",
+                "project_restart_backoff",
+                "Restart project",
+                "macOS",
+            ] {
+                ensure!(!shown.contains(private), "{name} names {private}: {shown}");
+            }
+            let body = match &reply {
+                Ok(reply) => &reply["structuredContent"],
+                Err(reply) => reply,
+            };
+            if last_start_hangs {
+                let error = body.get("error").unwrap_or(body);
+                assert_eq!(error["code"], "scoped_connection_unavailable", "{shown}");
+                assert_eq!(error["retryable"], true, "{shown}");
+            } else {
+                assert_eq!(body["status"]["coverage"], "partial", "{shown}");
+                assert_eq!(body["status"]["coverage_gaps"], gap, "{shown}");
+            }
+        }
+        assert_eq!(serde_json::to_value(search_one?)?, used_up);
+        // Either folder can hold this place, and one of them did not answer.
+        let placed = placed?.err().context("the place was decided")?;
+        assert_eq!(placed.code, "location_folder_required");
+        assert_eq!(
+            tree_one?,
+            json!({"status":"failure","code":"worker_start_exhausted"})
+        );
+        let status = status?;
+        let told: Value = serde_json::from_slice(&status.stdout)?;
+        assert_eq!(status.status.code(), Some(1), "{told}");
+        assert_eq!(told["error"]["code"], "worker_start_exhausted", "{told}");
+        assert_eq!(told["error"]["retryable"], false, "{told}");
+
+        let search_group = search_group?;
+        assert_eq!(
+            paths(&search_group)?,
+            ["api/page_a.rs", "api/page_b.rs", "svc/page_c.rs"]
+        );
+        assert_eq!(
+            search(&search_group)?.total,
+            ResultTotal::AtLeast { count: 3 }
+        );
+        assert_eq!(search_group.continuation, None);
+        let told = serde_json::to_value(&search_group)?;
+        assert_eq!(told["status"]["coverage"], "partial");
+        assert_eq!(told["status"]["coverage_gaps"], gap);
+
+        let tree_group = tree_group?;
+        let reply = &tree_group["reply"];
+        assert_eq!(reply["status"]["coverage_gaps"], gap, "{tree_group}");
+        let rows = reply["rows"].as_array().context("tree rows")?;
+        assert!(
+            !rows.is_empty()
+                && rows
+                    .iter()
+                    .all(|row| row["at"]["index_id"] == json!(ids[2]))
+        );
+        assert_eq!(failures()?, 3, "a read charged another start");
+    }
+    Ok(())
+}
+
 /// A folder that was never indexed. The owner's search and tree succeed with no
 /// rows and say why, and a named document is worth another try. Only a location
 /// that would be missing refuses, because its absence cannot be held. An agent

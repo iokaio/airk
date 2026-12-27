@@ -63,6 +63,38 @@ fn a_worker_that_cannot_start_is_a_silent_folder() {
     ));
 }
 
+/// A folder whose last start gave no answer is silent too. Alone it keeps its
+/// code, and its retry when the refusal can pass.
+#[test]
+fn a_folder_that_did_not_start_is_a_silent_folder() {
+    for (retryable, wait) in [(false, None), (true, std::num::NonZeroU64::new(100))] {
+        let mut error = json!({"code": "project_restart_backoff", "retryable": retryable});
+        if retryable {
+            error["retry_after_ms"] = json!(100);
+        }
+        let Ok(Err(error)) =
+            member_reply(json!({"isError": true, "structuredContent": {"error": error}}))
+        else {
+            panic!("a silent folder expected")
+        };
+        let silence = *error.downcast_ref::<Silence>().unwrap();
+        assert_eq!(silence, Silence::NotStarted(wait));
+        let mut read = evidence_read::Evaluated::default();
+        let folder = |byte| {
+            airk_core::index_catalog::IndexId::from_identity(Incarnation::from_bytes([byte; 16]))
+        };
+        read.add(folder(1), Err(silence));
+        let refusal = *from_evidence(&read.lone_start().unwrap());
+        match wait {
+            Some(wait) => assert!(matches!(refusal, ControlResponse::Retry(retry)
+                if retry.code == "project_restart_backoff" && retry.retry_after_ms == wait)),
+            None => assert_eq!(code(refusal), "project_restart_backoff"),
+        }
+        read.add(folder(2), Err(Silence::Lost));
+        assert!(read.lone_start().is_none(), "several folders are gaps");
+    }
+}
+
 #[test]
 fn a_setup_refusal_keeps_its_retry_and_hides_everything_else() {
     let busy = |error: Value| {

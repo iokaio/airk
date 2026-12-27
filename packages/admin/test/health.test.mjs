@@ -71,6 +71,14 @@ test('every failure of the contract says what to do, and an index that is kept i
   }
 });
 
+test('a folder that did not start says so in full, and only for its own code', () => {
+  const unknown = code => healthOf({ index_state: 'unknown', index_error: { code, retryable: true, message: 'An internal message.' } }, null, null, UNREAD);
+  const health = unknown('project_restart_backoff');
+  assert.deepEqual([health.tone, health.label, health.text, health.searchable], ['quiet', 'Unknown',
+    'AIRK could not start reading this folder. On a Mac, check whether macOS is asking for access, then try again.', false]);
+  for (const code of ['scoped_connection_unavailable', 'scoped_read_unavailable']) assert.equal(unknown(code).text, UNREAD, code);
+});
+
 test('a missing index blocks refresh and unverified settings still offer a rebuild', () => {
   const health = code => healthOf(missing({ state: 'unknown', failure: 'reconciliation_failed' },
     { index_error: { code, message: 'The rebuild was refused.' } }), null, null, UNREAD);

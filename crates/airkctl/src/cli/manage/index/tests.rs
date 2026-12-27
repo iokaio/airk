@@ -388,6 +388,51 @@ fn a_worker_that_did_not_start_tells_the_owner_to_restore_storage_access() {
     }
 }
 
+/// A folder that did not start has the approved sentence in every form that the
+/// service can send, with that form's own retry fields.
+#[test]
+fn a_folder_that_did_not_start_has_one_sentence_in_every_reply() {
+    const TEXT: &str = "AIRK could not start reading this folder. On a Mac, check whether macOS is asking for access, then try again.";
+    let code = "project_restart_backoff";
+    let last = json!({"code": code, "retryable": false, "message": TEXT});
+    let passing = json!({"code": code, "retryable": true, "retry_after_ms": 100, "message": TEXT});
+    let failed = || ControlResponse::Failure { code: code.into() };
+    let retry = || {
+        ControlResponse::Retry(airk_core::service::ManagementRetry {
+            code: code.into(),
+            retry_after_ms: std::num::NonZeroU64::new(100).unwrap(),
+        })
+    };
+    let body = |error: Value| ControlResponse::ToolResult {
+        result: json!({"isError": true, "structuredContent": {"error": error}}),
+    };
+    for (reply, expected) in [
+        (failed(), &last),
+        (body(json!({"code": code, "retryable": false})), &last),
+        (retry(), &passing),
+        (
+            body(json!({"code": code, "retryable": true, "retry_after_ms": 100})),
+            &passing,
+        ),
+    ] {
+        let native = Library::new().script("index_status", [Ok(reply)]);
+        let folders = folders_of(&native, "Docs");
+        let failure = status(&native, &folders, &attempt()).err().unwrap();
+        assert_eq!(failure.class, ExitClass::Refused);
+        let mut line = serde_json::to_value(&failure.error).unwrap();
+        line.as_object_mut().unwrap().remove("native");
+        assert_eq!(&line, expected);
+    }
+    // The folder tree prints the service's refusal as it is.
+    for (reply, expected) in [(failed(), &last), (retry(), &passing)] {
+        let mut line = serde_json::to_value(crate::service::refusal(&reply)).unwrap();
+        for envelope in ["airkctl_error", "class", "native"] {
+            assert!(line.as_object_mut().unwrap().remove(envelope).is_some());
+        }
+        assert_eq!(&line, expected);
+    }
+}
+
 /// A busy index answers with its own retry hint, which the command keeps.
 #[test]
 fn a_busy_index_status_can_be_tried_again() {

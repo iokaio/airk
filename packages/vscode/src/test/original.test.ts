@@ -87,6 +87,8 @@ for (const [name, reply, expected] of [
     ['another service', { status: 'failure', code: 'service_restarted' }, { reason: 'Another AIRK service answers now. Search again, then open the original.', access: 'restarted' }],
     ['a service that is busy', refused('selection_busy', { retryable: true, retry_after_ms: 200 }), { reason: 'AIRK is busy, so it could not check the original. Try again in a moment.' }],
     ['no service', { status: 'failure', code: 'service_unavailable' }, { reason: 'AIRK did not answer, so it could not check the original. Try again.' }],
+    ['a folder that did not start', refused('project_restart_backoff'), { reason: 'AIRK could not start reading this folder. On a Mac, check whether macOS is asking for access, then try again.' }],
+    ['a folder whose earlier start has not ended', refused('project_restart_backoff', { retryable: true, retry_after_ms: 100 }), { reason: 'AIRK could not start reading this folder. On a Mac, check whether macOS is asking for access, then try again.' }],
     ['a file that is gone', code('missing'), { reason: 'The original is not there. It may have been moved, renamed or deleted.' }],
     ['a folder that AIRK left out since', refused('left_out_for_size'), { reason: 'This source is no longer in the index. Load the current results.' }],
     ['a file held by another program', code('file_in_use'), { reason: 'Another program is using this file, so AIRK could not check it. The indexed content may be out of date.' }],

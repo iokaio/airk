@@ -3,7 +3,7 @@
 // service: the index status and the work in progress. A fact that a reply does
 // not give stays unsaid.
 import { call } from '../api';
-import { FOLDER_SAVE_TITLE, READ_INTERRUPTED_TITLE, gitFailureText } from '../../../ui/src/evidence/words';
+import { FOLDER_SAVE_TITLE, READ_INTERRUPTED_TITLE, START_FAILED_TEXT, START_FAILED_TITLE, gitFailureText } from '../../../ui/src/evidence/words';
 import { leftOut, type LeftOut } from '../omissions';
 import { body, CALLS } from '../operations';
 import { ask, num, READ_ONLY_JOB_KINDS, rec, recs, str, failureOf, type Rec } from './native';
@@ -361,7 +361,8 @@ function stateOf(status: Rec | null, progress: Rec | null, watch: Rec | null, un
   if (status === null || status.index_state === 'unknown') {
     const waitingForRoom = code === 'scoped_connection_unavailable' && problem?.retryable === true && (num(problem.resident_limit) ?? 0) > 0;
     return say('quiet', 'Unknown', code === 'service_starting' ? 'AIRK is starting. The state of this index follows shortly.'
-      : waitingForRoom ? 'AIRK is busy with other folders and will check this index again shortly.' : unread);
+      : waitingForRoom ? 'AIRK is busy with other folders and will check this index again shortly.'
+      : code === 'project_restart_backoff' ? `${START_FAILED_TITLE}. ${START_FAILED_TEXT}` : unread);
   }
   // The service gives this code also between the approval of a folder and its first index.
   if (!searchable && code === 'index_status_unavailable') return say('quiet', 'Unknown', 'AIRK finds no index for this folder yet. If this stays, refresh it.');

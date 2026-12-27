@@ -254,6 +254,8 @@ test('each failure gets a title, a plain sentence and one way on, without a code
     [refused('catalog_connection_busy', { retryable: true }), 'failed', 'The service is busy', 'retry'],
     [refused('catalog_clock_pending', { retryable: true }), 'failed', 'The service is busy', 'retry'],
     [refused('policy_applying', { retryable: true }), 'failed', 'AIRK is applying a change to this folder', 'retry'],
+    [refused('project_restart_backoff'), 'failed', 'AIRK could not start reading this folder', 'retry'],
+    [refused('project_restart_backoff', { retryable: true, retryAfterMs: 100 }), 'failed', 'AIRK could not start reading this folder', 'retry'],
     [refused('catalog_revision_changed'), 'changed', 'The folder list changed', 'reload'],
     [{ kind: 'cut_off' }, 'revoked', 'The read was interrupted', 'retry'],
     [{ kind: 'signed_out' }, 'revoked', 'This page is signed out', null],
@@ -268,6 +270,10 @@ test('each failure gets a title, a plain sentence and one way on, without a code
   assert.equal(words.problemOf({ kind: 'cancelled' }, 'Find'), null);
   assert.equal(words.problemOf(refused('catalog_admission_pending', { retryable: true }), 'Find').text, 'Try again in a few seconds.');
   assert.equal(words.problemOf(refused('catalog_revision_changed'), 'Find').text, 'Reload it, then try again.');
+  for (const more of [{}, { retryable: true, retryAfterMs: 100 }]) {
+    const { title, text } = words.problemOf(refused('project_restart_backoff', more), 'Find');
+    assert.equal(`${title}. ${text}`, 'AIRK could not start reading this folder. On a Mac, check whether macOS is asking for access, then try again.');
+  }
   assert.equal(words.problemOf({ kind: 'cut_off' }, 'Find').text, 'Run a new read.');
   assert.equal(words.problemOf(refused('registry_busy', { retryable: true, retryAfterMs: 250 }), 'Find').text, 'Try again in a second.');
   assert.equal(words.problemOf(refused('registry_busy', { retryable: true, retryAfterMs: 4_200 }), 'Find').text, 'Try again in 5 seconds.');

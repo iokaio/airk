@@ -141,19 +141,23 @@ async fn read_status(
         .map_err(SelectionRead::Failed);
     require_live(&context).map_err(SelectionRead::Failed)?;
     let result = result?;
-    if let super::evidence_read::Envelope::Retry(retry, _) = super::evidence_read::envelope(&result)
+    use super::evidence_read::Envelope;
+    let envelope = super::evidence_read::envelope(&result);
+    let can_pass = matches!(
+        envelope,
+        Envelope::Retry(..) | Envelope::NotStarted(Some(_))
+    );
+    if let Envelope::Retry(retry, _) = envelope
         && (ManagementRetry::for_catalog_read(&retry.code).is_some()
             || retry.code == "catalog_clock_pending")
     {
         return Err(SelectionRead::Retry(retry));
     }
-    if matches!(
-        super::evidence_read::envelope(&result),
-        super::evidence_read::Envelope::Retry(..)
-    ) || result
-        .pointer("/structuredContent/index_state")
-        .and_then(Value::as_str)
-        == Some("available")
+    if can_pass
+        || result
+            .pointer("/structuredContent/index_state")
+            .and_then(Value::as_str)
+            == Some("available")
     {
         return Ok(result);
     }
@@ -459,11 +463,24 @@ impl Drop for IndexStatusLease {
 }
 
 /// An applying policy makes an authorized member temporarily unavailable.
-/// The evidence executor only exposes the cause to the owner.
+/// The evidence executor only exposes the cause to the owner. A folder whose
+/// last start gave no answer is named for the owner alone, already here: an
+/// agent and a session without an audience keep the general refusal.
 fn admission_failure(error: anyhow::Error, audience: Option<ReadAudience>) -> anyhow::Error {
     use airk_catalog_control::catalog_authority::PolicyApplying;
+    use airk_core::service_resources::{FolderNotStarted, FolderStartsUsedUp};
+    use airk_supervisor::project_supervisor::{LastStartUnanswered, ProjectStartUnanswered};
     if audience.is_some() && error.is::<PolicyApplying>() {
         return error.context(airk_core::catalog_management::FolderSaveReadPending);
+    }
+    if audience != Some(ReadAudience::Owner) {
+        return error;
+    }
+    if error.is::<LastStartUnanswered>() {
+        return error.context(FolderStartsUsedUp);
+    }
+    if error.is::<ProjectStartUnanswered>() {
+        return error.context(FolderNotStarted);
     }
     error
 }

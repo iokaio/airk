@@ -10,6 +10,33 @@ use serde::{Deserialize, Serialize};
 /// An automatic worker restart budget that requires an operator restart.
 pub const WORKER_START_EXHAUSTED: &str = "worker_start_exhausted";
 pub const WORKER_START_EXHAUSTED_MESSAGE: &str = "Restore access to the folder and its index storage, then use Restart project to retry. If the worker still fails to start, review its startup log.";
+/// A folder whose last start gave no answer. Only its owner is told.
+pub const PROJECT_RESTART_BACKOFF: &str = "project_restart_backoff";
+pub const PROJECT_RESTART_BACKOFF_MESSAGE: &str = "AIRK could not start reading this folder. On a Mac, check whether macOS is asking for access, then try again.";
+
+/// The setup of an owner's read met a folder whose last start gave no answer.
+/// The service attaches it only for the owner. Without it the refusal keeps the
+/// general code, so an agent never learns the state of one folder.
+#[derive(Debug)]
+pub struct FolderNotStarted;
+impl std::fmt::Display for FolderNotStarted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(PROJECT_RESTART_BACKOFF)
+    }
+}
+impl std::error::Error for FolderNotStarted {}
+
+/// The same, after the last automatic start of the folder. Its owner is refused
+/// as for every folder whose starts are used up, and an agent as before.
+#[derive(Debug)]
+pub struct FolderStartsUsedUp;
+impl std::fmt::Display for FolderStartsUsedUp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(WORKER_START_EXHAUSTED)
+    }
+}
+impl std::error::Error for FolderStartsUsedUp {}
+
 pub const MEMORY_BUDGET_WAIT_MESSAGE: &str = "Waiting for memory";
 
 pub const DEFAULT_QUERY_CONCURRENCY: usize = 16;

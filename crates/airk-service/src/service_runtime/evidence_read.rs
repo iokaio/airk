@@ -51,7 +51,10 @@ use airk_core::{
         ControlResponse, JobError, JobKind, JobOutcome, JobState, MAX_FRAME_BYTES, ManagementRetry,
         ProjectBinding, REGISTRY_BUSY_RETRY_MS,
     },
-    service_resources::{WORKER_START_EXHAUSTED, WORKER_START_EXHAUSTED_MESSAGE},
+    service_resources::{
+        PROJECT_RESTART_BACKOFF, PROJECT_RESTART_BACKOFF_MESSAGE, WORKER_START_EXHAUSTED,
+        WORKER_START_EXHAUSTED_MESSAGE,
+    },
 };
 use airk_kernel::location_resolution::{
     self, BaseChoice, FileFolders, Proofs, ReadSelection, Resolution, ResolveRefused, ResolvedRead,
@@ -194,6 +197,18 @@ fn exhausted() -> Stopped {
     Box::new(EvidenceReadError {
         message: WORKER_START_EXHAUSTED_MESSAGE.into(),
         ..*service_code(WORKER_START_EXHAUSTED)
+    })
+}
+
+/// The last start of the one folder of this read gave no answer. `wait` is the
+/// time to wait when the refusal can pass by itself. Like an exhausted start it
+/// says nothing about any evidence.
+fn not_started(wait: Option<std::num::NonZeroU64>) -> Stopped {
+    Box::new(EvidenceReadError {
+        message: PROJECT_RESTART_BACKOFF_MESSAGE.into(),
+        retryable: wait.is_some(),
+        retry_after_ms: wait.map(std::num::NonZeroU64::get),
+        ..*service_code(PROJECT_RESTART_BACKOFF)
     })
 }
 
@@ -508,7 +523,10 @@ pub(super) async fn prove(
         for proof in asked {
             let authority = (proof.base.clone(), proof.scope);
             let member = proof.member.clone();
-            let answer = member_call(state, worker, authority, member, client, context).await?;
+            let answer = match evaluated.not_started(member.index_id) {
+                Some(silence) => Err(silence),
+                None => member_call(state, worker, authority, member, client, context).await?,
+            };
             let reply = evaluated.answer(proof.member.index_id, answer);
             if let Err(refused) = proofs.record(&proof, reply) {
                 evaluated.about = about.only(&proofs);
@@ -653,8 +671,18 @@ pub(super) enum Silence {
     /// Its worker used up its starts, and only a person can restart it.
     Exhausted,
     PolicyApplying,
+    /// Its last start gave no answer, with the wait of a refusal that can pass.
+    /// Only a read of the owner has it.
+    NotStarted(Option<std::num::NonZeroU64>),
     Lost,
 }
+
+impl std::fmt::Display for Silence {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a folder of this read gave no answer")
+    }
+}
+impl std::error::Error for Silence {}
 
 /// The publication that one folder answered from, `None` before the first.
 type Answered = Option<RevisionToken>;
@@ -749,6 +777,44 @@ impl Evaluated {
             .any(|folder| folder.silent == Some(Silence::Exhausted))
     }
 
+    /// The silence of a folder whose last start gave no answer. It is not asked
+    /// again in this read, which would wait once more for the same start.
+    pub(super) fn not_started(&self, index_id: IndexId) -> Option<Silence> {
+        self.folders
+            .get(&index_id)?
+            .silent
+            .filter(|silence| matches!(silence, Silence::NotStarted(_)))
+    }
+
+    /// The refusal of a read that cannot be decided because a folder did not
+    /// start. The code names one folder, so with several folders it is what a
+    /// read of an unavailable folder says otherwise.
+    pub(super) fn undecided_start(&self) -> Option<Stopped> {
+        let wait = self
+            .folders
+            .values()
+            .find_map(|folder| match folder.silent {
+                Some(Silence::NotStarted(wait)) => Some(wait),
+                _ => None,
+            })?;
+        Some(match wait {
+            wait if self.folders.len() == 1 => not_started(wait),
+            Some(retry_after_ms) => retry(ManagementRetry {
+                code: "scoped_connection_unavailable".into(),
+                retry_after_ms,
+            }),
+            None => stop(EvidenceRefused::ScopedReadUnavailable),
+        })
+    }
+
+    /// The same refusal when the read has only that folder. Several folders
+    /// without an answer are gaps instead, because no text names one of them.
+    pub(super) fn lone_start(&self) -> Option<Stopped> {
+        (self.folders.len() == 1)
+            .then(|| self.undecided_start())
+            .flatten()
+    }
+
     /// The refusal of a read that no folder answered and one could not start
     /// for. With an answer of another folder it is that folder's gap instead.
     fn unanswered(&self) -> Option<Stopped> {
@@ -763,8 +829,10 @@ impl Evaluated {
                 retry_after_ms: REGISTRY_BUSY_RETRY_MS,
             }));
         }
-        (self.exhausted() && self.folders.values().all(|folder| folder.silent.is_some()))
-            .then(exhausted)
+        if self.exhausted() && self.folders.values().all(|folder| folder.silent.is_some()) {
+            return Some(exhausted());
+        }
+        self.lone_start()
     }
 
     /// Whether some folder answered that it has no publication yet. What is
@@ -895,6 +963,7 @@ fn evidence_free(error: &EvidenceReadError) -> bool {
     error.code == EvidenceRefused::ScopedReadUnavailable.code()
         || error.code == EvidenceRefused::ReadAttemptExpired.code()
         || error.code == WORKER_START_EXHAUSTED
+        || error.code == PROJECT_RESTART_BACKOFF
         || error.retry_after_ms.is_some()
 }
 
@@ -1340,6 +1409,11 @@ fn unproven(
     if evaluated.exhausted() && (resumed || undecided) {
         return exhausted();
     }
+    if (resumed || undecided)
+        && let Some(refused) = evaluated.undecided_start()
+    {
+        return refused;
+    }
     if evaluated.silent() && resumed {
         return stop(EvidenceRefused::ScopedReadUnavailable);
     }
@@ -1638,6 +1712,9 @@ impl Call<'_> {
         operation: MemberOperation,
         evaluated: &mut Evaluated,
     ) -> Result<Option<EvidenceMemberReply>, Stopped> {
+        if evaluated.not_started(read.index.id).is_some() {
+            return Ok(None);
+        }
         let member = self.member(resolved, read, operation);
         let authority = (read.base.clone(), resolved.scope);
         let client = self.request.usage_client;
@@ -1959,6 +2036,9 @@ pub(super) enum Envelope {
     /// The session was admitted, and only then did its worker fail to start.
     Exhausted,
     Retry(ManagementRetry, Option<usize>),
+    /// The folder's last start gave no answer, with the wait of a refusal that
+    /// can pass. Only an owner's session is told.
+    NotStarted(Option<std::num::NonZeroU64>),
     /// Anything else, whose text goes no further.
     Unavailable,
 }
@@ -1984,14 +2064,20 @@ pub(super) fn envelope(value: &Value) -> Envelope {
     if busy["code"] == WORKER_START_EXHAUSTED {
         return Envelope::Exhausted;
     }
-    match busy["code"].as_str() {
-        Some(code) if busy["retryable"] == Value::Bool(true) => Envelope::Retry(
+    let retry_after_ms = (busy["retryable"] == Value::Bool(true)).then(|| {
+        busy["retry_after_ms"]
+            .as_u64()
+            .and_then(std::num::NonZeroU64::new)
+            .unwrap_or(REGISTRY_BUSY_RETRY_MS)
+    });
+    if busy["code"] == PROJECT_RESTART_BACKOFF {
+        return Envelope::NotStarted(retry_after_ms);
+    }
+    match (busy["code"].as_str(), retry_after_ms) {
+        (Some(code), Some(retry_after_ms)) => Envelope::Retry(
             ManagementRetry {
                 code: code.into(),
-                retry_after_ms: busy["retry_after_ms"]
-                    .as_u64()
-                    .and_then(std::num::NonZeroU64::new)
-                    .unwrap_or(REGISTRY_BUSY_RETRY_MS),
+                retry_after_ms,
             },
             busy["resident_limit"]
                 .as_u64()
@@ -2011,6 +2097,7 @@ fn member_reply(value: Value) -> Result<Result<EvidenceMemberReply, Silence>, St
     }
     match envelope(&value) {
         Envelope::Exhausted => Ok(Err(Silence::Exhausted)),
+        Envelope::NotStarted(wait) => Ok(Err(Silence::NotStarted(wait))),
         Envelope::Retry(busy, _)
             if busy.code == airk_core::catalog_management::POLICY_APPLYING_READ_CODE =>
         {

@@ -168,9 +168,14 @@ On Windows, if the original state folder is gone and you know this installation'
 
 ### A Mac permission question can make a folder read time out
 
-**Affects:** macOS. A search can say "The service is busy. Try again." while macOS is asking for access to a protected folder such as Documents. Other folders can still answer.
+**Affects:** macOS. AIRK may have trouble starting a read of a protected folder such as Documents while macOS asks for access. A search can take more than 10 seconds before AIRK shows “AIRK could not start reading this folder. On a Mac, check whether macOS is asking for access, then try again.”. AIRK cannot tell whether macOS is asking for permission. A slow drive can cause the same delay. We have not yet confirmed the sequence on a Mac.
 
-**Workaround.** Answer the macOS question, then try the search again. If you deny access, AIRK keeps any existing index and cannot refresh the protected folder. To update the index, allow access in macOS settings, then refresh.
+- A group search can show results from the folders that answered. If you selected a particular location in the group, AIRK may still say that the service is busy or that your locations are no longer available.
+- Each blocked folder can add more than 10 seconds to a group search. With several blocked folders, the whole search can time out.
+- Opening one document can time out without showing the message.
+- While AIRK waits for a blocked folder, another search can say “The service is busy. Try again.” even when that search is in a different folder.
+
+**Workaround.** Check whether macOS is asking for access. Answer the question, then try again. If you deny access, AIRK keeps any existing index and cannot refresh the protected folder. To update the index, allow access in macOS settings, then refresh.
 
 **Status.** Open in 1.10.4.
 

@@ -103,6 +103,10 @@ fn selection_setup_rejection(
         "catalog_clock_pending"
     } else if airk_store::service::registry::source_scope_retryable(error) {
         "registry_busy"
+    } else if error.is::<airk_core::service_resources::FolderNotStarted>() {
+        airk_core::service_resources::PROJECT_RESTART_BACKOFF
+    } else if error.is::<airk_core::service_resources::FolderStartsUsedUp>() {
+        return exhausted_rejection(Some(&scope));
     } else {
         "scoped_connection_unavailable"
     };
@@ -264,16 +268,20 @@ fn restart_exhausted_rejection(
     error: &anyhow::Error,
     scope: Option<&airk_mcp::remote::ScopedScope>,
 ) -> Option<serde_json::Value> {
-    let exhausted @ ConnectionSetupPending::RestartExhausted =
-        *error.downcast_ref::<ConnectionSetupPending>()?
-    else {
-        return None;
-    };
-    Some(airk_mcp::remote::setup_failure_with_message(
+    matches!(
+        error.downcast_ref()?,
+        ConnectionSetupPending::RestartExhausted
+    )
+    .then(|| exhausted_rejection(scope))
+}
+
+fn exhausted_rejection(scope: Option<&airk_mcp::remote::ScopedScope>) -> serde_json::Value {
+    use airk_core::service_resources::{WORKER_START_EXHAUSTED, WORKER_START_EXHAUSTED_MESSAGE};
+    airk_mcp::remote::setup_failure_with_message(
         scope,
-        exhausted.code(),
-        &exhausted.message()?,
-    ))
+        WORKER_START_EXHAUSTED,
+        WORKER_START_EXHAUSTED_MESSAGE,
+    )
 }
 
 fn setup_rejection(error: &anyhow::Error) -> Option<serde_json::Value> {
@@ -2552,6 +2560,133 @@ mod selection_session_tests {
         let echoed: serde_json::Value =
             serde_json::from_str(body["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(echoed, expected);
+    }
+
+    /// A folder whose last start gave no answer has its own code only when the
+    /// service marked the error for the owner. Without the mark each state is
+    /// the general refusal, byte for byte. The mark changes neither whether the
+    /// setup is retried nor what is logged, and a more exact state wins.
+    #[test]
+    fn a_folder_that_did_not_start_is_named_only_when_marked_for_the_owner() {
+        use airk_core::service_resources::{FolderNotStarted, FolderStartsUsedUp};
+        use airk_supervisor::project_supervisor::{
+            ConnectionSetupPending as Pending, LastStartUnanswered, ProjectStartUnanswered,
+            WorkerStartFailed,
+        };
+        let codes = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let captured = Arc::clone(&codes);
+        let session = SelectionSession {
+            log_setup_failure: Arc::new(move |code| captured.lock().unwrap().push(code.to_owned())),
+            window_selection: serde_json::from_value(json!({
+                "namespace": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+                "expected_catalog_revision": 12,
+                "index_ids": ["idx_01010101010101010101010101010101"],
+                "project_ids": [],
+            }))
+            .unwrap(),
+            scope_identity: airk_core::identity::Sha256Digest::from_bytes([0x5c; 32]),
+            index_id: "idx_01010101010101010101010101010101".parse().unwrap(),
+            connect: Arc::new(|_| -> SelectionGrantFuture {
+                Box::pin(async {
+                    Result::<airk_core::service::ConnectionGrant>::Err(anyhow::anyhow!("unused"))
+                })
+            }),
+        };
+        let failed = || {
+            anyhow::Error::new(std::sync::mpsc::RecvTimeoutError::Timeout)
+                .context("project startup failed or timed out")
+                .context(WorkerStartFailed)
+        };
+        let states: [(&dyn Fn() -> anyhow::Error, bool, &str); 3] = [
+            (&failed, false, "scoped_connect_other_os_none"),
+            (
+                &|| Pending::Draining.into(),
+                true,
+                "scoped_connect_previous_workers_draining_os_none",
+            ),
+            (
+                &|| Pending::RestartBackoff.into(),
+                false,
+                "scoped_connect_project_restart_backoff_os_none",
+            ),
+        ];
+        for (state, retryable, logged) in states {
+            let plain = state();
+            let unmarked = state().context(ProjectStartUnanswered);
+            let marked = state()
+                .context(ProjectStartUnanswered)
+                .context(FolderNotStarted);
+            let replies = [&plain, &unmarked, &marked]
+                .map(|error| selection_setup_rejection(&session, error));
+            assert_eq!(replies[0].to_string(), replies[1].to_string());
+            assert_eq!(
+                replies[0]["structuredContent"]["error"]["code"],
+                "scoped_connection_unavailable"
+            );
+            // Only the code differs.
+            let mut expected = replies[0]["structuredContent"].clone();
+            expected["error"]["code"] = json!("project_restart_backoff");
+            assert_eq!(replies[2]["structuredContent"], expected);
+            assert_eq!(expected["error"]["retryable"], retryable);
+            for error in [&plain, &unmarked, &marked] {
+                assert_eq!(setup_retryable(error), retryable, "{error:#}");
+            }
+            assert_eq!(codes.lock().unwrap().split_off(0), [logged; 3]);
+        }
+        // After the last allowed start the owner gets the refusal of used up
+        // starts. The wait before it and the log stay those of the drain.
+        let last = || anyhow::Error::new(Pending::Draining).context(LastStartUnanswered);
+        let named = last().context(FolderStartsUsedUp);
+        assert!(setup_retryable(&named) && setup_retryable(&last()));
+        let replies = [
+            Pending::RestartExhausted.into(),
+            named,
+            Pending::Draining.into(),
+            last(),
+        ]
+        .map(|error: anyhow::Error| selection_setup_rejection(&session, &error).to_string());
+        assert_eq!(replies[0], replies[1]);
+        assert_eq!(replies[2], replies[3]);
+        assert_ne!(replies[0], replies[2]);
+        assert_eq!(
+            codes.lock().unwrap().split_off(1),
+            ["scoped_connect_previous_workers_draining_os_none"; 3]
+        );
+        for (error, code) in [
+            (
+                anyhow::Error::new(Pending::RestartExhausted),
+                "worker_start_exhausted",
+            ),
+            (
+                airk_core::catalog_management::FolderSaveReadPending.into(),
+                "policy_applying",
+            ),
+            (
+                airk_store::service::registry::SavedScopeExpired.into(),
+                "registry_busy",
+            ),
+        ] {
+            let reply = selection_setup_rejection(&session, &error.context(FolderNotStarted));
+            assert_eq!(reply["structuredContent"]["error"]["code"], code);
+        }
+        for (error, code) in [
+            (
+                airk_core::catalog_management::FolderSaveReadPending.into(),
+                "policy_applying",
+            ),
+            (
+                airk_catalog_control::catalog_coordinator::CatalogRevisionChanged.into(),
+                airk_core::catalog_management::CatalogRevisionChanged::CODE,
+            ),
+            (
+                airk_store::service::registry::SavedScopeExpired.into(),
+                "registry_busy",
+            ),
+        ] {
+            let error: anyhow::Error = error;
+            let reply = selection_setup_rejection(&session, &error.context(FolderStartsUsedUp));
+            assert_eq!(reply["structuredContent"]["error"]["code"], code);
+        }
     }
 
     /// User decision (6 December 2026): a full resident cap tells the user

@@ -75,7 +75,7 @@ test('the window ends the access for the same replies as the shared Workbench', 
   const refused = (code, details) => ({ kind: 'refused', code, message: '', retryable: false, ...(details === undefined ? {} : { details }) });
   for (const [reply, over] of [
     [{ kind: 'signed_out' }, true], [{ kind: 'cut_off' }, true], [refused('scoped_read_unavailable'), true], [refused('read_context_changed', { kind: 'changed', what: 'scope' }), true],
-    [refused('read_context_changed', { kind: 'changed', what: 'publication' }), false], [refused('read_context_changed'), false], [refused('read_context_changed', null), false], [refused('scope_refused'), false],
+    [refused('read_context_changed', { kind: 'changed', what: 'publication' }), false], [refused('read_context_changed'), false], [refused('read_context_changed', null), false], [refused('project_restart_backoff'), false], [refused('scope_refused'), false],
     [{ kind: 'unreachable' }, false], [{ kind: 'cancelled' }, false], [{ kind: 'ok', value: {} }, false],
   ]) assert.deepEqual([withdraws(reply), accessEnd(reply) !== null], [over, over], JSON.stringify(reply));
 });

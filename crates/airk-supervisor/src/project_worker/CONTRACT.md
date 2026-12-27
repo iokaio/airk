@@ -90,6 +90,26 @@ project worker restart to clear the saved count. A
 service restart reloads the durable budget and clears a volatile circuit for
 a project whose durable count is zero.
 
+A start that gave no answer within its existing limit carries the in-process
+marker `ProjectStartUnanswered`. The only evidence for it is the timeout of that
+start's own reply, before the owner said that it is ready or during activation.
+An owner that reported an error, a held index, a full disk, a full queue, a
+capacity wait, a cleanup owner and an ordinary idle exit never carry it. A
+missing worker identity is no evidence either: an owner that was ready can still
+fail to answer its activation. The supervisor keeps the project's last outcome in
+memory only and adds the marker to that failed start, to
+`ConnectionSetupPending::Draining` while its owner is leaving, and to
+`ConnectionSetupPending::RestartBackoff` before the next start. A start that
+answers, or fails with an error of its own, clears it. The marker says nothing
+about why the owner waited. It changes no charge, delay, retry, log code or
+brokered reply, and an exhausted circuit never carries it.
+
+When the last allowed start gave no answer, `ConnectionSetupPending::Draining`
+carries `LastStartUnanswered` instead until its owner has left, also while that
+owner is quarantined. The marker changes as little as the other one. An owner
+that leaves in the ordinary way does not carry it, whatever the circuit says.
+Tests: `unanswered_start_tests`.
+
 Before acknowledging activation, a project worker tries to seed its fenced
 freshness cache. It reads the continuity board first and samples the existing
 registry connection without waiting for SQLite locks. An unreadable sample or

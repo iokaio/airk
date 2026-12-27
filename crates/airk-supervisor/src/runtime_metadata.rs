@@ -186,6 +186,8 @@ pub fn project_worker_hooks() -> crate::project_worker::Hooks {
         rebuild_observation: airk_installer::runtime_install::rebuild_observation_for_control,
         watch: Default::default(),
         #[cfg(test)]
+        hold_start: None,
+        #[cfg(test)]
         hold_idle_exit: None,
         #[cfg(test)]
         idle_limit: crate::project_worker::WORKER_IDLE_LIMIT,

@@ -1058,7 +1058,7 @@ Check these in order.
 
 If all of these are right, try fewer words or `--match exact` with one identifier.
 
-On a Mac, a search may time out while macOS asks for folder access. Answer the question and try again. If you deny access, AIRK keeps any existing index. To update it, allow access in macOS settings, then refresh.
+If AIRK could not start reading a folder on a Mac, check whether macOS is asking for access, then try again. A group search can still show results from the folders that answered. Opening one document can still time out. If you deny access, AIRK keeps any existing index. To update it, allow access in macOS settings, then refresh.
 
 ## ts-agent-no-tools
 action: My agent shows no AIRK tools

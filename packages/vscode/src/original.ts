@@ -133,6 +133,7 @@ function verdict(reply: RelayReply, ask: OriginalAsk, spelled: string): Checked 
         case 'refused':
             if (reply.code === 'catalog_admission_pending') { return not('AIRK is saving a change to your folders or access. Try again in a few seconds.'); }
             if (reply.code === 'policy_applying') { return not('AIRK is applying a change to this folder. Try again when its job has finished.'); }
+            if (reply.code === 'project_restart_backoff') { return not('AIRK could not start reading this folder. On a Mac, check whether macOS is asking for access, then try again.'); }
             if (reply.code === 'catalog_revision_changed') { return not('The folder list changed. Reload it, then try again.'); }
             if (reply.code === 'stale') { return { state: 'changed' }; }
             if (reply.code === 'source_missing') { return GONE; }

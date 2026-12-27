@@ -62,6 +62,9 @@ pub struct Hooks {
     /// delivery. The project supervisor puts its own board here. A worker in a
     /// process of its own has an empty one, so it never extends a dated check.
     pub(crate) watch: crate::source_supervisor::ContinuityBoard,
+    /// Runs on the owner's thread where a start first opens the folder.
+    #[cfg(test)]
+    pub(crate) hold_start: Option<Arc<dyn Fn(StartStep) + Send + Sync>>,
     #[cfg(test)]
     pub(crate) hold_idle_exit: Option<Arc<dyn Fn(WorkerIdentity) + Send + Sync>>,
     #[cfg(test)]
@@ -72,6 +75,14 @@ pub struct Hooks {
     pub(crate) freshness_at_grant: Option<
         mpsc::UnboundedSender<(WorkerIdentity, airk_core::index_freshness::FolderFreshness)>,
     >,
+}
+
+/// The two steps of a start that the supervisor waits for.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StartStep {
+    BeforeReady,
+    Activated,
 }
 
 pub(crate) const WORKER_IDLE_LIMIT: Duration = Duration::from_secs(15);
@@ -993,6 +1004,10 @@ pub(crate) async fn serve(
         .catalog_state()?
         .is_some_and(|state| state.authority_contract >= 1);
     let registration = registry.get(init.project)?.registration;
+    #[cfg(test)]
+    if let Some(hold) = &hooks.hold_start {
+        hold(StartStep::BeforeReady);
+    }
     airk_kernel::service_projects::validate_retained(&registration)?;
     let _caches = crate::worker_scope::CollectionCaches::release_on_exit(
         &registration.data_root,
@@ -1035,6 +1050,10 @@ pub(crate) async fn serve(
             && allowance.response_bytes == allowance.concurrent_queries * MAX_FRAME_BYTES,
         "project activation identity or allowance mismatch"
     );
+    #[cfg(test)]
+    if let Some(hold) = &hooks.hold_start {
+        hold(StartStep::Activated);
+    }
     // Activation can take long. A stop requested meanwhile (an in-process
     // drain, which exists before `install`) is observed at each phase
     // boundary below; leaving there settles nothing and replays nothing.

@@ -225,6 +225,9 @@ async fn read(
     )
     .await
     .map_err(|error| from_evidence(&error))?;
+    let unstarted = evaluated
+        .undecided_start()
+        .map(|error| from_evidence(&error));
     let outcome = match proved {
         Ok(proved) => {
             let page = page(
@@ -245,6 +248,13 @@ async fn read(
                     || missing.code == EvidenceRefused::ScopedReadUnavailable) =>
         {
             Err(refused(WORKER_START_EXHAUSTED))
+        }
+        Err(Unresolved::Selection(missing) | Unresolved::Location(missing))
+            if unstarted.is_some()
+                && (request.continuation.is_some()
+                    || missing.code == EvidenceRefused::ScopedReadUnavailable) =>
+        {
+            Err(unstarted.unwrap_or_else(|| refused(SCOPE_UNAVAILABLE)))
         }
         // What is missing may be in a folder that did not answer.
         Err(_) if evaluated.silent() && request.continuation.is_some() => {
@@ -358,15 +368,20 @@ async fn page(
         let now = Instant::now();
         let time = context.deadline().saturating_duration_since(now)
             / u32::try_from(reads.len() - done).unwrap_or(u32::MAX);
-        let answer = part(
-            state,
-            (worker.reader, worker.namespace, scope),
-            read,
-            member,
-            context,
-            now + time,
-        )
-        .await;
+        let answer = match evaluated.not_started(read.index.id) {
+            Some(silence) => Ok(Err(silence.into())),
+            None => {
+                part(
+                    state,
+                    (worker.reader, worker.namespace, scope),
+                    read,
+                    member,
+                    context,
+                    now + time,
+                )
+                .await
+            }
+        };
         let mut unavailable = None;
         let reply = match answer {
             Err(refusal)
@@ -391,8 +406,9 @@ async fn page(
                 Some(reply)
             }
             Ok(Err(error)) => {
-                let silence = match error.downcast_ref() {
-                    Some(ConnectionSetupPending::RestartExhausted) => Silence::Exhausted,
+                let silence = match (error.downcast_ref(), error.downcast_ref()) {
+                    (Some(ConnectionSetupPending::RestartExhausted), _) => Silence::Exhausted,
+                    (_, Some(silence @ Silence::NotStarted(_))) => *silence,
                     _ => Silence::Lost,
                 };
                 evaluated.add(read.index.id, Err(silence));
@@ -424,7 +440,14 @@ async fn page(
         if evaluated.exhausted() {
             return Err(refused(WORKER_START_EXHAUSTED));
         }
-        return Err(failed(error));
+        if let Some(refused) = evaluated.lone_start() {
+            return Err(from_evidence(&refused));
+        }
+        // Folders that did not start leave their gaps, also when no other
+        // folder answered.
+        if evaluated.undecided_start().is_none() {
+            return Err(failed(error));
+        }
     }
     tree.undecided = evaluated.silent();
     tree.mixed = evaluated.mixed;
@@ -526,6 +549,7 @@ fn member_reply(value: Value) -> Result<Result<LocationTreeMemberReply>, Stopped
     }
     match evidence_read::envelope(&value) {
         Envelope::Exhausted => Ok(Err(ConnectionSetupPending::RestartExhausted.into())),
+        Envelope::NotStarted(wait) => Ok(Err(Silence::NotStarted(wait).into())),
         Envelope::Retry(busy, _) => Err(Box::new(ControlResponse::Retry(busy))),
         Envelope::Unavailable => Err(refused(SCOPE_UNAVAILABLE)),
     }

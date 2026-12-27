@@ -496,6 +496,8 @@ export const FOLDER_SAVE_TEXT = 'Try again in a few seconds.';
 export const FOLDER_LIST_CHANGED_TEXT = 'The folder list changed. Reload it, then try again.';
 export const READ_INTERRUPTED_TITLE = 'The read was interrupted';
 export const READ_INTERRUPTED_TEXT = 'Run a new read.';
+export const START_FAILED_TITLE = 'AIRK could not start reading this folder';
+export const START_FAILED_TEXT = 'On a Mac, check whether macOS is asking for access, then try again.';
 export const POLICY_APPLYING_TEXT = 'AIRK is applying a change to this folder. Try again when its job has finished.';
 
 const BUSY: Record<string, string> = {
@@ -527,6 +529,7 @@ export function problemOf(failure: HostFailure, what: string): Problem | null {
   const { code, retryable, retryAfterMs } = failure;
   if (code === 'catalog_admission_pending') return { kind: 'failed', title: FOLDER_SAVE_TITLE, text: FOLDER_SAVE_TEXT, action: 'retry' };
   if (code === 'policy_applying') return { kind: 'failed', title: 'AIRK is applying a change to this folder', text: 'Try again when its job has finished.', action: 'retry' };
+  if (code === 'project_restart_backoff') return { kind: 'failed', title: START_FAILED_TITLE, text: START_FAILED_TEXT, action: 'retry' };
   if (code === 'read_interrupted') return { kind: 'revoked', title: READ_INTERRUPTED_TITLE, text: READ_INTERRUPTED_TEXT, action: 'retry' };
   if (code === 'catalog_revision_changed') return { kind: 'changed', title: 'The folder list changed', text: 'Reload it, then try again.', action: 'reload' };
   if (code === 'scoped_read_unavailable') return { kind: 'revoked', title: 'These locations are no longer available',
