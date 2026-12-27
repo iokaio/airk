@@ -49,6 +49,8 @@ the Linux and macOS installers, the information page in Windows Setup, and
 `README.txt` and `manual.html` in the ZIP. Validators refuse a VSIX or ZIP
 whose text differs from that source.
 
+On macOS, a fresh installation uses the same receipt-owned link step with or without prompts. The wrapper can create missing, private `~/.local` and `~/.local/bin` folders under the account's home. An update or repair can use a surviving link to the installed CLI. The completion text after install, update, replacement or repair uses a quoted absolute command, choosing the shorter link when verified. It describes how to use the short name in another shell and omits the PATH line when the name is occupied. The installer window can use the same `Try AIRK in Terminal` block from standard output after verifying the native result. The block supplies display text and copyable commands. The native result still determines the outcome. Removal cleans up the verified link and its receipt and leaves `~/.local` and `~/.local/bin` in place. The direct recovery command for an interrupted Unix update or repair still prints its short completion instructions.
+
 ## Review, approval and result
 
 The extension and `airk service repair` drive the same installers as a person.

@@ -703,7 +703,7 @@ fn completion_text(
 
 #[cfg(test)]
 #[test]
-fn direct_completion_matches_the_unix_installer_copy() {
+fn direct_completion_prints_the_short_unix_recovery_commands() {
     let client = Path::new("/tmp/My AIRK/bin/airk");
     for (from_path, command) in [(None, "'/tmp/My AIRK/bin/airk'"), (Some(client), "airk")] {
         for start in [true, false] {

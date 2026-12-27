@@ -508,7 +508,7 @@ rm "$4" "$base/receipt.json"
                 "{text}"
             );
             assert!(
-                text.contains(&format!("kept setup files at {}", request.display())),
+                text.contains(&format!("kept setup files at {}.", root.display())),
                 "{text}"
             );
             assert!(!text.contains("operation.json"), "{text}");

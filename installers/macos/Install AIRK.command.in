@@ -6,8 +6,9 @@
 # AIRK.app, notices/ and payload-inventory.json in the program folder and hands
 # every other step to the bundled airk's private setup role through one
 # airk-setup-operation/1 file. Interactive login startup uses SMAppService and
-# may require System Settings approval. When ~/.local/bin exists it adds one receipt-owned airk
-# link there; no shell startup file is edited.
+# may require System Settings approval. A new installation adds one receipt-owned
+# airk link in ~/.local/bin when the folder and name can be used safely.
+# No shell startup file is edited.
 set -euo pipefail
 umask 077
 # Native images are verified; standard tools resolve only from OS-owned locations.
@@ -161,6 +162,21 @@ if [ -n "$resume" ]; then
 fi
 
 @@UNIX_FINISH@@
+
+# A verified reuse has no applying run. Give it the same completion guidance.
+airk_macos_reuse_next_steps() (
+    read_plan_field action
+    [ "$plan_value" = reuse ] || exit 0
+    read_plan_field location-program
+    cli="$plan_value/$airkctl_relative"
+    link="$home/.local/bin/airk"
+    linked=''
+    if [[ -L $link && -x $link && "$(/usr/bin/readlink "$link")" == "$cli" ]]; then
+        linked=$link
+    fi
+    found=$(PATH="$invoking_path" command -v airk) || found=''
+    airk_macos_next_steps "$cli" "$linked" "$found" "$link"
+)
 
 [[ "$(/usr/bin/uname -m)" == "@@ARCH@@" ]] || fail 'this installer is for @@ARCH@@ Macs. Download the installer for your Mac.'
 
@@ -613,22 +629,19 @@ airk_replace_cli_link() {
     return 1
 }
 
-airkctl="$program/$airkctl_relative"
-if [ "$setup_kind" != install ]; then
-    report_complete
-    airk_finish "$version" "$airkctl" "" "$invoking_path" "$start" "$setup_kind" "${review_transition:-}"
-    exit 0
-fi
-link="$home/.local/bin/airk"
-receipt="$program/airkctl-link-owner.txt"
-linked_cli=''
-if [[ -d $home/.local/bin && ! -L $home/.local/bin ]]; then
-    if [[ -L $link && "$(/usr/bin/readlink "$link")" == "$airkctl" ]]; then
-        linked_cli=$link
-        if [[ ! -f $receipt ]]; then
-            printf 'airk-airkctl-link/1\n%s\n%s\n' "$link" "$airkctl" > "$receipt"
+airk_cli_link_directory() {
+    local dir
+    [[ -d $home && ! -L $home && -O $home ]] || return 1
+    for dir in "$home/.local" "$home/.local/bin"; do
+        if [[ $setup_kind = install && ! -e $dir && ! -L $dir ]]; then
+            /bin/mkdir -m 700 "$dir" || return 1
         fi
-    elif airk_dangling_cli_link "$link"; then
+        [[ -d $dir && ! -L $dir && -O $dir ]] || return 1
+    done
+}
+
+airk_install_cli_link() {
+    if airk_dangling_cli_link "$link"; then
         if airk_replace_cli_link "$link" "$airk_dangling_cli_link_target" "$airkctl" "$receipt"; then
             linked_cli=$link
         fi
@@ -646,11 +659,26 @@ if [[ -d $home/.local/bin && ! -L $home/.local/bin ]]; then
             /bin/rm -f "$receipt"
         fi
     fi
+}
+
+airkctl="$program/$airkctl_relative"
+link="$home/.local/bin/airk"
+receipt="$program/airkctl-link-owner.txt"
+linked_cli=''
+if airk_cli_link_directory; then
+    if [[ -L $link && -x $link && "$(/usr/bin/readlink "$link")" == "$airkctl" ]]; then
+        linked_cli=$link
+        if [[ $setup_kind = install && ! -e $receipt && ! -L $receipt ]]; then
+            printf 'airk-airkctl-link/1\n%s\n%s\n' "$link" "$airkctl" > "$receipt"
+        fi
+    elif [[ $setup_kind = install ]]; then
+        airk_install_cli_link
+    fi
 fi
 report_complete
 # Display the native completion note; it records the actual saved alias and
 # canonical absolute client path, including no-alias recovery.
-if [ -f "$program/airkctl-aliases.txt" ] && [ ! -L "$program/airkctl-aliases.txt" ]; then
+if [[ $setup_kind = install && -f $program/airkctl-aliases.txt && ! -L $program/airkctl-aliases.txt ]]; then
     cat "$program/airkctl-aliases.txt"
 fi
-airk_finish "$version" "$airkctl" "$linked_cli" "$invoking_path" "$start"
+airk_finish "$version" "$airkctl" "$linked_cli" "$invoking_path" "$start" "$setup_kind" "${review_transition:-}"

@@ -459,6 +459,219 @@ exit 9
                     self.assertEqual(result.stdout, expected)
                     self.assertEqual(result.stderr, "")
 
+    @unittest.skipUnless(shutil.which("zsh") and os.name == "posix", "requires bash and zsh")
+    def test_macos_next_steps_in_new_shells_and_link_parity(self):
+        wrapper = "installers/macos/Install AIRK.command.in"
+        text = wrapper_source(wrapper)
+        finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
+        tail = text[text.index("# ---------- airk on PATH:"):]
+        script = """
+set -euo pipefail
+home=$1 program=$2 setup_kind=$3 invoking_path=$4 unattended=$5 folder=$6 review_transition=$7
+version=1.10.4 start=true
+airkctl_relative=AIRK.app/Contents/MacOS/airk
+""" + finish + "\nreport_complete() { :; }\n" + tail
+        for kind, unattended, link_kind, stopped in [
+            ("install", "false", "missing", False),
+            ("install", "true", "missing", False),
+            ("upgrade", "true", "owned", True),
+            ("upgrade", "false", "owned", False),  # replacement of an earlier release
+            ("repair", "true", "absent", True),
+            ("repair", "true", "foreign", False),
+            ("repair", "false", "path-collision", False),
+            ("install", "true", "blocked-parent", False),
+        ]:
+            with self.subTest(kind=kind, unattended=unattended, link=link_kind), \
+                    tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                home = root / "Fixture's home"
+                program = home / "AIRK program"
+                cli = program / "AIRK.app/Contents/MacOS/airk"
+                cli.parent.mkdir(parents=True)
+                cli.write_text('#!/bin/sh\nprintf "%s\\n" "$*"\n', encoding="utf-8")
+                cli.chmod(0o700)
+                path = "/usr/bin:/bin"
+                link = home / ".local/bin/airk"
+                profile = home / ".zshrc"
+                profile.write_text("# kept\n", encoding="utf-8")
+                setup = root / "setup"
+                setup.mkdir()
+                if stopped:
+                    (setup / "stays-stopped.txt").touch()
+                collision = root / "different"
+                if link_kind in ("owned", "foreign", "path-collision"):
+                    link.parent.mkdir(parents=True)
+                if link_kind in ("owned", "path-collision"):
+                    link.symlink_to(cli)
+                if link_kind in ("foreign", "path-collision"):
+                    collision.mkdir()
+                    occupied = collision / "airk"
+                    occupied.write_text("#!/bin/sh\nexit 81\n", encoding="utf-8")
+                    occupied.chmod(0o700)
+                    if link_kind == "foreign":
+                        link.symlink_to(occupied)
+                    path = f"{collision}:{path}"
+                if link_kind == "blocked-parent":
+                    collision.mkdir()
+                    (home / ".local").symlink_to(collision, target_is_directory=True)
+                result = subprocess.run(
+                    [installer_shell(self, wrapper), "-s", "--", str(home), str(program),
+                     kind, path, unattended, str(setup),
+                     "predecessor_replacement" if kind == "upgrade" and unattended == "false" else ""],
+                    input=script, capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                output = result.stdout
+                self.assertIn("Keep this window open until you have copied the lines below.", output)
+                self.assertIn("GUIDE.txt on the AIRK disk image.", output)
+                self.assertIn("For VS Code, add the AIRK extension.", output)
+                self.assertEqual(profile.read_text(encoding="utf-8"), "# kept\n")
+                name_taken = link_kind in ("foreign", "path-collision")
+                if name_taken:
+                    self.assertIn("Another command uses the name airk.", output)
+                    self.assertNotIn("  export ", output)
+                if link_kind in ("missing", "owned", "path-collision"):
+                    self.assertEqual(link.readlink(), cli)
+                    expected = link
+                    if kind == "install":
+                        self.assertEqual(
+                            (program / "airkctl-link-owner.txt").read_text(encoding="utf-8"),
+                            f"airk-airkctl-link/1\n{link}\n{cli}\n",
+                        )
+                else:
+                    expected = cli
+                    if link_kind == "foreign":
+                        self.assertEqual(link.readlink(), collision / "airk")
+                    else:
+                        self.assertFalse(link.exists())
+                quoted = "'" + str(expected).replace("'", "'\\''") + "'"
+                actions = ["service status", "service start", "open", "open workbench"]
+                commands = [line[2:] for line in output.splitlines() if line.startswith("  '")]
+                self.assertEqual(commands, [f"{quoted} {action}" for action in actions])
+                env = {**os.environ, "HOME": str(home), "PATH": path}
+                for shell in (["/bin/bash", "--noprofile", "--norc"], [shutil.which("zsh"), "-f"]):
+                    observed = subprocess.run(
+                        [*shell, "-c", "\n".join(commands)], env=env,
+                        capture_output=True, text=True, check=True, timeout=10,
+                    )
+                    self.assertEqual(observed.stdout.splitlines(), actions)
+                    if not name_taken:
+                        [export] = [line.strip() for line in output.splitlines()
+                                    if line.startswith("  export PATH=")]
+                        lookup = subprocess.run(
+                            [*shell, "-c", export + "\ncommand -v airk"], env=env,
+                            capture_output=True, text=True, check=True, timeout=10,
+                        )
+                        self.assertEqual(lookup.stdout.strip(), str(expected))
+
+    @unittest.skipUnless(os.name == "posix", "requires Unix links")
+    def test_macos_short_name_review_cases(self):
+        wrapper = "installers/macos/Install AIRK.command.in"
+        source = wrapper_source(wrapper)
+        tail = source[source.index("# ---------- airk on PATH:"):]
+        finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
+        script = """
+set -euo pipefail
+home=$1 program=$2 invoking_path=$3
+version=1.10.4 start=true setup_kind=upgrade
+airkctl_relative=AIRK.app/Contents/MacOS/airk
+""" + finish + "\nreport_complete() { :; }\n" + tail
+        for case in ("working", "program-on-path", "linked-local", "linked-bin", "stale-link", "foreign"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                home = root / "home"
+                program = home / "AIRK"
+                cli = program / "AIRK.app/Contents/MacOS/airk"
+                cli.parent.mkdir(parents=True)
+                cli.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                cli.chmod(0o700)
+                local = home / ".local"
+                alternate = root / "settings"
+                if case == "linked-local":
+                    (alternate / "bin").mkdir(parents=True)
+                    local.symlink_to(alternate, target_is_directory=True)
+                elif case == "linked-bin":
+                    local.mkdir()
+                    alternate.mkdir()
+                    (local / "bin").symlink_to(alternate, target_is_directory=True)
+                else:
+                    (local / "bin").mkdir(parents=True)
+                link = local / "bin/airk"
+                path = "/usr/bin:/bin"
+                if case == "stale-link":
+                    link.symlink_to(root / "missing/AIRK.app/Contents/MacOS/airk")
+                elif case == "foreign":
+                    link.write_text("#!/bin/sh\nexit 81\n", encoding="utf-8")
+                    link.chmod(0o700)
+                    path = f"{link.parent}:{path}"
+                else:
+                    link.symlink_to(cli)
+                    if case == "working":
+                        path = f"{link.parent}:{path}"
+                    elif case == "program-on-path":
+                        path = f"{cli.parent}:{path}"
+
+                result = subprocess.run(
+                    [installer_shell(self, wrapper), "-s", "--", str(home), str(program), path],
+                    input=script, capture_output=True, text=True, check=True, timeout=10,
+                )
+                output = result.stdout
+                if case in ("working", "program-on-path"):
+                    self.assertNotIn("  export PATH=", output, case)
+                    self.assertIn("You can also type just airk. If a new window can't find it, see GUIDE.txt.", output)
+                elif case in ("linked-local", "linked-bin"):
+                    self.assertNotIn("Another command uses the name airk.", output, case)
+                    self.assertIn(f"  '{link}' service status", output)
+                    self.assertTrue((local if case == "linked-local" else local / "bin").is_symlink())
+                elif case == "stale-link":
+                    self.assertNotIn("Another command uses the name airk.", output, case)
+                    self.assertIn(f"The link at {link} does not work.", output)
+                    self.assertIn(f"  '{cli}' service status", output)
+                    self.assertTrue(link.is_symlink())
+                else:
+                    self.assertNotIn("to use a shorter command", output, case)
+                    self.assertIn("Another command uses the name airk.", output)
+                    self.assertNotIn("  export PATH=", output)
+                    self.assertEqual(link.read_text(encoding="utf-8"), "#!/bin/sh\nexit 81\n")
+
+    def test_only_a_macos_reuse_review_with_a_result_prints_next_steps(self):
+        wrapper = "installers/macos/Install AIRK.command.in"
+        text = wrapper_source(wrapper)
+        start = text.find("airk_macos_reuse_next_steps() (")
+        reuse = text[start:text.index("\n)\n", start) + 3] if start >= 0 else ""
+        finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
+        for action, with_result, has_commands in [
+            ("reuse", True, True), ("reuse", False, False), ("install", True, False),
+        ]:
+            with self.subTest(action=action, with_result=with_result), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                for name, value in (("operation-id", "fixture"), ("action", action),
+                                    ("location-program", "/Example/AIRK")):
+                    (root / f"plan-{name}.txt").write_bytes((value + "\n").encode())
+                setup = """
+set -eu
+folder=$1
+result_path=$2
+id=fixture
+review_only=true
+home=$folder
+invoking_path=/usr/bin:/bin
+airkctl_relative=AIRK.app/Contents/MacOS/airk
+"""
+                observed = subprocess.run(
+                    [installer_shell(self, wrapper), "-s", "--", root.as_posix(),
+                     (root / "result.json").as_posix() if with_result else ""],
+                    input=setup + finish + "\n" + reuse + "\nread_placement_review\n",
+                    capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(observed.returncode, 0, observed.stderr)
+                self.assertTrue(observed.stdout.startswith("Review finished. Nothing was changed.\n"))
+                if has_commands:
+                    self.assertIn("\nTry AIRK in Terminal\n", observed.stdout)
+                    self.assertIn("  '/Example/AIRK/AIRK.app/Contents/MacOS/airk' open\n", observed.stdout)
+                else:
+                    self.assertEqual(observed.stdout, "Review finished. Nothing was changed.\n")
+
     def test_a_service_that_the_user_stopped_is_not_shown_as_started(self):
         finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
         native = (
@@ -991,11 +1204,13 @@ exit 9
                     script = (
                         "set -eu\n"
                         'fail() { printf "%s\\n" "$*" >&2; exit 83; }\n'
-                        'work="$CASE_ROOT"; resume="$CASE_ROOT/operation-request.json"; image=native; initial_handoff=false\n'
-                        "native() { if [ \"$5\" = --report-complete ]; then : > \"$CASE_ROOT/reported\"; "
+                        'home="$CASE_ROOT"; work="$CASE_ROOT"; resume="$CASE_ROOT/operation-request.json"\n'
+                        'image=native; initial_handoff=false\n'
+                        "native() { if [ \"$5\" = --report-complete ]; then "
+                        "printf '%s' \"$start\" > \"$CASE_ROOT/reported\"; "
                         "else cat \"$CASE_ROOT/$6\"; fi; }\n"
                         'version=1.9.1; start=true; unattended=true; interactive=false; invoking_path=$CASE_PATH\n'
-                        f"inventory_sha256={'5' * 64}; airkctl_relative=AIRK.app/Contents/MacOS/airk\n"
+                        f"inventory_sha256={'5' * 64}; airkctl_relative={client}\n"
                         + projection
                         + '\nrun_setup() { : > "$work/setup.out"; }\nsetup_failure() { :; }\n'
                         + rest
@@ -1006,9 +1221,17 @@ exit 9
                              "CASE_PATH": f"{program}/{client.rsplit('/', 1)[0]}" if on_path else "/bin"},
                     )
                     self.assertEqual(observed.returncode, 0, observed.stderr)
-                    self.assertTrue((root / "reported").exists(), "a resume that finishes outer work reports it")
+                    self.assertEqual((root / "reported").read_text(encoding="utf-8"), start)
                     quoted = program.replace("'", "'\\''")
-                    command = "airk" if on_path else f"'{quoted}/{client}'"
+                    absolute = f"'{quoted}/{client}'"
+                    if requested_by == "dmg":
+                        commands = [line[2:] for line in observed.stdout.splitlines() if line.startswith("  '")]
+                        self.assertEqual(commands, [
+                            f"{absolute} service status", f"{absolute} service start",
+                            f"{absolute} open", f"{absolute} open workbench",
+                        ])
+                        continue
+                    command = "airk" if on_path else absolute
                     first = f"First run {command} service start to start AIRK Service.\n"
                     self.assertEqual(
                         observed.stdout,

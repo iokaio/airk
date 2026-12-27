@@ -103,7 +103,7 @@ complete mode from it with the same operation.
 |---|---|---|---|---|
 | `installers/windows/airk-service.iss` | `inno` | pinned `airk.exe` digest | `bin\airk.exe`, `service\airk.exe`, `notices\` | user `PATH` entry, `user-path-owner.txt` |
 | `installers/linux/install.sh.in` | `install-sh` | pinned roster, inventory and `airk` digests; no links, hard links or special files | `bin/airk`, `service/airk`, `notices/`; signing `{platform: linux, signed: false, integrity: record-sha256}` | `~/.local/bin/airk` link when that folder exists, `airkctl-link-owner.txt` |
-| `installers/macos/Install AIRK.command.in` | `dmg` | the same digests and the `AIRK.app` Developer ID signature | `AIRK.app/Contents/MacOS/{airk,airk}`, `notices/` beside the bundle (the signed runtime seals `AIRK.app` before packaging), signing `{platform: macos, team_id}` | same as Linux |
+| `installers/macos/Install AIRK.command.in` | `dmg` | the same digests and the `AIRK.app` Developer ID signature | `AIRK.app/Contents/MacOS/{airk,airk}`, `notices/` beside the bundle (the signed runtime seals `AIRK.app` before packaging), signing `{platform: macos, team_id}` | same as Linux, and a new Mac installation can create missing link folders in the account's home |
 
 The link receipt `airkctl-link-owner.txt` is three lines:
 `airk-airkctl-link/1`, the absolute `…/.local/bin/airk` link path, and its

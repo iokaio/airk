@@ -45,8 +45,8 @@ Resume the same retained setup request after granting approval. Setup returns
 a nonzero exit status while it needs permission. An update keeps the choice
 you made. An update that needs new storage replaces AIRK.app and does not check
 this choice: look at Login Items after it. AIRK Management uses plain HTTP on
-127.0.0.1. No certificate approval is needed. If ~/.local/bin already exists
-and the airk name is free, setup adds a command link and records its ownership.
+127.0.0.1. No certificate approval is needed. A new installation can create
+~/.local/bin and add an airk link if the folder and name are safe to use.
 The finish text gives you the command path. No shell startup file is edited.
 
 After installation, follow the command path printed by setup. Run airk open

@@ -32,3 +32,14 @@ If watching is off for all folders in the third row, Workbench adds "Watching of
 | Admin | Refresh finished. Only if the job of that request succeeded |
 
 No text says that files changed or that nothing changed.
+
+## Next steps in Terminal after a Mac installation (G2)
+
+The owner approved these words and the pictures of G4 to G6 on 26 December 2026. The text lives in `installers/unix-finish.sh.in`. One sentence about the short name depends on the Mac:
+
+| Case | Sentence |
+| --- | --- |
+| `airk` already works | You can also type just airk. If a new window can't find it, see GUIDE.txt. |
+| The folder is not on PATH | To type just airk, open a new window and try it. If Terminal can't find it, paste this line. (Then the `export` line.) |
+| Another program has the name | Another command uses the name airk. Keep using the full path above. |
+| The link is broken | The link at *path* does not work. Keep using the full path above. |

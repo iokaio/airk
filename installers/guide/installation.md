@@ -20,6 +20,46 @@ In a local VS Code window, select AIRK Nav in the Activity Bar, then Open Admin.
 - The versions differ for another reason. Read the compatibility result. Keep a compatible service, or follow the upgrade steps below. If the installed service is newer than the extension, keep it and update the extension.
 - You want to try the portable ZIP. Stop the installed service first and close AIRK windows. Your installed copy keeps its own indexes and settings.
 
+## Use a permanent short name in Terminal on macOS
+
+Keep the setup window open until you have copied the full commands. They work in new Terminal windows. Try typing airk in a new window first. If it works already, you can stop here. If another command uses the name airk, keep using the full commands from Setup.
+
+Terminal uses zsh by default on current Macs. To see what this window uses, paste this line and press Return. The name usually ends in zsh or bash.
+
+```
+printf '%s\n' "$0"
+```
+
+For zsh, if Setup shows the usual link in ~/.local/bin, paste this line once to add that folder to the file zsh reads when it opens.
+
+```
+printf '\n%s\n' 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.zshrc"
+```
+
+If Setup shows a different export PATH line, open the file with this command, then paste the exact export PATH line from Setup at the end and save.
+
+```
+touch "$HOME/.zshrc" && open -e "$HOME/.zshrc"
+```
+
+For bash in Terminal, paste this block to open the first of its startup files that exists, or create ~/.bash_profile.
+
+```
+file="$HOME/.bash_profile"
+for candidate in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+  if [ -r "$candidate" ]; then file=$candidate; break; fi
+done
+touch "$file" && open -e "$file"
+```
+
+If you have the usual link in ~/.local/bin, paste this line at the end of the file and save. If Setup gives you a different folder, use its export PATH line instead.
+
+```
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+For either shell, open a new Terminal window and run command -v airk. It should show the link or the program from the full command. To undo the change, open the same file, remove the line you added, save and open a new window. Setup does not edit these files.
+
 ## Repair an installation
 
 Run airk service repair to see what is wrong. It names each missing or changed program file and the installer that you need. Then run the installer for the installed version again, or add --installer and the path of that file to the command. On Linux also add --sha256 and the SHA-256 value from the SHA256SUMS file on the release page. If the installer finds damage it offers Repair, which places the program files again and keeps your indexes, settings and shortcut. If a program file was changed, setup names the file and stops. Move that file away and run the installer again.

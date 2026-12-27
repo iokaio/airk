@@ -182,7 +182,7 @@ impl UninstallResult {
             let _ = writeln!(
                 diagnostics,
                 "AIRK finished removing the installation and kept setup files at {}. {error:#}",
-                request.display()
+                request.parent().unwrap_or_else(|| Path::new(".")).display()
             );
         }
     }

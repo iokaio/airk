@@ -195,6 +195,9 @@ read_placement_review() {
     [ "$plan_value" = "$id" ] || fail 'native review returned a different operation.'
     if [ "$review_only" = true ]; then
         printf '%s\n' 'Review finished. Nothing was changed.'
+        if [ "${airkctl_relative:-}" = AIRK.app/Contents/MacOS/airk ] && [ -n "${result_path:-}" ]; then
+            airk_macos_reuse_next_steps
+        fi
         exit 0
     fi
     read_plan_field has-location-problems
@@ -240,6 +243,40 @@ airk_shell_quote() (
     printf "'%s'" "${quoted%.}"
 )
 
+# The installer window displays this same block from a completed run.
+airk_macos_next_steps() (
+    cli=$1 linked=$2 found=$3 link=$4
+    if [ -x "$link" ] && [ "$link" -ef "$cli" ]; then
+        linked=$link
+    fi
+    executable=${linked:-$cli}
+    quoted=$(airk_shell_quote "$executable")
+
+    printf '\n%s\n' 'Try AIRK in Terminal'
+    printf '%s\n' 'Keep this window open until you have copied the lines below.'
+    printf '%s\n' "Open Terminal. If it's already open, press Command-N. Copy one line at a time, paste it into the new window and press Return."
+    printf '  %s service status\n' "$quoted"
+    printf '%s\n  %s service start\n' 'If the service is stopped, run this line to start it.' "$quoted"
+    printf '%s\n  %s open\n' 'Open AIRK Management to add or review your folders.' "$quoted"
+    printf '%s\n' 'After indexing, go to your folder in Terminal and open Workbench.' \
+        'For example, type cd "$HOME/Documents" if you indexed Documents.'
+    printf '  %s open workbench\n' "$quoted"
+    if [ -n "$found" ] && [ "$found" -ef "$cli" ]; then
+        printf '%s\n' "You can also type just airk. If a new window can't find it, see GUIDE.txt."
+    elif { [ -n "$found" ] && ! [ "$found" -ef "$cli" ]; } ||
+        { [ -e "$link" ] && ! [ "$link" -ef "$cli" ]; }; then
+        printf '%s\n' 'Another command uses the name airk. Keep using the full path above.'
+    elif [ -L "$link" ] && ! [ -e "$link" ]; then
+        printf 'The link at %s does not work. Keep using the full path above.\n' "$link"
+    else
+        printf '\n%s\n' "To type just airk, open a new window and try it. If Terminal can't find it, paste this line."
+        printf '  export PATH=%s:"$PATH"\n' "$(airk_shell_quote "${executable%/*}")"
+        printf '%s\n' 'It lasts only in that window. Setup did not change your shell settings.'
+    fi
+    printf '%s\n' 'For more help, see GUIDE.txt on the AIRK disk image.'
+    printf '%s\n' 'For VS Code, add the AIRK extension. It reuses this installation.'
+)
+
 airk_finish() (
     finish_version=$1 finish_cli=$2 finish_link=$3 finish_path=$4 finish_start=$5
     finish_found=$(PATH="$finish_path" command -v airk) || finish_found=''
@@ -274,6 +311,12 @@ airk_finish() (
             predecessor_replacement)
                 printf '%s\n' 'Earlier data stays in its original folders. Review your source folders and agent availability again in AIRK Management to rebuild indexes.' ;;
         esac
+    fi
+    if [ "${airkctl_relative:-}" = AIRK.app/Contents/MacOS/airk ]; then
+        airk_macos_next_steps "$finish_cli" "$finish_link" "$finish_found" "${link:-}"
+        exit 0
+    fi
+    if [ "$finish_kind" = repair ] || [ "$finish_kind" = upgrade ]; then
         finish_command=airk
         if [ -z "$finish_found" ] || ! [ "$finish_found" -ef "$finish_cli" ]; then
             finish_command=$(airk_shell_quote "$finish_cli")
