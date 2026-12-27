@@ -634,4 +634,4 @@ The present rule that a file notification cannot renew the failure limit was mad
 
 - **Included with them.** The four smaller faults of Decision 203 (G15), because they lie in the same code. They come last.
 - **Left out.** Taking over an installation that has no record at all. It was planned together with the settings database, but was never announced.
-- **Open.** What happens to the old data folder when Setup starts with new settings. The owner decides before that part is written.
+- **Old data folder.** When Setup starts with new settings, it also renames the old data folder, because that folder still belongs to the old settings, and creates a new one. It deletes nothing. The review and the report name both renamed folders. Rejected: new folders in another place, because a repair would then move the installation, and leaving the data folder as it is, because AIRK could not add a folder afterward.

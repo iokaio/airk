@@ -24,7 +24,7 @@ GPT-6.3 Astra and Fable 5.2 investigated the reports, tried solutions and checke
 | G8 | Seen on 26 December 2026 | On the downloads page it is easy to take the installer for the wrong system | 2 | Committed. Accepted by its reviewer after small corrections. The owner approved the pictures |
 | G9 | [Known issue](../../releases/known-issues.md) of 1.10.3 | Windows: **Back** and then **Install** fail after Setup was refused | 1 | Planned |
 | G10 | Known issue of 1.10.3 | Windows: the folder of a setup that failed and was continued stays | 1 | Planned |
-| G11 | Known issue of 1.10.3 | Setup stops when the settings database is missing or damaged | 1 | Planned. The owner decides what happens to the old data folder |
+| G11 | Known issue of 1.10.3 | Setup stops when the settings database is missing or damaged | 1 | In work |
 | G12 | Known issue of 1.10.3 | The rebuild of an unreadable index can fail | 2 | Planned |
 | G13 | Known issue, older than 1.10.3 | A Git worktree or submodule cannot be indexed with an exclusion | 2 | Planned |
 | G14 | Known issue of 1.10.3 | The message for reads during a folder change does not say that trying again helps | 2 | Planned |
@@ -121,7 +121,7 @@ The known issues of 1.10.3 name six faults that are planned for 1.10.4. On 26 De
 
 - **G9.** After a refusal that changed nothing, **Back** and then **Install** in the same window start a new attempt. A setup that did change something still keeps its recovery request.
 - **G10.** When a continued setup has finished, Setup removes the recovery folder of the failed attempt. If it cannot prove that the folder belongs to that finished setup, or a file is in use, the folder stays and the report names it, as today.
-- **G11.** Setup recognizes a missing or damaged settings database and starts with new settings. It renames the old state folder and deletes no index. For a damaged database a person must confirm this. A silent run stops instead. A database that is locked, unreadable for lack of permission, on a disconnected drive or from a newer version never counts as damaged.
+- **G11.** Setup recognizes a missing or damaged settings database and starts with new settings. It renames the old state folder and the old data folder, names both, and deletes no index. For a damaged database a person must confirm this. A silent run stops instead. A database that is locked, unreadable for lack of permission, on a disconnected drive or from a newer version never counts as damaged.
 - **G12.** A rebuild of an index whose selected copy is gone or whose selection cannot be read runs through the folder's worker and ends in a searchable index. Additional source folders, exclusions, limits and the setting for generated files come from the registry or another verified record. What cannot be recovered is named. AIRK never continues with silent defaults.
 - **G13.** A linked worktree or a submodule can be indexed with an exclusion, also when AIRK leaves folders out by itself and when the indexed folder lies inside the worktree or submodule. A failure names its reason.
 - **G14.** A read that meets a folder change says so and says that it can be tried again after a few seconds. CLI, MCP, Workbench, Admin and VS Code agree.
