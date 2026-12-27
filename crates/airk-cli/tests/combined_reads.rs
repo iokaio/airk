@@ -3493,10 +3493,9 @@ async fn at_rest(f: &Fixture, folders: &[usize]) -> Result<()> {
     Ok(())
 }
 
-/// Wait until the worker of a folder whose state no longer changes holds the
-/// service's sample of it. A worker that has just started has none, so its
-/// first reads say `evidence_unavailable`, and equal reads then differ in their
-/// freshness. From here every whole read of the folder gives this one reason.
+/// Wait until the worker of a settled folder has the expected freshness.
+/// The activation sample may be unavailable. Once the worker has the settled
+/// sample, equivalent whole-folder reads give the same reason.
 async fn wait_at_rest(f: &Fixture, folder: usize, reason: &str) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {

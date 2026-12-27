@@ -399,6 +399,11 @@ deadline and the outer flag. The callback rechecks both after its bounded
 backoff before allowing another attempt. A read with a deadline therefore
 waits for a writer until that deadline. Each later statement uses the same
 absolute deadline, and a read without one keeps the two-second per-wait cap.
+At project worker activation, one optional source-freshness observation uses
+the same read transaction and a busy-handler deadline of now. A contended
+statement returns immediately. The temporary wait policy ends with that sample
+and leaves the connection's ordinary policy in force for later work.
+
 A saved open scopes validation only. Multi-statement readers use
 `with_saved_before` so the scope extends through status stamps and project
 lookup, HTTP catalog readiness and pending fences, and grant catalog details.

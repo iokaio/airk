@@ -757,3 +757,138 @@ fn measure_resident_start_and_exit_on_small_and_large_indexes() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn first_read_after_idle_exit_starts_with_source_freshness() -> Result<()> {
+    first_read_from_new_owner(false).await
+}
+
+#[tokio::test]
+async fn first_read_after_new_owner_succeeds_does_not_repeat_old_cancellation() -> Result<()> {
+    first_read_from_new_owner(true).await
+}
+
+async fn first_read_from_new_owner(previously_canceled: bool) -> Result<()> {
+    use airk_core::index_freshness::{FreshnessReason, IndexFreshness};
+    use airk_core::service::{JobKind, JobState};
+
+    let directory = airk_host::test_support::tempdir()?;
+    let root = directory.path().join("runtime");
+    local_ipc::prepare_root(&root)?;
+    let lease = Arc::new(airk_store::service::ServiceLease::acquire(&root)?);
+    let root = lease.root().to_owned();
+    let instance = new_instance_id()?;
+    let mut registry = ServiceRegistry::open_for_service(&lease, instance)?;
+    registry.record_service_instance(&lease, instance)?;
+    let source = directory.path().join("source");
+    let data = directory.path().join("data");
+    std::fs::create_dir(&source)?;
+    std::fs::create_dir(&data)?;
+    std::fs::write(source.join("note.md"), "# Synthetic\n")?;
+    airk_store::service::data_scope::bind(&data, &root, registry.incarnation()?)?;
+    let registration = airk_kernel::service_projects::registration(&source, &data, "test")?;
+    registry.register(&registration)?;
+    let project = registration.binding;
+    while let Some(job) = registry.pending_job_observation(project)? {
+        registry.cancel_pending(job.id)?;
+    }
+    if previously_canceled {
+        let earlier =
+            registry.enqueue_internal(project, instance, JobKind::Index, new_instance_id()?)?;
+        assert_eq!(
+            registry.cancel_pending(earlier.id)?.state,
+            JobState::Canceled
+        );
+    }
+    let job = registry.enqueue_internal(project, instance, JobKind::Index, new_instance_id()?)?;
+
+    let mut hooks = crate::runtime_metadata::project_worker_hooks();
+    if previously_canceled {
+        // Read before the next periodic sample. Status messages still run
+        // the real job and record its result.
+        hooks.skip_periodic_freshness = true;
+    } else {
+        hooks.idle_limit = Duration::from_secs(2);
+    }
+    let (idle, mut exited) = tokio::sync::mpsc::unbounded_channel();
+    hooks.hold_idle_exit = Some(Arc::new(move |worker| {
+        let _ = idle.send(worker);
+    }));
+    let (observed, mut grants) = tokio::sync::mpsc::unbounded_channel();
+    hooks.freshness_at_grant = Some(observed);
+    let (log, _guard) = airk_host::service_logs::Log::start(root.clone(), instance);
+    let supervisor = Supervisor::start(
+        root.clone(),
+        instance,
+        Arc::new(Mutex::new(Broker::new(
+            instance,
+            airk_kernel::service_broker::BrokerLimits::service(),
+        )?)),
+        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        Default::default(),
+        log,
+        lease,
+        hooks,
+    )?;
+
+    if previously_canceled {
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                match registry.job(job.id)?.state {
+                    JobState::Succeeded => return Ok::<_, anyhow::Error>(()),
+                    JobState::Pending | JobState::Running => {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                    state => anyhow::bail!("the next job ended with {state:?}"),
+                }
+            }
+        })
+        .await??;
+        let (owner, _pipe) = native_connection(&root, supervisor.connect(project).await).await?;
+        let (sampled_by, freshness) = grants.try_recv()?;
+        assert_eq!(sampled_by, owner);
+        assert_eq!(
+            freshness.reason,
+            Some(FreshnessReason::EvidenceUnavailable),
+            "{freshness:?}"
+        );
+        assert!(freshness.last_reconciled_unix_ms.is_some());
+        return Ok(());
+    }
+
+    let previous = tokio::time::timeout(Duration::from_secs(30), exited.recv())
+        .await?
+        .context("no owner entered idle retirement")?;
+    assert_eq!(previous.project, project);
+    assert_eq!(registry.job(job.id)?.state, JobState::Succeeded);
+
+    // The idle owner can still be draining; retry only the existing setup refusals.
+    let response = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            match supervisor.connect(project).await {
+                ControlResponse::Failure { code }
+                    if code == "previous_workers_draining"
+                        || code == "project_unavailable_or_busy" =>
+                {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                response => break response,
+            }
+        }
+    })
+    .await?;
+    let (current, _pipe) = native_connection(&root, response).await?;
+    assert_ne!(current.worker, previous.worker);
+    assert!(current.fencing_generation > previous.fencing_generation);
+    // At grant time the periodic poll cannot have repaired a missing sample.
+    let (sampled_by, freshness) = grants.try_recv()?;
+    assert_eq!(sampled_by, current);
+    assert_eq!(freshness.state, IndexFreshness::Unknown);
+    assert_eq!(
+        freshness.reason,
+        Some(FreshnessReason::Unwatched),
+        "{freshness:?}"
+    );
+    assert!(freshness.last_reconciled_unix_ms.is_some());
+    Ok(())
+}

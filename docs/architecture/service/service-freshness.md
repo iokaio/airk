@@ -118,7 +118,19 @@ From 1.5.5, native directory planning uses indexing's ignore policy, so an unrea
 
 Each project retains one source-outcome summary, at most 2 KiB of outcome payload, within the registry's existing 32 MiB ceiling. Terminal transitions update it in the same transaction as the job receipt, including pending cancellation and interrupted-start settlement. Job-receipt rotation cannot erase the latest source failure. On open, existing retained terminal jobs seed missing summaries using bounded aggregation over the registry's maximum 1,024 jobs. A job ID is separate from the exact index revision token.
 
-The supervisor sends a content-free sample through the existing private work-status control, normally once per second. It reads the watcher's report before the registry, so a notice that moves from one to the other is counted at least once. The worker accepts the sample only for its exact project/worker/fencing identity and registered source/data/collection binding. Its kernel clones share one cache; retrieval calls read that cache without registry or local-queue I/O. Samples are bounded to 4 KiB.
+A newly activated project worker tries to seed its freshness cache before
+admitting reads. It reads the in-memory watcher report and queries its existing
+registry connection without waiting for SQLite locks. It skips the initial
+sample whenever source work is waiting.
+The worker admits reads while it waits for a regular poll to supply that evidence.
+
+The supervisor sends later content-free samples through the existing private
+work-status control, normally once per second. Both samplers read the watcher's
+report before the registry, so a notice that moves from one to the other is
+counted at least once. The worker accepts a sample only for its exact
+project/worker/fencing identity and registered source/data/collection binding.
+Its kernel clones share one cache. Retrieval calls read that cache without
+registry or local-queue I/O. Samples are bounded to 4 KiB.
 
 Five seconds after the last valid sample, the cache no longer vouches for watching or for a running job. Recorded changes and the last attempt remain facts. Expiry uses a monotonic clock and never releases work capacity, ownership or evidence leases. The interval is a cache policy, not a real-time scheduling guarantee.
 

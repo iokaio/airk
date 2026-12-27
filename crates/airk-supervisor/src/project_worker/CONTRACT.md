@@ -90,6 +90,16 @@ project worker restart to clear the saved count. A
 service restart reloads the durable budget and clears a volatile circuit for
 a project whose durable count is zero.
 
+Before acknowledging activation, a project worker tries to seed its fenced
+freshness cache. It reads the continuity board first and samples the existing
+registry connection without waiting for SQLite locks. An unreadable sample or
+cache update failure leaves freshness unavailable until a regular poll supplies
+it. The worker skips the initial sample whenever source work is waiting.
+Neither grants nor scope installation require a sample. This uses the existing
+activation exchange and applies to all project worker grants,
+including catalog reads. It neither resets the idle timer nor consumes a
+work-status reply.
+
 ## Giving up an idle resident place
 
 When a foreground read needs a resident place, the supervisor may ask the least

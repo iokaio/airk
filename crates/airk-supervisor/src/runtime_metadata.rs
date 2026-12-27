@@ -187,6 +187,12 @@ pub fn project_worker_hooks() -> crate::project_worker::Hooks {
         watch: Default::default(),
         #[cfg(test)]
         hold_idle_exit: None,
+        #[cfg(test)]
+        idle_limit: crate::project_worker::WORKER_IDLE_LIMIT,
+        #[cfg(test)]
+        skip_periodic_freshness: false,
+        #[cfg(test)]
+        freshness_at_grant: None,
     }
 }
 

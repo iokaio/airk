@@ -7,7 +7,10 @@ use crate::{
     worker_scope::Residency,
     worker_transport::{FrameSink, FrameSource, StdinFrames, StdoutFrames},
 };
-use airk_core::service::{ConnectionGrant, JobKind, JobOutcome, MAX_FRAME_BYTES, WorkerIdentity};
+use airk_core::{
+    index_freshness::SourceObservation,
+    service::{ConnectionGrant, JobKind, JobOutcome, MAX_FRAME_BYTES, WorkerIdentity},
+};
 use airk_kernel::{
     Kernel, RefreshRequest,
     service_broker::{Broker, BrokerLimits, SessionPurpose},
@@ -61,7 +64,24 @@ pub struct Hooks {
     pub(crate) watch: crate::source_supervisor::ContinuityBoard,
     #[cfg(test)]
     pub(crate) hold_idle_exit: Option<Arc<dyn Fn(WorkerIdentity) + Send + Sync>>,
+    #[cfg(test)]
+    pub(crate) idle_limit: Duration,
+    #[cfg(test)]
+    pub(crate) skip_periodic_freshness: bool,
+    #[cfg(test)]
+    pub(crate) freshness_at_grant: Option<
+        mpsc::UnboundedSender<(WorkerIdentity, airk_core::index_freshness::FolderFreshness)>,
+    >,
 }
+
+pub(crate) const WORKER_IDLE_LIMIT: Duration = Duration::from_secs(15);
+
+fn useful_activation_sample(sample: &SourceObservation) -> bool {
+    // A newly started owner may finish the waiting work before its next
+    // status sample. Let the regular poll supply the initial freshness evidence.
+    !sample.pending
+}
+
 struct State {
     control: std::path::PathBuf,
     identity: WorkerIdentity,
@@ -1217,6 +1237,19 @@ pub(crate) async fn serve(
         scopes: Arc::new(Mutex::new(scopes::Scopes::new(identity, scopes_required))),
         execution: residency.scope().map(|scope| scope.execution.clone()),
     });
+    // Give the newly activated generation a sample before any grant can use
+    // it. Read the in-memory watcher board first, then sample SQLite without
+    // waiting for a writer. The normal WorkStatus poll brings later samples.
+    let reading = hooks.watch.reading(init.project);
+    if let Some(now_ms) = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
+        && let Ok(sample) = registry.try_source_freshness(init.project, now_ms, reading)
+        && useful_activation_sample(&sample)
+    {
+        let _ = kernel.observe_service_freshness(identity, Some(sample));
+    }
     replies.send(Reply::Activated)?;
     let mut control = commands;
     let (sender, mut commands) = mpsc::channel(8);
@@ -2102,6 +2135,10 @@ pub(crate) async fn serve(
     let permits = Arc::new(Semaphore::new(1024));
     let mut connections = JoinSet::new();
     let mut idle = Instant::now();
+    #[cfg(not(test))]
+    let idle_limit = WORKER_IDLE_LIMIT;
+    #[cfg(test)]
+    let idle_limit = hooks.idle_limit;
     let mut checkpoint_sealed = false;
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let resident_idle = residency.scope().map(|scope| &scope.idle);
@@ -2264,7 +2301,11 @@ pub(crate) async fn serve(
                         idle=Instant::now();
                     },
                     Some(Command::WorkStatus{identity:expected,control,keep_for_maintenance,freshness})=>{
-                        if expected==identity {freshness_kernel.observe_service_freshness(identity, freshness.map(|sample| *sample))?;}
+                        #[cfg(test)]
+                        let apply_freshness = !hooks.skip_periodic_freshness;
+                        #[cfg(not(test))]
+                        let apply_freshness = true;
+                        if expected==identity && apply_freshness {freshness_kernel.observe_service_freshness(identity, freshness.map(|sample| *sample))?;}
                         if expected==identity {maintenance_waiting.store(keep_for_maintenance,Ordering::Release);}
                         if expected==identity && let Some(control)=control {airk_kernel::service_execution::control(identity,control.grant,control.paused,control.canceled)?;}
                         let mut status=work_status.lock().map_err(|_|anyhow::anyhow!("work status unavailable"))?;
@@ -2277,6 +2318,10 @@ pub(crate) async fn serve(
                         replies.send(reply)?;
                     },
                     Some(Command::Grant{caller})=>{
+                        #[cfg(test)]
+                        if let Some(observed) = &hooks.freshness_at_grant {
+                            let _ = observed.send((identity, freshness_kernel.index_freshness()));
+                        }
                         let legacy = state.scopes.lock().map_err(|_|anyhow::anyhow!("scope policy unavailable"))?.legacy_allowed();
                         let grant=if legacy && !state.quarantined() {state.broker.lock().map_err(|_|anyhow::anyhow!("query policy unavailable"))?.issue(identity,caller,Instant::now(),Duration::from_secs(15))} else {Err(airk_core::service::AdmissionError::InvalidGrant)};
                         let reply=match grant{Ok(grant)=>Reply::Grant{grant},Err(_)=>Reply::Failed};
@@ -2311,7 +2356,13 @@ pub(crate) async fn serve(
                 if jobs.is_finished(){break;}
                 // A service-owned Answer job may run on after its caller's connection closed.
                 if busy.load(Ordering::Acquire)||maintenance_waiting.load(Ordering::Acquire){idle=Instant::now();}
-                if connections.is_empty()&&idle.elapsed()>Duration::from_secs(15){break;}
+                if connections.is_empty() && idle.elapsed() > idle_limit {
+                    #[cfg(test)]
+                    if let Some(observe) = &hooks.hold_idle_exit {
+                        observe(identity);
+                    }
+                    break;
+                }
                 // A generation has a bounded lifetime; replacement requires fresh brokerage.
                 if state.broker.lock().map_err(|_|anyhow::anyhow!("query policy unavailable"))?.status(Instant::now()).draining_projects>0 {break;}
             }

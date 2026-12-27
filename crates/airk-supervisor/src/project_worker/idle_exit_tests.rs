@@ -113,3 +113,39 @@ fn a_saved_job_added_during_an_offer_prevents_retirement() -> Result<()> {
     assert!(idle.reuse());
     Ok(())
 }
+
+#[test]
+fn activation_leaves_waiting_work_to_the_periodic_sample() {
+    use airk_core::index_freshness::{AttemptOutcome, SourceAttempt, WatchEvidence};
+
+    let mut sample = SourceObservation {
+        observed_unix_ms: 1,
+        watch: WatchEvidence::Off,
+        configuration_epoch: 0,
+        reading: None,
+        pending: true,
+        paused: false,
+        active: None,
+        attempt: None,
+    };
+    assert!(!useful_activation_sample(&sample));
+    sample.pending = false;
+    assert!(useful_activation_sample(&sample));
+    for outcome in [
+        AttemptOutcome::Failed,
+        AttemptOutcome::Canceled,
+        AttemptOutcome::Succeeded,
+    ] {
+        sample.attempt = Some(SourceAttempt {
+            job: None,
+            attempt: None,
+            outcome,
+            publication: None,
+            failure: None,
+        });
+        sample.pending = true;
+        assert!(!useful_activation_sample(&sample), "{outcome:?}");
+        sample.pending = false;
+        assert!(useful_activation_sample(&sample));
+    }
+}
