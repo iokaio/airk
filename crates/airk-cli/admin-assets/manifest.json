@@ -1,8 +1,8 @@
 {
   "files": {
-    "app.2e582295.js": {
+    "app.245ad8b6.js": {
       "content_type": "text/javascript; charset=utf-8",
-      "sha256": "2e58229531d9a19e00822b097e666402ac2ea93d51e3914019f2fd74a3f2f975"
+      "sha256": "245ad8b6da274a5174124333baccd7233b723482afcff6eb08603c22656673db"
     },
     "app.7eea57a2.css": {
       "content_type": "text/css; charset=utf-8",
@@ -10,7 +10,7 @@
     },
     "index.html": {
       "content_type": "text/html; charset=utf-8",
-      "sha256": "4ae510653872d4604d3fdd923c702e9a5ca585aedee4b80e01153fff559425bc"
+      "sha256": "b6eb4db8857895d4c441f8d8b7f66365d140619fd4ef0f1b7a9ff73715d685a9"
     }
   },
   "schema": "airk-admin-assets/1"

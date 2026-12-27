@@ -33,9 +33,9 @@ GPT-6.3 Astra and Fable 5.2 investigated the reports, tried solutions and checke
 | G17 | Mac installation test | Make `airk` available in new Terminal windows by default | Setup | Under correction after review. Native shell and signed installer checks are open |
 | G18 | Mac removal test | Explain how to repair a damaged installation before removal | Setup | Under correction after review |
 | G19 | Removal tests | Discard a refused removal’s own temporary copy safely | Setup | Under correction after review. Older recovery copies are outside this fix |
-| G20 | Mac folder test | Explain what watching can confirm | Folders | Revised wording approved. Source review passed. Live watch observation is open |
-| G21 | Mac folder test | Find free storage for an automatically named index | Folders | Revised wording approved. Source review passed. Installed checks are open |
-| G22 | Mac permission test and review | Keep the index when access fails and explain a failed read | Folders | Git control fix committed and tested on Windows. Linux, macOS and the read message remain open |
+| G20 | Mac folder test | Explain what watching can confirm | Folders | Committed after source review and owner approval. Live watch observation is open |
+| G21 | Mac folder test | Find free storage for an automatically named index | Folders | Committed after source review and owner approval. Installed checks are open |
+| G22 | Mac permission test and review | Keep the index when access fails and explain a failed read | Folders | Git control fix and approved Help committed. Windows regressions passed. Linux, macOS and the read message remain open |
 | G23 | Mac permission test | Have macOS ask for access under AIRK’s name | Service | The owner saw one prompt for the probe app. Signed AIRK checks are open |
 | G24 | Mac sign-in test | Restore normal speed and allow sign-in startup to be switched off | Service | Under correction after review. Real sign-in and upgrade checks are open |
 | G25 | [#31](https://github.com/iokaio/airk-feedback/issues/31) | Keep individually excluded folders out after a rename or move | Folders | Reproduced on Windows. The owner approved the scope, private record, owner reply and wording. Implementation and review are open |

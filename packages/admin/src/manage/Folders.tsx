@@ -16,7 +16,7 @@ import { MoveIndex } from './MoveIndex';
 import { MissingExclusionsNote, useExclusionNotes, type ExclusionNote } from './MissingExclusions';
 import { Suggestion } from './Generated';
 import { foundText, mostText } from './generatedFiles';
-import { healthLine, type Health } from './health';
+import { healthLine, nextAction, type Health } from './health';
 import { leftOutText } from './sizeCheck';
 import { Sharing } from './Sharing';
 import { Storage } from './Storage';
@@ -77,7 +77,7 @@ type FollowedRefresh = { id: string; binding: string; session: ReturnType<typeof
 
 /** What a person can do next about the state of an index. */
 export function NextStep({ folder, state, after }: { folder: Folder; state: Health; after(): void }): JSX.Element {
-  const work = useAction();
+  const work = useAction(), action = nextAction(state);
   const [submitted, setSubmitted] = useState<FollowedRefresh | null>(null);
   const [finished, setFinished] = useState<FollowedRefresh | null>(null);
   const session = currentSession();
@@ -120,11 +120,10 @@ export function NextStep({ folder, state, after }: { folder: Folder; state: Heal
     return () => { cancel.abort(); clearTimeout(timer); };
   }, [following]);
   return <>
-    {state.job?.stoppable ? <Button look="link" icon="close" busy={work.busy} onClick={() => run(() => actions.stopJob(state.job!.id))}>Stop indexing</Button>
-      : state.job || state.storageMissing ? null
-      : state.policyFailed ? <Button look="link" icon="refresh" busy={work.busy || following !== null} onClick={refresh}>Refresh now</Button>
-      : state.paused ? <Button look="link" icon="refresh" busy={work.busy} onClick={() => run(() => actions.pause(folder, false))}>Resume indexing</Button>
-      : state.needsRebuild ? <Button look="link" icon="refresh" busy={work.busy} onClick={() => run(() => actions.rebuild(folder))}>Rebuild</Button>
+    {action === 'stop' ? <Button look="link" icon="close" busy={work.busy} onClick={() => run(() => actions.stopJob(state.job!.id))}>Stop indexing</Button>
+      : action === null ? null
+      : action === 'resume' ? <Button look="link" icon="refresh" busy={work.busy} onClick={() => run(() => actions.pause(folder, false))}>Resume indexing</Button>
+      : action === 'rebuild' ? <Button look="link" icon="refresh" busy={work.busy} onClick={() => run(() => actions.rebuild(folder))}>Rebuild</Button>
       : <Button look="link" icon="refresh" busy={work.busy || following !== null} onClick={refresh}>Refresh now</Button>}
     <span class={showFinished ? 'muted' : 'hidden-text'} role="status" aria-live="polite">{showFinished ? 'Refresh finished.' : ''}</span>
     <Trouble failure={work.failure} />
@@ -167,7 +166,7 @@ function Card({ folder, state, missing, open, toggle, show, go, reloadHealth, ch
           <Switch label={`Watch files in ${folder.name}`} on={state.watching.on} disabled={watching.busy} onChange={next => void watching.run(() => actions.watch(folder, next), reloadHealth)} /></span>}
       </div>
       <Trouble failure={watching.failure} />
-      {state?.watching?.on && state.watching.polled && <p class="muted">The system cannot report changes in this folder, so AIRK checks it from time to time.</p>}
+      {state?.watching?.note && <p class="muted">{state.watching.note}</p>}
       {state?.generated?.leftOut && <div class="card-omissions">
         <strong>Generated files left out of the index</strong>
         <p class="muted">{foundText(state.generated.leftOut)} that a program wrote by itself, such as logs: {mostText(state.generated.leftOut)}.</p>

@@ -382,6 +382,7 @@ fn add(cx: &mut Context, selection: &Selection, command: AddFolder) -> Outcome {
             "exclude": command.exclude, "generated": command.generated.typed(),
         }),
     };
+    let automatic_collection = storage.is_none();
     let (native, data_root) = match storage {
         Some(storage) => (connect(selection)?, storage),
         None if selection.control.is_some() => {
@@ -400,6 +401,7 @@ fn add(cx: &mut Context, selection: &Selection, command: AddFolder) -> Outcome {
     };
     review::setup(&native, &change, step, &mut terminal, |key, revision| {
         Ok(SetupChange {
+            automatic_collection,
             method: ControlMethod::CatalogIndexSetupDraft {
                 selection: IndexSetupSelection {
                     key,
@@ -649,6 +651,7 @@ fn move_index(
         }
         let folder = library.folder(folder)?;
         Ok(SetupChange {
+            automatic_collection: false,
             from: Some(folder.backing.data_root.clone()),
             method: ControlMethod::CatalogIndexMoveDraft {
                 selection: IndexMoveSelection {

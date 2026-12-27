@@ -453,18 +453,133 @@ fn setup_apply_refusals_at_the_native_boundary() -> Result<()> {
         Some(ControlResponse::CatalogIndexSetupApplied { receipt: replay }) if replay == receipt
     ));
 
-    let duplicate = control_setup_draft(&mut registry, &control, 15)?;
+    assert_apply_refusal(&mut registry, &control, stale, "catalog_revision_changed")?;
+    Ok(())
+}
+
+/// One folder may have several indexes, each with storage of its own. The same
+/// storage is refused where the person can still choose, at the review. An
+/// approval that no review of today would give is refused as well.
+#[test]
+fn the_same_folder_gets_a_second_index_only_in_storage_of_its_own() -> Result<()> {
+    use crate::catalog_index_setup_control::{IndexSetupRefused, execute};
+    use airk_core::{
+        catalog_setup::{IndexSetupDraft, IndexSetupSelection},
+        service::{ControlMethod, ControlResponse},
+    };
+
+    let (_temp, control, mut registry) = control_setup_fixture()?;
+    let base = control.parent().unwrap().to_path_buf();
+    fs::create_dir(base.join("other"))?;
+    let drafted =
+        |registry: &mut ServiceRegistry, nonce, name: &str, root, data, collection: &str| {
+            let (namespace, epoch) = registry.request_epoch()?;
+            let selection = IndexSetupSelection {
+                key: RequestKey {
+                    namespace,
+                    epoch,
+                    nonce: Incarnation::from_bytes([nonce; 16]),
+                },
+                expected_catalog_revision: registry
+                    .catalog_state()?
+                    .context("no catalog")?
+                    .revision,
+                name: name.into(),
+                primary_root: base.join(root).to_str().unwrap().into(),
+                data_root: base.join(data).to_str().unwrap().into(),
+                collection: collection.into(),
+                additional_roots: vec![],
+                setup_watch: false,
+                exclusions: vec![],
+                generated_files: None,
+            };
+            match execute(
+                registry,
+                &control,
+                &ControlMethod::CatalogIndexSetupDraft { selection },
+            ) {
+                Ok(Some(ControlResponse::CatalogIndexSetupDraft { draft, .. })) => Ok(Ok(draft)),
+                Err(error) => match error.downcast_ref::<IndexSetupRefused>() {
+                    Some(IndexSetupRefused(code)) => Ok(Err(*code)),
+                    None => Err(error),
+                },
+                _ => anyhow::bail!("expected a setup draft"),
+            }
+        };
+    let applied = |registry: &mut ServiceRegistry, draft: IndexSetupDraft| -> Result<_> {
+        match execute(
+            registry,
+            &control,
+            &ControlMethod::CatalogIndexSetupApply { draft },
+        )? {
+            Some(ControlResponse::CatalogIndexSetupApplied { receipt }) => Ok(receipt),
+            _ => anyhow::bail!("the setup did not succeed"),
+        }
+    };
+
+    let first = drafted(&mut registry, 31, "Trip", "source", "data", "trip")?.unwrap();
+    let earlier = drafted(&mut registry, 32, "trip!", "source", "data", "trip")?.unwrap();
+    let kept = applied(&mut registry, first.clone())?;
+    let revision = registry.catalog_state()?.context("no catalog")?.revision;
+
+    // The CLI has one data root for its default storage, Admin has one for
+    // each folder. Neither review accepts the pair that is in use.
     assert_eq!(
-        duplicate.storage_action,
-        SetupStorageAction::ReuseOwnedStorage
+        drafted(&mut registry, 33, "trip!", "source", "data", "trip")?.unwrap_err(),
+        "index_setup_already_registered"
     );
+    // Another folder cannot have the collection either.
+    assert_eq!(
+        drafted(&mut registry, 34, "Other", "other", "data", "trip")?.unwrap_err(),
+        "index_setup_storage_occupied"
+    );
+    // The refused reviews reserved nothing.
+    assert_eq!(
+        registry.catalog_state()?.context("no catalog")?.revision,
+        revision
+    );
+
+    // An approval of a review from before the first index was added.
     assert_apply_refusal(
         &mut registry,
         &control,
-        duplicate,
+        earlier.clone(),
+        "catalog_revision_changed",
+    )?;
+    // The same approval for the revision of now.
+    let mut request = earlier.request;
+    request.expected_catalog_revision = revision;
+    let forged = IndexSetupDraft::new(
+        request,
+        SetupStorageAction::ReuseOwnedStorage,
+        earlier.review_digest,
+    )?;
+    assert_apply_refusal(
+        &mut registry,
+        &control,
+        forged,
         "index_setup_already_registered",
     )?;
-    assert_apply_refusal(&mut registry, &control, stale, "catalog_revision_changed")?;
+    // The reservation repeats the check for a caller that skipped the review.
+    let mut request = first.request.clone();
+    request.key.nonce = Incarnation::from_bytes([35; 16]);
+    request.name = "trip!".into();
+    request.expected_catalog_revision = revision;
+    let refused = registry.reserve_index_setup(&request).unwrap_err();
+    assert_eq!(
+        crate::catalog_index_setup_control::setup_refusal(&refused),
+        Some("index_setup_already_registered"),
+        "{refused:#}"
+    );
+    // A replay of the first approval still answers with its own receipt.
+    assert_eq!(applied(&mut registry, first)?, kept);
+
+    let second = drafted(&mut registry, 36, "trip!", "source", "data", "trip-2")?.unwrap();
+    let second = applied(&mut registry, second)?;
+    assert_ne!(second.index_id, kept.index_id);
+    assert_eq!(second.request.registration.collection, "trip-2");
+    let separate = drafted(&mut registry, 37, "Trip 3", "source", "data-3", "trip")?.unwrap();
+    assert_ne!(applied(&mut registry, separate)?.index_id, kept.index_id);
     Ok(())
 }
 

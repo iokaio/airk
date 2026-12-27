@@ -859,8 +859,44 @@ pub(in crate::cli) fn receipt(native: &dyn Native, id: &RequestId) -> Result<Sav
 /// The setup that one command asks the service to review.
 pub(in crate::cli) struct SetupChange {
     pub method: ControlMethod,
+    /// Default CLI storage has a shared data root. Only its collection name can vary.
+    pub automatic_collection: bool,
     /// The storage that the index of an existing folder leaves.
     pub from: Option<String>,
+}
+
+/// Draft a free collection in default storage. A retry can change only the
+/// proposed collection, and all attempts are read-only at the original revision.
+/// The index of a removed folder is the person's to purge, so that refusal stays.
+fn draft_default_collection(
+    native: &dyn Native,
+    mut selection: airk_core::catalog_setup::IndexSetupSelection,
+) -> Result<ControlResponse, CliFailure> {
+    const ATTEMPTS: u8 = 8;
+    let suggested = selection.collection.clone();
+    for attempt in 1..=ATTEMPTS {
+        if attempt != 1 {
+            let suffix = format!("-{attempt}");
+            // Collection suggestions contain only ASCII.
+            let prefix = &suggested[..suggested.len().min(64 - suffix.len())];
+            selection.collection = format!("{}{suffix}", prefix.trim_end_matches('-'));
+        }
+        let result = native.ask(ControlMethod::CatalogIndexSetupDraft {
+            selection: selection.clone(),
+        })?;
+        if !matches!(&result, ControlResponse::Failure { code } if matches!(code.as_str(),
+            "index_setup_already_registered" | "index_setup_storage_occupied"))
+        {
+            return Ok(result);
+        }
+        if attempt == ATTEMPTS {
+            let mut failure = refusal(&result);
+            failure.error.message =
+                "AIRK could not find free storage for this name. Choose a different --name.".into();
+            return Err(failure);
+        }
+    }
+    unreachable!("the last storage attempt always returns a result")
 }
 
 /// Preview or apply a new folder, or new storage for an existing one.
@@ -897,9 +933,24 @@ pub(in crate::cli) fn setup(
             (mint(native)?, revision, existing)
         }
     };
-    let SetupChange { method, from } = select(key.clone(), revision)?;
+    let SetupChange {
+        method,
+        from,
+        automatic_collection,
+    } = select(key.clone(), revision)?;
     let from = from.as_deref();
-    let response = native.ask(method)?;
+    let suggested = match &method {
+        ControlMethod::CatalogIndexSetupDraft { selection } if automatic_collection => {
+            Some(selection.collection.clone())
+        }
+        _ => None,
+    };
+    let response = match method {
+        ControlMethod::CatalogIndexSetupDraft { selection } if automatic_collection => {
+            draft_default_collection(native, selection)?
+        }
+        method => native.ask(method)?,
+    };
     let ControlResponse::CatalogIndexSetupDraft {
         draft,
         request_digest,
@@ -932,6 +983,7 @@ pub(in crate::cli) fn setup(
         let text = setup_proposal(
             draft,
             from,
+            suggested.as_deref(),
             &existing,
             likely_omitted.as_ref(),
             size.as_ref(),
@@ -1187,6 +1239,7 @@ fn format_likely_omitted(omitted: &LikelyOmissions) -> String {
 fn setup_proposal(
     draft: &IndexSetupDraft,
     from: Option<&str>,
+    suggested: Option<&str>,
     existing: &[(String, String)],
     likely_omitted: Option<&LikelyOmissions>,
     measured: Option<&Measured>,
@@ -1202,9 +1255,17 @@ fn setup_proposal(
         );
     }
     let mut text = format!(
-        "Add folder {}\n  Path: {}\n  Storage: {to}\n  Watching: {}\n",
+        "Add folder {}\n  Path: {}\n  Storage: {to}\n{}  Watching: {}\n",
         request.name,
         shown_path(&request.registration.root),
+        suggested
+            .filter(|suggested| *suggested != request.registration.collection)
+            .map_or_else(String::new, |taken| {
+                format!(
+                    "  Storage name: {}, because {taken} is already in use\n",
+                    request.registration.collection
+                )
+            }),
         if request.setup_watch { "on" } else { "off" },
     );
     for exclusion in &request.exclusions {

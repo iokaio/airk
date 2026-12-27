@@ -261,7 +261,7 @@ words: index, index a folder, add folder, folder add, approve, first index, inde
 An index is a private, searchable copy of approved text.
 
 1. Open **Admin**, then **Folders**, and select **Add folder**.
-2. Choose the folder. Review its location, exclusions, storage and watching.
+2. Choose the folder. Review its exclusions, storage and watching. AIRK looks for another storage location if its suggestion is in use.
 3. Select **Review folder**, read it, then select **Approve and index**. The review notes overlapping folders and generated files (`airk help generated-files`). Too large? See `airk help folder-size`.
 
 In a terminal, `airk folder add` shows the same review and asks first. Add `--exclude docs/old/` to leave paths out:
@@ -419,7 +419,7 @@ airk index watch off --in Exporter
 airk index watch on --in Exporter
 ```
 
-With watching off, results show when AIRK last checked the folder. In a watched folder on macOS, saved changes can still prompt scans. A plain search shows the age of the last completed check when the watcher cannot account for every later change. Update a folder when you need to:
+With watching off, results show when AIRK last checked the folder. On a Mac, saved changes prompt scans, but AIRK cannot confirm that it saw every change. If the folder is over a watch limit, AIRK checks it from time to time. A plain search shows the age of the last completed check when the watcher cannot account for every later change. Update a folder when you need to:
 
 ```
 airk index refresh --in Exporter --wait
@@ -470,7 +470,7 @@ words: remove folder, delete index, delete usage counts, folder remove, purge, f
 
 Removing a folder and deleting its index are two steps. Neither touches your source files.
 
-**1. Remove the folder.** In **Admin**, then **Folders**, choose the folder, open **Storage and removal** and select **Review removal**. Type the folder's name to confirm. Searches, groups and agents no longer use it. Its index stays on disk.
+**1. Remove the folder.** In **Admin**, then **Folders**, choose the folder, open **Storage and removal** and select **Review removal**. Type the folder's name to confirm. Searches, groups and agents no longer use it. Its index stays on disk, and until you delete it you cannot use the same storage for a new folder.
 
 **2. Delete the stored index.** The folder is now under **Removed folders**. Open it and select **Review and delete**. The review names each storage folder and its size. AIRK then deletes the index and this folder's usage counts. The total of each agent stays. Type the name again to confirm. This cannot be undone, but AIRK can build a new index from your files at any time.
 
@@ -1057,6 +1057,8 @@ Check these in order.
 6. **Is it the agent that sees nothing?** Check that the folder is available to agents: `airk help sharing`.
 
 If all of these are right, try fewer words or `--match exact` with one identifier.
+
+On a Mac, a search may time out while macOS asks for folder access. Answer the question and try again. If you deny access, AIRK keeps any existing index. To update it, allow access in macOS settings, then refresh.
 
 ## ts-agent-no-tools
 action: My agent shows no AIRK tools

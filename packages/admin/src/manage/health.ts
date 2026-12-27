@@ -36,7 +36,30 @@ export type Job = {
   paused: boolean;
   stalled: boolean;
 };
-export type Watching = { on: boolean; polled: boolean; problem: string | null };
+export type Watching = { on: boolean; note: string | null };
+
+/** What the card offers for the state of an index. The card and the watch note both ask here, so the note names no other button. */
+export type NextAction = 'stop' | 'refresh' | 'resume' | 'rebuild' | null;
+export function nextAction(state: Pick<Health, 'job' | 'storageMissing' | 'policyFailed' | 'paused' | 'needsRebuild'>): NextAction {
+  if (state.job?.stoppable) return 'stop';
+  if (state.job || state.storageMissing) return null;
+  if (state.policyFailed) return 'refresh';
+  return state.paused ? 'resume' : state.needsRebuild ? 'rebuild' : 'refresh';
+}
+
+/** `updating` is false while the folder is paused or its index has a problem. The status and the watch state are two reads, so neither proves the system or the time of the other. */
+function watchNote(watch: Rec, freshness: Rec | null, updating: boolean, action: NextAction): string | null {
+  if (watch.enabled !== true) return null;
+  const checks = updating ? ' AIRK checks it from time to time.' : '';
+  // A limit can leave some roots watched. In that case events alone are not enough.
+  if (str(watch.failure)?.endsWith('_limit')) return `AIRK cannot watch all of this folder because it is over a watch limit.${checks}`;
+  if (watch.backend === 'periodic_fallback') return `AIRK cannot watch all of this folder right now.${checks}`;
+  // The watcher reports no failure, but the last check could not account for every later change.
+  if (updating && watch.backend === 'native' && watch.failure === null && freshness?.reason === 'polled' && freshness.state !== 'current') {
+    return `AIRK updates this folder when files change, but it cannot confirm that it saw every change.${action === 'refresh' ? ' Use Refresh now to be sure.' : ''}`;
+  }
+  return null;
+}
 export type Health = {
   tone: Tone;
   label: 'Saving' | 'Ready' | 'Indexing' | 'Updating' | 'Checking' | 'Cleaning up' | 'Recovering' | 'Repairing' | 'Partial index' | 'Partial' | 'Paused' | 'Failed' | 'Unknown';
@@ -89,7 +112,7 @@ const FAILURES: Record<string, string> = {
 };
 const REASONS: Record<string, string> = {
   unwatched: 'Changes since the last refresh are not checked, because watching is off.',
-  polled: 'AIRK checks this folder from time to time.',
+  polled: 'Later changes may be missing.',
   watch_gap: 'AIRK may have missed changes. Refresh to check every file.',
   reconciliation_interrupted: 'The last refresh did not finish. Refresh to try again.',
   reconciliation_pending: 'AIRK has yet to check every file.',
@@ -202,8 +225,17 @@ const policyJobOf = (policyJob: Rec, progress: Rec | null, removalPending: boole
   };
 };
 
-/** `status` is the structured result of the status read, `progress` the reply about work, `policyStatus` the optional `catalog.policy_status` reply when reads are policy-blocked. Null means that it could not be read. */
+/** The state of an index, and what watching adds to it. */
 export function healthOf(status: Rec | null, progress: Rec | null, watch: Rec | null, unread: string, policyStatus: Rec | null = null): Health {
+  const health = stateOf(status, progress, watch, unread, policyStatus), observed = rec(watch?.observation);
+  if (health.watching === null || observed === null) return health;
+  const freshness = rec(status?.freshness), failed = str(freshness?.failure) ?? str(rec(status?.index_error)?.code);
+  const updating = !health.paused && failed === null && freshness?.reason !== 'reconciliation_failed' && rec(status?.source_policy)?.removal_pending !== true;
+  return { ...health, watching: { ...health.watching, note: watchNote(observed, freshness, updating, nextAction(health)) } };
+}
+
+/** `status` is the structured result of the status read, `progress` the reply about work, `policyStatus` the optional `catalog.policy_status` reply when reads are policy-blocked. Null means that it could not be read. */
+function stateOf(status: Rec | null, progress: Rec | null, watch: Rec | null, unread: string, policyStatus: Rec | null): Health {
   const freshness = rec(status?.freshness), problem = rec(status?.index_error), problemCode = str(problem?.code);
   const code = str(freshness?.failure) ?? problemCode;
   const sourcePolicy = rec(status?.source_policy), application = rec(sourcePolicy?.application);
@@ -230,8 +262,8 @@ export function healthOf(status: Rec | null, progress: Rec | null, watch: Rec | 
   const neverFinished = freshness?.reason === 'never_indexed';
   const partialIndex = searchable && neverFinished;
   const completeBefore = searchable && !neverFinished && freshness?.last_reconciled_unix_ms !== null;
-  const watchObserved = rec(watch?.observation), backend = watchObserved?.backend;
-  const watching = watchObserved ? { on: watchObserved.enabled === true, polled: backend === 'periodic_fallback', problem: str(watchObserved.failure) } : null;
+  const watchObserved = rec(watch?.observation);
+  const watching = watchObserved ? { on: watchObserved.enabled === true, note: null } : null;
   const retryCanceled = watchObserved?.automatic_retry_canceled === true;
   const autoRetry = watching?.on === true && !paused && !retryCanceled;
   const inUseReason = autoRetry
@@ -342,7 +374,9 @@ export function healthOf(status: Rec | null, progress: Rec | null, watch: Rec | 
     return say('wait', 'Partial', `Saved changes are not indexed yet.${inUseNote}${cleanupNote}`);
   }
   if (freshness?.reason === 'reconciliation_failed') return say('bad', 'Failed', FAILURES.refresh_failed! + (completeBefore ? ' The previous index is kept.' : '') + cleanupNote);
-  const reason = freshness?.reason === 'files_in_use' ? inUseReason : REASONS[str(freshness?.reason) ?? ''];
+  // Watching was turned on after this status was read, so its reason no longer holds.
+  const nowWatched = freshness?.reason === 'unwatched' && watching?.on === true;
+  const reason = freshness?.reason === 'files_in_use' ? inUseReason : REASONS[nowWatched ? 'polled' : str(freshness?.reason) ?? ''];
   return say(freshness?.reason === 'unwatched' || freshness?.reason === 'polled' ? 'good' : 'wait', freshness?.reason === 'unwatched' || freshness?.reason === 'polled' ? 'Ready' : 'Partial',
     (reason ?? 'AIRK could not confirm that the index matches the saved files.') + cleanupNote);
 }

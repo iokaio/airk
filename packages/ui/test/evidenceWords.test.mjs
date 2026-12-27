@@ -74,6 +74,11 @@ test('a folder with a dated check has calm words: never current, never "changes 
   assert.equal(words.folderFreshnessText(unwatched(EXPORTER, { reason: 'polled' }), NOW), 'Later changes may be missing · last checked 2 min ago');
   assert.equal(words.folderFreshnessText(folder(EXPORTER, 'unknown', { reason: 'watch_gap', last_reconciled_unix_ms: last }), NOW), 'Freshness unknown · some change events were missed · last checked 2 min ago');
   assert.equal(words.folderFreshnessText(folder(EXPORTER, 'unknown', { reason: 'unwatched' }), NOW), 'Freshness unknown · not watched for changes');
+  assert.equal(words.folderFreshnessText(folder(EXPORTER, 'unknown', { reason: 'polled' }), NOW), 'Freshness unknown · later changes may be missing');
+  // A refresh that has just finished accounts for the saved files, so the line does not doubt it.
+  assert.equal(words.folderFreshnessText(folder(EXPORTER, 'current', { reason: 'polled', last_reconciled_unix_ms: NOW - 20_000 }), NOW), 'Index current · last checked just now');
+  assert.equal(words.folderFreshnessText(folder(EXPORTER, 'current', { reason: 'unwatched', last_reconciled_unix_ms: NOW - 20_000 }), NOW), 'Index current · not watched for changes · last checked just now');
+  assert.equal(words.folderFreshnessText(folder(EXPORTER, 'changes_detected', { reason: 'polled', changes: 3 }), NOW), '3 changes detected · later changes may be missing');
 
   // Copied text is read later: it has the time of the check, in UTC, and no "2 min ago".
   assert.deepEqual(words.datedSince(status('unknown', [unwatched(EXPORTER), unwatched(SPECS, { last_reconciled_unix_ms: NOW - 3 * HOUR })])), { at: NOW - 3 * HOUR, several: true, off: true });

@@ -19,7 +19,7 @@ use airk_core::{
     generated_files::{GeneratedFilesState, GeneratedFilesStatus},
     identity::{Incarnation, Sha256Digest},
     index_catalog::{IndexId, RemovedIndexData},
-    index_freshness::{FolderFreshness, FreshnessReason},
+    index_freshness::{FolderFreshness, FreshnessReason, IndexFreshness},
     read_attempt::ReadAttemptBudget,
     service::{
         ControlMethod, ControlResponse, JobKind, JobRecord, JobState, ManagementRetry, RequestKey,
@@ -30,6 +30,7 @@ use airk_core::{
     },
     service_progress::{ProgressObservation, WorkActivity, WorkPhase, WorkProgress},
     service_resources::{WORKER_START_EXHAUSTED, WORKER_START_EXHAUSTED_MESSAGE},
+    service_watch::{WatchBackend, WatchFailure, WatchObservation},
     size_exclusions::SizeLimit,
     source_policy::{LeftOutFolder, LeftOutForSize, largest_first},
 };
@@ -400,6 +401,58 @@ fn keep(failure: CliFailure, rows: Vec<Value>) -> CliFailure {
     }
 }
 
+/// What watching adds to the status of a folder. The status and the watch
+/// state are two reads, so neither proves the system or the time of the other.
+/// `updating` is false while the folder is paused or its index has a problem.
+fn watch_note(
+    watch: &WatchObservation,
+    freshness: Option<&FolderFreshness>,
+    updating: bool,
+    working: bool,
+) -> Option<String> {
+    if !watch.enabled {
+        return None;
+    }
+    let limited = |fact: &str| {
+        let checks = if updating {
+            " AIRK checks it from time to time."
+        } else {
+            ""
+        };
+        Some(format!("{fact}{checks}"))
+    };
+    if matches!(
+        watch.failure,
+        Some(
+            WatchFailure::RootLimit
+                | WatchFailure::ProjectDirectoryLimit
+                | WatchFailure::GlobalDirectoryLimit
+                | WatchFailure::ProjectPathBytesLimit
+                | WatchFailure::GlobalPathBytesLimit
+                | WatchFailure::ScanEntryLimit
+                | WatchFailure::DepthLimit
+                | WatchFailure::PathLengthLimit
+        )
+    ) {
+        return limited("AIRK cannot watch all of this folder because it is over a watch limit.");
+    }
+    if watch.backend == WatchBackend::PeriodicFallback {
+        return limited("AIRK cannot watch all of this folder right now.");
+    }
+    // The watcher reports no failure, but the last check could not account for
+    // every later change.
+    let unproved = freshness.is_some_and(|folder| {
+        folder.reason == Some(FreshnessReason::Polled) && folder.state != IndexFreshness::Current
+    });
+    (updating && unproved && watch.backend == WatchBackend::Native && watch.failure.is_none())
+        .then(|| {
+            format!(
+                "AIRK updates this folder when files change, but it cannot confirm that it saw every change.{}",
+                if working { "" } else { " Refresh this folder to be sure." }
+            )
+        })
+}
+
 fn status_row(
     native: &dyn Native,
     folder: &Folder,
@@ -435,9 +488,16 @@ fn status_row(
     // The same words as in the replies to reads, with the changed files.
     let parsed_freshness =
         serde_json::from_value::<FolderFreshness>(status["freshness"].clone()).ok();
-    let freshness = parsed_freshness
-        .as_ref()
-        .map_or_else(|| word("/freshness/state"), folder_freshness_text);
+    let freshness = parsed_freshness.clone().map_or_else(
+        || word("/freshness/state"),
+        |mut folder| {
+            // Watching was turned on after this status was read.
+            if watch.enabled && folder.reason == Some(FreshnessReason::Unwatched) {
+                folder.reason = Some(FreshnessReason::Polled);
+            }
+            folder_freshness_text(&folder)
+        },
+    );
     let fresh_observation = observation.as_deref().filter(|obs| {
         obs.worker.fencing_generation == obs.current_fencing_generation
             && obs.job.fencing_generation == obs.worker.fencing_generation
@@ -458,9 +518,9 @@ fn status_row(
         && parsed_freshness
             .as_ref()
             .is_some_and(|folder| folder.reason == Some(FreshnessReason::NeverIndexed));
-    let freshness_refreshing = parsed_freshness.as_ref().is_some_and(|folder| {
-        folder.state == airk_core::index_freshness::IndexFreshness::Refreshing
-    });
+    let freshness_refreshing = parsed_freshness
+        .as_ref()
+        .is_some_and(|folder| folder.state == IndexFreshness::Refreshing);
     let policy_blocked = !available
         && (status.pointer("/index_error/code").and_then(Value::as_str)
             == Some("source_policy_unavailable")
@@ -565,6 +625,16 @@ fn status_row(
         index_line,
         if watch.enabled { "on" } else { "off" },
     );
+    let updating = *project_paused != Some(true)
+        && !removal_pending
+        && !status["index_error"]["code"].is_string()
+        && parsed_freshness.as_ref().is_none_or(|folder| {
+            folder.failure.is_none() && folder.reason != Some(FreshnessReason::ReconciliationFailed)
+        });
+    let working = running_observation.is_some() || pending_job.is_some() || !queued_jobs.is_empty();
+    if let Some(note) = watch_note(watch, parsed_freshness.as_ref(), updating, working) {
+        line.push_str(&format!("  {note}\n"));
+    }
     if *project_paused == Some(true) {
         line.push_str("  Indexing: paused\n");
     }

@@ -49,6 +49,9 @@ pub fn refusal_guidance(code: &str) -> Option<&'static str> {
         "index_setup_storage_occupied" => {
             "The storage folder already holds other files. Choose an empty or new folder."
         }
+        "index_setup_already_registered" => {
+            "This storage folder already belongs to an indexed folder. Choose a different one."
+        }
         "index_move_same_storage" => "The index is already in this folder.",
         "index_move_busy" => {
             "Another change to this folder is not finished. After a move, wait until the new index is complete and AIRK has deleted the old one. Then try again."

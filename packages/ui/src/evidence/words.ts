@@ -72,7 +72,7 @@ export function emptyText(what: 'match' | 'evidence', total: ResultTotal | null,
 }
 
 const REASONS: Record<FreshnessReason, string> = {
-  never_indexed: 'never indexed', unwatched: 'not watched for changes', polled: 'checked at intervals',
+  never_indexed: 'never indexed', unwatched: 'not watched for changes', polled: 'later changes may be missing',
   watch_gap: 'some change events were missed', reconciliation_failed: 'the last check failed',
   reconciliation_interrupted: 'the last check was interrupted', reconciliation_pending: 'the first check is still due',
   paused: 'indexing is paused', files_in_use: 'some files are in use by another program', evidence_unavailable: 'the last check cannot be read',
@@ -190,7 +190,8 @@ function shortDuration(ms: number): string {
 export function folderFreshnessText(folder: FolderFreshness, now: number): string {
   const parts = dated(folder) ? [DATED[folder.reason as keyof typeof DATED]]
     : [typeof folder.changes !== 'number' ? STATES[folder.state] ?? 'Freshness unknown' : `${plural(folder.changes, 'change')} detected`];
-  if (folder.reason && !dated(folder)) parts.push(REASONS[folder.reason] ?? 'reason unknown');
+  // A check that has just finished accounts for the saved files, also where watching cannot prove it later.
+  if (folder.reason && !dated(folder) && !(folder.state === 'current' && folder.reason === 'polled')) parts.push(REASONS[folder.reason] ?? 'reason unknown');
   if (folder.describes === 'folder' && typeof folder.last_reconciled_unix_ms === 'number') parts.push(`last checked ${ago(folder.last_reconciled_unix_ms, now)}`);
   if (folder.job) {
     const job = folder.job;

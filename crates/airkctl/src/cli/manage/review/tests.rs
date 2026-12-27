@@ -831,6 +831,7 @@ fn add_folder(native: &Library, step: Step, watch: bool) -> (Outcome, Option<Ind
             }
             asked.replace(Some(draft));
             Ok(SetupChange {
+                automatic_collection: false,
                 method: ControlMethod::CatalogIndexSetupDraft { selection },
                 from: None,
             })
@@ -895,6 +896,194 @@ fn a_new_folder_is_reviewed_and_then_added() {
         1,
         "only a review measures, never an apply"
     );
+}
+
+/// A service that refuses some collections and drafts every other one.
+struct Storage {
+    library: Library,
+    refused: std::cell::Cell<&'static [(&'static str, &'static str)]>,
+    asked: std::cell::RefCell<Vec<IndexSetupSelection>>,
+}
+
+impl Native for Storage {
+    fn ask_until(&self, method: ControlMethod, until: Option<Instant>) -> Reply {
+        if let ControlMethod::CatalogIndexSetupDraft { selection } = method {
+            let draft = rebuilt(&selection, true);
+            let refused = (self.refused.get().iter())
+                .find(|(collection, _)| *collection == selection.collection);
+            self.asked.borrow_mut().push(selection);
+            return Ok(match refused {
+                Some((_, code)) => ControlResponse::Failure {
+                    code: (*code).into(),
+                },
+                None => ControlResponse::CatalogIndexSetupDraft {
+                    request_digest: draft.request.identity().unwrap(),
+                    draft,
+                    likely_omitted: None,
+                },
+            });
+        }
+        self.library.ask_until(method, until)
+    }
+}
+
+impl Storage {
+    fn refusing(refused: &'static [(&'static str, &'static str)]) -> Self {
+        Self {
+            library: Library::new().script(
+                "catalog_index_setup_measure",
+                [Ok(ControlResponse::Failure {
+                    code: "index_setup_measure_unavailable".into(),
+                })],
+            ),
+            refused: std::cell::Cell::new(refused),
+            asked: std::cell::RefCell::new(Vec::new()),
+        }
+    }
+
+    /// `airk folder add work --name "AIRK click test"`. With `--storage` the
+    /// collection is not automatic.
+    fn add(&self, step: Step, automatic_collection: bool) -> Outcome {
+        setup(
+            self,
+            &Change {
+                command: "folder add",
+                typed: json!({"name": "AIRK click test", "path": absolute("work")}),
+            },
+            step,
+            &mut Terminal {
+                input: &mut std::io::empty(),
+                output: &mut Vec::new(),
+            },
+            |key, revision| {
+                let mut selection = select(key, revision);
+                selection.name = "AIRK click test".into();
+                selection.collection = "airk-click-test".into();
+                Ok(SetupChange {
+                    method: ControlMethod::CatalogIndexSetupDraft { selection },
+                    automatic_collection,
+                    from: None,
+                })
+            },
+        )
+    }
+
+    fn asked(&self) -> Vec<String> {
+        (self.asked.borrow_mut().drain(..))
+            .map(|selection| selection.collection)
+            .collect()
+    }
+}
+
+const RETAINED: &str = "The storage folder still holds the index of a removed folder. Delete that index with 'airk index purge', or choose another folder.";
+
+#[test]
+fn default_storage_drafts_a_free_collection_and_apply_refuses_to_choose_again() {
+    for (code, explained) in [
+        (
+            "index_setup_storage_occupied",
+            "The storage folder already holds other files. Choose an empty or new folder.",
+        ),
+        (
+            "index_setup_already_registered",
+            "This storage folder already belongs to an indexed folder. Choose a different one.",
+        ),
+    ] {
+        let taken: &'static [(&str, &str)] = match code {
+            "index_setup_storage_occupied" => {
+                &[("airk-click-test", "index_setup_storage_occupied")]
+            }
+            _ => &[("airk-click-test", "index_setup_already_registered")],
+        };
+        let service = Storage::refusing(taken);
+        let explicit = service.add(Step::Preview, false).err().unwrap();
+        assert_eq!(explicit.error.code, code);
+        assert_eq!(explicit.error.message, explained);
+        assert_eq!(service.asked(), ["airk-click-test"]);
+
+        let shown = service.add(Step::Preview, true).unwrap();
+        assert!(
+            shown.text.contains(
+                "\n  Storage name: airk-click-test-2, because airk-click-test is already in use\n"
+            ),
+            "{}",
+            shown.text
+        );
+        let document = data(Ok(shown));
+        assert_eq!(
+            document["draft"]["request"]["registration"]["collection"],
+            "airk-click-test-2"
+        );
+        let attempts = service.asked.borrow_mut().drain(..).collect::<Vec<_>>();
+        assert_eq!(attempts.len(), 2);
+        assert_eq!(attempts[0].collection, "airk-click-test");
+        let mut expected = attempts[0].clone();
+        expected.collection = "airk-click-test-2".into();
+        assert_eq!(attempts[1], expected);
+        assert_eq!(service.library.count("catalog_index_setup_apply"), 0);
+
+        // If a formerly occupied path has freed up, Apply cannot switch to it.
+        service.refused.set(&[]);
+        let id = document["request_id"].as_str().unwrap();
+        assert_eq!(
+            refusal_of(service.add(apply_step(id, None), true)).1,
+            "review_changed"
+        );
+        assert_eq!(service.library.count("catalog_index_setup_apply"), 0);
+
+        // The original reviewed choice still applies if it is still the first free one.
+        service.refused.set(taken);
+        assert!(service.add(apply_step(id, None), true).is_ok());
+        assert_eq!(service.library.count("catalog_index_setup_apply"), 1);
+        assert_eq!(
+            service.library.changes.borrow().last().unwrap()["catalog_index_setup_apply"]["draft"]
+                ["request"]["registration"]["collection"],
+            "airk-click-test-2"
+        );
+    }
+}
+
+/// The person decides about the index of a removed folder. AIRK names it and
+/// how to delete it, also when it chose the storage itself.
+#[test]
+fn storage_with_the_index_of_a_removed_folder_is_never_passed_over() {
+    let first: &'static [(&str, &str)] = &[("airk-click-test", "index_setup_storage_retained")];
+    let second: &'static [(&str, &str)] = &[
+        ("airk-click-test", "index_setup_storage_occupied"),
+        ("airk-click-test-2", "index_setup_storage_retained"),
+    ];
+    for (refused, automatic, asked) in [
+        (first, true, &["airk-click-test"][..]),
+        (first, false, &["airk-click-test"][..]),
+        (second, true, &["airk-click-test", "airk-click-test-2"][..]),
+    ] {
+        let service = Storage::refusing(refused);
+        let failure = service.add(Step::Preview, automatic).err().unwrap();
+        assert_eq!(failure.error.code, "index_setup_storage_retained");
+        assert_eq!(failure.error.message, RETAINED);
+        assert_eq!(service.asked(), asked);
+        assert_eq!(service.library.count("catalog_index_setup_apply"), 0);
+    }
+}
+
+#[test]
+fn free_default_storage_is_looked_for_eight_times() {
+    let service = Storage::refusing(&[
+        ("airk-click-test", "index_setup_already_registered"),
+        ("airk-click-test-2", "index_setup_storage_occupied"),
+        ("airk-click-test-3", "index_setup_storage_occupied"),
+        ("airk-click-test-4", "index_setup_storage_occupied"),
+        ("airk-click-test-5", "index_setup_storage_occupied"),
+        ("airk-click-test-6", "index_setup_storage_occupied"),
+        ("airk-click-test-7", "index_setup_storage_occupied"),
+        ("airk-click-test-8", "index_setup_storage_occupied"),
+    ]);
+    let failure = service.add(Step::Preview, true).err().unwrap();
+    assert_eq!(
+        failure.error.message,
+        "AIRK could not find free storage for this name. Choose a different --name."
+    );
+    assert_eq!(service.asked().len(), 8);
 }
 
 #[test]
@@ -1160,6 +1349,7 @@ fn setup_proposal_names_overlapping_added_folders() {
     let same = setup_proposal(
         &make(r"D:/Long Folder/Trip/"),
         None,
+        None,
         &existing,
         None,
         None,
@@ -1172,6 +1362,7 @@ fn setup_proposal_names_overlapping_added_folders() {
     let case_different = setup_proposal(
         &make(r"d:/long folder/trip/"),
         None,
+        None,
         &existing,
         None,
         None,
@@ -1183,6 +1374,7 @@ fn setup_proposal_names_overlapping_added_folders() {
     );
     let parent = setup_proposal(
         &make(r"D:\Long Folder"),
+        None,
         None,
         &existing,
         None,
@@ -1198,6 +1390,7 @@ fn setup_proposal_names_overlapping_added_folders() {
     let child = setup_proposal(
         &make(r"D:\Long Folder\Trip\notes"),
         None,
+        None,
         &existing,
         None,
         None,
@@ -1210,6 +1403,7 @@ fn setup_proposal_names_overlapping_added_folders() {
     let separate = setup_proposal(
         &make(r"D:\Other"),
         None,
+        None,
         &existing,
         None,
         None,
@@ -1220,6 +1414,7 @@ fn setup_proposal_names_overlapping_added_folders() {
     // F7-B3-9: `airk folder add` prints likely left-out files and skipped links.
     let with_links = setup_proposal(
         &make(r"D:\Other"),
+        None,
         None,
         &[],
         Some(&LikelyOmissions::Complete {
@@ -1246,6 +1441,7 @@ fn setup_proposal_names_overlapping_added_folders() {
     );
     let zero_with_one_link = setup_proposal(
         &make(r"D:\Other"),
+        None,
         None,
         &[],
         Some(&LikelyOmissions::Complete {

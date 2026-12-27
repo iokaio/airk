@@ -258,6 +258,24 @@ fn no_retained_index(db: &Connection, request: &IndexSetupRequest) -> Result<()>
     ensure!(!retained, IndexSetupConflict::RetainedStorage);
     Ok(())
 }
+/// One folder with one storage place and collection is one index. A move keeps
+/// its index and has its own check.
+fn no_saved_binding(db: &Connection, request: &IndexSetupRequest) -> Result<()> {
+    let binding = request.registration.binding.to_string();
+    let occupied: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM index_definitions WHERE legacy_binding=?1 OR id=?2)",
+        params![binding, setup_index_id(request)?.to_string()],
+        |row| row.get(0),
+    )?;
+    ensure!(!occupied, IndexSetupConflict::ExistingIndex);
+    let existing: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE binding=?1)",
+        [binding],
+        |row| row.get(0),
+    )?;
+    ensure!(!existing, IndexSetupConflict::ExistingRegistration);
+    Ok(())
+}
 /// An index and the parts of it that a move takes along.
 pub struct MovedIndex {
     pub name: String,
@@ -640,7 +658,11 @@ impl ServiceRegistry {
 
     /// Early storage review. The reservation repeats this under its write lock.
     pub fn preflight_index_setup_storage(&self, request: &IndexSetupRequest) -> Result<()> {
-        no_retained_index(&self.connection, request)
+        no_retained_index(&self.connection, request)?;
+        if request.moves.is_none() {
+            no_saved_binding(&self.connection, request)?;
+        }
+        Ok(())
     }
 
     /// Reserve both the legacy storage binding and its new library identity in
@@ -709,21 +731,7 @@ impl ServiceRegistry {
             let index = check_move(tx, request, moves)?;
             (index.source_ids, index.generated_files)
         } else {
-            let occupied: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM index_definitions WHERE legacy_binding=?1 OR id=?2)",
-                params![
-                    request.registration.binding.to_string(),
-                    setup_index_id(request)?.to_string()
-                ],
-                |row| row.get(0),
-            )?;
-            ensure!(!occupied, IndexSetupConflict::ExistingIndex);
-            let existing: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM projects WHERE binding=?1)",
-                [request.registration.binding.to_string()],
-                |row| row.get(0),
-            )?;
-            ensure!(!existing, IndexSetupConflict::ExistingRegistration);
+            no_saved_binding(tx, request)?;
             (setup_source_ids(request)?, None)
         };
         let source_revision = request.starting_source_revision();

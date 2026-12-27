@@ -57,6 +57,160 @@ fn watching(index: &str, enabled: bool) -> Reply {
     })
 }
 
+/// The text of `airk index status` for one folder in each combined state. The
+/// status, the work and the watch state are three reads.
+#[test]
+fn the_watch_note_fits_the_state_of_the_folder() {
+    const LIMIT: &str = "AIRK cannot watch all of this folder because it is over a watch limit.";
+    const NOW: &str = "AIRK cannot watch all of this folder right now.";
+    const NATIVE: &str = "AIRK updates this folder when files change, but it cannot confirm that it saw every change.";
+    let checks = |fact: &str| Some(format!("{fact} AIRK checks it from time to time."));
+    let refresh = || Some(format!("{NATIVE} Refresh this folder to be sure."));
+    let limit = (
+        WatchBackend::Native,
+        Some(WatchFailure::ProjectDirectoryLimit),
+    );
+    let fallback = (
+        WatchBackend::PeriodicFallback,
+        Some(WatchFailure::BackendUnavailable),
+    );
+    let native = (WatchBackend::Native, None);
+    let polled = json!({"state": "unknown", "reason": "polled", "last_reconciled_unix_ms": 5});
+    let damaged = json!({"state": "unknown", "reason": "polled", "failure": "index_damaged"});
+    let failed = json!({"state": "unknown", "reason": "reconciliation_failed"});
+    let current = json!({"state": "current", "reason": "polled"});
+    let unwatched =
+        json!({"state": "unknown", "reason": "unwatched", "last_reconciled_unix_ms": 5});
+    let known = json!({"state": "current"});
+    // The words, the freshness, paused, waiting jobs, the watcher, the note.
+    for (name, freshness, paused, jobs, (enabled, (backend, failure)), note) in [
+        ("watched", &polled, false, 0, (true, native), refresh()),
+        (
+            "over a limit",
+            &polled,
+            false,
+            0,
+            (true, limit),
+            checks(LIMIT),
+        ),
+        ("fallback", &polled, false, 0, (true, fallback), checks(NOW)),
+        ("paused", &polled, true, 0, (true, native), None),
+        (
+            "paused limit",
+            &polled,
+            true,
+            0,
+            (true, limit),
+            Some(LIMIT.into()),
+        ),
+        (
+            "paused fallback",
+            &polled,
+            true,
+            0,
+            (true, fallback),
+            Some(NOW.into()),
+        ),
+        ("damaged", &damaged, false, 0, (true, native), None),
+        (
+            "damaged limit",
+            &damaged,
+            false,
+            0,
+            (true, limit),
+            Some(LIMIT.into()),
+        ),
+        (
+            "last check failed",
+            &failed,
+            false,
+            0,
+            (true, limit),
+            Some(LIMIT.into()),
+        ),
+        ("just refreshed", &current, false, 0, (true, native), None),
+        (
+            "just refreshed limit",
+            &current,
+            false,
+            0,
+            (true, limit),
+            checks(LIMIT),
+        ),
+        (
+            "work waits",
+            &polled,
+            false,
+            1,
+            (true, native),
+            Some(NATIVE.into()),
+        ),
+        (
+            "off since the status",
+            &polled,
+            false,
+            0,
+            (false, native),
+            None,
+        ),
+        (
+            "on since the status",
+            &unwatched,
+            false,
+            0,
+            (true, native),
+            None,
+        ),
+        ("off", &unwatched, false, 0, (false, native), None),
+        (
+            "every change was seen",
+            &known,
+            false,
+            0,
+            (true, native),
+            None,
+        ),
+    ] {
+        let mut document = index_document(3);
+        document["freshness"] =
+            json!({"index_id": DOCS, "describes": "folder", "checked_unix_ms": 120_005});
+        for (key, value) in freshness.as_object().unwrap() {
+            document["freshness"][key] = value.clone();
+        }
+        let mut observation = watch(enabled);
+        (observation.backend, observation.failure) = (backend, failure);
+        let native = Library::new()
+            .script("index_status", [tool(document.clone())])
+            .script("progress", [progress(DOCS, paused, jobs)])
+            .script(
+                "watch",
+                [Ok(ControlResponse::Watch {
+                    project: binding(DOCS),
+                    observation,
+                })],
+            );
+        let library = Catalog::read(&native).unwrap();
+        let docs = library.entry(library.by_id(DOCS.parse().unwrap()).unwrap());
+        let (row, text) = status_row(&native, &docs, &attempt()).unwrap();
+        let said = (text.lines())
+            .map(str::trim)
+            .filter(|line| line.starts_with("AIRK "))
+            .collect::<Vec<_>>();
+        assert_eq!(said, note.iter().collect::<Vec<_>>(), "{name}: {text}");
+        assert_eq!(text.contains("Indexing: paused"), paused, "{name}: {text}");
+        // Only the text says that watching is on now. The document is what the service sent.
+        assert_eq!(row["index_status"], document, "{name}");
+        let dated = match name {
+            "off" => "  Freshness: last checked 2 min ago, watching off\n",
+            "on since the status" => {
+                "  Freshness: last checked 2 min ago, later changes may be missing\n"
+            }
+            _ => "  Freshness: ",
+        };
+        assert!(text.contains(dated), "{name}: {text}");
+    }
+}
+
 /// The status document names at most 16 folders. The text says all of them, and
 /// how the user can choose others.
 #[test]

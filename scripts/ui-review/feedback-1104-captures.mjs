@@ -118,7 +118,7 @@ for (const host of ['browser', 'editor']) {
     if (subset !== 'help') await captureEvidence(browser, host);
     for (const topic of correction ? ['index-watching'] : ['indexing', 'index-watching', 'ts-stale']) {
       await admin(browser, host, 'help-' + topic, '/admin/help/' + topic, async (_steps, user) => {
-        const phrase = correction ? 'In a watched folder on macOS, saved changes can still prompt scans.' : 'airk index refresh';
+        const phrase = correction ? 'On a Mac, saved changes prompt scans, but AIRK cannot confirm that it saw every change.' : 'airk index refresh';
         await user.see(text(phrase));
         await browser.evaluate(`(() => {
           const target = [...document.querySelectorAll(${correction ? "'p'" : "'pre'"})].find(element => element.innerText.includes(${JSON.stringify(phrase)}));

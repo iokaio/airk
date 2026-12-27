@@ -9,7 +9,7 @@ import { build } from 'esbuild';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const built = await build({ absWorkingDir: root, stdin: { contents: "export * from './src/manage/health'; export { AUTOMATIC_VERIFY_KIND, BLOCKING_JOB_KINDS, blockingJobLabel, failureOf, READ_ONLY_JOB_KINDS } from './src/manage/native';", resolveDir: root }, bundle: true, write: false, format: 'esm', platform: 'node' });
-const { healthOf, healthLine, progressText, failureOf, BLOCKING_JOB_KINDS, AUTOMATIC_VERIFY_KIND, blockingJobLabel, READ_ONLY_JOB_KINDS } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
+const { healthOf, nextAction, healthLine, progressText, failureOf, BLOCKING_JOB_KINDS, AUTOMATIC_VERIFY_KIND, blockingJobLabel, READ_ONLY_JOB_KINDS } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 const sharedJobKinds = JSON.parse(readFileSync(new URL('../../../crates/airk-core/src/blocking_job_kinds.json', import.meta.url), 'utf8'));
 
 const UNREAD = 'AIRK could not read the state of this index.';
@@ -882,4 +882,43 @@ test('a rebuild waiting for its source, a terminal refusal and a published rebui
   }, null, UNREAD);
   assert.equal(rebuilt.label, 'Ready');
   assert.equal(rebuilt.searchable, true);
+});
+
+test('the watch note fits the state of the folder and the button that its card shows', () => {
+  const NATIVE = 'AIRK updates this folder when files change, but it cannot confirm that it saw every change.';
+  const REFRESH = `${NATIVE} Use Refresh now to be sure.`;
+  const LIMIT = 'AIRK cannot watch all of this folder because it is over a watch limit.', NOW = 'AIRK cannot watch all of this folder right now.', CHECKS = ' AIRK checks it from time to time.';
+  const polled = { state: 'unknown', reason: 'polled' }, native = { enabled: true, backend: 'native', failure: null };
+  const limit = { enabled: true, backend: 'native', failure: 'project_directory_limit' }, fallback = { enabled: true, backend: 'periodic_fallback', failure: 'backend_unavailable' };
+  const old = { state: 'unknown', reason: 'reconciliation_failed', failure: 'source_unavailable' };
+  for (const [name, status, progress, watch, action, text, note] of [
+    ['watched', indexed(polled), null, native, 'refresh', 'Later changes may be missing.', REFRESH],
+    ['over a limit', indexed(polled), null, limit, 'refresh', 'Later changes may be missing.', LIMIT + CHECKS],
+    ['fallback', indexed(polled), null, fallback, 'refresh', 'Later changes may be missing.', NOW + CHECKS],
+    ['paused', indexed(polled), { project_paused: true }, native, 'resume', 'Indexing is paused. Searches use the last index.', null],
+    ['paused over a limit', indexed(polled), { project_paused: true }, limit, 'resume', 'Indexing is paused. Searches use the last index.', LIMIT],
+    ['paused fallback', indexed(polled), { project_paused: true }, fallback, 'resume', 'Indexing is paused. Searches use the last index.', NOW],
+    ['damaged', indexed({ ...polled, failure: 'index_damaged' }), null, native, 'rebuild', 'The index is damaged. Rebuild it. The previous index is kept.', null],
+    ['damaged over a limit', indexed({ ...polled, failure: 'index_damaged' }), null, limit, 'rebuild', 'The index is damaged. Rebuild it. The previous index is kept.', LIMIT],
+    ['old format', indexed(polled, { index_error: { code: 'index_old_format' } }), null, fallback, 'rebuild', 'An earlier version of AIRK made this index. Rebuild it. The previous index is kept.', NOW],
+    ['storage is gone', missing(polled, { index_error: { code: 'rebuild_index_storage_missing', message: 'The index files are gone.' } }), null, native, null, 'The index files are gone.', null],
+    ['the folder cannot be opened', indexed(old), null, limit, 'refresh', /AIRK cannot open this folder/, LIMIT],
+    ['damaged and paused', indexed({ ...polled, failure: 'index_damaged' }), { project_paused: true }, native, 'resume', 'Indexing is paused. Searches use the last index.', null],
+    ['just refreshed', indexed({ state: 'current', reason: 'polled' }), null, native, 'refresh', 'The index matches the saved files.', null],
+    ['just refreshed over a limit', indexed({ state: 'current', reason: 'polled' }), null, limit, 'refresh', 'The index matches the saved files.', LIMIT + CHECKS],
+    ['indexing', indexed(polled), running('reconcile'), native, 'stop', /AIRK is indexing saved changes/, NATIVE],
+    ['checking', indexed(polled), running('verify'), native, null, 'AIRK is checking this index.', NATIVE],
+    // The two reads may differ in time: a limit has just cleared, or watching has just been switched.
+    ['a limit has cleared since the status', indexed(polled), null, native, 'refresh', 'Later changes may be missing.', REFRESH],
+    ['watching is on since the status', indexed({ state: 'unknown', reason: 'unwatched' }), null, native, 'refresh', 'Later changes may be missing.', null],
+    ['watching is off since the status', indexed(polled), null, { ...native, enabled: false }, 'refresh', 'Later changes may be missing.', null],
+    ['watching is off', indexed({ state: 'unknown', reason: 'unwatched' }), null, { ...native, enabled: false }, 'refresh', 'Changes since the last refresh are not checked, because watching is off.', null],
+    ['every change was seen', indexed({ state: 'current' }), null, native, 'refresh', 'The index matches the saved files.', null],
+  ]) {
+    const health = healthOf(status, progress, { observation: watch }, UNREAD);
+    if (text instanceof RegExp) assert.match(health.text, text, name); else assert.equal(health.text, text, name);
+    assert.equal(health.watching.note, note, name);
+    assert.equal(nextAction(health), action, name);
+    assert.doesNotMatch(health.watching.note ?? '', /Mac|Windows|Linux/, name);
+  }
 });

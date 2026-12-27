@@ -338,7 +338,8 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
             vec![
                 "**Freshness unknown.**",
                 "That check dates the results for one minute after it ends.",
-                "In a watched folder on macOS, saved changes can still prompt scans.",
+                "On a Mac, saved changes prompt scans, but AIRK cannot confirm that it saw every change.",
+                "If the folder is over a watch limit, AIRK checks it from time to time.",
             ],
         ),
         (

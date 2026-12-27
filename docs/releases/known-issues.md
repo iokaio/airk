@@ -150,6 +150,14 @@ On Windows, if the original state folder is gone and you know this installation'
 
 ## Folders and indexes
 
+### A Mac permission question can make a folder read time out
+
+**Affects:** macOS. A search can say "The service is busy. Try again." while macOS is asking for access to a protected folder such as Documents. Other folders can still answer.
+
+**Workaround.** Answer the macOS question, then try the search again. If you deny access, AIRK keeps any existing index and cannot refresh the protected folder. To update the index, allow access in macOS settings, then refresh.
+
+**Status.** Open in 1.10.4.
+
 ### A watched folder that you delete, move or rename leaves AIRK
 
 When the folder is gone but the folder above it is still there, AIRK removes it from the library within seconds and deletes its index. Its exclusions and sharing choices go with it. Your files are not touched. A disconnected drive does not count as deleted.

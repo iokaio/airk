@@ -35,6 +35,24 @@ revision, `index_setup_storage_occupied` means occupied storage,
 removed folder, and `index_setup_already_registered` means an existing identity or registration for
 the requested binding. Draft retains its path and alias refusal codes.
 
+Draft and Apply ask the same two questions about storage, in this order: does
+it hold a retained index (`index_setup_storage_retained`), and does an index or
+registration already have this binding (`index_setup_already_registered`)? The
+reservation asks both again in its write transaction. A move keeps its index
+and has its own check instead of the second question. So one source can have
+several indexes, each with storage or a collection of its own.
+
+When AIRK chose the storage, Add Folder may answer
+`index_setup_already_registered` and `index_setup_storage_occupied` with a
+different automatic location in a new read-only Draft at the same catalog
+revision, up to eight Drafts in total. Admin changes both the storage folder
+and the collection. The CLI changes the collection inside its default data root
+and its text names the changed one. `index_setup_storage_retained` always ends
+the search, for the first location and for a later one: the person decides
+whether to purge that index. An explicit storage path is reviewed once. Apply
+checks only the exact reviewed location and leaves an existing receipt tied to
+its original request.
+
 A source policy names the canonical source folders of its index and stays after
 its last exclusion or choice about generated files is taken back. Adding or removing a source folder of such an
 index is refused with `source_folders_fixed_by_exclusion`, and nothing changes.

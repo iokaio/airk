@@ -17,6 +17,9 @@ Not yet published
 
 ## Folders and indexing
 
+- AIRK Management and `airk index status` now say when AIRK updates a watched folder but cannot confirm that it saw every change, as on a Mac. A folder over a watch limit has its own message.
+- **Add folder** and `airk folder add` look for another automatic index location if the one suggested by the name is already in use. The review shows the location before you approve. If the suggested location still holds the index of a removed folder, AIRK says so and does not choose another.
+- If a folder has exclusions and AIRK cannot read the Git files of one of its subfolders, a refresh now keeps the previous index and says why. Before, the refresh could remove that subfolder from the index.
 - **Rebuild** now works for an index whose files or saved selection are damaged or partly missing. AIRK verifies the folder's saved settings first and keeps its exclusions, limits and additional folders. If it cannot verify them, it changes nothing and says why. If the whole index folder is gone, remove the folder and add it again with a new name; see [known issues](known-issues.md#rebuild-cannot-restore-an-entire-missing-index-folder).
 - Git worktrees and submodules can now be indexed with exclusions, including worktrees of a bare repository and folders inside a worktree. If AIRK cannot use a Git folder, it says whether a link is broken, the layout is not supported, or the files could not be read at that moment.
 - When you search or read while AIRK saves a change to folders or access, it says so and asks you to try again. Before, it could say that your locations were no longer available. If an agent is already reading over HTTP when the change is saved, the reply can still end without a message; see [known issues](known-issues.md#an-agents-read-over-http-can-end-without-a-reply-while-airk-saves-a-folder-change).
@@ -40,5 +43,7 @@ Not yet published
 An ordinary upgrade from AIRK 1.10 keeps your folders, indexes and settings. If you use AIRK 1.9, follow the [upgrade instructions](release-1.10.0.md#install-or-upgrade).
 
 ## Known issues
+
+- A [Mac permission question can make a folder read time out](known-issues.md#a-mac-permission-question-can-make-a-folder-read-time-out).
 
 See [known issues](known-issues.md).

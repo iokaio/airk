@@ -11,12 +11,12 @@ import { onSessionChange } from './session';
 export type DraftId = Readonly<{ name: string; number: number }>;
 const drafts = new Map<string, { number: number; value: unknown }>();
 let edits = 0;
-const isNow = ({ name, number }: DraftId): boolean => drafts.get(name)?.number === number;
+export const isCurrentDraft = ({ name, number }: DraftId): boolean => drafts.get(name)?.number === number;
 /** Also forgets the parts of the form, whose names start with this one and a slash. */
 function drop(name: string): void {
   for (const key of drafts.keys()) if (key === name || key.startsWith(name + '/')) drafts.delete(key);
 }
-export function forgetDraft(draft: DraftId): void { if (isNow(draft)) drop(draft.name); }
+export function forgetDraft(draft: DraftId): void { if (isCurrentDraft(draft)) drop(draft.name); }
 
 export const hasDraft = (name: string): boolean => drafts.has(name);
 
@@ -32,7 +32,7 @@ export function useDraft<T extends object>(name: string, initial: () => T): {
   return {
     value: held?.value as T | undefined ?? initial(), id: held ? { name, number: held.number } : null,
     set(change, only) {
-      if (only && !isNow(only)) return only;
+      if (only && !isCurrentDraft(only)) return only;
       const number = ++edits;
       drafts.set(name, { number, value: { ...(drafts.get(name)?.value as T | undefined ?? initial()), ...change } }); draw({});
       return { name, number };
