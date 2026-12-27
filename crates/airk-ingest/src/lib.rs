@@ -2356,14 +2356,19 @@ fn discovery_walk(
                                 let mut protected = protected
                                     .lock()
                                     .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                // The walk may ask about more siblings before it
+                                // reports a failure. The first one names the cause.
+                                let refuse = |error: anyhow::Error| {
+                                    filter_failure
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                        .get_or_insert_with(|| repeated(error));
+                                    false
+                                };
                                 match protected.decision(relative, directory) {
                                     Ok(policy_ignore::Decision::Ignore) => false,
                                     Ok(policy_ignore::Decision::Withheld) if stamped => {
-                                        *filter_failure
-                                            .lock()
-                                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                                            Some(policy_ignore::WalkRepeated.into());
-                                        false
+                                        refuse(policy_ignore::WalkRepeated.into())
                                     }
                                     Ok(policy_ignore::Decision::Withheld) => {
                                         // The marker appeared after the directory was
@@ -2381,33 +2386,27 @@ fn discovery_walk(
                                             directory,
                                             decision == policy_ignore::Decision::Whitelist,
                                         );
+                                        if !admitted || !directory {
+                                            return admitted;
+                                        }
                                         // A branch whose own rules cannot be established
                                         // is never entered. Its siblings are unaffected.
-                                        if admitted
-                                            && directory
-                                            && protected.withholds(entry.path())
-                                        {
-                                            if stamped {
-                                                *filter_failure.lock().unwrap_or_else(
-                                                    std::sync::PoisonError::into_inner,
-                                                ) = Some(policy_ignore::WalkRepeated.into());
-                                                return false;
+                                        match protected.withholds(entry.path()) {
+                                            Ok(false) => true,
+                                            Ok(true) if stamped => {
+                                                refuse(policy_ignore::WalkRepeated.into())
                                             }
-                                            if let Some(examiner) = &filter_examiner {
-                                                repository_discovery::lock(examiner)
-                                                    .withhold(entry.path());
+                                            Ok(true) => {
+                                                if let Some(examiner) = &filter_examiner {
+                                                    repository_discovery::lock(examiner)
+                                                        .withhold(entry.path());
+                                                }
+                                                false
                                             }
-                                            return false;
+                                            Err(error) => refuse(error),
                                         }
-                                        admitted
                                     }
-                                    Err(error) => {
-                                        *filter_failure
-                                            .lock()
-                                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                                            Some(repeated(error));
-                                        false
-                                    }
+                                    Err(error) => refuse(error),
                                 }
                             } else {
                                 !restricted && !credentials.excluded(relative, directory)

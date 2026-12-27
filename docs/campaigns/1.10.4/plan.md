@@ -10,7 +10,7 @@ AIRK 1.10.4 is a fix release. It begins with five reports from a newcomer who in
 
 ## Status
 
-GPT-6.3 Astra and Fable 5.2 investigated the reports, tried solutions and checked each other. They do not write the final code. GPT-6.2 Sol writes and Opus 5.6 reviews.
+GPT-6.3 Astra and Fable 5.2 investigated the reports, tried solutions and checked each other. They do not write the final code. For the first round, GPT-6.2 Sol wrote the changes and Opus 5.6 reviewed them. For the Mac follow-up, Sol and Opus 5.6 have written changes and Gemini Neon reviews them independently.
 
 | Fix | Report | Subject | Pair | State |
 | --- | --- | --- | --- | --- |
@@ -30,6 +30,15 @@ GPT-6.3 Astra and Fable 5.2 investigated the reports, tried solutions and checke
 | G14 | Known issue of 1.10.3 | The message for reads during a folder change does not say that trying again helps | 2 | Committed. The code is accepted by its reviewer on Windows. A read over HTTP that is already running can still be cut without a message, which is a known issue |
 | G15 | [Decision 203](../workbench-v2/decisions.md#decision-203--what-1103-leaves-for-1104) | Four small faults of the 1.10.3 review | 1 and 2 | Committed. Accepted by their reviewers |
 | G16 | Found in the review of G14, older than 1.10.4 | An exclusion stops while the folder is still being read | 2 | Committed. Accepted by its reviewer on Windows. Linux and the Mac are open |
+| G17 | Mac installation test | Make `airk` available in new Terminal windows by default | Setup | Under correction after review. Native shell and signed installer checks are open |
+| G18 | Mac removal test | Explain how to repair a damaged installation before removal | Setup | Under correction after review |
+| G19 | Removal tests | Discard a refused removal’s own temporary copy safely | Setup | Under correction after review. Older recovery copies are outside this fix |
+| G20 | Mac folder test | Explain what watching can confirm | Folders | Revised wording approved. Source review passed. Live watch observation is open |
+| G21 | Mac folder test | Find free storage for an automatically named index | Folders | Revised wording approved. Source review passed. Installed checks are open |
+| G22 | Mac permission test and review | Keep the index when access fails and explain a failed read | Folders | Git control fix committed and tested on Windows. Linux, macOS and the read message remain open |
+| G23 | Mac permission test | Have macOS ask for access under AIRK’s name | Service | The owner saw one prompt for the probe app. Signed AIRK checks are open |
+| G24 | Mac sign-in test | Restore normal speed and allow sign-in startup to be switched off | Service | Under correction after review. Real sign-in and upgrade checks are open |
+| G25 | [#31](https://github.com/iokaio/airk-feedback/issues/31) | Keep individually excluded folders out after a rename or move | Folders | Reproduced on Windows. The owner approved the scope, private record, owner reply and wording. Implementation and review are open |
 
 For G9 to G15 the owner approved the new windows and texts in advance on 26 December 2026. They have not seen the pictures yet.
 
@@ -152,6 +161,46 @@ The known issues of 1.10.3 name six faults that are planned for 1.10.4. On 26 De
 - The attempts end at three and do not use up the budget of the folder for ordinary indexing.
 - While the job waits, no search, read, tree or agent tool returns an excluded file.
 - [Known issues](../../releases/known-issues.md#an-exclusion-can-stop-while-airk-is-still-reading-the-folder) says what remains: a read that runs longer than that.
+
+## G17: New Terminal windows on a Mac
+
+After installation, repair or an update from 1.10.3, a new zsh or bash login shell should find the installed `airk`. Check both installer entry points and the opt-out. Repeat Setup without duplicating the change. Preserve the contents and attributes of the startup file. If the file is unsafe to change or the shell is unsupported, explain the manual step. Removal may undo only AIRK’s own unchanged addition.
+
+## G18: Help with a refused removal
+
+If a missing or changed program file stops removal, identify the damage, say what was kept and explain how to repair it. Test a damaged signed app, a changed file outside the app and both together. The refusal must keep its original code and exit status. Follow the advice through repair and a successful removal.
+
+## G19: Temporary files after a refusal
+
+A command or Windows uninstaller that stops before removal begins should discard its own temporary copy. Prove which files belong to this attempt. Test cancellation, incomplete copies, replaced files, links and unknown contents. Keep anything an interrupted operation may still need. Record the remaining cases for Setup and older recovery folders in known issues.
+
+## G20: What watching can confirm
+
+A Mac can report saved changes without proving that every change was seen. Compare the folder card with the watch observation and command output on a Mac. Check watch limits, paused work, failures and a completed refresh. Offer **Refresh now** only when it is available. Workbench and VS Code should agree on what the latest check established.
+
+## G21: Automatic index storage
+
+Two names such as “AIRK click test” and “airk-click-test” can suggest the same storage. Management and the command may try up to eight automatic choices at one catalog revision. Show the selected location before approval. Stop on retained data, respect an explicit choice and check again when applying the reviewed operation.
+
+## G22: Access during a read or refresh
+
+A search can time out while macOS asks for access. A failed start alone cannot tell AIRK whether a question is open. Give the approved advice only when a folder read could not start. Keep other answers in a group and protect hidden folders. Check both choices in the real macOS question.
+
+On Windows, a refresh with exclusions removed two entries when AIRK could list a subfolder but could not inspect its Git controls. The refresh now fails and keeps the previous index. A first index also needs access. Test automatic and manual refreshes, the published revision and search results, then restore access and confirm that actual deletions take effect. Repeat as a regular user on Linux and macOS.
+
+## G23: Who asks for access on a Mac
+
+With the signed application, check the first Documents prompt and the effect of the answer after starting from the installer, Terminal, an agent and sign-in. Check again after an update. The owner saw one prompt naming Probe Service in the separate experiment. The signed AIRK test is still required.
+
+## G24: Start at sign-in
+
+Compare a sign-in start with a Terminal start on the same Mac. Measure an index rebuild and read the settings within the existing deadline. Turn sign-in startup off in one operation and verify the intended service is running. Check an update from 1.10.3 and recovery from an interrupted update.
+
+## G25: Renaming an excluded folder
+
+An agent could retrieve excluded text after the folder was renamed. Keep the original path excluded and follow an individually excluded folder through a rename or move within the indexed folder. Only the owner may see the old and new paths together. Single files and group rules keep their path-based behavior.
+
+Check agent searches before and after the move, during publication, after a second scan, after restart and after updating an older installation. Also check a replacement at the old path, a copy, removal of the exclusion and a restored source. Warn the owner when tracking is unavailable, including when four remembered folders already use the allowance for one exclusion.
 
 ## Before a release
 

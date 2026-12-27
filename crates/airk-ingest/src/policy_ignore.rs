@@ -435,21 +435,40 @@ impl ProtectedIgnore {
 
     /// Whether this nested directory must be withheld with everything below it.
     /// Ask on admitting a directory, before any child is examined. The answer
-    /// reads metadata only, and other branches keep their own rules. Metadata that
-    /// cannot be read establishes no rules either.
-    pub(crate) fn withholds(&mut self, path: &Path) -> bool {
+    /// reads metadata only, and other branches keep their own rules.
+    ///
+    /// Only a reference that was seen withholds a branch. A refused check says
+    /// nothing about the branch, and a walk that left it out would report its
+    /// files as gone. It fails the matcher, like a rule file that cannot be read.
+    pub(crate) fn withholds(&mut self, path: &Path) -> Result<bool> {
         if self.withheld.contains(path) {
-            return true;
+            return Ok(true);
         }
-        let withheld = self.may_withhold(path)
-            && matches!(
-                git_control(&path.join(".git")),
-                Ok(GitControl::Reference) | Err(_)
-            );
-        if withheld {
-            self.withheld.insert(path.to_path_buf());
+        if !self.may_withhold(path) {
+            return Ok(false);
         }
-        withheld
+        match git_control(&path.join(".git")) {
+            Ok(GitControl::Reference) => {
+                self.withheld.insert(path.to_path_buf());
+                Ok(true)
+            }
+            Ok(GitControl::Absent | GitControl::Directory) => Ok(false),
+            Err(error) => Err(self.latch(git_reference::capture_failure(error))),
+        }
+    }
+
+    /// No later question to this matcher is answered after a failure. Only a
+    /// fresh matcher may observe repaired controls.
+    fn latch(&mut self, error: anyhow::Error) -> anyhow::Error {
+        self.failure = Some(
+            error
+                .downcast_ref::<NativeNameBoundaryUnavailable>()
+                .map_or(
+                    "ignore_control_unavailable",
+                    NativeNameBoundaryUnavailable::reason,
+                ),
+        );
+        error
     }
 
     /// The withheld directory at or above a path.
@@ -477,23 +496,15 @@ impl ProtectedIgnore {
         if self.directories.contains_key(path) {
             return Ok(true);
         }
-        if self.withholds(path) {
+        if self.withholds(path)? {
             return Ok(false);
         }
-        let result = self.load_directory(path).map(|()| true);
-        if let Err(error) = &result {
-            // A partial directory snapshot cannot be retried by another source
-            // reference. Only a fresh matcher may observe repaired controls.
-            self.failure = Some(
-                error
-                    .downcast_ref::<NativeNameBoundaryUnavailable>()
-                    .map_or(
-                        "ignore_control_unavailable",
-                        NativeNameBoundaryUnavailable::reason,
-                    ),
-            );
+        // A partial directory snapshot cannot be retried by another source
+        // reference.
+        match self.load_directory(path) {
+            Ok(()) => Ok(true),
+            Err(error) => Err(self.latch(error)),
         }
-        result
     }
 
     fn load_directory(&mut self, path: &Path) -> Result<()> {
@@ -995,8 +1006,15 @@ mod tests {
         let unreadable = root.join("odd\0name");
         assert!(entry(&unreadable).is_err());
         let mut selected = ProtectedIgnore::local(root, &policy)?;
-        assert!(!selected.withholds(&root.join("file")));
-        assert!(selected.withholds(&unreadable));
+        assert!(!selected.withholds(&root.join("file"))?);
+        // It is no proof of a reference either, so the branch is not left out.
+        let error = selected.withholds(&unreadable).unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<GitReferenceFailure>(),
+            Some(&GitReferenceFailure::Unreadable)
+        );
+        assert!(selected.withheld.is_empty());
+        assert!(selected.decision(Path::new("file"), false).is_err());
         Ok(())
     }
 

@@ -183,7 +183,7 @@ impl DirectoryIgnore {
             crate::policy_ignore::Decision::Ignore | crate::policy_ignore::Decision::Withheld => {
                 true
             }
-            _ => self.matcher.withholds(path),
+            _ => self.matcher.withholds(path)?,
         })
     }
 }
@@ -228,10 +228,10 @@ impl SourceMatcher {
         }
     }
     /// Whether an admitted directory must be left out before it is listed.
-    fn withholds(&mut self, path: &Path) -> bool {
+    fn withholds(&mut self, path: &Path) -> Result<bool> {
         match self {
             Self::Protected(matcher) => matcher.withholds(path),
-            _ => false,
+            _ => Ok(false),
         }
     }
     fn decision(&mut self, path: &Path, directory: bool) -> Result<crate::policy_ignore::Decision> {

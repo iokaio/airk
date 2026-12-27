@@ -188,6 +188,16 @@ in the file check stamp. Broken links, unsupported layouts (including name
 equivalence that the source policy cannot prove), and unavailable controls
 give separate failure reasons when they govern the root.
 
+Only a nested `.git` that AIRK has seen to be a reference is withheld. If the
+system refuses to say what a directory's Git control files are, the walk, the
+coverage and the watch plan fail with `ignore_control_git_unreadable`, and the
+first such failure is the one reported. AIRK cannot tell a withheld branch from
+an ordinary one then, and a withheld branch leaves the index. The scan
+publishes nothing, so the previous index and its results stay. Watching falls
+back to periodic checks. `refused_access_beside_an_exclusion_never_publishes_deletions`
+in the kernel's `source_policy` tests checks this through publication and
+search.
+
 A nested reference below the selected root is withheld as one branch. The walk does not
 enter it. It records the gap `ignore_rules_unavailable` and a skipped entry with
 the same code. No rule of the branch was read, so the matchers of its siblings
