@@ -2002,6 +2002,74 @@ impl Owner {
         }
     }
 
+    /// The settled setup `id` of the installation that this admitted removal
+    /// owns. Only that setup's own history record counts, so an unrelated
+    /// damaged record neither grants nor hides the proof. Its receipt is `None`
+    /// only when the file is really absent.
+    pub(super) fn settled_placement(
+        &self,
+        id: Incarnation,
+    ) -> Result<(ActiveSetup, Option<SetupReceipt>)> {
+        let Target::Remove { installation } = &self.active.target else {
+            bail!("setup_owner_refused: program removal is not admitted");
+        };
+        self.require_current_authority()?;
+        let history = self
+            .authority
+            .open_child(OsStr::new("setup-history"))
+            .context("setup owner has not settled")?;
+        airk_ipc::endpoint::require_private_directory_handle(history.as_file())?;
+        let bytes = airk_ipc::private_record::read_private_at(
+            &history,
+            &format!("{id}.json"),
+            MAX_RECOVERY_BYTES,
+        )?
+        .context("setup owner has not settled")?;
+        let active: ActiveSetup = serde_json::from_slice(&bytes)?;
+        validate_active(&active)?;
+        ensure!(
+            canonical(&active) == bytes
+                && active.operation.operation_id == id
+                && active
+                    .authority_root
+                    .matches_live(&native(&self.authority)?),
+            "setup_owner_refused: completed history changed"
+        );
+        ensure!(
+            active.stage == Stage::Settled,
+            "setup owner has not settled"
+        );
+        // A settings reset can move the receipt with the earlier state folder.
+        // The settled owner was published only after it validated that receipt.
+        let state = Path::new(&active.operation.locations.state);
+        let receipt = match OpenedDirectory::open(&state.join("setup")) {
+            Ok(setup) => airk_ipc::private_record::read_private_at(
+                &setup,
+                &format!("{id}.json"),
+                airk_core::install_record::MAX_SETUP_RECEIPT_BYTES,
+            )?
+            .map(|bytes| SetupReceipt::decode(&bytes))
+            .transpose()
+            .map_err(refusal)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        if let Some(receipt) = &receipt {
+            active.validate_settlement(receipt).map_err(refusal)?;
+        }
+        let same_installation = matches!(&active.target, Target::Place { publication }
+            if publication.candidate.record.install_id == installation.record.install_id);
+        ensure!(
+            same_installation
+                && active.operation.locations == self.active.operation.locations
+                && active.selected_roots.program_replacement.is_none()
+                && binding_root(&active.selected_roots.program)
+                    .matches_live(&binding_root(&self.active.selected_roots.program)),
+            "its request does not identify this stage and installation"
+        );
+        Ok((active, receipt))
+    }
+
     pub fn pinned_root(&self, role: &str) -> Result<Option<OpenedDirectory>> {
         let binding = match role {
             "program" => &self.active.selected_roots.program,

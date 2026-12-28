@@ -4030,6 +4030,14 @@ impl Setup {
                 let _ = effects::program_files::empty_folder(&program_pin, &folder);
             }
         }
+        let kept_stages = unix_replacement::retire_settled_stages(
+            self.owner.as_ref().context("setup owner missing")?,
+            &program_pin,
+            self.host,
+        );
+        for (path, reason) in kept_stages {
+            self.leave_once(path.display().to_string(), reason);
+        }
         drop(program_pin);
         if let Err(error) = self
             .owner

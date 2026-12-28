@@ -482,6 +482,8 @@ folder and leaves it in place. The displaced app stays in the private
 placement folder until the new service is healthy. An explicit
 no-start choice retains it and reports its path. A failed start keeps the
 published pair and retained files, so the original request can retry startup.
+The stage of a no-start setup stays until the installation is removed. See
+[Finished macOS stages](#finished-macos-stages).
 
 Setup verifies the placed inventory before publishing the record and pointer.
 The original install ID and five roots stay bound. Login startup, existing
@@ -573,6 +575,41 @@ belong to the installing user and forbid group and other writes. A file,
 link, special entry, unreadable tree or directory at a new file destination
 blocks placement. Empty directories outside the new payload may stay.
 This exception does not admit a partial payload as a fresh installation.
+
+#### Finished macOS stages
+
+A fresh installation refuses a program folder that holds any file. An admitted
+macOS removal therefore retires the stages that earlier setups retained, both
+for Keep and for a purge. The folder name alone is no proof. Each stage needs
+all of the following:
+
+- A settled history record of exactly its operation. The record names the same
+  install ID, locations, setup authority and program folder as the removal. If
+  the receipt still exists, it must confirm the settlement. A receipt that
+  cannot be read is not absent and keeps the stage.
+- The same canonical request and approved inventory, in an owner-private folder
+  on the program volume.
+- The complete signed payload with its exact bytes. The payload can be absent
+  only if the placement folder is absent too and the receipt shows a healthy
+  setup with something to report. A direct recovery leaves that form.
+- An empty or absent placement folder, or one complete signed app. The app is
+  from this package or from the approved package that it replaced.
+- No other entry except the reports that a direct recovery wrote. Their text
+  must equal what Setup writes for the settled receipt and the original stage
+  path. `stays-stopped.txt` counts only if that receipt records the choice.
+  An `error.txt` or a report without its receipt keeps the stage.
+
+One entry that is unknown, changed, linked or open to other accounts keeps the
+whole stage. The removal then reports it and changes nothing in it. Active,
+superseded and unsettled setups keep their stages.
+
+After the proof, setup renames the stage to its `.partial` name. It then deletes
+each proved file by its digest and each folder when it is empty. The inventory
+and request go last. Staging uses the `.partial` name too, so the name does not
+prove an interrupted deletion. A resumed removal accepts missing payload and
+app files only if they are exactly the first ones in the deletion order. Every
+remaining entry still needs its proof. Linux setup retires its stage without a
+service start and is unchanged.
 
 The private Windows I4 fixture uses native program cleanup for its portable
 test carrier. Its installer class grants no Inno, PATH, login or trust

@@ -276,10 +276,19 @@ fn report_location(report_path: &Path) -> String {
     }
 }
 
-pub(super) fn publish(folder: &Path, leftovers: &[Leftover], receipt_path: &Path) -> Result<()> {
+/// The exact files that a complete [`publish`] leaves in `folder`.
+pub(super) fn published(folder: &Path, leftovers: &[Leftover]) -> Vec<(&'static str, String)> {
     if leftovers.is_empty() {
-        return Ok(());
+        return Vec::new();
     }
+    let mut files = vec![(FULL_REPORT, full_report(leftovers))];
+    if let Some(notice) = leftover_notice(leftovers, &folder.join(FULL_REPORT)) {
+        files.push((SUMMARY, notice));
+    }
+    files
+}
+
+fn full_report(leftovers: &[Leftover]) -> String {
     let mut report = String::new();
     for item in leftovers {
         let _ = writeln!(
@@ -294,10 +303,18 @@ pub(super) fn publish(folder: &Path, leftovers: &[Leftover], receipt_path: &Path
             item.restarts_old_service
         );
     }
+    report
+}
+
+pub(super) fn publish(folder: &Path, leftovers: &[Leftover], receipt_path: &Path) -> Result<()> {
+    if leftovers.is_empty() {
+        return Ok(());
+    }
+    let report = full_report(leftovers);
     let report_written = files::write_owner_file(folder, FULL_REPORT, report.as_bytes()).is_ok();
-    let full_report = folder.join(FULL_REPORT);
+    let written_path = folder.join(FULL_REPORT);
     let report_path = if report_written {
-        &full_report
+        &written_path
     } else {
         receipt_path
     };

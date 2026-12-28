@@ -202,6 +202,11 @@ fn run_mac_bridge(
     Ok(())
 }
 
+/// The base folders of a new installation's data, state, cache and logs.
+fn fresh_bases(root: &Path) -> [PathBuf; 4] {
+    ["data", "state", "cache", "logs"].map(|role| root.join(format!("new-{role}")))
+}
+
 #[test]
 #[ignore = "runs from the private Mac package or its staged image"]
 fn run_private_setup() -> Result<()> {
@@ -229,8 +234,9 @@ fn run_private_setup() -> Result<()> {
         // itself, so that its output has no last line from the test runner.
         let direct = mode == "continue";
         let approve = mode == "approve";
+        let fresh = mode == "review-fresh";
         let mode = match mode.as_str() {
-            "review" => SetupMode::Plan,
+            "review" | "review-fresh" => SetupMode::Plan,
             "prepare" | "refuse" | "approve" => SetupMode::Prepare,
             "finish" | "continue" => SetupMode::Complete,
             _ => bail!("unexpected fixture mode"),
@@ -249,10 +255,17 @@ fn run_private_setup() -> Result<()> {
                 .is_some_and(|parent| parent.starts_with(&root)),
             "fixture request outside its root"
         );
-        let placement = (mode == SetupMode::Plan).then_some(ManagedPlacement::Review {
-            bases: [None, None, None, None],
-            unchosen: [true; 4],
-            program_explicit: false,
+        // An installation supplies its own folders. Without one, Setup would
+        // review this account's real default folders, so a fresh review names
+        // the private ones.
+        let placement = (mode == SetupMode::Plan).then(|| ManagedPlacement::Review {
+            bases: if fresh {
+                fresh_bases(&root).map(Some)
+            } else {
+                [None, None, None, None]
+            },
+            unchosen: [!fresh; 4],
+            program_explicit: fresh,
         });
         let result = mac_terminal::with_login_home(&root, || {
             tokio::runtime::Builder::new_current_thread()
@@ -943,6 +956,112 @@ fn mac_direct_continuation_checks_the_startup_file_before_and_after_placement() 
         fs::read_to_string(upgrade.login.join("checks"))?,
         format!("airk {OLDER}|0\nairk {VERSION}|0\n")
     );
+    Ok(())
+}
+
+/// A setup that does not start the service keeps its stage. A removal retires
+/// each finished stage, so that a new installation finds an empty folder.
+#[test]
+fn mac_removal_retires_stopped_stages_and_admits_a_new_installation() -> Result<()> {
+    let upgrade = prepared_upgrade()?;
+    let installation = &upgrade.installation;
+    let pointer = &installation.fixture.pointer;
+    write(&pointer.with_file_name("fixture-login"), b"absent")?;
+    let finish = |mode: &str, staged: Option<&Path>| -> Result<Output> {
+        let mut command = upgrade.child(mode, staged)?;
+        command.env("AIRK_MAC_SKIP_TERMINAL_PATH", "1");
+        check(command.output()?)
+    };
+    finish("continue", Some(&upgrade.staged))?;
+    let older = upgrade.staged.parent().context("staged request folder")?;
+    let request = installation.request_folder.join("operation.json");
+    let repair = |id: u8| -> Result<PathBuf> {
+        let mut operation = upgrade.operation.clone();
+        operation.kind = OperationKind::Repair;
+        operation.operation_id = Incarnation::from_bytes([id; 16]);
+        operation.created_unix_ms = system_clock();
+        operation.expires_unix_ms = operation.created_unix_ms + 120_000;
+        write(&request, &canonical(&operation))?;
+        finish("prepare", None)?;
+        let stage = installation
+            .program
+            .join(unix_replacement::stage_name(&operation));
+        finish("continue", Some(&stage.join("operation-request.json")))?;
+        Ok(stage)
+    };
+    let copied = repair(0x9e)?;
+    let moved = repair(0x9f)?;
+    for stage in [older, copied.as_path(), moved.as_path()] {
+        assert!(stage.join("payload").is_dir(), "{stage:?}");
+        assert!(stage.join("placement/AIRK.app").is_dir(), "{stage:?}");
+        // These setups ran directly, so Setup itself wrote its reports here.
+        assert!(stage.join("leftovers.txt").is_file(), "{stage:?}");
+        assert!(stage.join("leftovers-summary.txt").is_file(), "{stage:?}");
+    }
+    let kept = installation.root.join("moved-app");
+    fs::rename(moved.join("placement/AIRK.app"), &kept)?;
+
+    let mut removal = installation.original.clone();
+    removal.kind = OperationKind::Uninstall;
+    removal.requested_by = "airkctl".into();
+    removal.operation_id = Incarnation::from_bytes([0x98; 16]);
+    removal.payload_inventory_sha256 = installation.digest;
+    removal.options.delete_indexes = IndexDeletion::Purge;
+    removal.acknowledgements.index_reset = true;
+    // The installed client is a script here, so nothing needs to run beneath it.
+    let removed = purge_with_installed_client(
+        pointer,
+        Path::new("/usr/bin/env"),
+        &installation.image,
+        &removal,
+    )?;
+    assert!(removed.success, "{}", removed.text);
+    let receipt = files::read_receipt(&installation.state, &removal.operation_id)?
+        .context("missing removal receipt")?;
+    assert!(receipt.closed && receipt.failure.is_none());
+    assert!(
+        receipt
+            .leftovers
+            .iter()
+            .all(|left| !left.item.contains(".airk-replacement-")),
+        "{:?}",
+        receipt.leftovers
+    );
+    assert!(!installation.program.exists(), "{:?}", receipt.leftovers);
+    assert!(kept.is_dir());
+
+    let mut fresh = upgrade.operation.clone();
+    fresh.kind = OperationKind::Install;
+    fresh.operation_id = Incarnation::from_bytes([0xa0; 16]);
+    fresh.created_unix_ms = system_clock();
+    fresh.expires_unix_ms = fresh.created_unix_ms + 120_000;
+    write(&request, &canonical(&fresh))?;
+    finish("review-fresh", None)?;
+    let plan: Value = serde_json::from_slice(&fs::read(
+        installation.request_folder.join("installer-result.json"),
+    )?)?;
+    assert_eq!(plan["action"], "install", "{plan}");
+    // An empty blocker list counts only for the folders of this fixture.
+    let id = plan::fresh_install_id(fresh.operation_id).to_string();
+    let generation = airk_installer::runtime_install::state_contract::managed_generation_folder();
+    let mut expected = vec![("program", installation.program.clone())];
+    for ((role, leaf), base) in [
+        ("data", "indexes"),
+        ("state", "service"),
+        ("cache", "service"),
+        ("logs", "service"),
+    ]
+    .into_iter()
+    .zip(fresh_bases(&installation.root))
+    {
+        let folder = base.join("trim").join(&id).join(&generation);
+        expected.push((role, folder.join(role).join(leaf)));
+    }
+    for (role, path) in expected {
+        assert!(path.starts_with(&installation.root), "{role}: {plan}");
+        assert_eq!(plan["locations"][role], display_path(&path), "{plan}");
+    }
+    assert_eq!(plan["blockers"], json!([]), "{plan}");
     Ok(())
 }
 
