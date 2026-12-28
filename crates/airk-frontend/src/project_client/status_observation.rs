@@ -252,36 +252,57 @@ impl StatusOwner {
             && ticket.expires.is_none_or(|until| Instant::now() < until)
             && *self.scope.lock().unwrap_or_else(|e| e.into_inner()) == ticket.scope
     }
-    pub(super) fn after_evidence_wait(&self, ticket: RequestTicket) -> Result<RequestTicket> {
-        let scope = self.scope.lock().unwrap_or_else(|e| e.into_inner());
-        let authority = self.authority.lock().unwrap_or_else(|e| e.into_inner());
+    /// Decide one setup step under the scope and authority locks its caller
+    /// holds. Returns the authority generation that the step may use.
+    fn setup_authority(
+        &self,
+        scope: Option<CacheScope>,
+        authority: &WorkerAuthority,
+        ticket: &RequestTicket,
+    ) -> Result<u64> {
         if self.closed.load(Ordering::Acquire)
             || ticket.expires.is_some_and(|until| Instant::now() >= until)
-            || *scope != ticket.scope
+            || scope != ticket.scope
         {
             return Err(RetiredRequest.into());
         }
-        if authority.generation == ticket.authority {
-            return Ok(ticket);
-        }
         // Simultaneous cold calls can capture tickets before the first grant
         // establishes ANY worker authority. They may join exactly that first
-        // binding after the shared evidence setup completes. A previously known
-        // worker, a second replacement, changed scope or expired ticket cannot
-        // be promoted by waiting on this mutex.
-        if ticket.initial_authority
+        // binding at any later setup step. A previously known worker, a second
+        // replacement, changed scope or expired ticket cannot be promoted.
+        let first_binding = ticket.initial_authority
             && ticket.authority.checked_add(1) == Some(authority.generation)
-            && authority.known.is_some()
-        {
-            return Ok(RequestTicket {
-                authority: authority.generation,
-                scalar_epoch: self.epoch.load(Ordering::Acquire),
-                receipt: self.receipt(),
-                initial_authority: false,
-                ..ticket
-            });
+            && authority.known.is_some();
+        if authority.generation == ticket.authority || first_binding {
+            Ok(authority.generation)
+        } else {
+            Err(RetiredRequest.into())
         }
-        Err(RetiredRequest.into())
+    }
+    pub(super) fn after_evidence_wait(&self, ticket: RequestTicket) -> Result<RequestTicket> {
+        let scope = self.scope.lock().unwrap_or_else(|e| e.into_inner());
+        let authority = self.authority.lock().unwrap_or_else(|e| e.into_inner());
+        let generation = self.setup_authority(*scope, &authority, &ticket)?;
+        if generation == ticket.authority {
+            return Ok(ticket);
+        }
+        Ok(RequestTicket {
+            authority: generation,
+            scalar_epoch: self.epoch.load(Ordering::Acquire),
+            receipt: self.receipt(),
+            initial_authority: false,
+            ..ticket
+        })
+    }
+    /// Admit one setup request that submits no query: Health, Connect or an
+    /// in-process selection grant. Joining the first binding and admission are
+    /// one decision, so a first authentication cannot fall between them. The
+    /// query itself needs `admit_ticket` with the authenticated ticket.
+    pub(super) fn admit_setup(&self, ticket: &RequestTicket) -> Result<OperationPermit<'_>> {
+        let scope = self.scope.lock().unwrap_or_else(|e| e.into_inner());
+        let authority = self.authority.lock().unwrap_or_else(|e| e.into_inner());
+        self.setup_authority(*scope, &authority, ticket)?;
+        self.admit_request().map_err(|_| RetiredRequest.into())
     }
     pub(super) fn ticket_current(&self, ticket: &RequestTicket) -> bool {
         let scope = self.scope.lock().unwrap_or_else(|e| e.into_inner());
@@ -1149,6 +1170,94 @@ mod ownership_tests {
         let closed = owner.request_ticket(scope.project, None);
         owner.close();
         assert!(owner.after_evidence_wait(closed).is_err());
+        Ok(())
+    }
+
+    /// A ticket passes the wait while no worker is known. Another call then
+    /// authenticates the first worker before this one asks for its setup.
+    #[test]
+    fn a_cold_ticket_joins_only_the_first_worker_at_setup_admission() -> Result<()> {
+        use airk_core::{identity::Incarnation, service::WorkerIdentity};
+        let source = SourceFence {
+            namespace: Incarnation::from_bytes([135; 16]),
+            revision: 1,
+            project: "ab".repeat(32).parse()?,
+            fencing_generation: 1,
+        };
+        let first = WorkerIdentity {
+            service: Incarnation::from_bytes([136; 16]),
+            worker: Incarnation::from_bytes([137; 16]),
+            project: source.project,
+            fencing_generation: 1,
+        };
+        let second = WorkerIdentity {
+            worker: Incarnation::from_bytes([138; 16]),
+            fencing_generation: 2,
+            ..first
+        };
+        let passed_then_bound = || -> Result<(StatusOwner, RequestTicket)> {
+            let owner = StatusOwner::default();
+            owner.source_scope(source);
+            let waited = owner.after_evidence_wait(owner.request_ticket(source.project, None))?;
+            assert!(waited.initial_authority, "no worker is known at the wait");
+            owner.authenticated_worker(owner.request_ticket(source.project, None), first)?;
+            Ok((owner, waited))
+        };
+        let retired = |owner: &StatusOwner, ticket: &RequestTicket| {
+            owner
+                .admit_setup(ticket)
+                .is_err_and(|error| error.is::<RetiredRequest>())
+        };
+
+        let (owner, waited) = passed_then_bound()?;
+        // Health and Connect are two decisions with the same original ticket.
+        owner.admit_setup(&waited)?;
+        owner.admit_setup(&waited)?;
+        assert!(!owner.ticket_current(&waited));
+        assert!(
+            owner.admit_ticket(&waited).is_err(),
+            "a query needs the authenticated ticket"
+        );
+        let authenticated = owner.authenticated_worker(waited, first)?;
+        owner.admit_ticket(&authenticated)?;
+        let known = owner.request_ticket(source.project, None);
+        owner.admit_setup(&known)?;
+        let expired = RequestTicket {
+            expires: Some(Instant::now()),
+            ..waited
+        };
+        assert!(retired(&owner, &expired), "expired after the wait");
+        owner.authenticated_worker(known, second)?;
+        assert!(retired(&owner, &waited), "a second worker is not the first");
+        assert!(retired(&owner, &known), "a known worker was replaced");
+        assert!(
+            retired(&owner, &authenticated),
+            "a joined worker was replaced"
+        );
+        assert!(owner.admit_ticket(&authenticated).is_err());
+
+        type NamedChange = (&'static str, fn(&StatusOwner, SourceFence));
+        let changes: [NamedChange; 3] = [
+            ("closed", |owner, _| owner.close()),
+            ("new revision", |owner, source| {
+                owner.source_scope(SourceFence {
+                    revision: 2,
+                    ..source
+                })
+            }),
+            ("new namespace", |owner, source| {
+                owner.source_scope(SourceFence {
+                    namespace: Incarnation::from_bytes([139; 16]),
+                    ..source
+                })
+            }),
+        ];
+        for (name, change) in changes {
+            let (owner, waited) = passed_then_bound()?;
+            owner.admit_setup(&waited)?;
+            change(&owner, source);
+            assert!(retired(&owner, &waited), "{name}");
+        }
         Ok(())
     }
 

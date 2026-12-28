@@ -58,6 +58,36 @@ Injected-clock regressions distinguish accepted completion at70s under the same
 still refuse. An actual local IPC case preserves the captured120s absolute wire
 expiry/request/arguments exactly rather than narrowing it to55s. No model runs.
 
+## Concurrent reads before the first worker is known
+
+Several reads can start before the frontend knows which worker will serve them.
+When one read authenticates a worker, other reads that started without a known
+worker may join that first binding. They cannot join a replacement.
+
+After a read gets a channel, `after_evidence_wait` checks its ticket. Before
+each Health request, Connect request or in-process selection grant,
+`admit_setup` decides whether that step may start. Both use `setup_authority`
+while holding the scope lock and then the authority lock. Both release the
+locks before awaiting I/O.
+
+The owner must be open, the ticket live and the scope unchanged. The authority
+generation must match the ticket unless the ticket started without a known
+worker and the first worker has since advanced the generation by exactly one.
+
+Joining during setup permits no query. `authenticated_worker` returns a ticket
+for the actual worker. Before submission, `ticket_current` and `admit_ticket`
+require that exact authority. A retired evidence request returns
+`direct_query_setup` with `query_submitted: false` without retrying setup.
+Exhausted setup retries can produce the same reply.
+
+The tests cover joining and replacement in
+`unbound_waiters_join_only_the_first_matching_authority`,
+`a_cold_ticket_joins_only_the_first_worker_at_setup_admission`,
+`cold_setup_connects_to_the_first_worker_and_stops_at_its_replacement` and
+`cold_selection_setup_asks_for_a_grant_only_under_the_first_worker`.
+`configured_parallel_channels_submit_all_requests_before_any_reply` checks
+that all configured channels can submit before the first reply.
+
 ## Typed setup transients (23 November 2026, change-log entry 67)
 
 `setup_retryable` also recognizes the typed pre-query transients that the

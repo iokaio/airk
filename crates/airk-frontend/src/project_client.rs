@@ -373,11 +373,7 @@ impl Connection {
     ) -> Result<Self> {
         let response = {
             let _health_request = owner
-                .map(|(owner, ticket)| {
-                    owner
-                        .after_evidence_wait(*ticket)
-                        .and_then(|fresh| owner.admit_ticket(&fresh))
-                })
+                .map(|(owner, ticket)| owner.admit_setup(ticket))
                 .transpose()?;
             control_client::request(root, ControlMethod::Health).await?
         };
@@ -393,11 +389,7 @@ impl Connection {
             "native service version differs from this client"
         );
         let _broker_request = owner
-            .map(|(owner, ticket)| {
-                owner
-                    .after_evidence_wait(*ticket)
-                    .and_then(|fresh| owner.admit_ticket(&fresh))
-            })
+            .map(|(owner, ticket)| owner.admit_setup(ticket))
             .transpose()?; // one request after health
         let response = control_client::request(root, ControlMethod::Connect { project }).await?;
         let (role, grant) = match response {
@@ -525,9 +517,7 @@ impl Connection {
         session: &SelectionSession,
         demand: ResidentDemand,
     ) -> Result<Self> {
-        let _admitted = owner
-            .after_evidence_wait(ticket)
-            .and_then(|fresh| owner.admit_ticket(&fresh))?;
+        let _admitted = owner.admit_setup(&ticket)?;
         let grant = (session.connect)(demand).await?;
         let scope = grant
             .scope
@@ -1338,6 +1328,9 @@ impl Backend {
                     },
                 );
             }
+            // This is the whole authority decision after the wait. A ticket that
+            // is still cold may meet its first worker from here on; each setup
+            // request decides that again, and the query needs a current ticket.
             ticket = match self.status.after_evidence_wait(ticket) {
                 Ok(ticket) => ticket,
                 Err(_) => return Ok(source_scope_superseded()),
@@ -1345,7 +1338,6 @@ impl Backend {
             if source_expires.is_some_and(|until| Instant::now() >= until)
                 || observed
                     .is_some_and(|fence| !self.source_fence_current(CacheScope::Source(fence)))
-                || !self.status.ticket_current(&ticket)
             {
                 return Ok(source_scope_superseded());
             }

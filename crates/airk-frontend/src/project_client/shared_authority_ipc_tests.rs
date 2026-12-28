@@ -612,6 +612,108 @@ async fn simultaneous_cold_evidence_calls_share_the_first_authenticated_binding(
     Ok(())
 }
 
+/// The ticket passed the wait before any worker was known. The real Health and
+/// Connect requests must both go out after another call binds the first worker,
+/// and neither may go out after a second worker replaced it.
+#[tokio::test]
+async fn cold_setup_connects_to_the_first_worker_and_stops_at_its_replacement() -> Result<()> {
+    for pinned in [false, true] {
+        let (_owner, root, scope, backend) = fixture(pinned)?;
+        let owner = &backend.status;
+        if pinned {
+            let context = airk_mcp::read_attempt::ReadAttemptContext::new(
+                Instant::now() + Duration::from_secs(10),
+                Default::default(),
+            );
+            owner
+                .bind_initial_pinned_scope(root.clone(), scope.project, &context)
+                .await?;
+        }
+        let first = test_identity(scope.project, 1, 128);
+        let second = test_identity(scope.project, 2, 129);
+        let mut ipc = OwnedIpc::new(&root, first)?;
+        let queries = ipc.add_worker(&root, first)?;
+        let waited = owner.after_evidence_wait(owner.request_ticket(scope.project, None))?;
+        owner.authenticated_worker(owner.request_ticket(scope.project, None), first)?;
+        let client = airk_core::usage::ClientFamily::Unknown;
+        let connection =
+            Connection::connect_once_checked(&root, scope.project, client, Some((owner, &waited)))
+                .await?;
+        assert!(connection.identity == first);
+        drop(connection);
+        assert_eq!(ipc.controls.health.load(Ordering::SeqCst), 1);
+        assert_eq!(ipc.controls.connect.load(Ordering::SeqCst), 1);
+
+        owner.authenticated_worker(owner.request_ticket(scope.project, None), second)?;
+        let refused =
+            Connection::connect_once_checked(&root, scope.project, client, Some((owner, &waited)))
+                .await;
+        assert!(refused.is_err_and(|error| error.is::<RetiredRequest>()));
+        assert_eq!(ipc.controls.health.load(Ordering::SeqCst), 1);
+        assert_eq!(ipc.controls.connect.load(Ordering::SeqCst), 1);
+        assert_eq!(queries.count.load(Ordering::SeqCst), 0);
+        drained(backend, ipc).await?;
+    }
+    Ok(())
+}
+
+/// The same decision guards the in-process selection grant.
+#[tokio::test]
+async fn cold_selection_setup_asks_for_a_grant_only_under_the_first_worker() -> Result<()> {
+    let root = airk_host::test_support::tempdir()?;
+    let project: ProjectBinding = "44".repeat(32).parse()?;
+    let grants = Arc::new(AtomicUsize::new(0));
+    let counted = grants.clone();
+    let index = "idx_01010101010101010101010101010101";
+    let backend = selection_tools(
+        root.path().into(),
+        project,
+        SelectionSession {
+            log_setup_failure: Arc::new(|_| {}),
+            window_selection: serde_json::from_value(serde_json::json!({
+                "namespace": "0a".repeat(16), "expected_catalog_revision": 12,
+                "index_ids": [index], "project_ids": [],
+            }))?,
+            scope_identity: airk_core::identity::Sha256Digest::from_bytes([0x5c; 32]),
+            index_id: index.parse()?,
+            connect: Arc::new(move |_| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async { anyhow::bail!("fixture grant refusal") })
+            }),
+        },
+    )?;
+    let owner = &backend.status;
+    let session = backend
+        .selection_session
+        .as_ref()
+        .context("fixture selection session")?;
+    let read = ResidentRead::new(Duration::from_secs(10));
+    let setup = |ticket| {
+        Connection::connect_selection_once(
+            root.path(),
+            project,
+            airk_core::usage::ClientFamily::Unknown,
+            owner,
+            ticket,
+            session,
+            read.demand(),
+        )
+    };
+    let waited = owner.after_evidence_wait(owner.request_ticket(project, None))?;
+    let first = test_identity(project, 1, 130);
+    owner.authenticated_worker(owner.request_ticket(project, None), first)?;
+    let reached = setup(waited).await.err().context("the fixture refuses")?;
+    assert!(!reached.is::<RetiredRequest>(), "{reached:#}");
+    assert_eq!(grants.load(Ordering::SeqCst), 1);
+
+    let second = test_identity(project, 2, 131);
+    owner.authenticated_worker(owner.request_ticket(project, None), second)?;
+    let refused = setup(waited).await;
+    assert!(refused.is_err_and(|error| error.is::<RetiredRequest>()));
+    assert_eq!(grants.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
 #[tokio::test]
 async fn queued_known_authority_is_not_promoted_across_a_worker_replacement() -> Result<()> {
     for pinned in [false, true] {
@@ -678,11 +780,25 @@ async fn configured_parallel_channels_submit_all_requests_before_any_reply() -> 
                 requests
                     .spawn(async move { call(&backend, pinned, scope, "airk_read_file").await });
             }
+            // More than one Health or Connect for a call means that setup was
+            // retried; fewer Connects than calls can mean a refusal before one.
+            let progress = || {
+                format!(
+                    "width {concurrency}, pinned {pinned}, health {}, connect {}, \
+                     queries {}, authority generation {}",
+                    ipc.controls.health.load(Ordering::SeqCst),
+                    ipc.controls.connect.load(Ordering::SeqCst),
+                    queries.count.load(Ordering::SeqCst),
+                    backend.status.request_ticket(scope.project, None).authority,
+                )
+            };
             while let Some(reply) =
-                tokio::time::timeout(Duration::from_secs(10), requests.join_next()).await?
+                tokio::time::timeout(Duration::from_secs(10), requests.join_next())
+                    .await
+                    .with_context(progress)?
             {
-                let reply = reply??;
-                assert_ne!(reply["isError"], true, "{concurrency}: {reply}");
+                let reply = reply?.with_context(progress)?;
+                assert_ne!(reply["isError"], true, "{}: {reply}", progress());
                 assert_eq!(
                     response_body(&reply)?["publication"]["token"],
                     worker_publication(identity)
