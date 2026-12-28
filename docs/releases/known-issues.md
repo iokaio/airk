@@ -52,13 +52,32 @@ For maintainers: this page owns the list of open issues, and other pages link to
 
 **Workaround for 1.10.3.** When AIRK runs and no Setup or removal is open, delete the folder that the report names.
 
-**Status.** Fixed in 1.10.4. Setup removes a continued attempt's recovery folder when it can verify the finished request and remove its files. A folder with incomplete proof, such as one containing only a marker left by 1.10.3, stays and is named in the report. If cleanup is interrupted, Setup clears its own marker and temporary file once it can verify them.
+**Status.** Fixed in 1.10.4. Setup removes a continued attempt's recovery folder when it can verify the finished request and remove its files. A folder with incomplete proof, such as one containing only a marker left by 1.10.3, stays and is named in the report. If cleanup is interrupted, Setup clears its own marker and temporary file once it can verify them. If you start a new repair instead of continuing the failed setup, its folder stays; see [the next entry](#an-unfinished-setup-or-removal-can-leave-a-copy-of-airk).
+
+### An unfinished setup or removal can leave a copy of AIRK
+
+**Affects:** Windows, macOS and Linux, 1.10.4 and earlier. Setup and removal keep a private copy of AIRK until they finish, about 220 MB each time. That folder can stay in these cases:
+
+- Setup or a removal is interrupted, for example because the computer shuts down, and you do not continue it.
+- Setup stops after you approve it and before it begins its changes, for example because the disk is too full.
+- On Windows, a repair fails at one of its last steps, such as adding AIRK to `PATH`, and you start a new repair instead of continuing the failed one. The new repair works. The failed one can no longer be continued, and a later repair or removal does not delete its folder.
+- AIRK 1.10.3 or earlier refused `airk service uninstall`, for example because a program file was missing.
+
+**Where the folder is.**
+
+- **Windows:** `%LOCALAPPDATA%\airk-setup-recovery-` followed by 32 letters and digits.
+- **macOS and Linux:** `.airk-setup-recovery.` followed by 10 letters and digits, in your home folder.
+- **After `airk service uninstall`:** `airk-setup-` followed by 32 letters and digits, in the `removal-operations` folder. That folder is in `%LOCALAPPDATA%\AIRK\install-pointer` on Windows, `~/Library/Application Support/AIRK/install-pointer` on a Mac and `~/.config/airk/install-pointer` on Linux.
+
+**When you can delete it.** Close every AIRK Setup and removal, then start Setup again. If it continues an earlier setup or removal, or tells you how to finish one, do that first. Keep a folder that Setup tells you to keep. You can delete any other folder from this list when no AIRK Setup or removal is running, unless it holds something that you or another program put there. Your indexes and settings are not in these folders.
+
+**Status.** Open. From 1.10.4, a removal that is refused before it begins deletes its own copy. If the folder holds something that AIRK cannot identify or delete, AIRK keeps the folder and names it. Check what is in it before you delete it.
 
 ### On Linux and macOS, close AIRK before you repair it
 
-**Affects:** Linux and macOS. A repair stops the service before it looks for other AIRK programs, such as a command in another terminal. If one is open, the repair stops with `installation_files_in_use` and the service stays off. Uninstall also refuses while a program file is missing.
+**Affects:** Linux and macOS. A repair stops the service before it looks for other AIRK programs, such as a command in another terminal. If one is open, the repair stops with `installation_files_in_use` and the service stays off. Uninstall also refuses while a program file is missing or changed.
 
-**Workaround.** Close the listed programs, then run the command shown after `To finish it, run:`. Running the installer again only prints that command. Before an uninstall that refuses, run `airk service repair`.
+**Workaround.** Close the listed programs, then run the command shown after `To finish it, run:`. Running the installer again only prints that command. If an uninstall refuses because of a program file, repair AIRK with the installer for your version first. From 1.10.4, the refusal names the file and gives the steps.
 
 **Status.** Open. No change planned yet.
 

@@ -386,7 +386,9 @@ existing endpoint privacy check and the no-follow folder handles in
 `airk_process::directory`. Platform user-folder discovery and signature
 policy remain injected by callers; this module starts no process and opens no
 registry/catalog state. Only `Recorded::health` contacts the service. `Verified`, `Discovery`, `read` and `owned_bytes` are
-shared by the CLI and native installed-service entry point.
+shared by the CLI and native installed-service entry point. `read_owned` makes the
+same checks as `owned_bytes` and opens the file once. Its refusal has the same
+text and also keeps the system's error when the file is there and could not be read.
 
 `read_recorded` returns a `Recorded` installation for a command that only asks
 the running service. It makes every pointer and record check that `read` makes,

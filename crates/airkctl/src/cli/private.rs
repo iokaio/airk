@@ -374,7 +374,9 @@ fn uninstall(cx: &mut Context, yes: bool, purge_indexes: bool) -> Result<u8, u8>
             ),
         ));
     }
-    let verified = installed_exact().map_err(|line| fail(cx, &line))?;
+    let verified = installed_exact()
+        .map_err(crate::uninstall::explain_unverified)
+        .map_err(|line| fail(cx, &line))?;
     let deletion = if purge_indexes {
         IndexDeletion::Purge
     } else if verified.record.installed_by.installer == Installer::Portable

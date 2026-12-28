@@ -31,8 +31,8 @@ GPT-6.3 Astra and Fable 5.2 investigated the reports, tried solutions and checke
 | G15 | [Decision 203](../workbench-v2/decisions.md#decision-203--what-1103-leaves-for-1104) | Four small faults of the 1.10.3 review | 1 and 2 | Committed. Accepted by their reviewers |
 | G16 | Found in the review of G14, older than 1.10.4 | An exclusion stops while the folder is still being read | 2 | Committed. Accepted by its reviewer on Windows. Linux and the Mac are open |
 | G17 | Mac installation test | Make `airk` available in new Terminal windows by default | Setup | The shell, Swift, upgrade and recovery tests passed on Apple silicon. The tests caught all three deliberate faults. Intel and signed installer checks remain open |
-| G18 | Mac removal test | Explain how to repair a damaged installation before removal | Setup | Under correction after review |
-| G19 | Removal tests | Discard a refused removal’s own temporary copy safely | Setup | Under correction after review. Older recovery copies are outside this fix |
+| G18 | Mac removal test | Explain how to repair a damaged installation before removal | Setup | Implemented and reviewed. Windows tests passed. Checks on a damaged signed Mac app and repair through removal remain open |
+| G19 | Removal tests | Discard a refused removal’s own temporary copy safely | Setup | Implemented and reviewed. Windows refusal and cleanup tests passed. Native Mac and Linux checks remain open. Older recovery copies are outside this fix |
 | G20 | Mac folder test | Explain what watching can confirm | Folders | Committed after source review and owner approval. Live watch observation is open |
 | G21 | Mac folder test | Find free storage for an automatically named index | Folders | Committed after source review and owner approval. Installed checks are open |
 | G22 | Mac permission test and review | Keep the index when access fails and explain a failed read | Folders | Index retention tests passed on Windows and Apple silicon. Windows service tests confirmed partial group results. Linux checks and a live Mac test of failed reads and permission prompts remain open |

@@ -533,7 +533,7 @@ fn no_installation() -> ErrorLine {
     )
 }
 
-fn unverified_installation(code: &str, message: String) -> ErrorLine {
+pub(crate) fn unverified_installation(code: &str, message: String) -> ErrorLine {
     // An interrupted replacement leaves files of two versions.
     let pointer = crate::install::pointer_path().ok();
     let message =

@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import sys
@@ -195,6 +196,53 @@ class Stub {
   }
   return fallback;
  }
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+ static extern bool CreateHardLinkW(string link,string existing,IntPtr security);
+ // .NET accepts no stream name in a path.
+ static void WriteStream(string path,string text) {
+  IntPtr handle=CreateFileW(path,0x40000000,0,IntPtr.Zero,2,0,IntPtr.Zero);
+  if (handle==new IntPtr(-1)) throw new IOException("stream "+path);
+  using (var stream=new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(handle,true),FileAccess.Write)) {
+   byte[] bytes=new UTF8Encoding(false).GetBytes(text); stream.Write(bytes,0,bytes.Length);
+  }
+ }
+ // Another program puts its own entries into the uninstaller's private folder,
+ // also under names that the uninstaller uses. The case names what it does.
+ static void Plant(string folder) {
+  string cases=Path.Combine(FIXTURE_ROOT,"plant-foreign");
+  if (!File.Exists(cases)) return;
+  string root=Path.GetDirectoryName(folder), canary=Path.Combine(FIXTURE_ROOT,"linked-canary.txt");
+  const string text="not from AIRK";
+  foreach (string name in File.ReadAllLines(cases)) {
+   if (name=="files") {
+    File.WriteAllText(Path.Combine(root,"notes.txt"),text);
+    File.WriteAllText(Path.Combine(folder,"notes.txt"),text);
+    Directory.CreateDirectory(Path.Combine(folder,"mine"));
+    File.WriteAllText(Path.Combine(folder,"mine","inner.txt"),text);
+   }
+   if (name=="hard links") {
+    string inventory=Path.Combine(folder,"payload-inventory.json");
+    File.Delete(inventory);
+    foreach (string link in new[]{inventory,Path.Combine(root,"linked.txt")})
+     if (!CreateHardLinkW(link,canary,IntPtr.Zero)) throw new IOException("hard link");
+   }
+   if (name=="replaced file") {
+    string preview=Path.Combine(folder,"operation-preview.json");
+    File.Move(preview,Path.Combine(folder,"moved.json"));
+    File.WriteAllText(preview,text);
+   }
+   if (name=="changed file") File.WriteAllText(Path.Combine(folder,"operation-preview.json"),text);
+   if (name=="file stream") WriteStream(Path.Combine(folder,"operation-preview.json")+":note",text);
+   if (name=="folder stream") WriteStream(folder+":note",text);
+   if (name=="own folder stream") WriteStream(root+":note",text);
+   if (name=="replaced folder") {
+    string child=Path.Combine(root,"recovery-projection");
+    Directory.Move(child,Path.Combine(root,"moved-projection"));
+    Directory.CreateDirectory(child);
+    File.WriteAllText(Path.Combine(child,"operation-request.json"),text);
+   }
+  }
+ }
  static int Main(string[] args) {
   try { return Dispatch(args); }
   catch (Exception error) { Console.Error.WriteLine(error.Message); return 92; }
@@ -243,7 +291,8 @@ class Stub {
    var installed=(Dictionary<string,object>)Operation(installedRequest)["locations"];
    if ((string)installed["program"]!=Argument(args,"--installed-program")
        || folder!=Argument(args,"--projection-dir")) return 96;
-   File.WriteAllBytes(Path.Combine(folder,"observed-installed-location-probe.json"),File.ReadAllBytes(op));
+   // Beside the folder: native setup leaves no such file for the uninstaller.
+   File.WriteAllBytes(Path.Combine(FIXTURE_ROOT,"observed-installed-location-probe.json"),File.ReadAllBytes(op));
    foreach(string role in new[]{"program","data","state","cache","logs"})
     Scalar(folder,"installed-location-"+role,(string)installed[role]);
    return 0;
@@ -333,6 +382,7 @@ class Stub {
    else if(field=="start") projected=(bool)((Dictionary<string,object>)value["options"])["start"]?"true":"false";
    else projected=(string)((Dictionary<string,object>)value["locations"])[field];
    File.WriteAllText(AnyLength(Path.Combine(folder,"recovery-"+field+".txt")),projected,new UTF8Encoding(false));
+   if (field=="matching-inno-removal") Plant(folder);
    Console.Write(projected); return 0;
   }
   if (Array.IndexOf(args,"--finish-inno-removal")>=0) {
@@ -544,6 +594,15 @@ class Stub {
   if (IsRemoval(value)) {
    if (File.Exists(Path.Combine(folder,"refuse-unstarted-removal"))) {
     File.WriteAllText(Path.Combine(folder,"error.txt"),"removal_not_started: purge_refused: retire the separately stored project index");
+    return 96;
+   }
+   string fresh=Path.Combine(FIXTURE_ROOT,"refuse-fresh-removal");
+   if (File.Exists(fresh)) {
+    string how=File.ReadAllText(fresh);
+    // These are this fixture's own records. Native setup leaves none.
+    foreach (string name in new[]{"phase-events.txt","observed-operation.json","observed-complete.json"}) File.Delete(Path.Combine(folder,name));
+    Plant(folder);
+    File.WriteAllText(Path.Combine(folder,"error.txt"),"removal_not_started: "+(how=="names folder"?"see "+Path.Combine(folder,"error.txt"):"Close VS Code first."));
     return 96;
    }
    Admit(op,folder);
@@ -863,7 +922,8 @@ def uninstall_dialogs(desktop, captions):
         kind = ctypes.create_unicode_buffer(64)
         u.GetWindowTextW(window, title, len(title))
         u.GetClassNameW(window, kind, len(kind))
-        if title.value == "AIRK setup leftovers":
+        # Closing the window that asks what to remove cancels the removal.
+        if title.value in {"AIRK setup leftovers", "Uninstall AIRK Service"}:
             if u.PostMessageW(window, 0x0010, 0, 0):  # WM_CLOSE
                 captions.add(title.value)
         elif kind.value == "#32770" and title.value in {"AIRK Service Uninstall", "Uninstall", "Information", "Error", "Runtime Error"}:
@@ -1137,6 +1197,178 @@ def populated_reinstall(work, program, install_args, original):
             "source_and_foreign_sha256": [hashlib.sha256(value).hexdigest() for value in canaries.values()]}
 
 
+def removal_folders(work):
+    return {path for path in (work / "private").glob("airk-setup-recovery-*") if path.is_dir()}
+
+
+@contextlib.contextmanager
+def in_use(path):
+    """Another program has the file open and shares it with nobody."""
+    from ctypes import wintypes as w
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateFileW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, ctypes.c_void_p, w.DWORD, w.DWORD, w.HANDLE]
+    k.CreateFileW.restype = w.HANDLE
+    k.CloseHandle.argtypes = [w.HANDLE]
+    handle = k.CreateFileW(str(path), 0x80000000, 0, None, 3, 0, None)
+    if handle == w.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        yield
+    finally:
+        k.CloseHandle(handle)
+
+
+def refused_removals(work, program, uninstaller):
+    """A new removal that did not start deletes what it wrote and nothing else."""
+    private = work / "private"
+    before = removal_folders(work)
+    nothing = "AIRK was not removed and nothing was changed."
+    foreign = "not from AIRK"
+    fresh, plant, canary = (private / name for name in ("refuse-fresh-removal", "plant-foreign", "linked-canary.txt"))
+    canary.write_text(foreign, encoding="utf-8")
+
+    def refuse(name, **dialogs):
+        log = work / f"refused-{name}.log"
+        result = run_installer(work, uninstaller, f"/LOG={log}", **dialogs)
+        if result.returncode == 0 or not uninstaller.is_file() or not (program / "bin/airk.exe").is_file():
+            raise AssertionError(f"the refused removal ({name}) did not stop before it removed files")
+        text = log.read_text(encoding="utf-8")
+        if "You can delete it." in text:
+            raise AssertionError(f"the refused removal ({name}) recommends a deletion that nothing proves safe")
+        return result.returncode, text, removal_folders(work) - before
+
+    def kept(folder):
+        return (f" AIRK could not identify or delete everything in its temporary folder {folder}, "
+                "so it kept the folder. Check what is in it before you delete it.")
+
+    def files(folder):
+        return {path.relative_to(folder).as_posix(): path.read_text(encoding="utf-8")
+                for path in folder.rglob("*") if path.is_file()}
+
+    # Windows deletes the data streams of an empty folder with it.
+    streams = {
+        "file stream": lambda child: f"{child}/operation-preview.json",
+        "folder stream": lambda child: child,
+        "own folder stream": lambda child: "",
+    }
+
+    def stream(folder, name):
+        return Path(f"{folder / name}:note").read_text(encoding="utf-8")
+
+    inventory = program / "payload-inventory.json"
+    service = program / "service/airksvc.exe"
+    installed = {path: path.read_bytes() for path in (inventory, service)}
+    codes = []
+    for path in installed:
+        # A missing service program first makes the uninstaller look for a saved removal.
+        path.unlink() if path == inventory else path.write_bytes(b"changed")
+        code, text, left = refuse("damaged-" + path.stem)
+        path.write_bytes(installed[path])
+        codes.append(code)
+        if nothing not in text or str(path) not in text or "choose Repair" not in text or left:
+            raise AssertionError(f"the removal did not name {path.name} with its repair: {left}")
+        # The file may be intact, so the advice is to try again and not to repair or move it.
+        with in_use(path):
+            code, text, left = refuse("in-use-" + path.stem)
+        codes.append(code)
+        message = re.search(re.escape(f"{nothing} AIRK could not read this program file: {path} (") + r"[^\r\n]+?" + re.escape(
+            "). Close any program using the file and check that you can read it. Then try removing AIRK again."), text)
+        if message is None or "choose Repair" in text or "another folder" in text or path.read_bytes() != installed[path] or left:
+            raise AssertionError(f"the removal did not ask to try {path.name} again: {left}")
+
+    lock = private / "reject-wrapper-lock"
+    lock.write_text("another uninstall", encoding="utf-8")
+    code, text, left = refuse("before-native")
+    lock.unlink()
+    codes.append(code)
+    if "installation_in_progress" not in text or left:
+        raise AssertionError(f"a removal refused before its native call kept a copy: {left}")
+
+    fresh.write_text("plain", encoding="utf-8")
+    code, text, left = refuse("not-started")
+    codes.append(code)
+    if "Close VS Code first." not in text or "temporary folder" in text or "/AIRKOPERATION=" in text or left:
+        raise AssertionError(f"a removal that did not start kept a copy or offered to continue: {left}")
+    fresh.write_text("names folder", encoding="utf-8")
+    code, text, left = refuse("named-folder")
+    codes.append(code)
+    if nothing + " AIRK could not prepare the removal." not in text or left:
+        raise AssertionError("the refusal points into the folder that was deleted")
+
+    # Entries of another program stay, with its bytes. All of AIRK's own go.
+    fresh.write_text("plain", encoding="utf-8")
+    cases = {
+        "files": lambda child: {"notes.txt", f"{child}/notes.txt", f"{child}/mine/inner.txt"},
+        "hard links": lambda child: {"linked.txt", f"{child}/payload-inventory.json"},
+        "replaced file": lambda child: {f"{child}/operation-preview.json", f"{child}/moved.json"},
+        "changed file": lambda child: {f"{child}/operation-preview.json"},
+        "replaced folder": lambda child: {"recovery-projection/operation-request.json"},
+        "file stream": lambda child: {f"{child}/operation-preview.json"},
+        "folder stream": lambda child: set(),
+        "own folder stream": lambda child: set(),
+    }
+    observed = {}
+    for case, expected in cases.items():
+        plant.write_text(case, encoding="utf-8")
+        code, text, left = refuse("foreign-" + case.replace(" ", "-"))
+        codes.append(code)
+        folder, = left or [None]
+        if folder is None:
+            raise AssertionError(f"the refused removal deleted another program's entries ({case})")
+        child, = {path.name for path in folder.glob("airk-setup-*") if path.is_dir()} or {"airk-setup-"}
+        remaining = files(folder)
+        observed[case] = sorted(name.replace(child, "airk-setup-<id>") for name in remaining)
+        allowed = expected(child)
+        if case == "replaced folder":
+            # The moved folder keeps its files: they no longer stand where AIRK wrote them.
+            allowed |= {name for name in remaining if name.startswith("moved-projection/")}
+        if set(remaining) != allowed:
+            raise AssertionError(f"the refused removal ({case}) left {sorted(remaining)}, not {sorted(allowed)}")
+        for name, contents in remaining.items():
+            if "moved" not in name and case != "file stream" and contents != foreign:
+                raise AssertionError(f"the refused removal ({case}) changed {name}")
+        if case in streams and stream(folder, streams[case](child)) != foreign:
+            raise AssertionError(f"the refused removal ({case}) changed the stream of another program")
+        if canary.read_text(encoding="utf-8") != foreign:
+            raise AssertionError("the refused removal changed a file outside its folder")
+        if "Close VS Code first." + kept(folder) not in text:
+            raise AssertionError(f"the refusal ({case}) does not name the folder that stayed")
+        shutil.rmtree(folder)
+    fresh.unlink()
+
+    # A person closes the choice window. Nothing was asked of native removal.
+    for case in ("", "files\nhard links\nreplaced file", *streams):
+        plant.write_text(case, encoding="utf-8")
+        captions = set()
+        code, text, left = refuse("cancelled-" + ("plain" if not case else case.replace(" ", "-") if case in streams else "foreign"),
+                                  visible=captions)
+        if "Uninstall AIRK Service" not in captions:
+            raise AssertionError(f"the choice window was not cancelled: {sorted(captions)}")
+        if not case:
+            if left:
+                raise AssertionError(f"a cancelled removal kept its copy: {files(*left)}")
+            continue
+        folder, = left or [None]
+        if folder is None:
+            raise AssertionError("a cancelled removal deleted another program's entries")
+        child, = {path.name for path in folder.glob("airk-setup-*") if path.is_dir()} or {"airk-setup-"}
+        remaining = files(folder)
+        if case in streams and stream(folder, streams[case](child)) != foreign:
+            raise AssertionError(f"the cancelled removal ({case}) changed the stream of another program")
+        if set(remaining) != {name for item in case.splitlines() for name in cases[item](child)}:
+            raise AssertionError(f"the cancelled removal left {sorted(remaining)}")
+        if kept(folder).strip() not in text or canary.read_text(encoding="utf-8") != foreign:
+            raise AssertionError("the cancelled removal did not record the folder that it kept")
+        observed["cancelled" + (f" {case}" if case in streams else "")] = sorted(name.replace(child, "airk-setup-<id>") for name in remaining)
+        shutil.rmtree(folder)
+    plant.unlink()
+    canary.unlink()
+    # The service program is checked before Inno starts, with its own code.
+    if len(set(codes[:1] + codes[2:])) != 1 or not all(codes):
+        raise AssertionError(f"the exit code of a refusal depends on its cleanup: {codes}")
+    return {"refused_removals": codes, "kept_foreign_entries": observed}
+
+
 def uninstall_flag_journey(work, program, purge):
     uninstaller, = program.glob("unins*.exe")
     locations = json.loads((work / "private/fixture-installed-request.json").read_bytes())["locations"]
@@ -1148,6 +1380,8 @@ def uninstall_flag_journey(work, program, purge):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(contents, encoding="utf-8")
     flag_pairs = []
+    refusals = {}
+    folders = removal_folders(work)
     if not purge:
         for flag in ("/PURGE=1", "/ACKNOWLEDGE-RESET=1"):
             log = work / (flag[1:].split("=")[0] + ".log")
@@ -1159,6 +1393,9 @@ def uninstall_flag_journey(work, program, purge):
             if any(path.read_text(encoding="utf-8") != contents for path, contents in canaries.items()):
                 raise AssertionError(f"uninstall changed fixture data with {flag} alone")
             flag_pairs.append({"flags": [flag], "outcome": "refused"})
+        if removal_folders(work) != folders:
+            raise AssertionError("a refused flag left a recovery folder")
+        refusals = refused_removals(work, program, uninstaller)
     flags = ["/PURGE=1", "/ACKNOWLEDGE-RESET=1"] if purge else []
     result = run_installer(work, uninstaller, *flags, f"/LOG={work / 'uninstall-flags.log'}")
     if result.returncode != 0 or (program / "service/airksvc.exe").exists():
@@ -1179,7 +1416,7 @@ def uninstall_flag_journey(work, program, purge):
                 raise AssertionError("confirmed purge preserved fixture state")
         elif path.read_text(encoding="utf-8") != contents:
             raise AssertionError("uninstall changed kept data or the source")
-    return {"silent_uninstall_cases": flag_pairs + [{"flags": flags, "outcome": deletion}]}
+    return {"silent_uninstall_cases": flag_pairs + [{"flags": flags, "outcome": deletion}], **refusals}
 
 
 def uninstall_discovery_journey(work, program, original):
@@ -1210,6 +1447,8 @@ def uninstall_discovery_journey(work, program, original):
         raise AssertionError("interrupted uninstall did not retain its admitted purge")
     if not index.is_file() or not state.is_file():
         raise AssertionError("the interruption changed data before the retry")
+    if not (saved.parent.parent / "airk-setup.exe").is_file():
+        raise AssertionError("an admitted removal lost the program copy that continues it")
     hold.unlink()
 
     conflict_log = work / "different-choice.log"
@@ -1218,6 +1457,9 @@ def uninstall_discovery_journey(work, program, original):
         raise AssertionError("a Keep retry with the image present did not disclose the admitted purge")
     if not service.is_file() or not index.is_file() or not state.is_file():
         raise AssertionError("the different deletion choice changed the fixture")
+    named, = set(re.findall(r"exact request at (.+)\.", conflict_log.read_text(encoding="utf-8")))
+    if fixture_path(work, Path(named)).read_bytes() != raw:
+        raise AssertionError("the refusal names a saved request that is not there")
 
     service.unlink()
     (program / "payload-inventory.json").unlink()

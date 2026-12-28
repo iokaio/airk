@@ -10,8 +10,8 @@
 use airk_core::install_record::Signing;
 #[cfg(test)]
 use airk_core::install_record::{InstallPointer, InstallRecord, MAX_POINTER_BYTES};
-pub(crate) use airk_ipc::install_reader::owned_bytes;
 pub use airk_ipc::install_reader::{Discovery, Verified, read};
+pub(crate) use airk_ipc::install_reader::{FileRefusal, owned_bytes, read_owned};
 pub(crate) use airk_ipc::install_reader::{Recorded, RecordedDiscovery, read_recorded};
 #[cfg(test)]
 use sha2::{Digest, Sha256};

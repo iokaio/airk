@@ -304,7 +304,12 @@ class ServiceInstallerSource(unittest.TestCase):
     def test_cli_inno_admission_finishes_before_pair_custody(self):
         cli = (ROOT / "crates/airkctl/src/uninstall.rs").read_text(encoding="utf-8")
         fresh = cli[cli.index("pub fn launch("):cli.index("\nfn uses_inno")]
-        self.assertLess(fresh.index("admit_removal("), fresh.index("custody::inno("))
+        # The first check opens the pair and closes it in the same statement.
+        check, custody = (match.start() for match in re.finditer(r"custody::inno\(", fresh))
+        self.assertRegex(fresh[:check], r"if runs_inno \{\s+$")
+        self.assertLess(check, fresh.index("OwnFolder::create("))
+        self.assertLess(fresh.index("admit(own, "), custody)
+        self.assertRegex(fresh[:custody], r"let inno = $")
         self.assertIn("spawn_detached_releasing", cli)
         self.assertNotIn("drop(inno); // Inno opens", cli)
 
@@ -347,10 +352,34 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("DiscardCancelledUninstallFolder;", cancellation)
         self.assertIn("Abort;", cancellation)
         self.assertNotIn("ExistingOperationRequest", cancellation)
-        disposal = text[text.index("procedure DiscardCancelledUninstallFolder"):text.index("procedure CurUninstallStepChanged")]
+        disposal = text[text.index("function DiscardCancelledUninstallFolder"):text.index("procedure CurUninstallStepChanged")]
         self.assertIn("if PrivateFolder = '' then Exit;", disposal)
+        self.assertIn("if PrivateFolderHold <> 0 then", disposal)
+        # What stands in the folder proves nothing. Only the recorded entries go.
+        for by_name in ("FindFirst(", "DeleteFile(", "DelTree(", "RemoveDir("):
+            self.assertNotIn(by_name, disposal)
+        self.assertNotIn("You can delete it", text)
         self.assertNotIn("SetupPrivateFolder", disposal)
         self.assertNotIn("RetainedUninstallInventory", disposal)
+
+    def test_refused_new_uninstall_discards_its_folder_unless_native_removal_was_called(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        uninstall = text[text.index("procedure CurUninstallStepChanged"):]
+        called = uninstall.index("NativeCalled := True;")
+        self.assertLess(called, uninstall.index("RunSetup(Image, Operation, '')"))
+        self.assertLess(uninstall.index("CheckOwnedUserPathRemoval;"), called)
+        # Only native setup's own statement takes that back.
+        self.assertEqual(uninstall.count("NativeCalled := False;"), 2)
+        self.assertRegex(uninstall, r"if Pos\('removal_not_started:', Failure\) = 1 then begin\s+"
+                                    r"RemovalMayNeedResume := False;\s+NativeCalled := False;")
+        refused = uninstall[uninstall.index("Failure := GetExceptionMessage;", uninstall.index("if Cancelled then")):]
+        self.assertRegex(refused, r"^Failure := GetExceptionMessage;\s+"
+                                  r"if not \(Handoff or DiscoverRemoval or NativeCalled\) then begin")
+        discard = refused[:refused.index("Abort;")]
+        self.assertIn("DiscardRefusedUninstall(Failure)", discard)
+        self.assertNotIn("SetupPrivateFolder", discard)
+        # A person continues a saved removal with the copy that native setup made here.
+        self.assertIn("if FileExists(ProbeFolder + '\\operation-request.json') then Handoff := True;", uninstall)
 
     def test_same_package_setup_discovers_original_operation_before_placement(self):
         text = SCRIPT.read_text(encoding="utf-8")
@@ -1089,6 +1118,7 @@ end;
             root = Path(directory)
             script = root / "recovery-probe.iss"
             report = root / "result.txt"
+            refusals = root / "refusals.txt"
             program = root / "program"
             program.mkdir()
             uninstaller = program / "unins000.exe"
@@ -1103,6 +1133,7 @@ end;
             service.write_bytes(b"verified image bytes")
             inventory.write_bytes(b"verified inventory bytes")
             scan = scan.replace("ExpandConstant('{localappdata}')", "FixtureRoot")
+            scan = scan.replace("{#AirkVersion}", "1.2.3")
             for placeholder, path in (("{#AirkBinarySHA}", service), ("{#AirkInventorySHA}", inventory)):
                 scan = scan.replace(placeholder, hashlib.sha256(path.read_bytes()).hexdigest())
             script.write_text(f"""
@@ -1144,16 +1175,51 @@ end;
 {scan}
 {registration}
 
-function SourceRefused: Boolean;
+function SourceRefusal: String;
 var
   Source: String;
 begin
-  Result := False;
+  Result := '';
   try
     Source := UninstallSourceImage;
   except
-    Result := True;
+    Result := GetExceptionMessage;
   end;
+end;
+
+function SourceRefused: Boolean;
+begin
+  Result := SourceRefusal <> '';
+end;
+
+{{ The installed image is there, and another program has it open. }}
+function InUseAsksToTryAgain: Boolean;
+var
+  Held: TFileStream;
+  Text, First, Last: String;
+begin
+  First := 'AIRK was not removed and nothing was changed. AIRK could not read this program file: {installed_image} (';
+  Last := '). Close any program using the file and check that you can read it. Then try removing AIRK again.';
+  Held := TFileStream.Create('{installed_image}', fmOpenRead or fmShareExclusive);
+  try
+    Text := SourceRefusal;
+  finally
+    Held.Free;
+  end;
+  SaveStringToFile('{refusals}', Utf8Encode(Text + #10), True);
+  Result := (Copy(Text, 1, Length(First)) = First) and (Length(Text) > Length(First) + Length(Last)) and
+    (Copy(Text, Length(Text) - Length(Last) + 1, Length(Last)) = Last);
+end;
+
+function DamageAsksToRepair: Boolean;
+var
+  Text: String;
+begin
+  Text := SourceRefusal;
+  SaveStringToFile('{refusals}', Utf8Encode(Text + #10), True);
+  Result := Text = 'AIRK was not removed and nothing was changed. This program file is missing or changed: {installed_image}' +
+    '. Repair AIRK first, then uninstall it again. To repair it, run the AIRK 1.2.3 installer and choose Repair. ' +
+    'If the file is still there, move it to another folder before the repair.';
 end;
 
 function InitializeSetup: Boolean;
@@ -1165,7 +1231,10 @@ begin
   if UninstallSourceImage <> '{service}' then Exit;
   OperationParameter := '';
   if UninstallSourceImage <> '{installed_image}' then Exit;
+  if not InUseAsksToTryAgain then Exit;
   if not SaveStringToFile('{installed_image}', 'changed', False) then Exit;
+  if not InUseAsksToTryAgain then Exit;
+  if not DamageAsksToRepair then Exit;
   OperationParameter := 'saved-request';
   ImageParameter := '';
   if not SourceRefused then Exit;
@@ -1176,6 +1245,7 @@ begin
   if RetainedUninstallInventory <> '{inventory}' then Exit;
   if not SaveStringToFile('{service}', 'changed', False) then Exit;
   if FindRetainedUninstallSource <> '' then Exit;
+  if not DamageAsksToRepair then Exit;
   OperationParameter := 'saved-request';
   ImageParameter := '{service}';
   if not SourceRefused then Exit;
@@ -1199,7 +1269,8 @@ end;
             command = self.harness.fixture_command(root, image, [])
             result = self.harness.run_on_desktop(command, desktop, root, 20, environment)
             self.assertNotEqual(result.returncode, 0, "probe should stop before setup")
-            self.assertTrue(report.is_file(), "compiled recovery or registration check failed")
+            self.assertTrue(report.is_file(), "compiled recovery or registration check failed: "
+                            + (refusals.read_text(encoding="utf-8") if refusals.is_file() else "no refusal"))
             self.assertEqual(report.read_text(encoding="utf-8"), "passed")
 
     @unittest.skipUnless(sys.platform == "win32" and os.environ.get("AIRK_TEST_ISCC"),
@@ -1209,20 +1280,29 @@ end;
         self.harness.inno_setup.compiler_identity(iscc)
         text = SCRIPT.read_text(encoding="utf-8")
         helpers = text[text.index("function PowerShellLiteral"):text.index("procedure CurUninstallStepChanged")]
-        attributes = text[text.index("function GetFileAttributesW"):text.index("function ", text.index("function GetFileAttributesW") + 1)]
-        match_folder = text[text.index("function IsRecoveryFolder"):text.index("function MatchesUninstallDigest")]
+        types = text[text.index("  TRelayTokenUser = record"):text.index("procedure GetSystemTimeAsFileTime")]
+        handles = text[text.index("function CloseHandle"):text.index("function MoveFileW")]
+        copy = text[text.index("function CopyFileW"):text.index("procedure ExitProcess")]
+        relay = text[text.index("function RelayCurrentProcess"):text.index("function RelayIdentity")]
+        relay += text[text.index("function SameRelayObject"):text.index("procedure RetireHeadlessRelay")]
+        hold = "PrivateFolderHold := CreateFileW(PrivateFolder, $00020081, 3, 0, 3, $02200000, 0);"
+        self.assertIn(hold, text)
         with tempfile.TemporaryDirectory() as directory, self.harness.private_desktop() as desktop:
             root = Path(directory)
-            scratch = root / ("airk-setup-recovery-" + "1" * 32)
-            original = root / ("airk-setup-recovery-" + "2" * 32)
-            operation = scratch / ("airk-setup-" + "3" * 32)
-            projection = scratch / "recovery-projection"
-            operation.mkdir(parents=True)
-            projection.mkdir()
+            original = root / ("airk-setup-recovery-" + "0" * 32)
             original.mkdir()
-            for path in [scratch / "airk-setup.exe", operation / "operation.json",
-                         projection / "operation-request.json", original / "airk-setup.exe"]:
-                path.write_bytes(b"fixture")
+            for name in ("airk-setup.exe", "operation.json", "payload-inventory.json"):
+                (original / name).write_bytes(b"fixture")
+            cases = ("intact", "partial", "unknown", "linked", "replaced", "same bytes", "changed",
+                     "junction", "new folder", "stream", "changed stream", "folder stream", "own folder stream",
+                     "unproven", "another folder", "long path")
+            folders = {case: root / f"airk-setup-recovery-{index:032x}" for index, case in enumerate(cases, 1)}
+            # Windows limits a folder's path to 247 characters and a file's to 259.
+            deep = root
+            while len(str(deep)) < 140:
+                deep /= "d" * 6
+            deep.mkdir(parents=True, exist_ok=True)
+            folders["long path"] = deep / ("airk-setup-recovery-" + "f" * 32)
             report = root / "result.txt"
             script = root / "cancel-probe.iss"
             script.write_text(f"""
@@ -1236,43 +1316,208 @@ PrivilegesRequired=lowest
 OutputDir={root}
 OutputBaseFilename=cancel-probe
 [Code]
+type
+{types}
 var
   PrivateFolder: String;
-{attributes}
-{match_folder}
+  PrivateFolderMade: Boolean;
+  PrivateFolderHold: THandle;
+  OwnEntries: array of TOwnEntry;
+{handles}
+{copy}
+function CreateHardLinkW(Link, Existing: String; Security: THandle): Boolean;
+  external 'CreateHardLinkW@kernel32.dll stdcall';
+{relay}
 procedure ReleaseWrapperLease;
 begin
 end;
 {helpers}
+function Child: String;
+begin
+  Result := PrivateFolder + '\\airk-setup-' + StringOfChar('8', 32);
+end;
+procedure Make(const Path: String; Directory: Boolean);
+begin
+  if Directory then begin
+    if not CreateDir(Path) then RaiseException('folder ' + Path);
+  end else if not CopyFileW('{original}\\operation.json', LongPath(Path), True) then
+    RaiseException('file ' + Path);
+  RecordOwnEntry(Path, Directory);
+end;
+procedure Start(const Folder: String);
+begin
+  PrivateFolder := Folder;
+  if not CreateDir(PrivateFolder) then RaiseException('folder ' + PrivateFolder);
+  PrivateFolderMade := True;
+  {hold}
+  if RenameFile(PrivateFolder, PrivateFolder + '-moved') then RaiseException('the folder was not held');
+  Make(PrivateFolder + '\\airk-setup.exe', False);
+  Make(Child, True);
+end;
+procedure Complete;
+begin
+  Make(Child + '\\operation.json', False);
+  Make(Child + '\\payload-inventory.json', False);
+  Make(PrivateFolder + '\\recovery-projection', True);
+  Make(PrivateFolder + '\\recovery-projection\\operation-request.json', False);
+end;
+procedure Foreign(const Path: String);
+begin
+  if not SaveStringToFile(Path, 'not from AIRK', False) then RaiseException('foreign ' + Path);
+end;
+procedure Finish(const Name: String);
+var
+  Refusal: String;
+begin
+  Refusal := DiscardRefusedUninstall('Close VS Code first.');
+  StringChangeEx(Refusal, PrivateFolder, '<folder>', True);
+  SaveStringToFile('{report}', Utf8Encode(Name + '|' + Refusal + #13#10), True);
+end;
 function InitializeSetup: Boolean;
 var
-  Command: String;
+  Code: Integer;
 begin
   Result := False;
-  PrivateFolder := '{scratch}';
-  DiscardCancelledUninstallFolder;
-  if DirExists('{scratch}') or not FileExists('{original / "airk-setup.exe"}') then Exit;
-  Command := UninstallRecoveryCommand('C:\\room' + #39 + 's\\unins000.exe',
+  Start('{folders["intact"]}'); Complete; Finish('intact');
+  Start('{folders["partial"]}'); Finish('partial');
+
+  Start('{folders["unknown"]}'); Complete;
+  Foreign(PrivateFolder + '\\notes.txt');
+  Foreign(Child + '\\recovery-kind.txt');
+  if not CreateDir(PrivateFolder + '\\mine') then Exit;
+  Finish('unknown');
+
+  Start('{folders["linked"]}'); Complete;
+  if not CreateHardLinkW(PrivateFolder + '\\second', Child + '\\operation.json', 0) then Exit;
+  if not DeleteFile(Child + '\\payload-inventory.json') then Exit;
+  if not CreateHardLinkW(Child + '\\payload-inventory.json', '{original}\\payload-inventory.json', 0) then Exit;
+  Finish('linked');
+
+  Start('{folders["replaced"]}'); Complete;
+  if not DeleteFile(Child + '\\operation.json') then Exit;
+  Foreign(Child + '\\operation.json');
+  Finish('replaced');
+
+  Start('{folders["same bytes"]}'); Complete;
+  if not RenameFile(Child + '\\operation.json', '{root}\\first') then Exit;
+  if not CopyFileW('{original}\\operation.json', Child + '\\operation.json', True) then Exit;
+  Finish('same bytes');
+
+  Start('{folders["changed"]}'); Complete;
+  if not SaveStringToFile(Child + '\\operation.json', 'altered', False) then Exit;
+  Finish('changed');
+
+  Start('{folders["junction"]}'); Complete;
+  if not RenameFile(Child, '{root}\\moved') then Exit;
+  if not Exec(ExpandConstant('{{cmd}}'), '/d /c mklink /J "' + Child + '" "{original}"', '', SW_HIDE,
+    ewWaitUntilTerminated, Code) or (Code <> 0) then Exit;
+  Finish('junction');
+
+  Start('{folders["new folder"]}');
+  if not RenameFile(Child, '{root}\\emptied') or not CreateDir(Child) then Exit;
+  Finish('new folder');
+
+  Start('{folders["stream"]}'); Complete;
+  Foreign(Child + '\\operation.json:note');
+  Finish('stream');
+
+  Start('{folders["changed stream"]}'); Complete;
+  Foreign(Child + '\\operation.json:note');
+  RecordOwnEntry(Child + '\\operation.json', False);
+  if not SaveStringToFile(Child + '\\operation.json:note', 'NOT FROM AIRK', False) then Exit;
+  Finish('changed stream');
+
+  Start('{folders["folder stream"]}'); Complete;
+  Foreign(Child + ':note');
+  Finish('folder stream');
+
+  Start('{folders["own folder stream"]}'); Complete;
+  Foreign(PrivateFolder + ':note');
+  // Without an answer, and when the streams do not fit, nothing is clean.
+  if HasNoOtherStream(0, True) or HasNoOtherStream(0, False) then Exit;
+  Foreign(LongPath(PrivateFolder + ':' + StringOfChar('a', 200)));
+  Foreign(LongPath(PrivateFolder + ':' + StringOfChar('b', 200)));
+  if HasNoOtherStream(PrivateFolderHold, True) then Exit;
+  Finish('own folder stream');
+
+  Start('{folders["unproven"]}'); Complete;
+  ReleasePrivateFolderHold;
+  Finish('unproven');
+
+  Start('{folders["another folder"]}-made'); Complete;
+  PrivateFolder := '{folders["another folder"]}';
+  if not CreateDir(PrivateFolder) then Exit;
+  Foreign(PrivateFolder + '\\airk-setup.exe');
+  Finish('another folder');
+
+  Start('{folders["long path"]}');
+  Make(Child + '\\installed-location-program.txt', False);
+  Finish('long path');
+
+  Start('{root}\\named');
+  Foreign(PrivateFolder + '\\notes.txt');
+  if Pos('AIRK was not removed and nothing was changed. AIRK could not prepare the removal. AIRK could not identify',
+    DiscardRefusedUninstall('See ' + PrivateFolder + '\\error.txt.')) <> 1 then Exit;
+  SaveStringToFile('{report}', Utf8Encode(UninstallRecoveryCommand('C:\\room' + #39 + 's\\unins000.exe',
     'C:\\left' + #8216 + #8217 + 'hand\\operation.json',
-    'C:\\image' + #8218 + #8219 + 'path\\airk-setup.exe');
-  SaveStringToFile('{report}', Utf8Encode(Command), False);
+    'C:\\image' + #8218 + #8219 + 'path\\airk-setup.exe')), True);
 end;
 """, encoding="utf-8-sig")
             compiled = subprocess.run([iscc, "/Qp", script], capture_output=True, timeout=60)
             self.assertEqual(compiled.returncode, 0, (compiled.stdout + compiled.stderr).decode(errors="replace"))
             image = root / "cancel-probe.exe"
-            command = self.harness.fixture_command(root, image, [])
+            log = root / "probe.log"
+            command = self.harness.fixture_command(root, image, [f"/LOG={log}"])
             environment = {**os.environ, "TEMP": str(root), "TMP": str(root)}
             result = self.harness.run_on_desktop(command, desktop, root, 20, environment)
             self.assertNotEqual(result.returncode, 0, "probe should stop before setup")
+            *lines, recovery = report.read_text(encoding="utf-8").splitlines()
             self.assertEqual(
-                report.read_text(encoding="utf-8"),
+                recovery,
                 r"& 'C:\room''s\unins000.exe' /VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
                 r" '/AIRKOPERATION=C:\left‘‘’’hand\operation.json'"
                 r" '/AIRKRECOVERYIMAGE=C:\image‚‚‛‛path\airk-setup.exe'",
             )
-            self.assertFalse(scratch.exists())
-            self.assertEqual((original / "airk-setup.exe").read_bytes(), b"fixture")
+            kept = ("Close VS Code first. AIRK could not identify or delete everything in its temporary folder "
+                    "<folder>, so it kept the folder. Check what is in it before you delete it.")
+            unproven = ("Close VS Code first. AIRK could not confirm that the folder <folder> is its own temporary "
+                        "folder, so it did not delete it. Do not delete it unless you know what is in it.")
+            gone = "Close VS Code first."
+            self.assertEqual(dict(line.split("|") for line in lines), {
+                "intact": gone, "partial": gone, "long path": gone,
+                "unproven": unproven, "another folder": unproven,
+                **{case: kept for case in ("unknown", "linked", "replaced", "same bytes", "changed", "junction",
+                                         "new folder", "stream", "changed stream", "folder stream",
+                                         "own folder stream")},
+            })
+
+            def remaining(folder):
+                return {path.relative_to(folder).as_posix(): path.read_bytes()
+                        for path in folder.rglob("*") if path.is_file()}
+
+            child, own, foreign = "airk-setup-" + "8" * 32, b"fixture", b"not from AIRK"
+            for case in ("intact", "partial", "long path"):
+                self.assertFalse(folders[case].exists(), case)
+            self.assertEqual({case: remaining(folders[case]) for case in cases[2:7]}, {
+                "unknown": {"notes.txt": foreign, f"{child}/recovery-kind.txt": foreign},
+                "linked": {"second": own, f"{child}/operation.json": own, f"{child}/payload-inventory.json": own},
+                "replaced": {f"{child}/operation.json": foreign},
+                "same bytes": {f"{child}/operation.json": own},
+                "changed": {f"{child}/operation.json": b"altered"},
+            })
+            self.assertTrue((folders["unknown"] / "mine").is_dir())
+            self.assertTrue((folders["new folder"] / child).is_dir())
+            self.assertEqual(len(remaining(original)), 3, "a deletion followed the junction")
+            self.assertEqual(remaining(root / "moved"), {"operation.json": own, "payload-inventory.json": own})
+            self.assertEqual({case: Path(f"{folders[case] / owner}:note").read_bytes() for case, owner in (
+                ("stream", f"{child}/operation.json"), ("changed stream", f"{child}/operation.json"),
+                ("folder stream", child), ("own folder stream", ""))},
+                {"stream": foreign, "changed stream": foreign.upper(), "folder stream": foreign,
+                 "own folder stream": foreign})
+            self.assertEqual([path.name for path in folders["folder stream"].iterdir()], [child])
+            self.assertEqual(list(folders["own folder stream"].iterdir()), [])
+            self.assertEqual(len(remaining(folders["unproven"])), 4)
+            self.assertEqual(remaining(folders["another folder"]), {"airk-setup.exe": foreign})
 
     @unittest.skipUnless(sys.platform == "win32" and os.environ.get("AIRK_TEST_ISCC"),
                          "requires the pinned Windows fixture compiler")

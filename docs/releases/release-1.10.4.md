@@ -15,7 +15,8 @@ Not yet published
 
 - If AIRK's settings database is missing or damaged, Setup can start with new settings. It keeps your earlier settings and index folders under new names, shows you both names, and deletes nothing. For a damaged database it asks you first. Add your folders again in AIRK Management afterward. If Setup is interrupted while it changes the folders, the next Setup puts them back or finishes the change. On a Mac, select **Restore Folders**. Setup still cannot continue if the whole settings folder was deleted; see [known issues](known-issues.md#setup-cannot-repair-a-deleted-state-folder).
 - On Windows, if Setup stops before it changes anything, for example because an index is in use, you can now select **Back** and then **Install** to try again in the same window.
-- After you finish a setup that had failed, Setup removes the recovery folder of the failed attempt, which could hold about 220 MB. If it cannot verify the folder or remove its files, for example because one is in use, it keeps the folder and names it.
+- When you continue a setup that had failed and it finishes, Setup removes that setup's recovery folder, which could hold about 220 MB. If it cannot verify the folder or remove its files, for example because one is in use, it keeps the folder and names it. If you start a new repair instead, the folder of the failed setup stays; see [known issues](known-issues.md#an-unfinished-setup-or-removal-can-leave-a-copy-of-airk).
+- If AIRK cannot be removed because a program file is missing or changed, the uninstall command names the file, says that nothing was removed and says how to repair AIRK first. Before, it showed only a system error. A removal that is refused before it begins no longer leaves a copy of AIRK of about 220 MB.
 - Setup no longer reports a missing index for a folder whose first indexing failed. It says that AIRK has not indexed the folder yet.
 
 ## Folders and indexing

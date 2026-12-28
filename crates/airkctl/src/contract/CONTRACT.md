@@ -814,7 +814,34 @@ whose actual EXE and finalized DAT match Core's private original-operation
 handoff receipt. Missing legacy evidence or ambiguity refuses automation.
 An unfinished historical portable journal or a historical portable current.json
 refuses with portable_registration_retired (exit 7) before image verification
-and names the file to back up. After a native managed removal handoff, AIRK starts
+and names the file to back up.
+Before `service uninstall` makes a folder, it checks every file of the approved
+payload inventory and, for Inno, the uninstaller pair. A missing, changed or
+unreadable file refuses with `uninstall_not_started`. If it stops the
+installation check, the refusal has the class `installation_unverified` (exit
+7) and keeps the code of the failed check, such as `installation_unverified`,
+`signature_unverified` or `install_file_malformed`. The message names
+the file, says that nothing was removed and gives all repair steps for the
+platform at once. When a file cannot be read, the message instead asks to close
+programs that use it, check that it can be read and try again. It still names
+missing and changed files, and gives no repair or move steps.
+The command then creates the private `airk-setup-<operation id>`
+folder and holds it open. If the copy fails before the admission program
+starts, or if that program answers `removal_not_started`, the command deletes
+what it wrote there. It deletes a file only when its identity, size and SHA-256
+are those of the file that it wrote, a folder only when its identity matches,
+and the outer folder only when it is the held one and is empty. The answer of
+the admission program counts only when `error.txt` was absent before that
+program started. No folder listing selects a file to delete. Anything else, such
+as an unknown, changed or replaced entry or a link, stays with the folder. On
+Windows, so does a file or folder that has a data stream which AIRK did not
+write, or whose streams cannot be read. Unix
+deletes by name right after it checks the identity, so another process of the
+same user has a moment to replace the file. The refusal and exit code stay the
+same. A sentence after the refusal names a folder that stays and never says that
+it can be deleted. Any other end of the admission program, and
+everything after admission or on a continued removal, keeps the folder.
+After a native managed removal handoff, AIRK starts
 the retained CLI to
 remove agent hooks from outside the installation and does not wait for it.
 If that launch fails, the pending response includes `hooks.skipped`. For Inno,

@@ -392,6 +392,36 @@ summary to the uninstall log. Declining the
 saved choice or cancelling a new choice discards the wrapper's new private
 copy and leaves the original request intact. A native
 `removal_not_started` refusal displays its guidance without offering a resume.
+
+The Windows uninstaller also discards that copy when a new removal is refused
+before it calls native removal, or when native removal answers
+`removal_not_started`. It keeps the folder of a continued or discovered
+removal, of a refusal whose saved request native setup copied into the folder,
+and of every other end once native removal was called.
+
+The uninstaller creates the folder, holds it open without delete sharing and
+deletes it by the same identity. It keeps a list of what it made there: each
+file and folder that it wrote, and the few fixed names that one native step may
+write, when the name was free before that step. The list holds the identity of
+each entry, and for a file also its SHA-256. Only a listed entry that still
+matches is deleted, through an open handle, while the folder around it is held.
+Windows deletes the data streams of a file or an empty folder with it, so the
+deleting handle must show no stream but the unnamed one of a file. If Windows
+does not answer that question, the entry stays. No name, pattern or folder
+listing selects a file to delete. An unknown file or folder, a link, a changed
+file, a replaced file or folder, an entry with another data stream, and an entry
+that could not be recorded stay, and so does the folder.
+The list exists only in memory, so an uninstaller that is ended deletes nothing.
+Another program of the same user that replaces a new file between its creation
+and its entry in the list is not detected.
+
+A discarded folder has no `wrapper-outcome.txt`; the refusal is in the message
+and in the uninstall log. The message names nothing in a discarded folder. If
+the folder stays, one sentence after the refusal names it and tells the person
+to check its contents. It never says that the folder can be deleted. The exit
+code stays the same. A canceled removal shows no message, so it writes that
+sentence to the uninstall log only.
+
 The CLI admission path reports that refusal without claiming an unknown result.
 The shell and disk image wrappers show the native removal diagnostic on
 failure. Inno removes agent hooks only after native removal succeeds. Recovery
