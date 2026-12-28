@@ -123,6 +123,7 @@
     "fixtures/workbench-v2/workspace/qa-exports/runs/receipt-cited-earlier-output.md",
     "fixtures/workbench-v2/workspace/qa-exports/runs/retest-exit-zero.md",
     "installers/macos/bundle-files.txt",
+    "installers/unix-finish.sh.in",
     "packages/admin/build.mjs",
     "packages/admin/package-lock.json",
     "packages/admin/package.json",

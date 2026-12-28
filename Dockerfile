@@ -56,6 +56,7 @@ COPY packages/ui/src/apiPort.ts ./packages/ui/src/apiPort.ts
 COPY packages/ui/src/displayPath.ts ./packages/ui/src/displayPath.ts
 COPY fixtures/split/i4/inno_handoff.json ./fixtures/split/i4/inno_handoff.json
 COPY installers/macos/bundle-files.txt ./installers/macos/bundle-files.txt
+COPY installers/unix-finish.sh.in ./installers/unix-finish.sh.in
 COPY fixtures/split/native_admin/chunks.json ./fixtures/split/native_admin/chunks.json
 COPY fixtures/split/catalog/split_grouping.json ./fixtures/split/catalog/split_grouping.json
 COPY fixtures/split/i4/wrapper_utf8_operation.json ./fixtures/split/i4/wrapper_utf8_operation.json

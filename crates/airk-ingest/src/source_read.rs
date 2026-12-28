@@ -1874,13 +1874,13 @@ mod tests {
         let root = source.path().canonicalize()?;
         std::fs::write(root.join("source.txt"), b"stable")?;
         std::fs::write(outside.path().join("secret.txt"), b"outside")?;
-        let mut held = open(&root, Path::new("source.txt"))?;
+        let mut held = open(&root, Path::new("source.txt"), &RememberedFolders::none())?;
         std::fs::rename(root.join("source.txt"), root.join("original.txt"))?;
         std::os::unix::fs::symlink(outside.path().join("secret.txt"), root.join("source.txt"))?;
         let mut bytes = Vec::new();
         held.file.read_to_end(&mut bytes)?;
         assert_eq!(bytes, b"stable");
-        assert!(open(&root, Path::new("source.txt")).is_err());
+        assert!(open(&root, Path::new("source.txt"), &RememberedFolders::none()).is_err());
         Ok(())
     }
 
