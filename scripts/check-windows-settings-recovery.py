@@ -144,7 +144,7 @@ def run_case(wrapper, case, output, iscc, test, temp):
             # The fixture leaves no Windows uninstall registration. Keep the
             # existing-folder Inno prompt from masking the native review.
             source = source.replace("[Setup]\n", "[Setup]\nDirExistsWarning=no\n", 1)
-            source = wrapper.track_retry_wizard(source, scenario)
+            source = wrapper.track_retry_wizard(source)
         return source
 
     with patch.object(wrapper, "STUB", launcher), patch.object(wrapper, "isolate_source", isolate_with_inventory):
@@ -174,42 +174,35 @@ def run_case(wrapper, case, output, iscc, test, temp):
         (work / "program/notices/LICENSE").unlink()  # Ask the healthy installation for Repair.
         attempts = work / "interactive-attempts.txt"
         attempts.touch()
-        controls = work / "wizard-review-controls.txt"
         saw_healthy = removed_database = saw_missing = False
         confirmation = "The AIRK settings database is missing."
         log = work / "setup.log"
 
-        def observe(page, form):
+        def observe(event):
             nonlocal saw_healthy, removed_database, saw_missing
-            try:
-                ready, disclosure, ready_memo, disclosure_memo, acknowledgement = map(
-                    int, controls.read_text(encoding="utf-8-sig").split())
-            except (FileNotFoundError, PermissionError, ValueError):
-                # Inno may still be writing the next private page observation.
-                return False
-            if page == disclosure and not removed_database:
-                review = wrapper.visible_wizard_control(form, disclosure_memo)
+            if event.page == event.disclosure and not removed_database:
+                review = wrapper.visible_wizard_control(event.form, event.disclosure_memo)
                 if not review or "keeps its indexes, state, cache and logs" not in review:
                     return False
                 saw_healthy = True
                 (work / "healthy-review.txt").write_text(review, encoding="utf-8")
-            elif page == ready and not removed_database:
+            elif event.page == event.ready and not removed_database:
                 assert saw_healthy, "the wizard did not display the healthy review first"
                 step("missing")
                 removed_database = True
-            elif page == ready and "PrepareToInstall failed:" in log.read_text(encoding="utf-8"):
-                review = wrapper.visible_wizard_control(form, ready_memo)
+            elif event.page == event.ready and "PrepareToInstall failed:" in log.read_text(encoding="utf-8"):
+                review = wrapper.visible_wizard_control(event.form, event.ready_memo)
                 if not review or confirmation not in review:
                     return False
                 assert "Setup keeps the earlier folders under these new names:" in review, review
-                assert wrapper.visible_wizard_control(form, acknowledgement) is None
+                assert wrapper.visible_wizard_control(event.form, event.acknowledgement) is None
                 saw_missing = True
                 (work / "new-settings-review.txt").write_text(review, encoding="utf-8")
 
         finished = setup("setup", retry_wizard=attempts, observe_page=observe)
         assert saw_healthy and removed_database and saw_missing
         assert log.read_text(encoding="utf-8").count("PrepareToInstall failed:") == 1
-        ready = controls.read_text(encoding="utf-8-sig").split()[0]
+        ready = wrapper.wizard_page(log.read_text(encoding="utf-8")).ready
         steps = (work / "wizard-steps.txt").read_text(encoding="utf-8").splitlines()
         assert len([line for line in steps if f"page={ready} " in line and "action='next'" in line]) == 2
         assert len([line for line in steps if "action='back'" in line]) == 1

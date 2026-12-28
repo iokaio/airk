@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Static checks of installers/windows/airk-service.iss that ISCC would otherwise
 report only during a full local build."""
+import contextlib
+import ctypes
 import hashlib
 import importlib.util
 import json
@@ -11,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 import uuid
@@ -1741,6 +1744,207 @@ end;
             self.assertIn("if CurStep = ssInstall then CheckHookRemovalReports;", source)
             self.assertIn("if HookRemovalComplete(1, Output) then", source)
             self.assertIn("Unrelated hook output accepted", source)
+
+    def load_script(self, name):
+        with mock.patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            spec = importlib.util.spec_from_file_location("_fixture_" + Path(name).stem.replace("-", "_"),
+                                                          ROOT / "scripts" / name)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+        return module
+
+    @staticmethod
+    def page_line(page, form=501):
+        """A page event as Setup logs it. License is page 2, Ready 9, Preparing 10, the review 101."""
+        numbers = [page, 100, form, form + 1, form + 2, form + 3, form + 4, 2, 10, 9, 101, form + 5, form + 6, form + 7]
+        return "2026-12-28 10:00:00.000   fixture wizard page: " + " ".join(map(str, numbers)) + "\n"
+
+    @contextlib.contextmanager
+    def wizard_driver(self, *, case="", windows=(501,), observe=None):
+        """Run the real driver against a stand-in for the Windows calls. Handles 5xx are children of 501."""
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / "private").mkdir()
+            (work / "private/fixture-retry-case").write_text(case)
+            attempts = work / "attempts.jsonl"
+            attempts.touch()
+            screen = SimpleNamespace(work=work, windows=set(windows), shown=set(), disabled=set(), clicks=[])
+
+            def log(text):
+                with (work / "setup.log").open("a", encoding="utf-8") as output:
+                    output.write(text)
+
+            def press(button, *_):
+                screen.clicks.append(button)
+                return True
+
+            user = mock.MagicMock()
+            user.EnumDesktopWindows.side_effect = lambda _, visit, __: [visit(item, 0) for item in screen.windows]
+            user.IsChild.side_effect = lambda form, item: item // 100 == form // 100
+            user.IsWindowVisible.side_effect = lambda item: item in screen.windows | screen.shown
+            user.IsWindowEnabled.side_effect = lambda item: item not in screen.disabled
+            user.PostMessageW.side_effect = press
+            screen.log = log
+            with mock.patch.object(ctypes, "WinDLL", create=True, return_value=user), \
+                    mock.patch.object(ctypes, "WINFUNCTYPE", lambda *_: lambda visit: visit, create=True), \
+                    self.harness.drive_retry_wizard(work, "private", attempts, observe_page=observe) as (drive, _):
+                screen.drive = drive
+                yield screen
+
+    def test_wizard_driver_follows_setup_from_welcome_to_license(self):
+        with self.wizard_driver() as screen:
+            screen.drive()  # Setup has no log yet.
+            screen.log(self.page_line(1))
+            screen.drive()
+            self.assertEqual(screen.clicks, [], "Welcome is reported but never shown")
+            screen.shown, screen.disabled = {502, 504}, {502}
+            license_page = self.page_line(2)
+            screen.log(license_page[:-3])
+            screen.drive()
+            self.assertEqual(screen.clicks, [], "an unfinished event caused a click")
+            screen.log(license_page[-3:])
+            screen.drive()
+            screen.drive()
+            self.assertEqual(screen.clicks, [504], "the license must be accepted once")
+            screen.disabled = set()
+            screen.drive()
+            screen.drive()
+            self.assertEqual(screen.clicks, [504, 502])
+            self.assertEqual((screen.work / "wizard-steps.txt").read_text().splitlines(), [
+                "page=2 count=0 action='accept' checkpoint=''", "page=2 count=0 action='next' checkpoint=''",
+            ])
+
+    def test_wizard_driver_does_not_replace_a_damaged_event_with_an_older_page(self):
+        prefix = "2026-12-28 10:00:01.000   fixture wizard page: "
+        whole = self.page_line(9)
+        for newest in ("", prefix + "9 100 501\n", whole.replace(" 502 ", " x "), whole[:-1] + " 1\n", prefix + "\n"):
+            with self.subTest(newest=newest), self.wizard_driver() as screen:
+                screen.shown = {502}
+                screen.log(whole + newest)
+                screen.drive()
+                self.assertEqual(screen.clicks, [] if newest else [502])
+
+    def test_wizard_driver_hands_over_matching_controls_and_drops_a_page_setup_left(self):
+        seen = []
+
+        def observe(event):
+            seen.append(event)
+            if event.page == 9:
+                screen.log(self.page_line(10, form=701))
+
+        with self.wizard_driver(windows=(501, 701), observe=observe) as screen:
+            screen.shown = {502, 703}
+            screen.log(self.page_line(9))
+            screen.drive()
+            self.assertEqual(screen.clicks, [], "a page that Setup had left caused a click")
+            screen.log("2026-12-28 10:00:02.000   PrepareToInstall failed: fixture\n")
+            screen.drive()
+            self.assertEqual(screen.clicks, [703])
+        self.assertEqual([(event.form, event.ready, event.disclosure, event.ready_memo, event.disclosure_memo,
+                           event.acknowledgement) for event in seen],
+                         [(501, 9, 101, 506, 507, 508), (701, 9, 101, 706, 707, 708)])
+
+    def test_wizard_driver_answers_each_consent_dialog_once_from_its_own_event(self):
+        first = "2026-12-28 10:00:03.000   fixture consent dialog: 601 602 603\n"
+        with self.wizard_driver(case="setup-retry-expired", windows=(501, 601)) as screen:
+            screen.shown, screen.disabled = {602, 603}, {501}
+            screen.log(self.page_line(10) + first[:-2])
+            screen.drive()
+            self.assertEqual(screen.clicks, [], "an unfinished consent event caused a click")
+            screen.log(first[-2:])
+            screen.drive()
+            screen.drive()
+            self.assertEqual(screen.clicks, [603], "the first review is cancelled once")
+            screen.windows, screen.shown = {501, 701}, {702, 703}
+            screen.drive()
+            self.assertEqual(screen.clicks, [603], "the first dialog's event answered the second")
+            screen.log("2026-12-28 10:00:04.000   fixture consent dialog: 701 702 703\n")
+            screen.drive()
+            self.assertEqual(screen.clicks, [603, 702])
+            self.assertEqual((screen.work / "retry-decisions.txt").read_text().splitlines(), ["cancel", "install"])
+
+    def test_compiled_fixture_reports_page_controls_and_consent_in_the_setup_log(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        event = self.harness.track_retry_wizard(source).partition("procedure CurPageChanged")[2].partition("\nend;\n")[0]
+        self.assertNotIn("SaveStringToFile", event)
+        label, reported = event.rpartition("  Log('fixture wizard page:'")[1:]
+        self.assertTrue(label and reported.endswith(");"), "the page event must be the last statement")
+        self.assertEqual(dict(zip(self.harness.WizardPage._fields, re.findall(r"IntToStr\(([\w.\[\]]+)\)", reported),
+                                  strict=True)), {
+            "page": "CurPageID", "form": "WizardForm.Handle", "next_button": "WizardForm.NextButton.Handle",
+            "back": "WizardForm.BackButton.Handle", "accept": "WizardForm.LicenseAcceptedRadio.Handle",
+            "data_page": "DataPage.ID", "data_edit": "DataPage.Edits[0].Handle", "license_page": "wpLicense",
+            "preparing": "wpPreparing", "ready": "wpReady", "ready_memo": "WizardForm.ReadyMemo.Handle",
+            "disclosure": "DisclosurePage.ID", "disclosure_memo": "DisclosureMemo.Handle",
+            "acknowledgement": "AcknowledgeBox.Handle",
+        })
+        consent = self.harness.track_retry_consent(source).partition("    if Reviewing then Log('fixture consent dialog:'")[2]
+        reported, shown, _ = consent.partition("\n    if Reviewing then Result := Form.ShowModal = mrOk")
+        self.assertTrue(shown and reported.endswith(");"))
+        self.assertEqual(re.findall(r"IntToStr\(([\w.]+)\)", reported),
+                         ["Form.Handle", "OKButton.Handle", "CancelButton.Handle"])
+
+    def test_settings_preview_captures_only_the_review_page(self):
+        preview = self.load_script("check-windows-settings-preview.py")
+
+        def scenario(output, case, native_exit, path_failure, compiler, source, *, compile_only):
+            self.assertEqual(source.read_text(encoding="utf-8").count("fixture wizard page:"), 1)
+            (output / case).mkdir()
+
+        def run_installer(*_, observe_page, **__):
+            observe_page(self.harness.wizard_page(self.page_line(9)))
+            screenshot.assert_not_called()
+            observe_page(self.harness.wizard_page(self.page_line(101)))
+
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.dict(preview.WRAPPER, scenario=scenario, run_installer=run_installer), \
+                mock.patch.object(preview, "screenshot") as screenshot:
+            output = Path(directory)
+            preview.capture(output, Path("ISCC.exe"), "missing", *preview.CASES["missing"])
+            screenshot.assert_called_once_with(501, output / "missing.png")
+
+    def test_settings_recovery_reads_each_review_from_the_controls_of_its_event(self):
+        recovery = self.load_script("check-windows-settings-recovery.py")
+        event = lambda *numbers: self.harness.wizard_page(self.page_line(*numbers))
+        healthy = "Setup keeps its indexes, state, cache and logs."
+        missing = ("The AIRK settings database is missing.\n"
+                   "Setup keeps the earlier folders under these new names:")
+        reviews = {(501, 507): healthy}
+
+        def run_installer(work, image, *_, retry_wizard=None, observe_page=None):
+            result = {"state": "complete", "action": "install"}
+            if observe_page is not None:
+                log = work / "setup.log"
+                log.write_text(self.page_line(9), encoding="utf-8")
+                self.assertIsNone(observe_page(event(101)))
+                self.assertIsNone(observe_page(event(9)))
+                log.write_text("PrepareToInstall failed: fixture\n" + self.page_line(9, 701), encoding="utf-8")
+                reviews[501, 506] = missing
+                self.assertIs(observe_page(event(9, 701)), False, "the old window answered for the new one")
+                reviews[701, 706] = missing
+                self.assertIsNone(observe_page(event(9, 701)))
+                (work / "wizard-steps.txt").write_text(
+                    "page=9 count=0 action='next'\npage=10 count=0 action='back'\npage=9 count=1 action='next'\n",
+                    encoding="utf-8")
+                result = {"state": "complete", "action": "repair",
+                          "summary": "Setup kept the earlier folders under these new names:"}
+            label = "fresh" if observe_page is None else "setup"
+            (work / f"{label}.json").write_text(json.dumps(result), encoding="utf-8")
+            return SimpleNamespace(returncode=0)
+
+        wrapper = SimpleNamespace(
+            STUB="", isolate_source=None, scenario=mock.Mock(), run_installer=run_installer,
+            visible_wizard_control=lambda form, control: reviews.get((form, control)),
+            wizard_page=self.harness.wizard_page,
+        )
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(recovery, "native") as native:
+            output = Path(directory)
+            notices = output / "window/uninstall-discover/program/notices"
+            notices.mkdir(parents=True)
+            (notices / "LICENSE").write_text("fixture", encoding="utf-8")
+            recovery.run_case(wrapper, "interactive-missing", output, Path("ISCC.exe"), Path("test.exe"), output)
+        self.assertEqual([call.kwargs["AIRK_TEST_COMPILED_SETTINGS_STEP"] for call in native.call_args_list],
+                         ["first-index", "missing", "second-index"])
 
     @unittest.skipUnless(sys.platform == "win32", "requires a Windows desktop")
     def test_noninstaller_child_inherits_the_private_desktop(self):

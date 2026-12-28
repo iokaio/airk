@@ -3,6 +3,7 @@
 No native AIRK state, PATH, icons, uninstall registration or network is touched.
 """
 import argparse
+import collections
 import contextlib
 import ctypes
 import hashlib
@@ -37,6 +38,18 @@ LEFTOVER_REMOVALS = (
     "uninstall-plain-leftovers", "uninstall-silent-leftovers",
 )
 LEFTOVER_SUMMARY = "Fixture kept a recovery folder."
+PAGE_EVENT = "fixture wizard page:"
+CONSENT_EVENT = "fixture consent dialog:"
+# What each page event reports, in order, and where Setup reads it.
+WIZARD_PAGE = {
+    "page": "CurPageID", "data_page": "DataPage.ID", "form": "WizardForm.Handle",
+    "next_button": "WizardForm.NextButton.Handle", "back": "WizardForm.BackButton.Handle",
+    "accept": "WizardForm.LicenseAcceptedRadio.Handle", "data_edit": "DataPage.Edits[0].Handle",
+    "license_page": "wpLicense", "preparing": "wpPreparing", "ready": "wpReady",
+    "disclosure": "DisclosurePage.ID", "ready_memo": "WizardForm.ReadyMemo.Handle",
+    "disclosure_memo": "DisclosureMemo.Handle", "acknowledgement": "AcknowledgeBox.Handle",
+}
+WizardPage = collections.namedtuple("WizardPage", WIZARD_PAGE)
 
 STUB = r'''
 using System;
@@ -1819,27 +1832,47 @@ def visible_leftovers_journey(work, program, original, name):
     return {"visible_dialogs": sorted(captions), "uninstall_exit": result.returncode}
 
 
-def track_retry_wizard(source, work):
+def log_event(label, expressions):
+    return "Log('" + label + "'" + "".join(f"\n    + ' ' + IntToStr({item})" for item in expressions) + ");"
+
+
+def read_setup_log(work):
+    try:
+        return (work / "setup.log").read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return ""  # Setup may still be creating or extending its log.
+
+
+def fixture_event(log, label, count):
+    """Return the numbers of the newest event, or None if it is missing or unfinished."""
+    if not log.endswith("\n"):
+        return None
+    events = [line.partition(label)[2].split() for line in log.split("\n") if label in line]
+    if not events or len(events[-1]) != count or not all(value.isdecimal() for value in events[-1]):
+        return None
+    return tuple(map(int, events[-1]))
+
+
+def wizard_page(log):
+    values = fixture_event(log, PAGE_EVENT, len(WizardPage._fields))
+    return None if values is None else WizardPage(*values)
+
+
+def track_retry_consent(source):
+    anchor = "    if Reviewing then Result := Form.ShowModal = mrOk"
+    assert source.count(anchor) == 1
+    event = log_event(CONSENT_EVENT, ("Form.Handle", "OKButton.Handle", "CancelButton.Handle"))
+    return source.replace(anchor, "    if Reviewing then " + event + "\n" + anchor)
+
+
+def track_retry_wizard(source):
     declaration = "procedure CurPageChanged(CurPageID: Integer);\nbegin\n"
     if source.count(declaration) != 1:
         raise ValueError("retry fixture lost the wizard page event")
-    probe = (
-        "  SaveStringToFile('" + str(work / "wizard.txt") + "', Utf8Encode("
-        "IntToStr(CurPageID) + ' ' + IntToStr(DataPage.ID) + ' ' + "
-        "IntToStr(WizardForm.Handle) + ' ' + IntToStr(WizardForm.NextButton.Handle) + ' ' + "
-        "IntToStr(WizardForm.BackButton.Handle) + ' ' + IntToStr(WizardForm.LicenseAcceptedRadio.Handle) + ' ' + "
-        "IntToStr(DataPage.Edits[0].Handle) + ' ' + IntToStr(wpLicense) + ' ' + IntToStr(wpPreparing)), False);\n"
-    )
-    probe += (
-        "  SaveStringToFile('" + str(work / "wizard-review-controls.txt") + "', Utf8Encode("
-        "IntToStr(wpReady) + ' ' + IntToStr(DisclosurePage.ID) + ' ' + "
-        "IntToStr(WizardForm.ReadyMemo.Handle) + ' ' + IntToStr(DisclosureMemo.Handle) + ' ' + "
-        "IntToStr(AcknowledgeBox.Handle)), False);\n"
-    )
     end = "\nend;\n\n{ Unattended installs take the same choices as arguments"
     if source.count(end) != 1:
         raise ValueError("retry fixture lost the end of the wizard page event")
-    return source.replace(end, "\n" + probe.rstrip("\n") + end)
+    return source.replace(end, "\n  " + log_event(PAGE_EVENT, WIZARD_PAGE.values()) + end)
 
 
 def visible_wizard_control(form, control):
@@ -1899,14 +1932,11 @@ def drive_retry_wizard(work, desktop, attempts, *, observe_page=None):
 
     def drive():
         nonlocal last, change, change_completed, tampered, tamper_verified, projection_verified, handled_refusals
-        state = work / "wizard.txt"
-        if not state.exists():
+        log = read_setup_log(work)
+        event = wizard_page(log)
+        if event is None:
             return
-        try:
-            page, data_page, form, next_button, back, accept, data_edit, license_page, preparing = map(
-                int, state.read_text().split())
-        except (OSError, ValueError):
-            return
+        page, data_page, form, next_button, back, accept, data_edit, license_page, preparing = event[:9]
         windows = set()
 
         @callback
@@ -1918,11 +1948,7 @@ def drive_retry_wizard(work, desktop, attempts, *, observe_page=None):
         if form not in windows:
             return
         if fixture == "setup-retry-expired":
-            marker = work / "retry-consent.txt"
-            try:
-                dialog, install, cancel = map(int, marker.read_text().split())
-            except (FileNotFoundError, ValueError):
-                dialog = install = cancel = None
+            dialog, install, cancel = fixture_event(log, CONSENT_EVENT, 3) or (None, None, None)
             if dialog in windows and dialog not in approved_dialogs:
                 button = install if approved_dialogs else cancel
                 if u.IsChild(dialog, button) and u.IsWindowVisible(button) and u.PostMessageW(button, 0x00F5, 0, 0):
@@ -1937,10 +1963,12 @@ def drive_retry_wizard(work, desktop, attempts, *, observe_page=None):
                     if title.value == "AIRK setup leftovers":
                         u.PostMessageW(window, 0x0010, 0, 0)  # WM_CLOSE
             return
-        if observe_page is not None and observe_page(page, form) is False:
+        if observe_page is not None and observe_page(event) is False:
             return
         count = len(attempts.read_text(encoding="utf-8").splitlines())
-        log = (work / "setup.log").read_text(encoding="utf-8")
+        log = read_setup_log(work)
+        if wizard_page(log) != event:
+            return  # Setup moved on. Decide from its newest page next time.
         refusals = log.count("PrepareToInstall failed:")
         # The preparing page opens before native Setup returns. Do not press
         # Back on its progress view or record an earlier refusal twice.
@@ -2006,10 +2034,7 @@ def drive_retry_wizard(work, desktop, attempts, *, observe_page=None):
                 steps.write(f"{page=} {count=} {action=} {checkpoint=}\n")
 
     def snapshot():
-        lines = []
-        state = work / "wizard.txt"
-        if state.exists():
-            lines.append("wizard.txt " + state.read_text())
+        lines = [f"Setup page event {wizard_page(read_setup_log(work))}"]
 
         @callback
         def capture(window, _):
@@ -2159,13 +2184,9 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
     source = source_bytes.decode("utf-8").replace("\r\n", "\n")
     source = isolate_source(source, work, name)
     if name.startswith("setup-retry"):
-        source = track_retry_wizard(source, work)
+        source = track_retry_wizard(source)
     if name == "setup-retry-expired":
-        anchor = "    if Reviewing then Result := Form.ShowModal = mrOk"
-        capture = ("    if Reviewing then SaveStringToFile('" + str(work / "retry-consent.txt") +
-                   "', Utf8Encode(IntToStr(Form.Handle) + ' ' + IntToStr(OKButton.Handle) + ' ' + IntToStr(CancelButton.Handle)), False);\n")
-        assert source.count(anchor) == 1
-        source = source.replace(anchor, capture + anchor)
+        source = track_retry_consent(source)
     if name == "setup-retry-admitted":
         # The production dialog's exact notice is checked in the setup log.
         source = source.replace("    MsgBox(ContinueSetupText, mbInformation, MB_OK);", "")

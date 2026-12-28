@@ -55,18 +55,9 @@ def preview_source(work, title, finding, confirmation):
     Exit;
 """,
     )
-    guard = "  if CurPageID = DisclosurePage.ID then\n    AcknowledgeClicked(nil);"
-    assert source.count(guard) == 1
-    source = source.replace(
-        guard,
-        """  if CurPageID = DisclosurePage.ID then begin
-    AcknowledgeClicked(nil);
-    SaveStringToFile('""" + str(work / "preview-page.txt") + """', Utf8Encode(IntToStr(CurPageID)), False);
-  end;""",
-    )
     path = work / "settings-proposal.iss"
     path.write_text(source, encoding="utf-8")
-    return WRAPPER["track_retry_wizard"](source, work), path
+    return WRAPPER["track_retry_wizard"](source), path
 
 
 def api(lib, name, argument_types, result_type):
@@ -140,10 +131,7 @@ class PreviewCaptured(Exception):
 def capture(output, compiler, case, title, finding, confirmation):
     work = output / case
     source, path = preview_source(output, title, finding, confirmation)
-    track = "  SaveStringToFile('" + str(output / "wizard.txt") + "'"
-    assert source.count(track) == 1
-    source = source.replace(str(output / "wizard.txt"), str(work / "wizard.txt"))
-    source = source.replace(str(output / "preview-page.txt"), str(work / "preview-page.txt"))
+    assert source.count(WRAPPER["PAGE_EVENT"]) == 1
     path.write_text(source, encoding="utf-8")
     WRAPPER["scenario"](output, case, 0, False, compiler, path, compile_only=True)
     path.unlink()
@@ -154,10 +142,9 @@ def capture(output, compiler, case, title, finding, confirmation):
     attempts = work / "no-confirmation-attempts.txt"
     attempts.touch()
 
-    def capture_page(page, wizard):
-        marker = work / "preview-page.txt"
-        if marker.exists() and marker.read_text(encoding="utf-8-sig").strip() == str(page):
-            screenshot(wizard, image)
+    def capture_page(event):
+        if event.page == event.disclosure:
+            screenshot(event.form, image)
             raise PreviewCaptured
 
     try:
