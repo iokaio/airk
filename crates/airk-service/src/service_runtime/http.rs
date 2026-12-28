@@ -25,6 +25,27 @@ pub(super) struct Owner {
 }
 type StartedOwner = (Arc<Owner>, tokio::task::JoinHandle<Result<()>>);
 
+/// Never let a burst of failed connections fill the private writer queue.
+/// Only the gateway's closed reason set can enter this per-listener map.
+fn peer_failures(log: airk_host::service_logs::Log) -> airk_https::http_gateway::PeerRefused {
+    let recent = Mutex::new(std::collections::HashMap::<_, Instant>::new());
+    Arc::new(move |code, ms| {
+        let Ok(mut recent) = recent.try_lock() else {
+            return;
+        };
+        let now = Instant::now();
+        if recent
+            .get(code)
+            .is_some_and(|last| now.duration_since(*last) < Duration::from_secs(1))
+        {
+            return;
+        }
+        recent.insert(code, now);
+        drop(recent);
+        log.try_record_service_error("tcp_peer", code, format!("elapsed_ms={ms}"));
+    })
+}
+
 /// Every agent call over HTTP, through the service's one entry.
 fn agent_reader(state: Weak<State>) -> airk_https::http_backend::AgentReader {
     Arc::new(move |read: airk_https::http_backend::AgentRead| {
@@ -133,6 +154,7 @@ impl Owner {
             &descriptor,
             validate,
             airk_https::http_gateway::NativeAdmission {
+                peer_refused: peer_failures(state.log.clone()),
                 closed,
                 gate,
                 admit,

@@ -242,6 +242,7 @@ fn fixture_connecting(
         &endpoint,
         validate,
         NativeAdmission {
+            peer_refused: Arc::new(|code, ms| eprintln!("TCP peer refused {code} in {ms} ms")),
             delivery_guard_factory: Arc::new(|_| Ok(Arc::new(PassDelivery))),
             closed: Arc::new(move || fence.load(Ordering::SeqCst)),
             gate: native_gate,
@@ -498,9 +499,13 @@ async fn accepted_peer_refuses_a_reset_before_http_starts() -> anyhow::Result<()
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
     let client = TcpStream::connect(listener.local_addr()?).await?;
     let (socket, peer) = listener.accept().await?;
-    let (socket, _) = prepare_http_socket(socket, peer)
+    let (socket, proof) = prepare_http_socket(socket, peer, |_, _| {})
         .await
         .expect("an idle live peer is ready for HTTP");
+    assert_eq!(
+        proof.proof(),
+        airk_endpoint::admin_contract::PeerProof::SameUser
+    );
 
     client.set_zero_linger()?;
     drop(client);
@@ -508,7 +513,7 @@ async fn accepted_peer_refuses_a_reset_before_http_starts() -> anyhow::Result<()
     // without reading it or taking its pending error before the check.
     tokio::time::timeout(Duration::from_secs(2), socket.readable()).await??;
     assert!(socket.local_addr().is_ok());
-    assert!(prepare_http_socket(socket, peer).await.is_none());
+    assert!(prepare_http_socket(socket, peer, |_, _| {}).await.is_none());
     Ok(())
 }
 

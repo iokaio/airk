@@ -10,7 +10,7 @@ AIRK 1.10.4 is a fix release. It begins with five reports from a newcomer who in
 
 ## Status
 
-GPT-6.3 Astra and Fable 5.2 investigated the reports, tried solutions and checked each other. They do not write the final code. For the first round, GPT-6.2 Sol wrote the changes and Opus 5.6 reviewed them. For the Mac follow-up, Sol and Opus 5.6 have written changes and Gemini Neon reviews them independently.
+GPT-6.3 Astra and Fable 5.2 investigated the reports, tried solutions and checked each other. For the first round, GPT-6.2 Sol wrote the changes and Opus 5.6 reviewed them. For the Mac follow-up, Sol and Opus 5.6 have written changes and Gemini Neon reviews them independently. On 28 December the owner assigned G26 to Astra and Fable. Astra implements the change and Fable reviews it independently.
 
 | Fix | Report | Subject | Pair | State |
 | --- | --- | --- | --- | --- |
@@ -39,6 +39,7 @@ GPT-6.3 Astra and Fable 5.2 investigated the reports, tried solutions and checke
 | G23 | Mac permission test | Have macOS ask for access under AIRK’s name | Service | The process identity tests passed on Apple silicon. The access prompts still need verification with signed AIRK |
 | G24 | Mac sign-in test | Restore normal speed and allow sign-in startup to be switched off | Service | The status, sign-in renewal and interrupted upgrade tests passed on Apple silicon. Live sign-in, speed and opt-out checks remain open |
 | G25 | [#31](https://github.com/iokaio/airk-feedback/issues/31) | Keep individually excluded folders out after a rename or move | Folders | Implemented and reviewed. The owner approved the scope, private record, owner reply and wording. Windows tests covered the rename, replacement and review. A signed Windows upgrade passed the refresh-first check. Moving the folder before that refresh exposed its contents. The owner approved the [upgrade warning](../../releases/known-issues.md#moving-an-excluded-folder-before-the-first-refresh) |
+| G26 | Ubuntu MCP connection refused | Simplify local account checks | Astra and Fable | Release blocked pending implementation, review and full tests on Windows, Ubuntu and macOS |
 
 For G9 to G15 the owner approved the new windows and texts in advance on 26 December 2026. They have not seen the pictures yet.
 
@@ -201,6 +202,14 @@ Compare a sign-in start with a Terminal start on the same Mac. Measure an index 
 An agent could retrieve excluded text after the folder was renamed. After an upgrade, [refresh before moving excluded folders](../../releases/known-issues.md#moving-an-excluded-folder-before-the-first-refresh). Keep the original path excluded and follow an individually excluded folder through a rename or move within the indexed folder. Only the owner may see the old and new paths together. Single files, size exclusions and group rules keep their path-based behavior.
 
 Check agent searches before and after the move, during publication, after a second scan, after restart and after updating an older installation. Also check a replacement at the old path, a copy, removal of the exclusion and a restored source. Warn the owner when tracking is unavailable, including when four remembered folders already use the allowance for one exclusion.
+
+## G26: Checking who owns a local connection
+
+On Ubuntu the service refused an MCP connection during initialization. The response did not say why AIRK could not confirm the account.
+
+Use one check for the service, browser launcher and built-in MCP test. Recheck the same socket and account using each operating system’s evidence. The service decides once when it accepts a connection. Each request on that connection uses that decision. Preserve deadlines and refuse access if evidence is missing, ambiguous or changes. Record the reason locally without identifying the user, connection or request.
+
+On each platform, run the full suite and check an ordinary project from indexing through search and a cited MCP read. Check browser launch and confirm that a fresh connection gets a fresh decision.
 
 ## Before a release
 

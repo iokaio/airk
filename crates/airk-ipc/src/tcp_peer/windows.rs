@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Retained Windows process proof for a Workbench browser connection.
-use super::{tcp_table, v4, windows_owner_pid};
+//! Retained Windows process proof for a loopback TCP connection.
+use super::{Refusal, tcp_table, windows_owner_pid};
 use crate::endpoint::{current_user, process_handle_user};
 use std::{
-    net::SocketAddr,
+    net::SocketAddrV4,
     os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle},
 };
 use windows_sys::Win32::{
@@ -15,28 +15,14 @@ use windows_sys::Win32::{
 
 pub(super) struct Process {
     handle: OwnedHandle,
-    client: std::net::SocketAddrV4,
-    server: std::net::SocketAddrV4,
+    client: SocketAddrV4,
+    server: SocketAddrV4,
     pid: u32,
 }
 
 impl Process {
-    pub(super) fn observe(client: SocketAddr, server: SocketAddr) -> Option<Self> {
-        let process = Self::capture(client, server)?;
-        (process.same_user()? && process.recheck()).then_some(process)
-    }
-
-    pub(super) fn capture(client: SocketAddr, server: SocketAddr) -> Option<Self> {
-        let (client, server) = (v4(client)?, v4(server)?);
-        if !client.ip().is_loopback()
-            || !server.ip().is_loopback()
-            || client.port() == 0
-            || server.port() == 0
-        {
-            return None;
-        }
-        let socket_owner = || windows_owner_pid(&tcp_table()?, client, server);
-        let pid = socket_owner().filter(|pid| *pid != 0)?;
+    pub(super) fn capture(client: SocketAddrV4, server: SocketAddrV4) -> Option<Self> {
+        let pid = windows_owner_pid(&tcp_table()?, client, server).filter(|pid| *pid != 0)?;
         // SAFETY: the scalar rights request only token query and exit observation.
         let handle = unsafe {
             OpenProcess(
@@ -62,14 +48,18 @@ impl Process {
         Some(process_handle_user(self.handle.as_handle()).ok()? == current_user().ok()?)
     }
 
-    pub(super) fn recheck(&self) -> bool {
+    pub(super) fn recheck(self) -> Result<(), Refusal> {
         // Keep the original process handle live across the second socket lookup.
-        tcp_table().is_some_and(|table| {
-            windows_owner_pid(&table, self.client, self.server) == Some(self.pid)
-        }) && self.live()
+        let table = tcp_table().ok_or(Refusal::Unreadable)?;
+        let pid =
+            windows_owner_pid(&table, self.client, self.server).ok_or(Refusal::Unavailable)?;
+        if pid != self.pid || !self.live() {
+            return Err(Refusal::Changed);
+        }
+        Ok(())
     }
 
-    pub(super) fn live(&self) -> bool {
+    fn live(&self) -> bool {
         // SAFETY: the owned handle has synchronization rights; zero never waits.
         (unsafe { WaitForSingleObject(self.handle.as_raw_handle(), 0) }) == WAIT_TIMEOUT
     }

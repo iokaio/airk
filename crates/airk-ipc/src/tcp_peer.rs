@@ -4,198 +4,147 @@
 use std::{
     net::{SocketAddr, SocketAddrV4},
     num::NonZeroU64,
+    time::{Duration, Instant},
 };
 #[cfg(windows)]
 mod windows;
 
+/// Closed local diagnostics. These are never sent to a peer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Account {
-    Same,
-    Foreign,
+pub enum Refusal {
     Unavailable,
+    NoRow,
+    Ambiguous,
+    Unreadable,
+    Malformed,
+    Foreign,
+    Changed,
 }
 
-/// Inspect the owning account of the socket oriented from peer to local.
-pub fn account(peer: SocketAddr, local: SocketAddr) -> Account {
-    match observe(peer, local) {
-        Some(true) => Account::Same,
-        Some(false) => Account::Foreign,
-        None => Account::Unavailable,
+/// One attempt on a held TCP connection. Recheck only the identity captured
+/// for this attempt, even when another socket belongs to the same account.
+pub fn verify(peer: SocketAddr, local: SocketAddr) -> Result<(), Refusal> {
+    let (SocketAddr::V4(peer), SocketAddr::V4(local)) = (peer, local) else {
+        return Err(Refusal::Unavailable);
+    };
+    if !peer.ip().is_loopback()
+        || !local.ip().is_loopback()
+        || peer.port() == 0
+        || local.port() == 0
+    {
+        return Err(Refusal::Unavailable);
+    }
+    verify_account(peer, local)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListenerError {
+    Foreign,
+    Deadline,
+}
+
+/// Connect can return before accept. Only an opener waits for the listener
+/// to become observable, on the same stream and within its original budget.
+pub fn verify_listener(
+    address: SocketAddr,
+    local: SocketAddr,
+    until: Instant,
+    cancelled: impl Fn() -> bool,
+) -> Result<(), ListenerError> {
+    wait_for_listener(
+        until,
+        cancelled,
+        || verify(address, local),
+        std::thread::sleep,
+    )
+}
+
+fn wait_for_listener(
+    until: Instant,
+    cancelled: impl Fn() -> bool,
+    mut attempt: impl FnMut() -> Result<(), Refusal>,
+    mut pause: impl FnMut(Duration),
+) -> Result<(), ListenerError> {
+    loop {
+        if cancelled() || Instant::now() >= until {
+            return Err(ListenerError::Deadline);
+        }
+        let result = attempt();
+        if result == Err(Refusal::Foreign) {
+            return Err(ListenerError::Foreign);
+        }
+        let remaining = until.saturating_duration_since(Instant::now());
+        if cancelled() || remaining.is_zero() {
+            return Err(ListenerError::Deadline);
+        }
+        if result.is_ok() {
+            return Ok(());
+        }
+        pause(remaining.min(Duration::from_millis(10)));
     }
 }
 
 #[cfg(windows)]
-fn observe(peer: SocketAddr, local: SocketAddr) -> Option<bool> {
-    let pid = windows_owner_pid(&tcp_table()?, v4(peer)?, v4(local)?)?;
-    Some(crate::endpoint::process_user(pid).ok()? == crate::endpoint::current_user().ok()?)
-}
-
-#[cfg(target_os = "linux")]
-fn observe(peer: SocketAddr, local: SocketAddr) -> Option<bool> {
-    let (uid, _) = linux_observe(v4(peer)?, v4(local)?)?;
-    // SAFETY: scalar syscall with no pointers.
-    Some(uid == unsafe { libc::geteuid() })
+fn verify_account(peer: SocketAddrV4, local: SocketAddrV4) -> Result<(), Refusal> {
+    let process = windows::Process::capture(peer, local).ok_or(Refusal::Unavailable)?;
+    if !process.same_user().ok_or(Refusal::Unavailable)? {
+        return Err(Refusal::Foreign);
+    }
+    process.recheck()
 }
 
 #[cfg(target_os = "macos")]
-fn observe(peer: SocketAddr, local: SocketAddr) -> Option<bool> {
-    let (peer, local) = (v4(peer)?, v4(local)?);
+fn verify_account(peer: SocketAddrV4, local: SocketAddrV4) -> Result<(), Refusal> {
+    let socket = macos::SocketProof::observe(peer, local).ok_or(Refusal::Unavailable)?;
+    socket.recheck()
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+fn verify_account(_: SocketAddrV4, _: SocketAddrV4) -> Result<(), Refusal> {
+    Err(Refusal::Unavailable)
+}
+
+#[cfg(target_os = "linux")]
+fn verify_account(peer: SocketAddrV4, local: SocketAddrV4) -> Result<(), Refusal> {
     // SAFETY: scalar syscall with no pointers.
     let uid = unsafe { libc::geteuid() };
-    macos_found_among(macos::own_tcp_sockets(uid)?, peer, local)
+    verify_linux(uid, || linux_observe(peer, local))
 }
 
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-fn observe(_: SocketAddr, _: SocketAddr) -> Option<bool> {
-    None
-}
+type LinuxOwner = (u32, NonZeroU64);
 
-/// The outcome of one lookup. Only a same-account observation carries the
-/// native identity needed to recheck that exact observation.
-pub enum Observation<T = SamePeer> {
-    Same(T),
-    Foreign,
-    Unavailable,
-}
-
-#[cfg(windows)]
-type NativePeer = windows::Process;
-#[cfg(target_os = "linux")]
-type NativePeer = LinuxPeer;
-#[cfg(target_os = "macos")]
-type NativePeer = macos::SocketProof;
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-type NativePeer = std::convert::Infallible;
-
-pub struct SamePeer(NativePeer);
-
-impl SamePeer {
-    /// Recheck the same peer evidence without looking for a replacement.
-    pub fn recheck(self) -> bool {
-        #[cfg(any(windows, target_os = "linux"))]
-        return self.0.recheck();
-        #[cfg(target_os = "macos")]
-        return self.0.recheck().unwrap_or(false);
-        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-        match self.0 {}
+#[cfg(any(test, target_os = "linux"))]
+fn verify_linux(
+    uid: u32,
+    mut observe: impl FnMut() -> Result<LinuxOwner, Refusal>,
+) -> Result<(), Refusal> {
+    let owner = observe()?;
+    if owner.0 != uid {
+        return Err(Refusal::Foreign);
     }
-}
-
-/// Observe one IPv4 loopback peer and keep the evidence for its recheck.
-pub fn observe_account(peer: SocketAddr, local: SocketAddr) -> Observation {
-    let (Some(peer), Some(local)) = (v4(peer), v4(local)) else {
-        return Observation::Unavailable;
-    };
-    if !peer.ip().is_loopback()
-        || !local.ip().is_loopback()
-        || peer.port() == 0
-        || local.port() == 0
-    {
-        return Observation::Unavailable;
+    if observe()? != owner {
+        return Err(Refusal::Changed);
     }
-    observed_account(peer, local)
-}
-
-#[cfg(windows)]
-fn observed_account(peer: SocketAddrV4, local: SocketAddrV4) -> Observation {
-    let Some(process) = windows::Process::capture(peer.into(), local.into()) else {
-        return Observation::Unavailable;
-    };
-    match process.same_user() {
-        Some(true) => Observation::Same(SamePeer(process)),
-        Some(false) => Observation::Foreign,
-        None => Observation::Unavailable,
-    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
-struct LinuxPeer {
-    peer: SocketAddrV4,
-    local: SocketAddrV4,
-    owner: (u32, NonZeroU64),
-}
-
-#[cfg(target_os = "linux")]
-impl LinuxPeer {
-    fn recheck(self) -> bool {
-        linux_observe(self.peer, self.local) == Some(self.owner)
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn observed_account(peer: SocketAddrV4, local: SocketAddrV4) -> Observation {
-    let Some(owner) = linux_observe(peer, local) else {
-        return Observation::Unavailable;
-    };
-    // SAFETY: scalar syscall with no pointers.
-    if owner.0 == unsafe { libc::geteuid() } {
-        Observation::Same(SamePeer(LinuxPeer { peer, local, owner }))
-    } else {
-        Observation::Foreign
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn observed_account(peer: SocketAddrV4, local: SocketAddrV4) -> Observation {
-    macos::SocketProof::observe(peer, local).map_or(Observation::Unavailable, |socket| {
-        Observation::Same(SamePeer(socket))
-    })
-}
-
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-fn observed_account(_: SocketAddrV4, _: SocketAddrV4) -> Observation {
-    Observation::Unavailable
-}
-
-/// Recheck the concrete socket after taking an initial ownership observation.
-/// Both callers hold their accepted or connected TCP end across this operation.
-pub fn recheck(peer: SocketAddr, local: SocketAddr) -> bool {
-    if !peer.ip().is_loopback()
-        || !local.ip().is_loopback()
-        || peer.port() == 0
-        || local.port() == 0
-    {
-        return false;
-    }
-    #[cfg(windows)]
-    return windows::Process::observe(peer, local).is_some_and(|process| process.live());
-    #[cfg(target_os = "linux")]
-    return linux_recheck(peer, local).unwrap_or(false);
-    #[cfg(target_os = "macos")]
-    return macos::recheck(peer, local).unwrap_or(false);
-    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-    false
-}
-
-#[cfg(target_os = "linux")]
-fn linux_observe(peer: SocketAddrV4, local: SocketAddrV4) -> Option<(u32, NonZeroU64)> {
+fn linux_observe(peer: SocketAddrV4, local: SocketAddrV4) -> Result<LinuxOwner, Refusal> {
     use std::io::Read;
     const MAX_TABLE_BYTES: usize = 64 << 20;
     let mut table = String::new();
     std::fs::File::open("/proc/net/tcp")
-        .ok()?
+        .map_err(|_| Refusal::Unreadable)?
         .take(MAX_TABLE_BYTES as u64 + 1)
         .read_to_string(&mut table)
-        .ok()?;
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::InvalidData => Refusal::Malformed,
+            _ => Refusal::Unreadable,
+        })?;
     if table.len() > MAX_TABLE_BYTES {
-        return None;
+        return Err(Refusal::Unreadable);
     }
     linux_tcp_owner(&table, peer, local)
-}
-
-#[cfg(target_os = "linux")]
-fn linux_recheck(peer: SocketAddr, local: SocketAddr) -> Option<bool> {
-    let (peer, local) = (v4(peer)?, v4(local)?);
-    let (uid, inode) = linux_observe(peer, local)?;
-    // SAFETY: scalar syscall with no pointers.
-    Some(uid == unsafe { libc::geteuid() } && linux_observe(peer, local) == Some((uid, inode)))
-}
-
-pub fn v4(address: SocketAddr) -> Option<SocketAddrV4> {
-    match address {
-        SocketAddr::V4(address) => Some(address),
-        SocketAddr::V6(_) => None,
-    }
 }
 
 /// The owning PID of the row whose local end is `client` and remote end is
@@ -239,35 +188,43 @@ pub fn windows_owner_pid(table: &[u8], client: SocketAddrV4, server: SocketAddrV
 /// remote end is `server`. Addresses are the host-order hex of the
 /// network-order address; ports are plain hex.
 pub fn linux_peer_uid(table: &str, client: SocketAddrV4, server: SocketAddrV4) -> Option<u32> {
-    linux_tcp_owner(table, client, server).map(|(uid, _)| uid)
+    linux_tcp_owner(table, client, server)
+        .ok()
+        .map(|(uid, _)| uid)
 }
 
 fn linux_tcp_owner(
     table: &str,
     client: SocketAddrV4,
     server: SocketAddrV4,
-) -> Option<(u32, NonZeroU64)> {
+) -> Result<LinuxOwner, Refusal> {
     let end = |text: &str| -> Option<SocketAddrV4> {
         let (address, port) = text.split_once(':')?;
         let address = u32::from_str_radix(address, 16).ok()?.to_ne_bytes();
         let port = u16::from_str_radix(port, 16).ok()?;
         Some(SocketAddrV4::new(address.into(), port))
     };
+    let mut rows = table.lines();
+    rows.next().ok_or(Refusal::Malformed)?;
     let mut found = None;
-    for line in table.lines().skip(1) {
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        let (Some(local), Some(remote), Some(uid)) = (fields.get(1), fields.get(2), fields.get(7))
-        else {
+    for line in rows {
+        let mut fields = line.split_whitespace().skip(1);
+        let local = fields.next().and_then(end).ok_or(Refusal::Malformed)?;
+        let remote = fields.next().and_then(end).ok_or(Refusal::Malformed)?;
+        if local != client || remote != server {
             continue;
-        };
-        if end(local) == Some(client) && end(remote) == Some(server) {
-            if found.is_some() {
-                return None;
-            }
-            found = Some((uid.parse::<u32>().ok()?, fields.get(9)?.parse().ok()?));
         }
+        if found.is_some() {
+            return Err(Refusal::Ambiguous);
+        }
+        let uid = fields.nth(4).ok_or(Refusal::Malformed)?;
+        let inode = fields.nth(1).ok_or(Refusal::Malformed)?;
+        found = Some((
+            uid.parse().map_err(|_| Refusal::Malformed)?,
+            inode.parse().map_err(|_| Refusal::Malformed)?,
+        ));
     }
-    found
+    found.ok_or(Refusal::NoRow)
 }
 
 /// The IPv4 TCP table with owning PIDs, as raw bytes.
@@ -340,6 +297,91 @@ mod tests {
     use super::*;
 
     #[test]
+    fn linux_requires_one_well_formed_owner_for_the_held_tuple() {
+        let client = "127.0.0.1:50000".parse().unwrap();
+        let server = "127.0.0.1:50001".parse().unwrap();
+        let ip = u32::from_ne_bytes([127, 0, 0, 1]);
+        let row = format!("0: {ip:08X}:C350 {ip:08X}:C351 01 0:0 0:0 0 42 0");
+        let owner = |rows: &str| linux_tcp_owner(&format!("header\n{rows}"), client, server);
+        assert_eq!(owner(""), Err(Refusal::NoRow));
+        assert_eq!(owner(&row), Err(Refusal::Malformed));
+        assert_eq!(owner(&format!("{row} 0")), Err(Refusal::Malformed));
+        assert_eq!(owner(&format!("{row} x")), Err(Refusal::Malformed));
+        assert_eq!(
+            owner(&format!("{row} 7")),
+            Ok((42, NonZeroU64::new(7).unwrap()))
+        );
+        for second in [7, 8] {
+            assert_eq!(
+                owner(&format!("{row} 7\n{row} {second}")),
+                Err(Refusal::Ambiguous)
+            );
+        }
+    }
+
+    #[test]
+    fn linux_rechecks_only_the_captured_uid_and_inode() {
+        let owner = |uid, inode| Ok((uid, NonZeroU64::new(inode).unwrap()));
+        let same = owner(42, 7);
+        for (first, second, expected) in [
+            (same, same, Ok(())),
+            (same, owner(42, 8), Err(Refusal::Changed)),
+            (same, owner(43, 7), Err(Refusal::Changed)),
+            (same, Err(Refusal::NoRow), Err(Refusal::NoRow)),
+            (same, Err(Refusal::Unreadable), Err(Refusal::Unreadable)),
+            (same, Err(Refusal::Ambiguous), Err(Refusal::Ambiguous)),
+            (same, Err(Refusal::Malformed), Err(Refusal::Malformed)),
+            (owner(43, 7), same, Err(Refusal::Foreign)),
+            (Err(Refusal::NoRow), same, Err(Refusal::NoRow)),
+        ] {
+            let mut rows = [first, second].into_iter();
+            assert_eq!(verify_linux(42, || rows.next().unwrap()), expected);
+            assert_eq!(rows.len(), usize::from(first != same));
+        }
+    }
+
+    #[test]
+    fn listener_waits_only_before_the_deadline_and_stops_on_foreign_or_cancelled() {
+        use std::cell::Cell;
+        let until = Instant::now() + Duration::from_secs(2);
+        let stopped = Cell::new(false);
+        let mut attempts = [Err(Refusal::NoRow), Ok(())].into_iter();
+        let mut pauses = Vec::new();
+        assert_eq!(
+            wait_for_listener(
+                until,
+                || false,
+                || attempts.next().unwrap(),
+                |delay| pauses.push(delay)
+            ),
+            Ok(())
+        );
+        assert_eq!(pauses, [Duration::from_millis(10)]);
+        assert_eq!(
+            wait_for_listener(until, || false, || Err(Refusal::Foreign), |_| panic!()),
+            Err(ListenerError::Foreign)
+        );
+        assert_eq!(
+            wait_for_listener(
+                until,
+                || stopped.get(),
+                || {
+                    stopped.set(true);
+                    Ok(())
+                },
+                |_| panic!()
+            ),
+            Err(ListenerError::Deadline)
+        );
+        for (deadline, cancelled) in [(until, true), (Instant::now(), false)] {
+            assert_eq!(
+                wait_for_listener(deadline, || cancelled, || panic!(), |_| panic!()),
+                Err(ListenerError::Deadline)
+            );
+        }
+    }
+
+    #[test]
     fn unsupported_tcp_peer_addresses_are_unavailable() {
         let local = "127.0.0.1:12345".parse().unwrap();
         for address in [
@@ -349,14 +391,8 @@ mod tests {
             "127.0.0.1:0",
         ] {
             let peer = address.parse().unwrap();
-            assert!(matches!(
-                observe_account(peer, local),
-                Observation::Unavailable
-            ));
-            assert!(matches!(
-                observe_account(local, peer),
-                Observation::Unavailable
-            ));
+            assert_eq!(verify(peer, local), Err(Refusal::Unavailable));
+            assert_eq!(verify(local, peer), Err(Refusal::Unavailable));
         }
     }
 
@@ -375,12 +411,14 @@ mod tests {
         server
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
+        let local = server.local_addr().unwrap();
+        assert_eq!(verify(peer, local), Ok(()));
+        let until = Instant::now() + Duration::from_secs(2);
+        assert_eq!(verify_listener(local, peer, until, || false), Ok(()));
+
         client.write_all(b"ready").unwrap();
         server.read_exact(&mut [0; 5]).unwrap();
 
-        let Observation::Same(held) = observe_account(peer, server.local_addr().unwrap()) else {
-            panic!("a live loopback peer in this process should attest to the same account");
-        };
-        assert!(held.recheck());
+        assert_eq!(verify(peer, local), Ok(()));
     }
 }

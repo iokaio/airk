@@ -78,14 +78,7 @@ fn post(
     // Connect may return before accept. Verify the concrete socket before
     // writing credentials, including when a former listener's port was reused.
     let deadline = Instant::now() + DEADLINE;
-    while !tcp_peer::recheck(address, local) {
-        if tcp_peer::account(address, local) == tcp_peer::Account::Foreign
-            || Instant::now() >= deadline
-        {
-            return Err(failure());
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    tcp_peer::verify_listener(address, local, deadline, || false).map_err(|_| failure())?;
     stream
         .set_read_timeout(Some(DEADLINE))
         .map_err(|_| failure())?;

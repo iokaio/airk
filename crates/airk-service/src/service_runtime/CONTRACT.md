@@ -724,6 +724,14 @@ report `member_deadline_exhausted` if member work exceeds its actual deadline.
   following links, and the folder itself if it is then empty
   (`airk_endpoint::http_endpoint::retired_credentials::remove`, entry 68
   part 4; tests `retired_credentials::tests`).
+- For a failed TCP ownership check the gateway submits at most one local
+  diagnostic per connection. The service limits each reason to one per
+  second per listener and uses the bounded owner-private error writer.
+  The operation is `tcp_peer`. Its only details are a closed reason
+  (`no_row`, `ambiguous`, `unreadable`, `malformed`, `foreign`, `changed`,
+  `unavailable`, `task` or `deadline`) and elapsed milliseconds capped at
+  500. No endpoint, account, process or request data is included.
+  A dropped diagnostic cannot affect the decision or the public response.
 - The `/mcp` and JSON API requests use the built-in local agent session.
   The gateway validates catalog readiness in the endpoint namespace and
   dispatches through the service's loopback hook. See

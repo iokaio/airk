@@ -27,11 +27,21 @@ replaces the file whole with the same owner and access. A rotation keeps the
 number and never lowers it. No client, log, diagnostic report or error shows
 it. A writer that meets another writer waits for the lock within its limit.
 
-`tcp_peer` observes either end of the held loopback connection. An opener uses
-it to verify the listener account before sending a credential. Windows holds a
-process handle while repeating the socket lookup. Linux repeats the UID and
-inode observation from `/proc/net/tcp`. macOS repeats the libproc process, file
-descriptor and socket observation. Ambiguous or unavailable evidence fails closed.
+`tcp_peer::verify` makes one ownership check on a held IPv4 loopback
+connection. The socket under observation is the peer end. Windows compares
+the token SID and repeats the owning PID lookup while holding the same live
+process handle. Linux requires one matching row in each bounded read of
+`/proc/net/tcp`, with the effective UID and the same nonzero inode. macOS
+rechecks the same owning user, process, descriptor, endpoints, socket identity
+and generation even when several descriptors name the socket. A failed
+recheck cannot substitute another observation.
+
+The gateway uses one attempt per accepted connection. Only the Admin opener
+and the built-in MCP test use `verify_listener`. Connect can precede accept,
+so they may wait for evidence on the held stream in 10 ms intervals within
+their original deadline. A foreign account stops the wait immediately.
+Cancellation stops the MCP test. Both openers require a successful check
+before the first request byte on each connection.
 
 ## Extracted startup and shortcut observations
 

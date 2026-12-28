@@ -40,6 +40,7 @@ Not yet published
 - The first search after a pause says so too. Before, it could say that the state is unknown.
 - **Copy location** shows whether the location was copied. If the browser does not allow it, Workbench shows the location so that you can select it.
 - When AIRK cannot start reading a folder, it now says so and suggests what to check on a Mac. Before, it could say that the service was busy or that your locations were no longer available. A group search can show results from the folders that answered and identify the folders AIRK could not read.
+- If AIRK cannot confirm that a local connection belongs to your account, it still refuses the connection. The private service log can now record the reason and how long the check took. This helps diagnose the connection refusal seen on Ubuntu. Its cause is still unknown.
 - A finished refresh says so in Workbench, in Admin and in `airk index refresh --wait`. The command gives the number of files in the index when it knows it.
 
 ## Downloads page

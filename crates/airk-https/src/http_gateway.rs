@@ -57,7 +57,11 @@ pub type ValidateRequest = Arc<
 pub type AdmissionClosed = Arc<dyn Fn() -> bool + Send + Sync>;
 pub type AdmitRequest =
     Arc<dyn Fn() -> anyhow::Result<Arc<dyn std::any::Any + Send + Sync>> + Send + Sync>;
+/// Receives a closed local reason and bounded elapsed milliseconds.
+pub type PeerRefused = Arc<dyn Fn(&'static str, u64) + Send + Sync>;
+
 pub struct NativeAdmission {
+    pub peer_refused: PeerRefused,
     pub delivery_guard_factory: airk_mcp::read_attempt::ReadDeliveryGuardFactory,
     pub closed: AdmissionClosed,
     pub gate: NativeCatalogAdmission,
@@ -117,6 +121,7 @@ struct State {
     native_gate: NativeCatalogAdmission,
     admit: AdmitRequest,
     connect: AdmitRequest,
+    peer_refused: PeerRefused,
     settle: airk_mcp::read_attempt::WorkerSettlementRequester,
     delivery_guard_factory: airk_mcp::read_attempt::ReadDeliveryGuardFactory,
     /// The listener's port (the exact `Host` and `Origin` of `/admin`).
@@ -137,12 +142,13 @@ struct State {
 async fn prepare_http_socket(
     socket: TcpStream,
     peer: SocketAddr,
+    refused: impl FnOnce(&'static str, u64),
 ) -> Option<(TcpStream, crate::admin_plane::ConnectionPeer)> {
     // Keep the same nonblocking socket. A direct peek checks the OS now,
     // independent of whether Tokio has delivered a readiness notification.
     let socket = socket.into_std().ok()?;
-    let proof = crate::admin_plane::ConnectionPeer::new(peer, socket.local_addr().ok()?);
-    proof.proof().await;
+    let proof =
+        crate::admin_plane::ConnectionPeer::resolve(peer, socket.local_addr().ok()?, refused).await;
     if socket.peer_addr().ok() != Some(peer) || !matches!(socket.take_error(), Ok(None)) {
         return None;
     }
@@ -177,6 +183,7 @@ impl Gateway {
             native_gate: native.gate,
             admit: native.admit,
             connect: native.connect,
+            peer_refused: native.peer_refused,
             settle: native.settle,
             delivery_guard_factory: native.delivery_guard_factory,
             port: endpoint.url.port(),
@@ -236,7 +243,8 @@ impl Gateway {
                     let gateway=self.clone();
                     tasks.spawn(async move {
                         let _connection=(connection,admitted);
-                        if let Some((socket,proof))=prepare_http_socket(socket,peer).await {
+                        let refused = |code, ms| (gateway.0.peer_refused)(code, ms);
+                        if let Some((socket,proof))=prepare_http_socket(socket,peer,refused).await {
                             gateway.serve_accepted(socket,Some(proof)).await;
                         }
                     });
@@ -513,8 +521,7 @@ impl Gateway {
         match peer {
             Some(peer)
                 if peer.is_loopback()
-                    && peer.proof().await == airk_endpoint::admin_contract::PeerProof::SameUser => {
-            }
+                    && peer.proof() == airk_endpoint::admin_contract::PeerProof::SameUser => {}
             _ => return Err(error(StatusCode::FORBIDDEN, "peer_refused")),
         }
         // The planes stay separate (L6): the exact admin cookie is refused

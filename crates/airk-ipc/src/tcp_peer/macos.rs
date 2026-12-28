@@ -4,11 +4,11 @@
 //! Thin FFI only: list the PIDs whose effective uid is the service's
 //! (`proc_listpids(PROC_UID_ONLY)`), their file descriptors
 //! (`proc_pidinfo(PROC_PIDLISTFDS)`) and, for socket descriptors, the TCP
-//! endpoints (`proc_pidfdinfo(PROC_PIDFDSOCKETINFO)`). The match decision is
-//! the pure `super::macos_found_among`. Work is bounded by `MAX_PIDS`,
+//! endpoints (`proc_pidfdinfo(PROC_PIDFDSOCKETINFO)`). One matching descriptor
+//! is kept for the recheck. Work is bounded by `MAX_PIDS`,
 //! `MAX_FDS_PER_PID` and `MAX_SOCKETS`; a scan that hits a bound reports
 //! only what it saw, so a missing match stays unavailable (fail closed).
-use super::OwnSocket;
+use super::{OwnSocket, Refusal};
 use libc::{c_int, c_void, proc_fdinfo};
 use std::{mem::size_of, net::SocketAddrV4};
 
@@ -176,14 +176,6 @@ const _: () = assert!(size_of::<SocketFdinfo>() == 792);
 /// TCP sockets held by processes whose effective uid is `uid`; `None` when
 /// the PID list cannot be read. Unreadable processes and descriptors (for
 /// example ones that exit or close during the scan) are skipped.
-pub(super) fn own_tcp_sockets(uid: u32) -> Option<Vec<OwnSocket>> {
-    Some(
-        own_socket_fds(uid)?
-            .filter_map(|(pid, fd)| tcp_endpoints(pid, fd).map(|(socket, _, _)| socket))
-            .collect(),
-    )
-}
-
 fn own_socket_fds(uid: u32) -> Option<impl Iterator<Item = (c_int, c_int)>> {
     Some(
         uid_pids(uid)?
@@ -320,12 +312,16 @@ impl SocketProof {
             .filter(|proof| proof.socket.1 != 0)
     }
 
-    pub(super) fn recheck(&self) -> Option<bool> {
-        Some(
-            self.socket.1 != 0
-                && uid_pids(self.uid)?.contains(&self.pid)
-                && tcp_endpoints(self.pid, self.fd) == Some(self.socket),
-        )
+    pub(super) fn recheck(self) -> Result<(), Refusal> {
+        let pids = uid_pids(self.uid).ok_or(Refusal::Unreadable)?;
+        if self.socket.1 == 0 || !pids.contains(&self.pid) {
+            return Err(Refusal::Changed);
+        }
+        let socket = tcp_endpoints(self.pid, self.fd).ok_or(Refusal::Unavailable)?;
+        if socket != self.socket {
+            return Err(Refusal::Changed);
+        }
+        Ok(())
     }
 }
 
@@ -348,15 +344,4 @@ fn socket_proofs(
             socket,
         })
     }))
-}
-
-/// Repeat the libproc lookup for the same process/FD and socket generation.
-/// A retained TCP end keeps the tuple associated with this connection.
-pub(super) fn recheck(peer: std::net::SocketAddr, local: std::net::SocketAddr) -> Option<bool> {
-    for proof in socket_proofs(super::v4(peer)?, super::v4(local)?)? {
-        if proof.recheck()? {
-            return Some(true);
-        }
-    }
-    None
 }
