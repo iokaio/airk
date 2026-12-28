@@ -1,16 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
 """Actual loopback HTTP fixture (local trust plan C): no CA, no certificate pin, no credential (U110)."""
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 import base64
 import hashlib
+import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -172,6 +177,83 @@ class ResponseEvidenceTests(unittest.TestCase):
         self.assertEqual(HTTP.error_outcome(HTTP.HttpRefused(503, body)), "failed")
         self.assertEqual(HTTP.error_outcome(HTTP.HttpResponseError(200, {}, submission="uncertain")), "uncertain")
         self.assertEqual(HTTP.error_outcome(ConnectionResetError()), "uncertain")
+
+
+class Mcp403LogTests(unittest.TestCase):
+    client = ResponseEvidenceTests.client
+    LINE = r"http_fixture mcp_refusal stage=%s status=403 reason=%s since_connect_ms=unavailable since_request_ms=\d+\n"
+
+    def refused(self, data, *, status=403, value=None, path="/mcp", method="POST"):
+        """The error of one exchange, and all that it wrote to stderr."""
+        client = self.client(status, data, [("X-Echo", "private-header"), ("Mcp-Session-Id", "new-session")])
+        with redirect_stderr(io.StringIO()) as log, redirect_stdout(io.StringIO()) as output, \
+                self.assertRaises(HTTP.HttpResponseError) as caught:
+            client._request(method, value, path)
+        self.assertEqual(output.getvalue(), "", "Callers parse stdout")
+        return caught.exception, log.getvalue()
+
+    @staticmethod
+    def body(code):
+        return json.dumps({"schema": "airk.local-api-error/1", "error": {"code": code}}).encode()
+
+    def test_each_known_reason_and_stage_is_logged_beside_the_unchanged_refusal(self):
+        for reason in ("host_refused", "origin_refused", "peer_refused", "cookie_on_bearer_plane", "native_grant_refused"):
+            with self.subTest(reason=reason):
+                error, log = self.refused(self.body(reason), value={"id": 1, "method": "initialize"})
+                self.assertRegex(log, r"\A" + self.LINE % ("initialize", reason) + r"\Z")
+                self.assertIs(type(error), HTTP.HttpRefused)
+                evidence = error.evidence()
+                self.assertEqual((evidence["status"], evidence["error_code"], evidence["failure"], evidence["submission"]),
+                                 (403, reason, "http_response", "observed"))
+                self.assertEqual(error.raw_body, self.body(reason))
+        for method, value, stage in (("POST", {"method": "notifications/initialized"}, "initialized"),
+                                     ("POST", {"id": 1, "method": "tools/list"}, "tools_list"),
+                                     ("POST", {"id": 1, "method": "tools/call"}, "tools_call"),
+                                     ("POST", {"id": 1, "method": "ping"}, "ping"), ("DELETE", None, "close"),
+                                     ("POST", {"id": 1, "method": "private/method"}, "other"),
+                                     ("POST", {"id": 1, "method": ["private"]}, "other"), ("POST", ["private"], "other")):
+            with self.subTest(stage=stage, value=value):
+                log = self.refused(self.body("peer_refused"), value=value, method=method)[1]
+                self.assertRegex(log, r"\A" + self.LINE % (stage, "peer_refused") + r"\Z")
+
+    def test_malformed_and_sensitive_replies_are_unknown_and_never_copied(self):
+        secret = "fictional-session private-arguments C:/private"
+        value = {"id": "private-id", "method": "tools/call", "params": {"name": "search", "arguments": {"query": secret}}}
+        for data in (b"", b"{", b"\xff\xfe", b"null", b"[]", b"Forbidden " + secret.encode(), b"[" * 100_000,
+                     self.body(secret), self.body("peer_refused\nprivate"), self.body(["peer_refused"]), self.body(None),
+                     self.body("fixture_refused"), b'{"schema":"airk.local-api-error/1","error":"peer_refused"}',
+                     b'{"schema":"other","error":{"code":"peer_refused"}}', b'{"error":{"code":"peer_refused"}}',
+                     self.body("peer_refused") + b" " * HTTP.MAX_RESPONSE_BYTES):
+            with self.subTest(data=data[:60]), redirect_stderr(io.StringIO()) as log:
+                client = self.client(403, data, [("X-Echo", secret)])
+                # Deep nesting already ends the exchange with RecursionError.
+                with self.assertRaises((HTTP.HttpResponseError, RecursionError)):
+                    client._request("POST", value)
+                self.assertRegex(log.getvalue(), r"\A" + self.LINE % ("tools_call", "unknown") + r"\Z")
+
+    def test_an_interrupted_403_is_logged_and_keeps_its_own_error(self):
+        for failure in (TimeoutError("private"), http.client.IncompleteRead(b"private")):
+            with self.subTest(failure=failure), redirect_stderr(io.StringIO()) as log:
+                client = self.client(403, b"")
+                client.connection.getresponse.return_value.read.side_effect = failure
+                with self.assertRaises(type(failure)) as caught:
+                    client._request("POST", {"id": 1, "method": "initialize"})
+                self.assertIs(caught.exception, failure)
+                self.assertRegex(log.getvalue(), r"\A" + self.LINE % ("initialize", "unknown") + r"\Z")
+
+    def test_other_statuses_and_the_json_api_write_nothing(self):
+        for status, path in ((401, "/mcp"), (404, "/mcp"), (503, "/mcp"), (403, "/api/v1/tools/search")):
+            with self.subTest(status=status, path=path):
+                self.assertEqual(self.refused(self.body("peer_refused"), status=status, value={}, path=path)[1], "")
+
+    def test_an_unusable_stderr_keeps_the_refusal(self):
+        closed = io.StringIO()
+        closed.close()
+        for stream in (None, closed):
+            with self.subTest(stream=stream), patch.object(HTTP.sys, "stderr", stream), \
+                    self.assertRaises(HTTP.HttpRefused) as caught:
+                self.client(403, self.body("peer_refused"))._request("POST", {"id": 1, "method": "initialize"})
+            self.assertEqual(caught.exception.evidence()["error_code"], "peer_refused")
 
 
 class ActualHttpFixtureTests(unittest.TestCase):
@@ -409,6 +491,67 @@ class ActualHttpFixtureTests(unittest.TestCase):
                 self.assertEqual(request["request_sha256"], hashlib.sha256(b"{}").hexdigest())
             finally:
                 client.close()
+
+    @contextmanager
+    def refusing(self, reasons, together=None):
+        """An endpoint that refuses each request with the reason its id selects."""
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+            def log_message(self, *_args):
+                pass
+            def do_POST(self):
+                value = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                data = json.dumps({"schema": "airk.local-api-error/1", "error": {"code": reasons[value["id"]]}}).encode()
+                if together is not None:
+                    together.wait()
+                self.send_response(403); self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+        thread.start()
+        try:
+            yield {"schema": 1, "url": f"http://127.0.0.1:{server.server_port}/mcp", "state": "ready"}
+        finally:
+            server.shutdown(); server.server_close(); thread.join(timeout=5)
+
+    def test_concurrent_actual_initialize_refusals_are_each_logged_when_one_error_is_kept(self):
+        reasons = ("host_refused", "peer_refused", "native_grant_refused", "private-code")
+        with self.refusing(reasons, threading.Barrier(len(reasons), timeout=5)) as endpoint:
+            def initialize(number):
+                client = HTTP.McpClient(endpoint, self.root, timeout=5)
+                try:
+                    client.send({"jsonrpc": "2.0", "id": number, "method": "initialize"})
+                finally:
+                    client.close()
+            with redirect_stderr(io.StringIO()) as log, self.assertRaises(HTTP.HttpRefused), \
+                    ThreadPoolExecutor(len(reasons)) as pool:
+                for future in [pool.submit(initialize, number) for number in range(len(reasons))]:
+                    future.result()
+        lines = [re.sub(r"_ms=\d+", "_ms=N", line) for line in log.getvalue().splitlines()]
+        self.assertEqual(sorted(lines), [
+            f"http_fixture mcp_refusal stage=initialize status=403 reason={reason} since_connect_ms=N since_request_ms=N"
+            for reason in ("host_refused", "native_grant_refused", "peer_refused", "unknown")])
+
+    def test_403_intervals_start_at_the_connection_attempt_and_at_the_request(self):
+        # Attempt, request and refusal; a reused connection has no attempt.
+        clock = iter((10.0, 14.0, 14.25,  20.0, 20.5,  30.0, 31.0, 31.125,  40.0, 9000.0, 9000.5))
+        with patch.object(HTTP, "time", SimpleNamespace(perf_counter=lambda: next(clock))), \
+                self.refusing(("peer_refused",)) as endpoint, redirect_stderr(io.StringIO()) as log:
+            client = HTTP.McpClient(endpoint, self.root, timeout=5)
+            try:
+                for reopened in ("", "", "by the client", "by its caller"):
+                    if reopened:
+                        client.connection.close()
+                    if reopened == "by its caller":
+                        client.connection.connect()
+                    with self.assertRaises(HTTP.HttpRefused):
+                        client.send({"jsonrpc": "2.0", "id": 0, "method": "initialize"})
+            finally:
+                client.close()
+        self.assertEqual([line.split("reason=peer_refused ")[1] for line in log.getvalue().splitlines()], [
+            "since_connect_ms=4250 since_request_ms=250", "since_connect_ms=reused since_request_ms=500",
+            "since_connect_ms=1125 since_request_ms=125", "since_connect_ms=3600000 since_request_ms=500"])
+        self.assertIsNone(next(clock, None), "Only these moments are read")
 
     def test_actual_http_503_preserves_diagnostics_and_redacts_the_reflected_session(self):
         with self.server(refusal_status=503, reflect_credential=True) as (connection, observed):
