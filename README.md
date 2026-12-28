@@ -6,7 +6,7 @@ AIRK (Artifact Indexing and Retrieval Kernel) builds a searchable index of your 
 
 **What it does not do.** AIRK needs no account, cloud service or API key, and it has no embedding model to choose, download or change. It sends no source text, questions or usage data off your machine. A coding agent that you connect is a separate program, and it may send the passages it reads to its own model provider. Search is deterministic: it finds the words you type and does not interpret a question. AIRK reads the folders you approve and never changes them. It starts no agent programs and keeps no change history, so use Git for that. It does not index PDF files and does not run inside a Docker container.
 
-**Status.** This checkout contains AIRK 1.10.4 for Windows x64, macOS on Apple silicon and Intel, and Linux x64. Search expressions are a preview and their syntax may change. [Release notes](docs/releases/README.md) · [Latest published release](https://github.com/iokaio/airk/releases/latest) · [Known issues](docs/releases/known-issues.md)
+**Status.** This checkout contains AIRK 1.10.4 for Windows x64, macOS on Apple silicon and Intel, and Linux x64. Search expressions are a preview and their syntax may change. [1.10.4 release notes](docs/releases/release-1.10.4.md) · [Earlier releases](docs/releases/README.md) · [Latest published release](https://github.com/iokaio/airk/releases/latest) · [Known issues](docs/releases/known-issues.md)
 
 ## From a folder to a cited result
 
@@ -50,6 +50,8 @@ Add a folder of your own code the same way.
 
 **If AIRK 1.9 is installed,** download the 1.10 standalone installer for your computer from [Downloads](https://airk.ioka.io/#downloads) and run it. The VS Code extension cannot use or upgrade 1.9. AIRK 1.10 does not read 1.9 indexes. Setup leaves the old indexes and settings where they are and starts with an empty folder list, so add your folders again, let AIRK index them anew and review agent access. [Moving from AIRK 1.9](installers/guide/upgrades.md#moving-from-airk-19)
 
+**If you use folder exclusions in AIRK 1.10,** leave those folders in place while upgrading. After updating, run Refresh now and wait for it to finish before moving or renaming an excluded folder. If you already moved or renamed it, exclude its new path too. [Why this matters for agent searches](docs/releases/known-issues.md#moving-an-excluded-folder-before-the-first-refresh)
+
 **For a new installation,** choose one package. Each works offline.
 
 - **VS Code extension.** Install [AIRK: Local Search for Coding Agents](https://marketplace.visualstudio.com/items?itemName=iokaio.airk) from **Extensions** in VS Code 1.140 or later. It includes the AIRK installer for your platform. Then open **AIRK Nav** in the Activity Bar, choose **Set up AIRK** and approve the review. Offline, install the VSIX (the extension as one file) for your platform with **Extensions → … → Install from VSIX…**.
@@ -84,7 +86,7 @@ The six read-only tools are `project_overview`, `search`, `read_source`, `map_ch
 
 ## Evaluate AIRK
 
-- [For reviewers](docs/README.md#for-reviewers): what AIRK claims, what was tested for 1.10.2 and what was not, with the boundaries, the security model and the reasons behind them.
+- [For reviewers](docs/README.md#for-reviewers): the 1.10.4 changes, earlier test records, security boundaries and design decisions.
 - [Known issues](docs/releases/known-issues.md): every open issue with its workaround and status.
 - [Testing guide](docs/testing/guide.md): try 1.10 yourself in VS Code or with the service alone, and send feedback.
 

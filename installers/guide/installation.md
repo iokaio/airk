@@ -10,7 +10,7 @@ The VS Code package and the standalone installer share one AIRK installation. Us
 
 ## Install the standalone package on a Mac
 
-Open the AIRK disk image. For AIRK 1.10.4 or later, double-click Install AIRK. Review the folders before you select Install. When setup finishes, choose Open AIRK Management to add or review your folders.
+AIRK 1.10.4 requires macOS 13.3 or later. Open the AIRK disk image. For AIRK 1.10.4 or later, double-click Install AIRK. Review the folders before you select Install. When setup finishes, choose Open AIRK Management to add or review your folders.
 
 If macOS says it cannot verify Install AIRK, close the alert and download a fresh disk image for your Mac from https://airk.ioka.io/#downloads. If the alert returns, stop and report the message.
 
@@ -56,7 +56,9 @@ Open a new Terminal window and run command -v airk. If you remove Setup's marked
 
 ## Repair an installation
 
-Run airk service repair to see what is wrong. It names each missing or changed program file and the installer that you need. Then run the installer for the installed version again, or add --installer and the path of that file to the command. On Linux also add --sha256 and the SHA-256 value from the SHA256SUMS file on the release page. If the installer finds damage it offers Repair, which places the program files again and keeps your indexes, settings and shortcut. If a program file was changed, setup names the file and stops. Move that file away and run the installer again.
+Run airk service repair to see what is wrong. It names each missing or changed program file and the installer that you need. Then run the installer for the installed version again, or add --installer and the path of that file to the command. On Linux also add --sha256 and the SHA-256 value from the SHA256SUMS file on the release page. If the installer finds damage it offers Repair, which places the program files again and keeps your indexes, settings and shortcut. If Setup reports a changed program file, move it to another folder before trying again. On a Mac, if a file inside AIRK.app is missing or changed, move the whole AIRK.app to another folder before the repair.
+
+If the settings database is missing or damaged, the standalone installer can start with new settings. It shows where it keeps the old settings and index folders. For a damaged database, review and approve the change in the standalone installer. Add your folders again afterward.
 
 If installed AIRK files were deleted by hand on Windows, running Setup again replaces the leftover AIRK Installed apps entry, sign-in startup task, user PATH entry and Start menu shortcut once Setup confirms the deleted folder and uninstaller are gone on a connected, readable drive. If that drive is disconnected or no longer exists, a folder cannot be read, or the uninstall entry was modified, Setup stops and names the exact step that unblocks it. On Linux and macOS, Setup replaces a dangling airk link and orphaned shortcut pointing to a deleted AIRK folder while leaving other commands untouched. On Linux and macOS, Setup recognizes unmounted volumes only under /mnt, /media, /run/media and /Volumes; if an AIRK copy lives on an unmounted volume mounted elsewhere, a fresh install may remove its sign-in unit and replace ~/.local/bin/airk and its rk shortcut while leaving the files on that volume untouched.
 

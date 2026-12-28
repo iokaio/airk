@@ -29,7 +29,7 @@ Keep the reviewed plan, linked specifications, mocks and generator together. The
 1. One coordinator works in Orca, with [`peer:successor` for handoff](../trim-plan.md#transfer-the-coordinator-role). A successor inherits only the remaining authorized work. On resume, reconcile the live workers and pending reviews first.
 2. Codex GPT 6.2 Sol writes and Grok 4.7 reviews, both with high effort. A reviewer never wrote what it reviews. The coordinator also reads each change and alone integrates, pushes and starts workflows.
 3. Keep development coordination outside the product. The [release scope](../drastically-simplify.md#release-scope) retires model-based retrieval and agent launching. Rebuild every index from approved sources; 1.9.x data is not migrated.
-4. Private builds used the numbers from 1.9.201 to 1.9.207. **1.10.2** is the current public version. A later private build consumes the next free number.
+4. Private builds used the numbers from 1.9.201 to 1.9.207. See the [release records](../releases/README.md) for the latest published version. A later private build consumes the next free number.
 5. Each supported OS and architecture needs a self-contained offline VSIX, a standalone installer and a portable ZIP. Any missing or unverified combination blocks the release. [Required packages](../drastically-simplify/installation-and-migration.md#required-packages) · [Upgrade checks](../drastically-simplify/acceptance-criteria.md#distribution-and-upgrade-checks)
 
 ## Build targets and private state

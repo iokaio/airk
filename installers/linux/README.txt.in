@@ -92,8 +92,13 @@ check first and then approve what the check offered:
   ./install.sh --review --result "<absolute JSON path>"
   ./install.sh --silent --approve upgrade --result "<absolute JSON path>"
 
---approve takes install, repair, upgrade or replace. Setup stops when it would
-now do something else. Use --approve repair to place the files again.
+--approve takes install, repair, upgrade, replace or new-settings. Setup
+stops if the action has changed since review. Use repair to place the
+program files again. Use new-settings only after reviewing the offer to
+start with new settings because the database is damaged.
+
+If Setup asks you to restore the settings folders after an interruption,
+run the installer with --restore-settings alone. Then run the review again.
 --result needs a new file name in an existing folder that only you can change.
 Exit status 13 means that setup finished but could not write that file.
 

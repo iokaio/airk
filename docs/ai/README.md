@@ -7,7 +7,7 @@ You are an AI agent that has been pointed at this repository. This page is the o
 These pages describe AIRK 1.10.4, the source in this checkout. [Release notes](../releases/README.md)
 
 - Treat a statement about the product as current only when an owner in the table below supports it.
-- Decisions 176 to 193 in the [decision record](../campaigns/workbench-v2/decisions.md#decision-176--rebuild-every-index-for-110) govern 1.10. Decisions below 176 were made for 1.9 or earlier. Rely on one only where a current contract or current page cites it. Decisions 8 and 64, for example, added the tools `read_work` and `read_document`, and neither exists in 1.10: the current tool list is in [agent_tools.rs](../../crates/airk-core/src/agent_tools.rs).
+- Decisions 176 to 210 in the [decision record](../campaigns/workbench-v2/decisions.md#decision-176--rebuild-every-index-for-110) govern 1.10. Decisions below 176 were made for 1.9 or earlier. Rely on one only where a current contract or current page cites it. Decisions 8 and 64, for example, added the tools `read_work` and `read_document`, and neither exists in 1.10: the current tool list is in [agent_tools.rs](../../crates/airk-core/src/agent_tools.rs).
 - AIRK 1.10 ranks indexed text and facts deterministically. It has no embedding or reranking model to choose, download or change, and no vector search, PDF indexing, change history or agent launching. A document that describes one of these describes an earlier version.
 - Pages under `docs/archives/` and `docs/history/` preserve earlier versions. Some open with a short note about 1.10; for 1.10 instructions, follow the current owner that the page links to. [current-and-historical.md](current-and-historical.md) gives the status of every other folder.
 
@@ -36,7 +36,7 @@ Catalogs of 16, 27, 28 or 29 tools, and a tool named `answer`, belong to earlier
 | Which crate owns a behavior, and under which contract? | [Component contract map](../architecture/airk-architecture.md#component-contract-map), then that crate's `CONTRACT.md` |
 | How is AIRK installed or upgraded? | [Installation](../../installers/guide/installation.md) and [upgrades](../../installers/guide/upgrades.md) |
 | What is known not to work? | [Known issues](../releases/known-issues.md) |
-| What was decided for 1.10, and why? | Decisions 176 to 193 in the [decision record](../campaigns/workbench-v2/decisions.md#decision-176--rebuild-every-index-for-110) |
+| What was decided for 1.10, and why? | Decisions 176 to 210 in the [decision record](../campaigns/workbench-v2/decisions.md#decision-176--rebuild-every-index-for-110) |
 | What was built, run and observed for 1.10? | [1.10 delivery record](../campaigns/trim/ledger.md) |
 | What changed in each version? | [Release index](../releases/README.md) |
 | What happened before, and why? | [Project history](../HISTORY.md) |

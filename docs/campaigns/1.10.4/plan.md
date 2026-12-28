@@ -14,9 +14,9 @@ GPT-6.3 Astra and Fable 5.2 investigated the reports, tried solutions and checke
 
 | Fix | Report | Subject | Pair | State |
 | --- | --- | --- | --- | --- |
-| G1 | [#25](https://github.com/iokaio/airk-feedback/issues/25) | macOS blocks the installer | 1 | Committed. Accepted by its reviewer; the owner approved the window. Real signing, the test in Finder and a start on an Intel Mac are open |
-| G2 | [#26](https://github.com/iokaio/airk-feedback/issues/26) | `airk` is not found in new Terminal windows | 1 | Committed. Accepted by its reviewer and by the owner. An installation from the finished image is open |
-| G3 | Found in the tests | Removal succeeds and then says that it was refused | 1 | Committed and accepted by its reviewer. The removal on a Mac and on Linux is open |
+| G1 | [#25](https://github.com/iokaio/airk-feedback/issues/25) | macOS blocks the installer | 1 | Committed. Accepted by its reviewer; the owner approved the window. On Apple silicon, Apple notarized both apps and the disk image. The owner completed Repair in Finder. The record does not cover the file picker or a start on Intel |
+| G2 | [#26](https://github.com/iokaio/airk-feedback/issues/26) | `airk` is not found in new Terminal windows | 1 | Committed. Accepted by its reviewer and by the owner. After a fresh installation from the signed image, two new zsh sessions found `airk` |
+| G3 | Found in the tests | Removal succeeds and then says that it was refused | 1 | Committed and accepted by its reviewer. The public removal command succeeded on Apple silicon and Linux |
 | G4 | [#27](https://github.com/iokaio/airk-feedback/issues/27) | **Copy location** gives no confirmation | 2 | Committed. Accepted by its reviewer; the owner approved the pictures and words. The installed check is open |
 | G5 | [#28](https://github.com/iokaio/airk-feedback/issues/28) | "Unknown" after a refresh | 2 | Committed. Accepted by its reviewer; the owner approved the pictures and words. The installed check is open |
 | G6 | [#29](https://github.com/iokaio/airk-feedback/issues/29) | A refresh does not say what it did | 2 | Committed. Accepted by its reviewer; the owner approved the pictures and words. The installed check is open. The Map change part was fixed in 1.10.3 |
@@ -30,9 +30,9 @@ GPT-6.3 Astra and Fable 5.2 investigated the reports, tried solutions and checke
 | G14 | Known issue of 1.10.3 | The message for reads during a folder change does not say that trying again helps | 2 | Committed. The code is accepted by its reviewer on Windows. A read over HTTP that is already running can still be cut without a message, which is a known issue |
 | G15 | [Decision 203](../workbench-v2/decisions.md#decision-203--what-1103-leaves-for-1104) | Four small faults of the 1.10.3 review | 1 and 2 | Committed. Accepted by their reviewers |
 | G16 | Found in the review of G14, older than 1.10.4 | An exclusion stops while the folder is still being read | 2 | Committed. Accepted by its reviewer on Windows. Linux and the Mac are open |
-| G17 | Mac installation test | Make `airk` available in new Terminal windows by default | Setup | The shell, Swift, upgrade and recovery tests passed on Apple silicon. The tests caught all three deliberate faults. Intel and signed installer checks remain open |
-| G18 | Mac removal test | Explain how to repair a damaged installation before removal | Setup | Implemented and reviewed. Windows tests passed. Checks on a damaged signed Mac app and repair through removal remain open |
-| G19 | Removal tests | Discard a refused removal’s own temporary copy safely | Setup | Implemented and reviewed. Windows refusal and cleanup tests passed. Native Mac and Linux checks remain open. Older recovery copies are outside this fix |
+| G17 | Mac installation test | Make `airk` available in new Terminal windows by default | Setup | The shell, Swift, upgrade and recovery tests passed on Apple silicon. The tests caught all three deliberate faults. A fresh install from the signed image passed the zsh checks. Intel remains open |
+| G18 | Mac removal test | Explain how to repair a damaged installation before removal | Setup | Implemented and reviewed. Windows tests passed. The signed Mac checks covered damage inside and outside the app, repair and removal |
+| G19 | Removal tests | Discard a refused removal’s own temporary copy safely | Setup | Implemented and reviewed. Windows refusal and cleanup tests passed. On the Mac, a refusal left no new recovery copy. The Linux public removal check covered success. Older recovery copies are outside this fix |
 | G20 | Mac folder test | Explain what watching can confirm | Folders | Committed after source review and owner approval. Live watch observation is open |
 | G21 | Mac folder test | Find free storage for an automatically named index | Folders | Committed after source review and owner approval. Installed checks are open |
 | G22 | Mac permission test and review | Keep the index when access fails and explain a failed read | Folders | Index retention tests passed on Windows and Apple silicon. Windows service tests confirmed partial group results. Linux checks and a live Mac test of failed reads and permission prompts remain open |
@@ -198,10 +198,12 @@ Compare a sign-in start with a Terminal start on the same Mac. Measure an index 
 
 ## G25: Renaming an excluded folder
 
-An agent could retrieve excluded text after the folder was renamed. Keep the original path excluded and follow an individually excluded folder through a rename or move within the indexed folder. Only the owner may see the old and new paths together. Single files and group rules keep their path-based behavior.
+An agent could retrieve excluded text after the folder was renamed. After an upgrade, [refresh before moving excluded folders](../../releases/known-issues.md#moving-an-excluded-folder-before-the-first-refresh). Keep the original path excluded and follow an individually excluded folder through a rename or move within the indexed folder. Only the owner may see the old and new paths together. Single files, size exclusions and group rules keep their path-based behavior.
 
 Check agent searches before and after the move, during publication, after a second scan, after restart and after updating an older installation. Also check a replacement at the old path, a copy, removal of the exclusion and a restored source. Warn the owner when tracking is unavailable, including when four remembered folders already use the allowance for one exclusion.
 
 ## Before a release
 
-[Before a release PR](../../../CONTRIBUTING.md#before-a-release-pr) applies to the final commit. In addition a new user's path is run on the Mac Neo with the signed candidate: a new installation, an update from 1.10.3, a repair and a removal. The owner opens the candidate once in Finder.
+[Before a release PR](../../../CONTRIBUTING.md#before-a-release-pr) applies to the final commit. The Mac checks cover a fresh installation, an update from 1.10.3, repair and removal. Retain the signed Apple silicon results for unchanged behavior. The owner completed Repair in Finder on the signed build from `fa89f312c`.
+
+Repair with the service stopped left old copies that blocked a later installation. The removal fix in `d4feadf44` passed the removal and reinstall test on the Neo with a test signature adapter. On 28 December the owner accepted the risk of skipping another signed test of that fix. The release packages still require signing and notarization.

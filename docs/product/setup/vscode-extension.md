@@ -4,6 +4,8 @@ This guide describes the extension of AIRK 1.10. The [extension README](../../..
 
 Install the extension from the Marketplace, or install the [VSIX for your platform](../../../packages/vscode/README.md#install-the-vs-code-extension-from-a-vsix). The VSIX contains the matching [AIRK installer](service-installation.md). The extension reuses a compatible installation.
 
+If Setup finds a damaged settings database, use the standalone installer for your installed version or a newer one. The VS Code extension can’t approve starting with new settings. Review the folders the installer will keep, then approve the change if you want to proceed. Add your folders again in AIRK Management and choose **Check again** in VS Code.
+
 ## Views
 
 | View | Place | Use |
@@ -46,7 +48,7 @@ AIRK sends no source text to a remote service. When a coding agent reads evidenc
 
 ### Sensitive files and saved evidence
 
-Indexing saves text from your files. Choose what to leave out before you create an index, and look at hidden files. An exclusion protects later indexing. It does not remove text that an index already holds or that you copied. To remove stored text, remove the folder in Admin and then purge its stored index under **Folders → Removed folders**, or use `airk folder remove <folder>` followed by `airk index purge --in <removed-folder>`. Review each operation.
+Indexing saves text from your files. Choose what to leave out before you create an index, and look at hidden files. When AIRK finishes applying an exclusion, it removes that text from the active index. Your source files and any copies you made remain. To remove the whole index, remove the folder in Admin and then purge its stored index under **Folders → Removed folders**, or use `airk folder remove <folder>` followed by `airk index purge --in <removed-folder>`. Review each operation.
 
 AIRK checks saved files, not editor buffers. The extension never edits an indexed file. A copied citation or brief is a part of a result and names its folder, revision and lines.
 

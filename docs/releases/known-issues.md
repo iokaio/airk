@@ -1,8 +1,8 @@
 # Known issues
 
-As of AIRK 1.10.3, released 26 December 2026 ([GitHub release](https://github.com/iokaio/airk/releases/tag/v1.10.3)). An entry applies on every platform unless it names a platform. Each entry states which versions it covers when its scope is known. "No change planned yet" means that no work on the issue is scheduled. To report a new problem, run `airk help report-a-problem` or [open an issue](https://github.com/iokaio/airk-feedback/issues/new). Report a security problem as [SECURITY.md](../../SECURITY.md) describes, not in a public issue.
+This page covers [AIRK 1.10.4](release-1.10.4.md) and earlier versions. See the [release records](README.md) for publication dates. An entry applies on every platform unless it names a platform. Each entry states which versions it covers when its scope is known. "No change planned yet" means that no work on the issue is scheduled. To report a new problem, run `airk help report-a-problem` or [open an issue](https://github.com/iokaio/airk-feedback/issues/new). Report a security problem as [SECURITY.md](../../SECURITY.md) describes, not in a public issue.
 
-For maintainers: this page owns the list of open issues, and other pages link to it. Update it in the same pull request as each release note. Each status comes from the [1.10 delivery record](../campaigns/trim/ledger.md). The notes for [1.10.0](release-1.10.0.md#known-issues), [1.10.1](release-1.10.1.md#known-issues) and [1.10.2](release-1.10.2.md#known-issues) keep the lists as published.
+For maintainers: this page owns the list of open issues, and other pages link to it. Update it in the same pull request as each release note. Check the [1.10.4 plan](../campaigns/1.10.4/plan.md) and the earlier [1.10 delivery record](../campaigns/trim/ledger.md) for context. The notes for [1.10.0](release-1.10.0.md#known-issues), [1.10.1](release-1.10.1.md#known-issues), [1.10.2](release-1.10.2.md#known-issues) and [1.10.3](release-1.10.3.md#known-issues) keep the lists as published.
 
 ## Install, upgrade and repair
 
@@ -90,6 +90,12 @@ For maintainers: this page owns the list of open issues, and other pages link to
 - **Setup tells you to move the state folder or data folder away:** Restore the state folder from a backup and run Setup again. Without a backup, move the folder or folders Setup names to another folder, then run Setup again to install AIRK fresh. You will then have to add your folders again.
 
 **Status.** Fixed in 1.10.4 for an existing installation with its verified state folder and setup receipt. If the settings database is missing, Setup offers the repair or update with new settings. For damaged settings, it asks before continuing. Setup names the earlier folders it keeps. Add your folders again in AIRK Management after Setup.
+
+### VS Code cannot approve new settings for a damaged database
+
+**Affects:** AIRK 1.10.4. When Setup asks for permission to start with new settings because the database is damaged, the extension cannot read that request. A missing database follows the ordinary repair or upgrade review.
+
+**Workaround.** Use the standalone installer for your installed version or a newer one. Review the folders the installer will keep, then approve the change if you want to proceed. Add your folders again in AIRK Management and choose **Check again** in VS Code.
 
 ### Remove everything can stop when the settings database is damaged
 
@@ -187,7 +193,7 @@ On Windows, if the original state folder is gone and you know this installation'
 
 ### Moving an excluded folder before the first refresh
 
-**Affects:** upgrades from AIRK 1.10.3 to 1.10.4. AIRK 1.10.3 recorded only the excluded path. If you move or rename the folder before the first refresh in 1.10.4, AIRK can index its contents at the new path and return them to agents.
+**Affects:** upgrades from earlier AIRK 1.10 releases to 1.10.4. Earlier releases recorded only the excluded path. If you move or rename the folder before the first refresh in 1.10.4, AIRK can index its contents at the new path and return them to agents.
 
 **Workaround.** After updating, run Refresh now and wait for it to finish before moving or renaming an excluded folder. If you already moved or renamed it, exclude its new path too.
 
@@ -230,7 +236,7 @@ When the folder is gone but the folder above it is still there, AIRK removes it 
 
 **Affects:** 1.10.3 and earlier, when an indexed folder is a linked Git worktree or submodule, or lies inside one, and AIRK applies an exclusion. The exclusion can be one you added or one AIRK added because the folder was over a size limit.
 
-**Status.** Fixed in 1.10.4. AIRK now checks that Git links back to the checkout and names the reason if it cannot index the folder. Some arrangements are still unsupported, including Git data kept separately with no link back to the checkout, Git data reached through a filesystem link or network drive, and folder names AIRK cannot compare safely. A folder that looks like Git's own storage can also be refused.
+**Status.** Fixed in 1.10.4. Add the worktree or submodule as its own source. When a larger source has exclusions, AIRK still skips nested linked checkouts. AIRK now checks that Git links back to the checkout and names the reason if it cannot index the folder. Some arrangements are still unsupported, including Git data kept separately with no link back to the checkout, Git data reached through a filesystem link or network drive, and folder names AIRK cannot compare safely. A folder that looks like Git's own storage can also be refused.
 
 **Workaround for unsupported layouts.** Remove the folder's exclusions to index it. Use an ignore file inside the indexed folder (`airk help ignore-files`) to leave out files, or index an ordinary clone.
 
@@ -248,11 +254,11 @@ When the folder is gone but the folder above it is still there, AIRK removes it 
 
 **Workaround.** Run `airk index refresh --in folder:<name>`. AIRK applies the exclusion again.
 
-**Status.** Improved in 1.10.4. AIRK now tries up to three times, over about 10 seconds. Only a read that runs longer than that can still stop the exclusion. The workaround is the same.
+**Status.** Improved in 1.10.4. AIRK now tries up to three times, over about 10 seconds. The exclusion can still stop if reads block all three attempts. The workaround is the same.
 
 ### An index with about 50 automatic exclusions cannot always move
 
-**Affects:** 1.10.3, an index out of which AIRK left about 50 subfolders because of the size, when the path of the source folder is long. AIRK refuses to move the index with `index_setup_too_many_exclusions` and changes nothing.
+**Affects:** 1.10.3 and 1.10.4, an index out of which AIRK left about 50 subfolders because of the size, when the path of the source folder is long. AIRK refuses to move the index with `index_setup_too_many_exclusions` and changes nothing.
 
 **Workaround.** In Admin, open **Exclusions** and choose **Leave out all of** the folder that holds these subfolders, which replaces them with one exclusion, and then move the index.
 
@@ -260,11 +266,11 @@ When the folder is gone but the folder above it is still there, AIRK removes it 
 
 ### AIRK does not recognize every generated file
 
-**Affects:** 1.10.3, folders with logs or other files that a program wrote. AIRK knows them by a date and a time in their names together with a fraction of a second or a long ID, and leaves out only folders with at least 50 of them. Other logs, such as `server.log` or `2026-12-01.log`, stay in the index. A folder that always holds about 50 such files can be left out at one check and be indexed at the next. The rule can also take files that you want to search, if a program saved them with such names. Examples are the recorded sessions of an agent and notes that an automation saved.
+**Affects:** 1.10.3 and 1.10.4, folders with logs or other files that a program wrote. AIRK knows them by a date and a time in their names together with a fraction of a second or a long ID, and leaves out only folders with at least 50 of them. Other logs, such as `server.log` or `2026-12-01.log`, stay in the index. A folder that always holds about 50 such files can be left out at one check and be indexed at the next. The rule can also take files that you want to search, if a program saved them with such names. Examples are the recorded sessions of an agent and notes that an automation saved.
 
 **Workaround.** To leave other files out, exclude their folder or use an ignore file (`airk help ignore-files`). To keep a folder in the index at all times, select **Keep in the index** in **Exclusions**.
 
-**Status.** Works as designed in 1.10.3. See [generated files](../product/indexing/ingestion-limits.md#generated-files).
+**Status.** Works as designed in 1.10.3 and 1.10.4. See [generated files](../product/indexing/ingestion-limits.md#generated-files).
 
 ### A file limit above 100,000 does not work fully
 
@@ -300,7 +306,7 @@ If a file (such as an actively growing log file) changes while AIRK reads it dur
 
 ### Plain `airk index status` does not say why a refresh failed
 
-After a failed automatic refresh it shows only `unknown` or `changes detected`.
+After a failed automatic refresh, the command can show only `unknown` or `changes detected`. In 1.10.4, it gives more detail for a file in use and for failures reading Git’s control files.
 
 **Workaround.** Open the folder in **Admin**, which names the reason when AIRK knows it, or add `--json` to the command.
 
@@ -340,7 +346,7 @@ On a fast desktop it took 3 to 4 seconds in a project of 1,100 files and 9 secon
 
 ### Linux can report "Waiting for memory" when memory is free
 
-**Affects:** 1.9.0 to 1.10.3 on Linux, when a cgroup memory limit applies to the AIRK service. AIRK measures free memory as the limit minus the group's current use, and that use includes file cache that Linux can reclaim. After a lot of file reading, a new folder can wait with "Waiting for memory". It was seen only in test containers limited to 7 GB, with 1.9 and with 1.10.3.
+**Affects:** 1.9.0 to 1.10.4 on Linux, when a cgroup memory limit applies to the AIRK service. AIRK measures free memory as the limit minus the group's current use, and that use includes file cache that Linux can reclaim. After a lot of file reading, a new folder can wait with "Waiting for memory". It was seen only in test containers limited to 7 GB, with 1.9 and with 1.10.3.
 
 **Workaround.** Restart the AIRK service, or raise the memory limit.
 
@@ -368,7 +374,7 @@ If a folder you added becomes unreachable, or an online network folder is withhe
 
 ### VS Code can move tabs into Additional Views
 
-**Affects:** 1.10.1 and 1.10.2, with four or more tabs at the default side bar width.
+**Affects:** 1.10.1 to 1.10.4, with four or more tabs at the default side bar width.
 
 **Workaround.** Widen the side bar to show more tabs.
 
@@ -376,7 +382,7 @@ If a folder you added becomes unreachable, or an online network folder is withhe
 
 ### Chat can disappear when you select AIRK
 
-**Affects:** 1.10.1 and 1.10.2. VS Code hides a tab that is not ticked in its own list while another tab is active.
+**Affects:** 1.10.1 to 1.10.4. VS Code hides a tab that is not ticked in its own list while another tab is active.
 
 **Workaround.** Right-click the tab row and tick **Chat**.
 
@@ -384,7 +390,7 @@ If a folder you added becomes unreachable, or an online network folder is withhe
 
 ### The MCP routing setting stays after you remove AIRK
 
-**Affects:** 1.10.2. When VS Code supports `chat.agentHost.experimental.mcpToolRouting` and you have not set it, AIRK sets it to `false`. The setting covers every MCP server in VS Code and stays after AIRK is removed. A chat that was already open keeps VS Code's placeholder tool.
+**Affects:** 1.10.2 to 1.10.4. When VS Code supports `chat.agentHost.experimental.mcpToolRouting` and you have not set it, AIRK sets it to `false`. The setting covers every MCP server in VS Code and stays after AIRK is removed. A chat that was already open keeps VS Code's placeholder tool.
 
 **Workaround.** Set it to `true` to keep VS Code's routing behavior. AIRK leaves a value that you set yourself.
 
@@ -397,7 +403,7 @@ For the qualification that was shortened or not run for 1.10.0 and 1.10.2, see [
 <a id="no-test-on-an-intel-mac"></a>
 ### No qualification on a physical Intel Mac
 
-**Affects:** 1.9.0 to 1.10.2 on Intel Macs. Ordinary CI runs repository contracts on hosted Intel macOS. The release workflow builds the Intel package there and runs an indexing and read check on it. The local Mac checks for 1.10 ran on Apple silicon only.
+**Affects:** 1.9.0 to 1.10.4 on Intel Macs. Ordinary CI runs repository contracts on hosted Intel macOS. The release workflow builds the Intel package there and runs an indexing and read check on it. The local Mac checks for 1.10 ran on Apple silicon only.
 
 **Workaround.** Report install problems on Intel Macs.
 

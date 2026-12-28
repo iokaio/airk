@@ -23,6 +23,8 @@ Keep each citation with its original location, indexed revision and coverage. If
 
 If you only have MCP, call `project_overview` with `brief: true` to see whether the current selection returns indexed evidence. Report any refusal or coverage gap as returned. If you get `scope_required`, ask the owner to set a starting folder or group. If the index is unavailable or still building, ask the owner to check it in Admin. A tool list alone cannot show index readiness.
 
+If only some folders in a group answer, report the gap with the results. A read that starts while AIRK saves a change to folders or access can return a retry hint. Follow that hint. If an HTTP reply ends during the save, discard the incomplete reply and start a fresh read in the same session.
+
 ## Call tools without a coding agent
 
 Run `echo '{"query":"orchard"}' | airk mcp call search --input - --in folder:Trip` against a shared test folder in a POSIX shell or PowerShell 7. Use an issued citation in a `read_source` request to reopen a result. This exercises the agent-tool adapter. It does not test discovery in a third-party client. For owner readiness, publication and retry details, use `airk index status --in folder:Trip` or Admin. [CLI syntax](../../cli-reference.md#airk-mcp-call)

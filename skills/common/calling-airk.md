@@ -20,5 +20,7 @@
 - **Old or unknown index.** State the date or gap. `airk index refresh` covers the whole folder, so only the user decides to run it.
 - **Changed source.** Reread before trusting a citation.
 - **A missing tool.** If a tool says AIRK is not currently available, AIRK is only not connected: call that tool once. Otherwise say so and use the others. Without `search` or `read_source`, list the questions that stay open.
+- **Partial group results.** Report the coverage gap with the results. Keep any limits the tool returned.
+- **Folder or access changes.** Follow AIRK’s retry hint. If an HTTP reply ends during a save, discard the incomplete reply and start a fresh read in the same session.
 - **No answer from AIRK.** Ask the user to run `airk service status`.
 - **No AIRK at all.** Use only what the user supplied or told you to read for this task. Name it, and say that the rest is unchecked.

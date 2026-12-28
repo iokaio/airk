@@ -20,6 +20,8 @@ For an unattended run, review the list first, then add --acknowledge-reset to th
 
 ## Updating a compatible installation
 
+If you use folder exclusions in AIRK 1.10, leave those folders in place while upgrading. After updating, run Refresh now and wait for it to finish before moving or renaming an excluded folder. If you already moved or renamed it, exclude its new path too. Until the first refresh, AIRK can index files at the new path and return them to agents.
+
 An update needs stored data that the new version can read. If setup stops with service_registry_schema_unsupported, it changed nothing. The setup review explains when a predecessor uses an unsupported storage format. Uninstall AIRK with Remove everything, install it again and add your folders. All choices are then new.
 
 1. Check first. Open Diagnostics in Admin or run airk doctor --json and look under data.location for the installed paths. For a portable copy use its own launcher. Note the version, the program folder and the data folder. Let indexing finish. Keep the old package.

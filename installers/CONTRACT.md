@@ -527,7 +527,7 @@ optional native-owned files outside the static two-image payload. The installer
 offers another safe alias or no alias when PATH already resolves a foreign
 command; airk remains available. Native setup owns alias validation, conflict
 checks, exact target/byte receipts and conservative removal, as defined by its
-setup-role contract. Shell profiles are not edited.
+setup-role contract. Setup does not edit shell profiles for these shortcuts.
 
 Portable archives contain a package-local rk.cmd (Windows) or executable rk
 (macOS/Linux), forwarding arguments and exit status to the canonical relative

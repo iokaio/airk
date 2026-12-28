@@ -10,7 +10,7 @@ Part of the [agent entry set](README.md). Use this page to decide how much weigh
 | [AGENTS.md](../../AGENTS.md), [CONTRIBUTING.md](../../CONTRIBUTING.md) | Current policy | Binding on contributors |
 | [docs/releases/known-issues.md](../releases/known-issues.md) | Current | The owner of open issues. Quote it, not an issue list in a campaign folder |
 | [docs/campaigns/trim/](../campaigns/trim/ledger.md) | 1.10 delivery record | Evidence of what was built, run and observed for 1.10.0 to 1.10.2. Authority comes from the current assignment, not from a ledger |
-| [docs/campaigns/workbench-v2/](../campaigns/workbench-v2/implementation-plan.md) | 1.9 delivery record | Historical, except the [decision record](../campaigns/workbench-v2/decisions.md): decisions 176 to 193 govern 1.10. Its issue list covers 1.9.0 only |
+| [docs/campaigns/workbench-v2/](../campaigns/workbench-v2/implementation-plan.md) | 1.9 delivery record | Historical, except the [decision record](../campaigns/workbench-v2/decisions.md): decisions 176 to 210 govern 1.10. Its issue list covers 1.9.0 only |
 | [docs/campaigns/agent-current-work.md](../campaigns/agent-current-work.md) | Active | Check the scope and authority before acting. [Earlier assignments through 1.9.15](../history/campaigns/agent-assignments-through-1.9.15.md) are archived. |
 | [docs/cli-reference.md](../cli-reference.md) | Current, generated | Exact commands of the source build |
 | [docs/product/](../product/), [docs/architecture/](../architecture/airk-architecture.md), [docs/development/](../development/) | Current, with marked passages about earlier versions | Text below a dated or versioned notice describes that version. Confirm a behavior against its contract before you quote it |

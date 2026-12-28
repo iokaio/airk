@@ -195,7 +195,9 @@ Before and after the upgrade, follow the checks in `airk help upgrades`.
 action: Repair an installation
 words: repair, damaged installation, missing program file, changed program file, broken install, reinstall, checksum, sha256, deleted by hand, leftover uninstall entry
 
-Run `airk service repair` to see what is wrong. It names each missing or changed program file and the installer that you need. Then run the installer for the installed version again, or add `--installer` and the path of that file to the command. On Linux also add `--sha256` and the SHA-256 value from the SHA256SUMS file on the release page. If the installer finds damage it offers **Repair**, which places the program files again and keeps your indexes, settings and shortcut. If a program file was changed, setup names the file and stops. Move that file away and run the installer again.
+Run `airk service repair` to see what is wrong. It names each missing or changed program file and the installer that you need. Then run the installer for the installed version again, or add `--installer` and the path of that file to the command. On Linux also add `--sha256` and the SHA-256 value from the SHA256SUMS file on the release page. If the installer finds damage it offers **Repair**, which places the program files again and keeps your indexes, settings and shortcut. If Setup reports a changed program file, move it to another folder before trying again. On a Mac, if a file inside AIRK.app is missing or changed, move the whole AIRK.app to another folder before the repair.
+
+If the settings database is missing or damaged, use the standalone installer. It shows where it keeps the old folders and asks before resetting damaged settings. Add your folders again afterward.
 
 AIRK cannot be removed while a program file is missing or changed. The removal stops before it changes anything and names the file. Repair AIRK first, then remove it.
 
@@ -305,7 +307,7 @@ airk index rebuild --in Exporter --preview --json
 action: Leave files out of an index permanently
 words: exclude, exclusion, permanent, ignore, skip, leave out, do not index, never index, node_modules, target, build output, drafts, secret files, exclude folder, exclude markdown files
 
-Exclusions apply to the folder you added. To hide something for one search only, use `airk help search-hide-files`.
+To hide files for one search, see `airk help search-hide-files`.
 
 **When you add a folder,** open **Exclusions** and choose a subfolder or a file. In a terminal repeat `--exclude`:
 
@@ -319,8 +321,8 @@ airk folder add ./exporter --name Exporter --exclude target/ --exclude docs/draf
 airk folder edit Exporter --exclude docs/drafts/
 ```
 
-- Give a path inside the folder and use `/` between its parts. A slash at the end names a subfolder with everything in it.
-- An excluded folder stays excluded when you rename it or move it inside the indexed folder. A copy is a new folder. If you rename an excluded file, exclude its new path.
+- Use `/` between path parts. End a subfolder path with `/` to exclude everything in it.
+- AIRK can track a folder you excluded individually through moves and renames within the same source. Copies are new folders. File, size and group rules follow paths.
 - After updating, run Refresh now and wait for it to finish before moving or renaming an excluded folder. If you already moved or renamed it, exclude its new path too.
 - AIRK removes the excluded text from the index. Your files stay where they are.
 - An exclusion always wins over an ignore file. Exclusions do not accept wildcards. For patterns such as `*.pdf`, see `airk help ignore-files`.
