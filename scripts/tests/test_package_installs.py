@@ -303,6 +303,241 @@ class PackageInstalls(unittest.TestCase):
             machine.purge()
         self.assertEqual(self.commands, [])
 
+    def removal(self, *steps, reply=None, program="unins000.exe", launched=None, copy=None, windows=True, review=None,
+                listing_fails=None):
+        """Purge an installation while the uninstaller goes through `steps`, one at each wait.
+
+        A step names what has happened: "copy" is seen, "removed" program and pointer, "started ended", "copy ended".
+        Returns what the driver did, in order.
+        """
+        machine, done, seen, held_open = self.machine(), set(), [], []
+        self.foreign()
+        target, installed = driver.this_target(), self.custody.installation()
+        self.custody.owned = self.custody.identity(installed)
+        launched = {"path": str(Path(installed["locations"]["program"], program)), "start": "5000000007", "user": "me"} \
+            | (launched or {})
+        copies = [{"path": str(self.root / "is-1-uninstall.tmp" / "_unins.tmp"), "start": "5000000107", "user": "me"}
+                  | facts for facts in (copy or [{}])]
+
+        class Process:
+            def __init__(process, pid):
+                if pid == 71 and "started gone" in done:
+                    raise OSError("The parameter is incorrect")
+                process.pid, process.facts = pid, launched if pid == 71 else copies[pid - 72]
+                held_open.append(process)
+
+            def observation(process):
+                if "unreadable" in process.facts:
+                    raise process.facts["unreadable"]
+                return process.facts
+
+            def gone(process):
+                return ("started ended" if process.pid == 71 else "copy ended") in done
+
+            def close(process):
+                held_open.remove(process)
+                if "close fails" in process.facts:
+                    raise process.facts["close fails"]
+
+        def children(parent):
+            self.assertEqual(parent, 71)
+            if listing_fails:
+                raise listing_fails
+            # A child ID that was given to another process is no longer listed once that process is held.
+            return [pid for pid, facts in enumerate(copies, 72) if "copy" in done
+                    and not (facts.get("given away") and pid in [process.pid for process in held_open])]
+
+        def advance():
+            self.assertTrue(pending, "The driver waited after the last step")
+            step = pending.pop(0)
+            done.add(step)
+            if step == "removed":
+                (self.custody.base / "current.json").unlink()
+                installed["cli"].unlink()
+
+        def run(command, **options):
+
+            self.assertEqual(command, [str(installed["cli"]), "service", "uninstall", "--yes", "--purge-indexes"])
+            seen.append("uninstall")
+            advance()
+            said = {"started": True, "kind": "uninstall", "delete_indexes": "purge", "process_id": 71} | (reply or {})
+            return mock.Mock(stdout=json.dumps(said).encode() if options["stdout"] == driver.subprocess.PIPE else None)
+
+        def reviewed():
+            # The setup lock is held until the copy has finished its cleanup.
+            driver.require(not windows or "copy ended" in done, "standalone: review failed: installation_in_progress")
+            seen.append("review")
+            return review or {"action": "install", "installed": None}
+
+        def sleep(seconds):
+            seen.append("wait")
+            clock[0] += seconds
+            advance()
+        pending, clock = list(steps), [0]
+        with mock.patch.object(driver, "WINDOWS", windows), mock.patch.object(driver, "this_target", lambda: target), \
+                mock.patch.object(driver.subprocess, "run", run), \
+                mock.patch.object(driver.processes, "_backend", lambda: mock.Mock(open=Process, user="me")), \
+                mock.patch.object(driver, "windows_children", children), \
+                mock.patch.object(driver.time, "sleep", sleep), \
+                mock.patch.object(driver.time, "monotonic", lambda: clock[0]), \
+                mock.patch.object(machine.standalone, "review", reviewed):
+            try:
+                machine.purge()
+            finally:
+                self.assertEqual(held_open, [])
+                self.seen, self.unused = seen, pending
+        self.assertIsNone(self.custody.owned)
+        return seen
+
+    def test_the_first_review_after_a_removal_waits_for_the_uninstallers_own_cleanup(self):
+        # The failed run: pointer and program are gone and the started process has ended, but its copy still works.
+        self.assertEqual(self.removal("started", "copy", "removed", "started ended", "cleaning up", "copy ended"),
+                         ["uninstall", *["wait"] * 5, "review"])
+        self.assertEqual(self.unused, [])
+
+    def test_the_end_of_the_uninstaller_does_not_replace_the_custody_checks(self):
+        self.assertEqual(self.removal("copy", "started ended", "copy ended", "removed"),
+                         ["uninstall", *["wait"] * 3, "review"])
+        self.setUp()
+        with self.assertRaisesRegex(driver.Failed, "The uninstall left an installation"):
+            self.removal("copy", "removed", "copy ended", review={"action": "repair", "installed": {}})
+        # The one wait still has its limit, also while the copy works.
+        self.setUp()
+        with self.assertRaisesRegex(driver.Failed, "The uninstall did not finish"):
+            self.removal("copy", "removed", *["cleaning up"] * 1_000)
+        self.assertEqual(self.seen, ["uninstall", *["wait"] * int(driver.SETUP_SECONDS / driver.POLL_SECONDS)])
+
+    def test_a_removal_that_cannot_be_followed_stops_the_run_before_a_review(self):
+        for name, steps, options in (
+                ("not started", ["copy"], {"reply": {"started": False}}),
+                ("another kind", ["copy"], {"reply": {"kind": "repair"}}),
+                ("indexes kept", ["copy"], {"reply": {"delete_indexes": "keep"}}),
+                ("no process", ["copy"], {"reply": {"process_id": None}}),
+                ("already over", ["started gone"], {}),
+                ("another folder", ["copy"], {"launched": {"path": str(Path("elsewhere", "unins000.exe"))}}),
+                ("another program", ["copy"], {"program": "airk.exe"}),
+                ("another user", ["copy"], {"launched": {"user": "other"}}),
+                ("copy never seen", ["started", "removed", "started ended"], {}),
+                ("only an older child", ["copy", "started ended"], {"copy": [{"start": "4999999990"}]}),
+                ("two children", ["copy"], {"copy": [{}, {}]}),
+                ("child is another program", ["copy"], {"copy": [{"path": str(Path("elsewhere", "unins000.exe"))}]}),
+                ("child of another user", ["copy"], {"copy": [{"user": "other"}]}),
+                ("child one tick older", ["copy", "started ended"], {"copy": [{"start": "5000000006"}]}),
+                ("child ID used again", ["copy"], {"copy": [{"given away": True}]}),
+                ("no listing", ["copy"], {"listing_fails": OSError("The listing is incomplete")}),
+                ("child that cannot be read", ["copy"], {"copy": [{"unreadable": PermissionError("Access is denied")}, {}]})):
+            with self.subTest(name):
+                self.setUp()
+                with self.assertRaisesRegex(driver.CustodyLost, "The uninstaller could not be followed"):
+                    self.removal(*steps, **options)
+                self.assertNotIn("review", self.seen)
+                self.assertIsNotNone(self.custody.owned)
+
+    def test_only_children_that_are_not_older_than_the_uninstaller_count(self):
+        # Another process had this ID before. Its child still runs, and is as old as the clock can tell.
+        self.assertEqual(self.removal("copy", "removed", "copy ended", copy=[{"start": "5000000007"}, {"start": "5000000006"}]),
+                         ["uninstall", *["wait"] * 2, "review"])
+
+    def test_a_reply_without_a_process_id_reaches_no_process(self):
+        reply = {"started": True, "kind": "uninstall", "delete_indexes": "purge"}
+        with mock.patch.object(driver.processes, "_backend") as backend:
+            for pid in (None, True, False, 0, -1, 1 << 32, (1 << 32) + 71, 1 << 64, 71.0, 1e999, "71", [71], {"id": 71}):
+                with self.subTest(pid=pid), self.assertRaisesRegex(driver.CustodyLost, "named no process ID"):
+                    driver.Uninstaller(self.root, json.dumps(reply | {"process_id": pid}))
+            for text in (json.dumps(reply), "[]", "", b"\xff", None):
+                with self.subTest(text=text), self.assertRaisesRegex(driver.CustodyLost, "could not be followed"):
+                    driver.Uninstaller(self.root, text)
+            self.assertEqual(backend.mock_calls, [])
+            # The largest ID that Windows can name is not cut.
+            backend.return_value.open.side_effect = OSError("The parameter is incorrect")
+            with self.assertRaisesRegex(driver.CustodyLost, "The parameter is incorrect"):
+                driver.Uninstaller(self.root, json.dumps(reply | {"process_id": (1 << 32) - 1}))
+            backend.return_value.open.assert_called_once_with((1 << 32) - 1)
+
+    def test_every_held_process_is_closed_whatever_stops_the_run(self):
+        # `removal` checks that nothing stays open. A stop by the user or an unknown error keeps its own type.
+        for error in (KeyboardInterrupt(), SystemExit(3), MemoryError()):
+            for name, steps, options in (
+                    ("started", ["copy"], {"launched": {"unreadable": error}}),
+                    ("listing", ["copy"], {"listing_fails": error}),
+                    ("copy", ["copy"], {"copy": [{"unreadable": error}]}),
+                    ("after an older child", ["copy"], {"copy": [{"start": "1"}, {"unreadable": error}]}),
+                    ("after the copy", ["copy"], {"copy": [{}, {"unreadable": error}]}),
+                    ("closing one", ["copy", "removed", "copy ended"], {"copy": [{"close fails": error}]}),
+                    ("closing the other", ["copy", "removed", "copy ended"], {"launched": {"close fails": error}})):
+                with self.subTest(name, error=type(error).__name__):
+                    self.setUp()
+                    with self.assertRaises(type(error)) as raised:
+                        self.removal(*steps, **options)
+                    self.assertIs(raised.exception, error)
+                    self.assertNotIn("review", self.seen)
+                    self.assertIsNotNone(self.custody.owned)
+
+    @unittest.skipUnless(driver.WINDOWS, "only Windows has this process listing")
+    def test_an_incomplete_process_listing_is_refused(self):
+        self.assertEqual(driver.windows_children(0xFFFFFFFC), [])
+        for name, listing, first, following, code in (
+                ("no listing", driver.ctypes.c_void_p(-1).value, 1, 0, 8), ("no first process", 5, 0, 0, 24),
+                ("ends early", 5, 1, 0, 8), ("ends without a reason", 5, 1, 0, 0)):
+            kernel = mock.Mock()
+            kernel.CreateToolhelp32Snapshot.return_value = listing
+            kernel.Process32FirstW.return_value, kernel.Process32NextW.return_value = first, following
+            with self.subTest(name), mock.patch.object(driver.ctypes, "WinDLL", return_value=kernel), \
+                    mock.patch.object(driver.ctypes, "get_last_error", return_value=code):
+                with self.assertRaises(OSError) as refused:
+                    driver.windows_children(71)
+                self.assertEqual(refused.exception.winerror, code)
+                self.assertEqual(kernel.CloseHandle.call_count, listing == 5)
+
+    def test_other_systems_wait_for_a_removal_as_before(self):
+        self.assertEqual(self.removal("started", "removed", windows=False), ["uninstall", "wait", "review"])
+
+    @unittest.skipUnless(driver.WINDOWS, "Inno's uninstaller runs only on Windows")
+    def test_a_real_uninstaller_process_is_followed_through_its_copy(self):
+        python, program = Path(sys.base_prefix), self.root / "program"
+        program.mkdir()
+        started, copy = program / "unins000.exe", self.root / "_unins.tmp"
+        for image in (started, copy):
+            image.write_bytes((python / "pythonw.exe").read_bytes())
+        # Each process ends when its file appears, or by itself after a minute.
+        wait = ("import pathlib, subprocess, sys, time\n"
+                "if len(sys.argv) > 2: subprocess.Popen([sys.argv[2], '-I', '-c', sys.argv[3], sys.argv[4]])\n"
+                "until = time.monotonic() + 60\n"
+                "while time.monotonic() < until and not pathlib.Path(sys.argv[1]).exists(): time.sleep(0.02)\n")
+        environment = {**os.environ, "PYTHONHOME": str(python), "PATH": str(python) + os.pathsep + os.environ["PATH"]}
+        environment.pop("PYTHONPATH", None)
+        ends = [self.root / "end started", self.root / "end copy"]
+        process = driver.subprocess.Popen([started, "-c", wait, ends[0], copy, wait, ends[1]], env=environment)
+        reply = json.dumps({"started": True, "kind": "uninstall", "delete_indexes": "purge", "process_id": process.pid})
+        try:
+            with contextlib.closing(driver.Uninstaller(program, reply)) as uninstaller:
+                self.assertIn(process.pid, driver.windows_children(os.getpid()))
+                driver.wait_until(lambda: uninstaller.ended() or uninstaller.copy, "The copy was not found")
+                ends[0].touch()
+                process.wait(timeout=60)
+                self.assertFalse(uninstaller.ended())
+                self.assertEqual(driver.windows_children(process.pid), [uninstaller.copy.pid])
+                self.assertGreaterEqual(int(uninstaller.copy.observation()["start"]), int(uninstaller.facts["start"]))
+                ends[1].touch()
+                driver.wait_until(uninstaller.ended, "The copy did not end")
+                # Holding the ended processes does not keep their files, which Setup removes.
+                for image in (started, copy):
+                    driver.wait_until(lambda: self.removed(image), "A held process keeps its file")
+                # Windows no longer names the image of an ended process, so it proves nothing.
+                with self.assertRaisesRegex(driver.CustodyLost, "could not be followed"):
+                    driver.Uninstaller(program, reply)
+        finally:
+            for end in ends:
+                end.touch()
+            process.wait(timeout=60)
+            driver.wait_until(lambda: self.removed(copy), "The copy still runs")
+
+    @staticmethod
+    def removed(image):
+        with contextlib.suppress(PermissionError):
+            image.unlink(missing_ok=True)
+        return not image.exists()
+
     def test_a_member_outside_the_archive_folder_is_refused(self):
         outside = self.root / "outside.txt"
         outside.write_text("kept", encoding="utf-8")
