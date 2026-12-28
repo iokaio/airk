@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """Compare retained CLI reads and construct the disposable future-format registry."""
 
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, contextmanager
 from copy import deepcopy
+import hashlib
 import json
 from itertools import islice
 import os
 from pathlib import Path
+import re
 import sqlite3
 import stat
 import struct
@@ -261,6 +263,23 @@ def committed_database(files):
     return image
 
 
+@contextmanager
+def stopped_database(folder):
+    """The files of a stopped registry and its complete, checked database in memory."""
+    with ExitStack() as stack:
+        files = read_registry(folder, stack)
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.deserialize(committed_database(files))
+            db.execute("PRAGMA temp_store = MEMORY")
+            if db.execute("PRAGMA user_version").fetchone()[0] != CURRENT_VERSION:
+                raise ValueError("The stopped fixture registry has an unexpected format.")
+            if db.execute("PRAGMA integrity_check(1)").fetchone()[0] != "ok":
+                raise ValueError("The stopped fixture registry is damaged.")
+            yield files, db
+        census.check(registry_names(folder) == list(files) and read_registry(folder, stack) == files,
+                     "The registry files changed during the read.")
+
+
 def index_requests(path):
     """Read durable index requests of a stopped service from memory.
 
@@ -270,22 +289,51 @@ def index_requests(path):
     if path.name != REGISTRY:
         raise ValueError("Expected the disposable service registry.")
     # The path is walked as it was given, so a link or `..` in it is refused.
-    with census.absolute_directory(path.parent) as folder, ExitStack() as stack:
-        files = read_registry(folder, stack)
-        with closing(sqlite3.connect(":memory:")) as db:
-            db.deserialize(committed_database(files))
-            db.execute("PRAGMA temp_store = MEMORY")
-            if db.execute("PRAGMA user_version").fetchone()[0] != CURRENT_VERSION:
-                raise ValueError("The stopped fixture registry has an unexpected format.")
-            if db.execute("PRAGMA integrity_check(1)").fetchone()[0] != "ok":
-                raise ValueError("The stopped fixture registry is damaged.")
-            rows = db.execute(
-                "SELECT seq, id, kind, project FROM service_jobs "
-                "WHERE kind IN ('index', 'rebuild') ORDER BY seq"
-            ).fetchall()
-        census.check(registry_names(folder) == list(files) and read_registry(folder, stack) == files,
-                     "The registry files changed during the read.")
+    with census.absolute_directory(path.parent) as folder, stopped_database(folder) as (_, db):
+        rows = db.execute(
+            "SELECT seq, id, kind, project FROM service_jobs "
+            "WHERE kind IN ('index', 'rebuild') ORDER BY seq"
+        ).fetchall()
     return {"jobs": rows}
+
+
+def settle_registry(path):
+    """Let SQLite remove the empty log and the shared index of the stopped format fixture.
+
+    AIRK keeps both after a stop, and `future_registry` refuses them. SQLite removes them when
+    its last user closes, and would then also write what a log holds to the main file. So the
+    registry is compared with the proof again while no other process can write to it. The proof,
+    the close and the last read are still separate observations, not one atomic step.
+    """
+    census.check(sys.platform == "win32", "Only Windows refuses to read a registry that another process can write.")
+    census.check(path.name == REGISTRY and any(
+        re.fullmatch("AIRK KeepData Suite [0-9a-f]{32}", suite) and case == "15.10-inno"
+        for suite, case in zip(path.parts, path.parts[1:])), "Expected the registry of the disposable format fixture.")
+    with census.absolute_directory(path.parent) as folder:
+        with stopped_database(folder) as (files, _):
+            census.check(set(files) == set(LIMITS), "The stopped fixture kept no log and shared index.")
+            census.check(not files[REGISTRY + "-wal"][1], "The write-ahead log of the stopped fixture is not empty.")
+        identity, main = files[REGISTRY]
+        # After a refusal the reader closes last. A connection that can only read removes and writes nothing.
+        with (closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as reader,
+              closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, isolation_level=None)) as db):
+            reader.execute("PRAGMA user_version").fetchone()
+            db.execute("BEGIN IMMEDIATE")
+            info = folder.info(REGISTRY)
+            census.check(registry_names(folder) == list(files) and (info.st_ino, info.st_mtime_ns) == identity[1:]
+                         and folder.info(REGISTRY + "-wal").st_size == 0 and db.serialize() == main,
+                         "The registry changed after it was proven.")
+            reader.close()
+        with ExitStack() as stack:
+            after = read_registry(folder, stack)
+        census.check(after == {REGISTRY: files[REGISTRY]}, "SQLite kept a companion or changed the registry.")
+    return {"before": describe(files), "after": describe(after)}
+
+
+def describe(files):
+    return [{"name": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+             "device": device, "inode": inode, "modified_ns": modified}
+            for name, ((device, inode, modified), data) in files.items()]
 
 
 def main():
@@ -296,6 +344,8 @@ def main():
         observation = {"equal": True}
     elif mode == "future-registry":
         observation = future_registry(path)
+    elif mode == "settle-registry":
+        observation = settle_registry(path)
     elif mode == "index-requests":
         observation = index_requests(path)
     else:

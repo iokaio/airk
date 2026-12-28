@@ -2,6 +2,7 @@
 """Controls for the keep-data suite's search comparison and future-format registry."""
 
 from contextlib import chdir, closing, contextmanager
+import hashlib
 import importlib.util
 import json
 import os
@@ -296,6 +297,230 @@ class KeepDataEvidenceTests(unittest.TestCase):
         self.assertEqual((set(files), len(files[self.LOG]), len(files[self.SHARED])),
                          ({"service-1.4.sqlite3", self.LOG, self.SHARED}, 0, 32768))
         self.assert_jobs(files, self.KEPT)
+
+    def fixture(self, files, suite="AIRK KeepData Suite " + "0a" * 16, case="15.10-inno"):
+        """The registry of the format fixture, in the folder where the runner makes it."""
+        folder = Path(tempfile.mkdtemp(dir=self.root)) / suite / case / "state"
+        folder.mkdir(parents=True)
+        for name, data in files.items():
+            (folder / name).write_bytes(data)
+        return folder / "service-1.4.sqlite3"
+
+    def assert_not_settled(self, path, message="", error=ValueError):
+        before = self.census(path)
+        with self.assertRaisesRegex(error, message):
+            self.module.settle_registry(path)
+        self.assertEqual(self.census(path), before)
+
+    @contextmanager
+    def before_sqlite(self, action, mode="ro"):
+        """Another process acts after the proof, before the connection with this mode opens the registry."""
+        connect, done = sqlite3.connect, []
+
+        def late(target, *arguments, **options):
+            if str(target).endswith("?mode=" + mode):
+                done.append(target)
+                action()
+            return connect(target, *arguments, **options)
+        with mock.patch.object(sqlite3, "connect", late):
+            yield done
+
+    @unittest.skipUnless(os.name == "nt", "only Windows settles the format fixture")
+    def test_sqlite_settles_the_stopped_format_fixture_without_changing_it(self):
+        empty = "PRAGMA wal_checkpoint(TRUNCATE);"
+        for name, files, jobs in (
+                ("stopped", self.stopped(), self.KEPT), ("opened again", self.reopened(self.stopped()), self.KEPT),
+                ("grown", self.stopped(self.MANY + self.LATE + empty), [*self.KEPT, (4, "late", "index", "payments")]),
+                ("shrunk", self.stopped(self.MANY + empty + "DELETE FROM service_jobs WHERE seq > 9; VACUUM;" + empty),
+                 self.KEPT)):
+            with self.subTest(name):
+                path = self.fixture(files)
+                kept = path.with_name("service-1.4.owner.json")
+                kept.write_text("{}")
+                before = self.census(path)
+                with self.assertRaisesRegex(ValueError, "still has SQLite sidecars"):
+                    self.module.future_registry(path)
+                self.assertEqual((self.census(path), before[self.LOG][1], self.main_file_jobs(files)), (before, b"", jobs))
+                done = subprocess.run([sys.executable, "-B", str(SUITE / "keep-data-evidence.py"), "settle-registry", str(path)],
+                                      capture_output=True, text=True, timeout=60)
+                self.assertEqual((done.returncode, done.stderr), (0, ""))
+                self.assertEqual(self.census(path), {file: before[file] for file in (path.name, kept.name)})
+                info = path.stat()
+                rows = [{"name": file, "bytes": len(files[file]), "sha256": hashlib.sha256(files[file]).hexdigest()}
+                        for file in (path.name, self.SHARED, self.LOG)]
+                receipt = json.loads(done.stdout)
+                self.assertEqual([{key: row[key] for key in rows[0]} for row in receipt["before"]], rows)
+                self.assertEqual(receipt["after"], receipt["before"][:1])
+                self.assertEqual(receipt["after"][0], {
+                    **rows[0], "device": info.st_dev, "inode": info.st_ino, "modified_ns": info.st_mtime_ns})
+                # There is nothing left to settle, and only now does the unchanged guard admit the registry.
+                self.assert_not_settled(path, "sidecars")
+                self.assertEqual(self.module.future_registry(path)["original_user_version"], 15)
+                self.assertEqual({file.name for file in path.parent.iterdir()}, {path.name, kept.name})
+                self.assertEqual(int.from_bytes(path.read_bytes()[60:64], "big"), self.module.FUTURE_VERSION)
+                self.assert_not_settled(path, "sidecars")
+
+    @unittest.skipUnless(os.name == "nt", "only Windows settles the format fixture")
+    def test_a_registry_that_is_not_proven_is_not_settled(self):
+        name, files = "service-1.4.sqlite3", self.stopped()
+        main, late = files[name], self.stopped(self.LATE)
+        larger = self.stopped(self.MANY + "PRAGMA wal_checkpoint(TRUNCATE);")
+        header = struct.pack(">6I", 0x377F0682, 3007000, 4096, 0, 1, 2)
+        for label, other, message in (
+                ("commit in the log", late, "log of the stopped fixture is not empty"),
+                ("log that a checkpoint kept", self.stopped(self.LATE + "PRAGMA wal_checkpoint(PASSIVE);"), "not empty"),
+                ("log with a header only", {**files, self.LOG: header + struct.pack(">II", *self.sums(header))}, "not empty"),
+                ("log cut to nothing", {**late, self.LOG: b""}, "names a commit"),
+                ("damaged log", {**late, self.LOG: late[self.LOG][:-1]}, "ends inside a frame"),
+                ("no log", {name: main, self.SHARED: files[self.SHARED]}, "sidecars"),
+                ("no shared index", {name: main, self.LOG: b""}, "sidecars"), ("main file alone", {name: main}, "sidecars"),
+                ("rollback mode", {name: main[:18] + b"\1\1" + main[20:]}, "kept no log and shared index"),
+                ("rollback mode with companions", {**files, name: main[:18] + b"\1\1" + main[20:]}, "sidecars"),
+                ("journal", {**files, name + "-journal": b""}, "sidecars"), ("copy", {**files, name + "-bak": b""}, "sidecars"),
+                ("empty shared index", {**files, self.SHARED: b""}, "shared index"),
+                ("index of another registry", {**files, self.SHARED: larger[self.SHARED]}, "another registry"),
+                ("cut main file", {**files, name: main[:-1]}, "ends inside a page"),
+                ("damaged page", {**files, name: main[:4096] + b"\xff" * 4096}, "is damaged"),
+                ("earlier format", self.stopped("PRAGMA user_version = 14; PRAGMA wal_checkpoint(TRUNCATE);"), "unexpected format"),
+                ("future format", self.stopped("PRAGMA user_version = 777077; PRAGMA wal_checkpoint(TRUNCATE);"),
+                 "unexpected format")):
+            with self.subTest(label):
+                self.assert_not_settled(self.fixture(other), message)
+        for file in files:
+            with self.subTest("hard link", name=file):
+                path = self.fixture(files)
+                os.link(path.with_name(file), path.parents[1] / "alias")
+                self.assert_not_settled(path, "plain file of its own")
+            limits = {**self.module.LIMITS, file: len(files[file]) - 1}
+            with self.subTest("too large", name=file), mock.patch.object(self.module, "LIMITS", limits):
+                self.assert_not_settled(self.fixture(files), f"^{file} is too large")
+        with self.subTest("owner"), mock.patch.object(self.module, "owned_by_this_user", lambda stream: False):
+            self.assert_not_settled(self.fixture(files), "another user")
+        with self.subTest("open"):
+            path = self.fixture(files)
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("SELECT count(*) FROM service_jobs").fetchall()
+                with self.assertRaises(PermissionError):
+                    self.module.settle_registry(path)
+                self.assertEqual({file.name for file in path.parent.iterdir()}, set(files))
+
+    def test_only_the_disposable_format_fixture_on_windows_is_settled(self):
+        files, suite = self.stopped(), "AIRK KeepData Suite " + "0a" * 16
+        with self.subTest("another platform"), mock.patch.object(self.module.sys, "platform", "linux"), self.opened() as seen:
+            self.assert_not_settled(self.fixture(files), "Only Windows")
+            self.assertEqual(seen, [])
+        with mock.patch.object(self.module.sys, "platform", "win32"), self.opened() as seen:
+            for name, place in {"elsewhere": self.place(files), "installation": self.fixture(files, "AIRK Service", "trim"),
+                                "another case": self.fixture(files, case="15.4-silent"),
+                                "suite of another name": self.fixture(files, suite + "0"),
+                                "case outside the suite": self.fixture(files, suite, "15.10-inno-old")}.items():
+                with self.subTest(name):
+                    self.assert_not_settled(place, "disposable format fixture")
+            path = self.fixture(files)
+            self.assert_not_settled(path.with_name(self.LOG), "disposable format fixture")
+            with self.subTest("dot-dot"):
+                self.assert_not_settled(path.parent / ".." / "state" / path.name, "plain absolute path")
+            with self.subTest("relative"), chdir(path.parents[3]):
+                self.assert_not_settled(path.relative_to(path.parents[3]), "plain absolute path")
+            if os.name == "nt":
+                import _winapi
+                alias = path.parents[1] / "alias"
+                _winapi.CreateJunction(str(path.parent), str(alias))
+                self.addCleanup(alias.rmdir)
+                with self.subTest("junction"):
+                    self.assert_not_settled(alias / path.name, "link or unexpected type")
+            self.assertEqual(seen, [])
+
+    @unittest.skipUnless(os.name == "nt", "only Windows settles the format fixture")
+    def test_a_change_after_the_proof_is_refused_and_never_settled(self):
+        files, name = self.stopped(), "service-1.4.sqlite3"
+        writer = ("import os, sqlite3, sys; db = sqlite3.connect(sys.argv[1], isolation_level=None);"
+                  "db.executescript(sys.argv[2]); os._exit(0)")
+        # The last transaction writes a page as it was, so only the log shows that something was written.
+        for statement, jobs in ((self.LATE, [*self.KEPT, (4, "late", "index", "payments")]),
+                                ("BEGIN; UPDATE service_jobs SET id = 'other' WHERE seq = 1;"
+                                 "UPDATE service_jobs SET id = 'first' WHERE seq = 1; COMMIT;", self.KEPT)):
+            for mode in ("ro", "rw"):
+                with self.subTest("commit", mode=mode, statement=statement):
+                    path = self.fixture(files)
+                    commit = lambda: subprocess.run([sys.executable, "-B", "-c", writer, str(path), statement],
+                                                    check=True, timeout=60)
+                    with self.before_sqlite(commit, mode) as done, self.assertRaisesRegex(ValueError, "changed after it was proven"):
+                        self.module.settle_registry(path)
+                    self.assertEqual(len(done), 1)
+                    # The main file is as before, and the log still holds the commit.
+                    self.assertEqual(path.read_bytes(), files[name])
+                    self.assertGreater(path.with_name(self.LOG).stat().st_size, 0)
+                    self.assertEqual(self.module.index_requests(path)["jobs"], jobs)
+        with self.subTest("commit that reached the main file"):
+            path = self.fixture(files)
+
+            def replace():
+                with closing(sqlite3.connect(path, isolation_level=None)) as db:
+                    db.execute(self.LATE)
+                for file in (self.SHARED, self.LOG):
+                    path.with_name(file).write_bytes(files[file])
+                os.utime(path, ns=(1, stamp))
+            stamp = path.stat().st_mtime_ns
+            with self.before_sqlite(replace), self.assertRaisesRegex(ValueError, "changed after it was proven"):
+                self.module.settle_registry(path)
+            self.assertEqual({file.name for file in path.parent.iterdir()}, set(files))
+        with self.subTest("another user"):
+            path, others = self.fixture(files), []
+
+            def join():
+                others.append(sqlite3.connect(path))
+                others[0].execute("SELECT count(*) FROM service_jobs").fetchall()
+            with self.before_sqlite(join), self.assertRaises(PermissionError):
+                self.module.settle_registry(path)
+            self.assertEqual({file.name for file in path.parent.iterdir()}, set(files))
+            others[0].close()
+
+        for kept, message in ((self.LOG,), "missing or unexpected"), ((self.LOG, self.SHARED), "kept a companion"):
+            with self.subTest("companions that cannot be removed", kept=kept):
+                path, held = self.fixture(files), []
+                with self.before_sqlite(lambda: held.extend(path.with_name(file).open("rb") for file in kept)):
+                    try:
+                        with self.assertRaisesRegex(ValueError, message):
+                            self.module.settle_registry(path)
+                    finally:
+                        for file in held:
+                            file.close()
+                self.assertEqual({file.name for file in path.parent.iterdir()}, {name, *kept})
+                self.assertEqual((path.read_bytes(), path.with_name(self.LOG).read_bytes()), (files[name], b""))
+        with self.subTest("writer during the comparison"):
+            path, names, refused = self.fixture(files), self.module.registry_names, []
+
+            def write(folder):
+                if opened and not refused:
+                    refused.append(True)
+                    with closing(sqlite3.connect(path, timeout=0, isolation_level=None)) as db:
+                        with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                            db.execute(self.LATE)
+                return names(folder)
+            with self.before_sqlite(lambda: None, "rw") as opened, mock.patch.object(self.module, "registry_names", write):
+                self.module.settle_registry(path)
+            self.assertEqual((refused, path.read_bytes()), ([True], files[name]))
+        def swap(path):
+            copy = path.with_name("copy")
+            copy.write_bytes(path.read_bytes())
+            os.utime(copy, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns))
+            os.replace(copy, path)
+        for label, change, message in (
+                ("equal copy", swap, "changed after it was proven"),
+                ("write time", lambda path: os.utime(path, ns=(1, 10**18)), "changed after it was proven"),
+                ("journal", lambda path: path.with_name(name + "-journal").touch(), "changed after it was proven")):
+            with self.subTest(label):
+                path = self.fixture(files)
+                with self.before_sqlite(lambda: change(path)) as done, self.assertRaisesRegex(ValueError, message):
+                    self.module.settle_registry(path)
+                self.assertEqual((len(done), path.read_bytes()), (1, files[name]))
+                self.assertLessEqual(set(files), {file.name for file in path.parent.iterdir()})
+        with self.subTest("folder"):
+            path = self.fixture(files)
+            with self.before_sqlite(lambda: path.parent.rename(path.parents[1] / "moved")), self.assertRaises(PermissionError):
+                self.module.settle_registry(path)
+            self.assertEqual({file.name: file.read_bytes() for file in path.parent.iterdir()}, files)
 
     def test_what_sqlite_leaves_in_the_index_without_a_commit_is_accepted(self):
         def index(files):
