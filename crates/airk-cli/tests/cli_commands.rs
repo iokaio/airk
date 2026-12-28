@@ -1134,6 +1134,65 @@ fn an_allowed_folder_keeps_its_read_reason_during_real_saves() -> Result<()> {
     service.shutdown_reviewed()
 }
 
+/// What the service can still say about a refused first search, in closed codes
+/// only. It sends one bounded request, repeats nothing and never fails, so the
+/// refusal stays the result of the test. The job may have moved on since then.
+fn refused_search_evidence(
+    service: &common::Service,
+    since_unix_ms: u128,
+    preview: &Value,
+) -> String {
+    use airk_core::service::{ControlMethod, ControlResponse, JobOutcome};
+
+    let setup: Vec<String> = match airk_host::service_logs::recent(&service.control, 32) {
+        Ok(page) => page
+            .records
+            .into_iter()
+            .filter(|record| u128::from(record.observed_unix_ms) >= since_unix_ms)
+            .filter_map(|record| record.code)
+            .filter(|code| code.starts_with("scoped_connect_"))
+            .collect(),
+        Err(_) => vec!["log_unavailable".into()],
+    };
+    let ask = || -> Result<ControlResponse> {
+        // The preview has already named the folder that changes.
+        let index_id = serde_json::from_value(preview["preview"]["operation"]["id"].clone())?;
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(airk_ipc::control::request_once_before(
+                &service.control,
+                ControlMethod::CatalogPolicyStatus { index_id },
+                env!("CARGO_PKG_VERSION"),
+                None,
+                tokio::time::Instant::now() + Duration::from_secs(2),
+            ))
+    };
+    let closed =
+        |code: &str| code.len() <= 64 && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    let policy = match ask() {
+        Ok(ControlResponse::CatalogPolicyStatus {
+            snapshot: Some(snapshot),
+            job: Some(job),
+            ..
+        }) => {
+            let outcome = match &job.outcome {
+                None => "none",
+                Some(JobOutcome::Succeeded { .. }) => "succeeded",
+                Some(JobOutcome::Canceled) => "canceled",
+                Some(JobOutcome::Failed { code }) if closed(code) => code.as_str(),
+                Some(JobOutcome::Failed { .. }) => "failed_other",
+            };
+            let applied = snapshot.application.is_some();
+            format!("job {:?}, outcome {outcome}, applied {applied}", job.state)
+        }
+        Ok(ControlResponse::CatalogPolicyStatus { .. }) => "no saved policy".into(),
+        Ok(_) => "status refused".into(),
+        Err(_) => "no answer".into(),
+    };
+    format!("setup codes {setup:?}; policy: {policy}")
+}
+
 #[test]
 fn a_policy_being_applied_is_a_named_owner_gap_and_a_plain_agent_gap() -> Result<()> {
     use airk_core::{
@@ -1172,12 +1231,23 @@ fn a_policy_being_applied_is_a_named_owner_gap_and_a_plain_agent_gap() -> Result
         .as_str()
         .context("exclusion preview key")?;
     let held = hold_storage(changing_data.path())?;
+    let locked = Instant::now();
+    let locked_unix_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis();
     service.run(&[&edit[..], &["--apply", request, "--confirm", other]].concat())?;
+    let applied = locked.elapsed();
 
     let search = service
         .cli()
         .args(["search", "harbor", "--in", group])
         .output()?;
+    let answered = locked.elapsed();
+    eprintln!("first group search: applied {applied:?}, answered {answered:?} after the lock");
+    if !search.status.success() {
+        let evidence = refused_search_evidence(&service, locked_unix_ms, &preview);
+        eprintln!("first group search refused: {evidence}");
+    }
     assert!(search.status.success(), "{search:?}");
     let text = String::from_utf8(search.stdout)?;
     assert!(

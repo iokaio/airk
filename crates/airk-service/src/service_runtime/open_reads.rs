@@ -35,6 +35,25 @@ fn refused(code: &str) -> ControlResponse {
     }
 }
 
+/// The code of a failed registry read for one listing. A read that names its
+/// audience has not submitted its query yet, so it may be repeated when the
+/// registry was busy or the wait for it ended. Only the error's type decides.
+fn listing_refusal(
+    error: &anyhow::Error,
+    audience: Option<airk_core::read_scope::ReadAudience>,
+) -> &'static str {
+    use airk_core::catalog_management::CatalogRevisionChanged;
+    use airk_store::service::registry::{SavedScopeExpired, is_read_contention};
+
+    if error.is::<CatalogRevisionChanged>() {
+        CatalogRevisionChanged::CODE
+    } else if audience.is_some() && (error.is::<SavedScopeExpired>() || is_read_contention(error)) {
+        "registry_busy"
+    } else {
+        agent_scope::SCOPE_UNAVAILABLE
+    }
+}
+
 /// The catalog at one revision: every index, index set and membership and,
 /// with `sources`, every live index's sources. Blocking; refused unless the
 /// catalog is activated and of a supported contract. A pending change retries.
@@ -43,15 +62,7 @@ fn read_listing(
     sources: bool,
     audience: Option<airk_core::read_scope::ReadAudience>,
 ) -> Result<CatalogListing, &'static str> {
-    let unavailable = |error: anyhow::Error| {
-        if error.is::<airk_core::catalog_management::CatalogRevisionChanged>() {
-            airk_core::catalog_management::CatalogRevisionChanged::CODE
-        } else if audience.is_some() && airk_store::service::registry::is_read_contention(&error) {
-            "registry_busy"
-        } else {
-            agent_scope::SCOPE_UNAVAILABLE
-        }
-    };
+    let unavailable = |error: anyhow::Error| listing_refusal(&error, audience);
     let mut registry = airk_store::service::registry::ServiceRegistry::open_saved_before(
         control,
         Some(Instant::now() + REGISTRY_WAIT),
@@ -497,6 +508,47 @@ mod retained_source_tests {
         );
 
         Ok(())
+    }
+
+    #[test]
+    fn only_a_typed_end_of_the_registry_wait_may_be_repeated_before_the_query() {
+        use airk_core::{catalog_management::CatalogRevisionChanged, read_scope::ReadAudience};
+        use airk_store::service::registry::{SavedScopeExpired, ServiceRegistry};
+
+        // The open checks its deadline first, so it never looks for this folder.
+        let opened = ServiceRegistry::open_saved_before(Path::new("unused"), Some(Instant::now()));
+        let expired = opened.err().expect("the wait has already ended");
+        assert!(expired.is::<SavedScopeExpired>(), "{expired:#}");
+        let same_words = anyhow::anyhow!(expired.to_string());
+        let locked = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+            None,
+        );
+        let cases = [
+            (expired, "registry_busy", "scoped_read_unavailable"),
+            (locked.into(), "registry_busy", "scoped_read_unavailable"),
+            (
+                same_words,
+                "scoped_read_unavailable",
+                "scoped_read_unavailable",
+            ),
+            (
+                CatalogRevisionChanged.into(),
+                "catalog_revision_changed",
+                "catalog_revision_changed",
+            ),
+        ];
+        for (error, before_query, unnamed) in cases {
+            let error = error.context("catalog listing");
+            for audience in [ReadAudience::Owner, ReadAudience::Agent] {
+                assert_eq!(
+                    listing_refusal(&error, Some(audience)),
+                    before_query,
+                    "{audience:?}: {error:#}"
+                );
+            }
+            assert_eq!(listing_refusal(&error, None), unnamed, "{error:#}");
+        }
     }
 
     #[test]
