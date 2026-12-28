@@ -271,8 +271,28 @@ fn an_excluded_folder_stays_out_under_every_name() -> Result<()> {
             name: "a new folder with another name after a deletion",
             excluded: &["secret"],
             change: |tree| {
+                // ext4 can give the new folder the number and the creation time of
+                // the deleted one. It cannot while the deleted one is open.
+                #[cfg(target_os = "linux")]
+                let deleted = File::open(tree.root.join("secret"))?;
+                #[cfg(target_os = "linux")]
+                assert_eq!(
+                    tree.identity("secret")?,
+                    Some(FolderIdentity::of_opened(&deleted)?)
+                );
                 fs::remove_dir_all(tree.root.join("secret"))?;
-                write(&tree.root, "fresh/new.md", "new")
+                write(&tree.root, "fresh/new.md", "new")?;
+                #[cfg(target_os = "linux")]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    let number = |folder: fs::Metadata| (folder.dev(), folder.ino());
+                    assert_ne!(
+                        number(deleted.metadata()?),
+                        number(fs::metadata(tree.root.join("fresh"))?),
+                        "the new folder is not another one"
+                    );
+                }
+                Ok(())
             },
             found: &["fresh/new.md"],
             places: &[None],
@@ -362,6 +382,48 @@ fn an_excluded_folder_stays_out_under_every_name() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// ext4 can give a new folder the number and the creation time of a deleted one.
+/// Nothing tells the two apart then, so the new folder stays out and nothing in it
+/// is opened. Here the exclusion remembers the new folder itself, so the test
+/// needs no such coincidence.
+#[test]
+fn a_new_folder_with_the_identity_of_the_excluded_one_stays_out() -> Result<()> {
+    let tree = Tree::new(&["secret"])?;
+    let mut known = tree.known()?;
+    fs::remove_dir_all(tree.root.join("secret"))?;
+    write(&tree.root, "fresh/new.md", "new")?;
+    write(&tree.root, "fresh/inner/more.md", "new")?;
+    // Its path does not keep it out.
+    let mut everything = vec!["fresh/inner/more.md", "fresh/new.md"];
+    everything.extend(OPEN);
+    assert_eq!(tree.found(&RememberedFolders::none())?, everything);
+
+    known[0].folder = tree.identity("fresh")?.expect("the new folder");
+    let folders = RememberedFolders::known(tree.rules(), known);
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let seen = opened.clone();
+    let hook = move |step, path: &Path| {
+        if step == Step::Open {
+            seen.borrow_mut().push(path.to_path_buf());
+        }
+    };
+    assert_eq!(with(hook, || tree.found(&folders))?, OPEN);
+    assert_eq!(places(&folders), owned(&[Some("fresh")]));
+    assert!(folders.looked_everywhere());
+    let opened = opened.borrow();
+    assert!(opened.contains(&tree.root.join("open/1.md")), "{opened:?}");
+    let fresh = tree.root.join("fresh");
+    assert!(
+        !opened.iter().any(|path| path.starts_with(&fresh)),
+        "{opened:?}"
+    );
+    // A read that is given the path refuses the folder too.
+    let read = |path: &str| crate::read_live_source(&tree.root, Path::new(path), 4096, &folders);
+    let refused = read("fresh/new.md").map(drop).unwrap_err();
+    assert!(refused.is::<ExcludedFolderMet>(), "{refused:#}");
+    read("open/1.md").map(drop)
 }
 
 /// The next scan knows the files of the folder from before its exclusion, and it
