@@ -36,6 +36,21 @@ pub enum CreationTime {
     Unsupported,
 }
 
+impl CreationTime {
+    pub fn unix_ns(self) -> Option<i64> {
+        match self {
+            Self::Known { unix_ns } => Some(unix_ns),
+            Self::Unsupported => None,
+        }
+    }
+}
+
+impl From<Option<i64>> for CreationTime {
+    fn from(unix_ns: Option<i64>) -> Self {
+        unix_ns.map_or(Self::Unsupported, |unix_ns| Self::Known { unix_ns })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RootIdentity {
     /// The canonical path, in the system's own spelling.
@@ -67,18 +82,7 @@ impl RootIdentity {
     fn new(canonical: &Path, (volume, file, metadata): Native) -> Result<Self> {
         ensure!(metadata.is_dir(), "source root is not a directory");
         ensure!(file != 0, "source root has no native file identity");
-        let created = match metadata.created() {
-            Ok(time) => CreationTime::Known {
-                unix_ns: match time.duration_since(UNIX_EPOCH) {
-                    Ok(after) => i64::try_from(after.as_nanos())?,
-                    Err(before) => -i64::try_from(before.duration().as_nanos())?,
-                },
-            },
-            Err(error) if error.kind() == std::io::ErrorKind::Unsupported => {
-                CreationTime::Unsupported
-            }
-            Err(error) => return Err(error).context("read the creation time of a source root"),
-        };
+        let created = created(&metadata)?;
         Ok(Self {
             path: canonical
                 .to_str()
@@ -111,6 +115,86 @@ impl RootIdentity {
             CreationTime::Unsupported => bytes.push(0),
         }
         bytes
+    }
+}
+
+/// Which directory object this is, wherever it lies. An exclusion remembers its
+/// folder by it (Decision 210). [`Self::is_still`] is the only comparison.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FolderIdentity {
+    /// Windows volume serial number, or Unix device number.
+    pub volume: u64,
+    pub file: u128,
+    pub created: CreationTime,
+}
+
+impl FolderIdentity {
+    /// The directory that `path` names now, or `None` if something else lies
+    /// there. A link or junction is not followed as the last component.
+    pub fn of(path: &Path) -> Result<Option<Self>> {
+        Self::new(native(path)?)
+    }
+
+    /// The same values from a handle that the caller holds open.
+    pub fn of_opened(directory: &fs::File) -> Result<Self> {
+        Self::new(native_opened(directory)?)?.context("this is not a directory")
+    }
+
+    fn new((volume, file, metadata): Native) -> Result<Option<Self>> {
+        if !metadata.is_dir() {
+            return Ok(None);
+        }
+        ensure!(file != 0, "directory has no native file identity");
+        Ok(Some(Self {
+            volume,
+            file,
+            created: created(&metadata)?,
+        }))
+    }
+
+    /// The volume and file numbers alone, from any open handle. This is one call,
+    /// so it can be made for every folder on the way to every file.
+    pub fn number_of(opened: &fs::File) -> Result<(u64, u128)> {
+        number(opened)
+    }
+
+    /// Whether the system can tell this directory from a later one. Linux gives
+    /// the number of a deleted directory to a new one, so only the creation time
+    /// tells them apart there.
+    pub fn lasts(&self) -> bool {
+        !cfg!(target_os = "linux") || matches!(self.created, CreationTime::Known { .. })
+    }
+
+    /// Whether `found` is this directory. On Windows and the Mac the number
+    /// decides, so a creation time that a program changed does not matter. An
+    /// error means that it cannot be told; it never means "another directory".
+    pub fn is_still(&self, found: &Self) -> Result<bool> {
+        if (self.volume, self.file) != (found.volume, found.file) {
+            return Ok(false);
+        }
+        if !cfg!(target_os = "linux") {
+            return Ok(true);
+        }
+        ensure!(
+            self.lasts() && found.lasts(),
+            "the creation time of a remembered folder is not available"
+        );
+        Ok(self.created == found.created)
+    }
+}
+
+fn created(metadata: &fs::Metadata) -> Result<CreationTime> {
+    match metadata.created() {
+        Ok(time) => Ok(CreationTime::Known {
+            unix_ns: match time.duration_since(UNIX_EPOCH) {
+                Ok(after) => i64::try_from(after.as_nanos())?,
+                Err(before) => -i64::try_from(before.duration().as_nanos())?,
+            },
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::Unsupported => {
+            Ok(CreationTime::Unsupported)
+        }
+        Err(error) => Err(error).context("read the creation time of a directory"),
     }
 }
 
@@ -150,19 +234,31 @@ fn native(path: &Path) -> Result<Native> {
 
 #[cfg(windows)]
 fn native_opened(directory: &fs::File) -> Result<Native> {
+    let metadata = directory.metadata()?;
+    let (volume, file) = number(directory)?;
+    Ok((volume, file, metadata))
+}
+
+#[cfg(unix)]
+fn number(opened: &fs::File) -> Result<(u64, u128)> {
+    let (volume, file, _) = numbered(opened.metadata()?);
+    Ok((volume, file))
+}
+
+#[cfg(windows)]
+fn number(directory: &fs::File) -> Result<(u64, u128)> {
     use crate::directory::{ObjectIdentity, identity};
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
     };
-    let metadata = directory.metadata()?;
     match identity(directory) {
         Ok(ObjectIdentity::Windows {
             volume_serial,
             file_id,
-        }) => return Ok((volume_serial, u128::from_le_bytes(file_id), metadata)),
+        }) => return Ok((volume_serial, u128::from_le_bytes(file_id))),
         Err(error) if !unsupported_query(&error) => {
-            return Err(error).context("read the native identity of a source root");
+            return Err(error).context("read the native identity of a directory");
         }
         _ => {}
     }
@@ -175,7 +271,6 @@ fn native_opened(directory: &fs::File) -> Result<Native> {
     Ok((
         u64::from(information.dwVolumeSerialNumber),
         (u128::from(information.nFileIndexHigh) << 32) | u128::from(information.nFileIndexLow),
-        metadata,
     ))
 }
 
@@ -280,6 +375,54 @@ mod tests {
         assert!(!first.same(&second));
         fs::write(owner.path().join("file"), b"x")?;
         assert!(RootIdentity::of(&owner.path().join("file")).is_err());
+        Ok(())
+    }
+
+    /// Rename and move keep the folder. One that is made anew at the path is
+    /// another folder, and a file is none.
+    #[test]
+    fn a_folder_is_known_under_every_name() -> Result<()> {
+        let owner = tempfile::tempdir()?;
+        let (one, two) = (owner.path().join("one"), owner.path().join("two"));
+        fs::create_dir(&one)?;
+        let first = FolderIdentity::of(&one)?.context("a folder")?;
+        fs::rename(&one, &two)?;
+        fs::create_dir(&one)?;
+        let moved = FolderIdentity::of(&two)?.context("a folder")?;
+        assert_eq!(moved, first);
+        assert!(first.is_still(&moved)?);
+        assert!(!first.is_still(&FolderIdentity::of(&one)?.context("a folder")?)?);
+        let file = owner.path().join("file");
+        fs::write(&file, b"x")?;
+        assert_eq!(FolderIdentity::of(&file)?, None);
+        assert!(FolderIdentity::of(&owner.path().join("missing")).is_err());
+        assert!(FolderIdentity::of_opened(&fs::File::open(&file)?).is_err());
+        Ok(())
+    }
+
+    /// Linux gives the number of a deleted folder to a new one, so the creation
+    /// time decides there. Without it nothing is said. Elsewhere the number
+    /// decides, also if a program changed the creation time.
+    #[test]
+    fn a_reused_number_is_another_folder_only_where_numbers_are_reused() -> Result<()> {
+        let folder = |file, created: Option<i64>| FolderIdentity {
+            volume: 1,
+            file,
+            created: created.into(),
+        };
+        let first = folder(2, Some(3));
+        assert!(!first.is_still(&folder(4, Some(3)))?);
+        assert!(!first.is_still(&FolderIdentity { volume: 9, ..first })?);
+        assert!(first.is_still(&first)?);
+        if cfg!(target_os = "linux") {
+            assert!(!first.is_still(&folder(2, Some(9)))?);
+            assert!(first.is_still(&folder(2, None)).is_err());
+            assert!(!folder(2, None).lasts());
+        } else {
+            assert!(first.is_still(&folder(2, Some(9)))?);
+            assert!(first.is_still(&folder(2, None))?);
+            assert!(folder(2, None).lasts());
+        }
         Ok(())
     }
 }

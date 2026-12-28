@@ -440,6 +440,7 @@ fn draft(
         .map_err(refused)?;
     Ok(ControlResponse::CatalogIndexSetupDraft {
         likely_omitted: None,
+        untracked_folders: Vec::new(),
         request_digest: request.identity()?,
         draft: IndexSetupDraft::new(request, review.storage_action(), review.review_digest()?)?,
     })

@@ -220,6 +220,7 @@ pub fn answers(arguments: &[&OsStr], output: &Output) -> anyhow::Result<()> {
     }
     let words = command_words(arguments);
     let length = match words.first().copied() {
+        Some("mcp") if words.get(1) == Some(&"access") => 3,
         Some("folder" | "group" | "index" | "job" | "mcp" | "service" | "skills") => 2,
         Some("editor") => 3,
         _ => 1,

@@ -207,6 +207,7 @@ impl Kernel {
         let result = airk_ingest::verify_saved_source(
             Path::new(&source.root),
             Path::new(&source.relative_path),
+            &self.remembered_folders(),
             expected,
             DEFAULT_BYTES,
             deadline,

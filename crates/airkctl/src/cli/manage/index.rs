@@ -47,7 +47,7 @@ use std::time::{Duration, Instant};
 pub(in crate::cli) enum IndexCommand {
     /// Show what is indexed, how current it is, and what runs now.
     #[command(
-        after_long_help = "After index status succeeds, AIRK takes up to one second to check for missing exclusions. Exclude the new path or remove the old exclusion in Admin. JSON includes missing_exclusions beside index_status for each affected folder."
+        after_long_help = "After index status succeeds, AIRK takes up to one second to check for missing or renamed exclusions. Review them in Admin under Exclusions. JSON can include `missing_exclusions` and `renamed` alongside `index_status` for each affected folder."
     )]
     Status {
         #[command(flatten)]

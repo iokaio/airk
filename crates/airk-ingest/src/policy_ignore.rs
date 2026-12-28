@@ -10,7 +10,10 @@
 //! from the volume root down to the file's own ([`ProtectedIgnore::rules_of`]).
 //! These are the bytes that built the matcher that admitted the file, so no
 //! control is read twice.
-use crate::{file_checks::Environment, native_name_boundary::NativeNameBoundaryUnavailable};
+use crate::{
+    file_checks::Environment, native_name_boundary::NativeNameBoundaryUnavailable,
+    remembered_folders::RememberedFolders,
+};
 use airk_core::{
     identity::{Sha256Digest, framed_digest},
     source_policy::SourcePolicy,
@@ -170,6 +173,7 @@ pub(crate) struct ProtectedIgnore {
     /// Proved administrative directories are unavailable as source evidence.
     git_metadata: BTreeSet<PathBuf>,
     captures: crate::control_capture::Owner,
+    remembered: RememberedFolders,
     root_blocked: bool,
     controls: Option<std::sync::Arc<crate::control_snapshot::ControlSnapshot>>,
     /// The digest of each loaded directory's captured controls.
@@ -187,9 +191,10 @@ impl ProtectedIgnore {
     pub(crate) fn new(
         root: &Path,
         policy: Option<&SourcePolicy>,
+        remembered: &RememberedFolders,
         environment: &Environment,
     ) -> Result<Self> {
-        let mut selected = Self::local_with_controls(root, policy, None)?;
+        let mut selected = Self::local_with_controls(root, policy, remembered, None)?;
         if !selected.root_blocked {
             selected.global = selected.global_rules(environment)?;
         }
@@ -199,9 +204,10 @@ impl ProtectedIgnore {
     pub(crate) fn tracked(
         root: &Path,
         policy: Option<&SourcePolicy>,
+        remembered: &RememberedFolders,
         controls: std::sync::Arc<crate::control_snapshot::ControlSnapshot>,
     ) -> Result<Self> {
-        let mut selected = Self::local_with_controls(root, policy, Some(controls))?;
+        let mut selected = Self::local_with_controls(root, policy, remembered, Some(controls))?;
         if !selected.root_blocked {
             selected.global = selected.global_rules(&Environment::native())?;
         }
@@ -209,17 +215,19 @@ impl ProtectedIgnore {
     }
     #[cfg(test)]
     fn local(root: &Path, policy: &SourcePolicy) -> Result<Self> {
-        Self::local_with_controls(root, Some(policy), None)
+        Self::local_with_controls(root, Some(policy), &RememberedFolders::none(), None)
     }
     fn local_with_controls(
         root: &Path,
         policy: Option<&SourcePolicy>,
+        remembered: &RememberedFolders,
         controls: Option<std::sync::Arc<crate::control_snapshot::ControlSnapshot>>,
     ) -> Result<Self> {
         let root = root.to_path_buf();
         let mut selected = Self {
             global: Gitignore::empty(),
-            captures: Default::default(),
+            captures: crate::control_capture::Owner::new(remembered.clone()),
+            remembered: remembered.clone(),
             git_worktrees: BTreeMap::new(),
             git_checkouts: BTreeSet::new(),
             git_metadata: BTreeSet::new(),
@@ -304,7 +312,7 @@ impl ProtectedIgnore {
     ) -> Result<Option<String>> {
         let path = std::path::absolute(path).map_err(|_| refused("ignore_control_locator"))?;
         let captured = if git_reference {
-            crate::control_capture::strict_path(&path)?
+            crate::control_capture::strict_path(&path, &self.remembered)?
         } else if let Some(controls) = &self.controls {
             controls.capture_path(&path)?
         } else {

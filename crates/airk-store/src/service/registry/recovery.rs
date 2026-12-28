@@ -1344,7 +1344,10 @@ impl ServiceRegistry {
         ) || (job.kind == JobKind::Configure
             && (config_work.as_ref().is_some_and(|w| w.request.prepare)
                 || (is_apply_source_policy
-                    && matches!(code, "work_stalled" | "current_database_admission_busy"))));
+                    && matches!(
+                        code,
+                        "work_stalled" | "current_database_admission_busy" | "source_unavailable"
+                    ))));
         let canceled:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM service_job_cancellation WHERE job=?1) OR NOT EXISTS(SELECT 1 FROM projects WHERE binding=?2 AND registered=1)",params![id.to_string(),job.project.to_string()],|r|r.get(0))?;
         if !safe || canceled || job.attempts >= limit {
             return Ok(false);

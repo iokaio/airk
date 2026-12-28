@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared source-discovery ignore semantics for bounded directory planning.
-use anyhow::{Result, ensure};
+use crate::remembered_folders::RememberedFolders;
+use anyhow::{Context, Result, ensure};
 use ignore::{
     IncrementalIgnore, WalkBuilder,
     gitignore::{Gitignore, GitignoreBuilder},
@@ -69,6 +70,7 @@ pub(crate) fn builder(root: &Path) -> WalkBuilder {
 /// No source document or derived index is opened by this adapter.
 pub struct DirectoryIgnore {
     matcher: SourceMatcher,
+    remembered: RememberedFolders,
 }
 
 /// One request's direct-path policy checks. Loads only ancestor ignore metadata;
@@ -95,11 +97,12 @@ impl SelectedSourcePolicy {
         root: &Path,
         data: &Path,
         policy: Option<&airk_core::source_policy::SourcePolicy>,
+        remembered: &RememberedFolders,
     ) -> Result<Self> {
         Ok(Self {
             root: root.into(),
             data: data.into(),
-            matcher: SourceMatcher::new(root, policy)?,
+            matcher: SourceMatcher::new(root, policy, remembered)?,
             credentials: if policy.is_some_and(crate::permanent_policy::restricts) {
                 CredentialDefaults::guarded(root)
             } else {
@@ -154,15 +157,18 @@ impl DirectoryIgnore {
     pub fn new(root: &Path) -> Self {
         Self {
             matcher: SourceMatcher::ordinary(root),
+            remembered: RememberedFolders::none(),
         }
     }
 
     pub fn with_source_policy(
         root: &Path,
         policy: Option<&airk_core::source_policy::SourcePolicy>,
+        remembered: &RememberedFolders,
     ) -> Result<Self> {
         Ok(Self {
-            matcher: SourceMatcher::new(root, policy)?,
+            matcher: SourceMatcher::new(root, policy, remembered)?,
+            remembered: remembered.clone(),
         })
     }
 
@@ -170,6 +176,13 @@ impl DirectoryIgnore {
     /// Callers may query only direct children of already admitted directories;
     /// this keeps matcher caches inside their existing directory-plan budget.
     pub fn ignored(&mut self, path: &Path) -> Result<bool> {
+        self.stays_out(path, true)
+    }
+
+    /// The same for an entry of which the listing says whether it is a directory.
+    /// An excluded folder is also left out under another name, before anything in
+    /// it is looked at.
+    pub fn stays_out(&mut self, path: &Path, directory: bool) -> Result<bool> {
         let relative = path.strip_prefix(self.matcher.root())?.to_path_buf();
         ensure!(
             relative
@@ -182,6 +195,13 @@ impl DirectoryIgnore {
         Ok(match self.matcher.decision(&relative, true)? {
             crate::policy_ignore::Decision::Ignore | crate::policy_ignore::Decision::Withheld => {
                 true
+            }
+            _ if directory && self.remembered.any() => {
+                let place = relative.to_str().context("non-UTF-8 watch path")?;
+                let place = place.replace('\\', "/");
+                self.remembered
+                    .walked(self.matcher.root(), &place, path, false)?
+                    || self.matcher.withholds(path)?
             }
             _ => self.matcher.withholds(path)?,
         })
@@ -203,7 +223,11 @@ impl SourceMatcher {
         }
         Self::Ordinary(builder(root).build_matchers().remove(0))
     }
-    fn new(root: &Path, policy: Option<&airk_core::source_policy::SourcePolicy>) -> Result<Self> {
+    fn new(
+        root: &Path,
+        policy: Option<&airk_core::source_policy::SourcePolicy>,
+        remembered: &RememberedFolders,
+    ) -> Result<Self> {
         if reserved_root(root)? {
             return Ok(Self::Blocked(root.into()));
         }
@@ -213,6 +237,7 @@ impl SourceMatcher {
                     Self::Protected(Box::new(crate::policy_ignore::ProtectedIgnore::new(
                         root,
                         Some(policy),
+                        remembered,
                         &crate::file_checks::Environment::native(),
                     )?))
                 }

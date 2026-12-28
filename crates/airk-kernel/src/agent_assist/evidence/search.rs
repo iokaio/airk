@@ -941,7 +941,13 @@ impl<'a> Search<'a> {
             }
             left -= size;
             let state = if let Some(at) = check {
-                let state = source_check(read, &row.path, self.deadline, &mut budget);
+                let state = source_check(
+                    read,
+                    &self.kernel.remembered_folders(),
+                    &row.path,
+                    self.deadline,
+                    &mut budget,
+                );
                 checked.insert(at, state);
                 state
             } else {

@@ -1733,6 +1733,7 @@ fn first_pass_in_progress_never_says_did_not_finish_and_failed_exclusion_names_r
         application_job: None,
         last_error: None,
         size_adjustment_open: false,
+        remembered: Vec::new(),
     };
     let failed_policy_job = JobRecord {
         id: Sha256Digest::from_bytes([63; 32]),
@@ -1871,6 +1872,7 @@ fn cli_status_ruling1_s6_waiting_s7_wording_s10_retry_and_paused_exclusion() {
                 application_job: None,
                 last_error: None,
                 size_adjustment_open: false,
+                remembered: Vec::new(),
             }),
             job: Some(job_rec),
         })
@@ -2222,6 +2224,7 @@ fn b3_policy_status_claim_gap_denies_stale_worker_and_cleanup_retry() {
         application_job: None,
         last_error: None,
         size_adjustment_open: false,
+        remembered: Vec::new(),
     };
     let policy_job = |state: JobState| JobRecord {
         id: Sha256Digest::from_bytes([83; 32]),
@@ -2758,6 +2761,7 @@ fn c3_cli_policy_order_waiting_with_failed_policy_read_and_running_over_existing
         application_job: None,
         last_error: None,
         size_adjustment_open: false,
+        remembered: Vec::new(),
     };
     let running_lib = Library::new()
         .script("index_status", [tool(blocked_existing)])

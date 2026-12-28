@@ -15,7 +15,10 @@ use airk_kernel::{
     Kernel, RefreshRequest,
     service_broker::{Broker, BrokerLimits, SessionPurpose},
 };
-use airk_store::service::{ProjectLease, registry::ServiceRegistry};
+use airk_store::service::{
+    ProjectLease,
+    registry::{ServiceRegistry, catalog::remembered::ExcludedFolderUnplaced},
+};
 use anyhow::{Context, Result, ensure};
 use std::{
     path::Path,
@@ -234,6 +237,41 @@ fn verify_turn_bytes(blocked_large: bool, working_memory_bytes: u64) -> u64 {
     } else {
         64 << 20
     }
+}
+
+/// The folders that the exclusions of this index remember, for reads.
+fn remember_for_reads(
+    kernel: &Kernel,
+    registry: &ServiceRegistry,
+    project: airk_core::service::ProjectBinding,
+) -> Result<()> {
+    let policy = match registry.catalog_index_for_binding(project)? {
+        Some(index) => registry.catalog_source_policy(index.id)?,
+        None => None,
+    };
+    kernel.set_remembered_folders(airk_kernel::remembered_folders::known(
+        policy.as_ref(),
+        &registry.remembered_folders(project)?,
+    ));
+    Ok(())
+}
+
+/// The same for a scan. The folders at the paths of the exclusions are saved
+/// first, and so is every one that the scan meets for the first time.
+fn remember_for_scan(
+    kernel: &Kernel,
+    registry: &mut ServiceRegistry,
+    runtime: &Path,
+    service: airk_core::identity::Incarnation,
+    project: airk_core::service::ProjectBinding,
+) -> Result<Option<airk_kernel::remembered_folders::ScanMemory>> {
+    let (policy, saved) = registry.remember_folders(project)?;
+    let runtime = runtime.to_path_buf();
+    let save = move |folder: &airk_core::remembered_folders::RememberedFolder| {
+        let policy = policy.context("a scan without exclusions met an excluded folder")?;
+        ServiceRegistry::open(&runtime, service)?.remember_met(project, policy, folder)
+    };
+    kernel.remember_for_scan(policy, saved, Box::new(save))
 }
 
 fn incompatible_publication(kernel: &Kernel) -> Result<bool> {
@@ -1106,6 +1144,7 @@ pub(crate) async fn serve(
     })?
     .with_retired_runtime_models(&init.runtime);
     if scopes_required {
+        remember_for_reads(&kernel, &registry, init.project)?;
         kernel.observe_catalog_sources(registry.catalog_index_sources(init.project)?)?;
     }
     let rebuild_control = init.runtime.clone();
@@ -1455,6 +1494,9 @@ pub(crate) async fn serve(
                             }
                             kernel
                                 .validate_service_configuration(identity.project, &work.request)?;
+                            if applying_source_policy {
+                                remember_for_reads(&kernel, &registry, identity.project)?;
+                            }
                             if let Some(roots) =
                                 kernel.service_configuration_roots(&work.request)?
                             {
@@ -1693,14 +1735,64 @@ pub(crate) async fn serve(
                             explicit: registry.explicitly_requested(job.id, init.service)?,
                             watch,
                         };
-                        let executed = with_private_maintenance_log(&init.runtime, &warned, || {
-                            execute_observed(&kernel, kind, job.id, request)
-                        });
                         let scans_folder = scopes_required
                             && matches!(
                                 job.kind,
                                 JobKind::Index | JobKind::Reconcile | JobKind::Rebuild
                             );
+                        let remembers = scopes_required
+                            && matches!(
+                                kind,
+                                JobKind::Index | JobKind::Reconcile | JobKind::Rebuild
+                            );
+                        let mut attempts = 0;
+                        let executed = loop {
+                            attempts += 1;
+                            // What a scan must leave out is saved before it reads
+                            // anything (Decision 210).
+                            let memory = if remembers {
+                                remember_for_scan(
+                                    &kernel,
+                                    &mut registry,
+                                    &init.runtime,
+                                    init.service,
+                                    identity.project,
+                                )?
+                            } else {
+                                None
+                            };
+                            let executed =
+                                with_private_maintenance_log(&init.runtime, &warned, || {
+                                    execute_observed(&kernel, kind, job.id, request)
+                                });
+                            match &executed {
+                                // An excluded folder moved while the scan ran.
+                                Err(error)
+                                    if attempts < 3
+                                        && error.is::<airk_kernel::remembered_folders::ExcludedFolderMet>() =>
+                                {
+                                    airk_kernel::service_execution::checkpoint()?;
+                                    continue;
+                                }
+                                Ok((JobOutcome::Succeeded { .. }, _)) => {
+                                    // It only says where the folders were. The next
+                                    // scan finds that out again.
+                                    if let Some(memory) = &memory
+                                        && let Err(error) = registry
+                                            .record_folders_met(identity.project, &memory.met())
+                                    {
+                                        let _ = airk_host::service_logs::record_service_error(
+                                            &init.runtime,
+                                            "excluded_folder_places",
+                                            "excluded_folder_places_failed",
+                                            &error,
+                                        );
+                                    }
+                                }
+                                _ => (),
+                            }
+                            break executed;
+                        };
                         let outcome = match executed {
                             Ok((outcome, in_use)) => {
                                 source_in_use = in_use;
@@ -2009,6 +2101,8 @@ pub(crate) async fn serve(
                                 "source_unavailable"
                             } else if error.is::<airk_kernel::SourceRootChanged>() {
                                 "source_root_changed"
+                            } else if error.is::<ExcludedFolderUnplaced>() {
+                                "excluded_folder_unplaced"
                             } else if error.is::<airk_store::service::registry::SourceBoundary>() {
                                 "protected_source_boundary"
                             } else if error

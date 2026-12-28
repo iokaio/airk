@@ -109,7 +109,7 @@ impl FailureCode {
     pub fn of_job(code: &str) -> Self {
         match code {
             "source_unavailable" => Self::SourceUnavailable,
-            "source_root_changed" => Self::SourceChanged,
+            "source_root_changed" | "excluded_folder_unplaced" => Self::SourceChanged,
             "source_file_in_use" => Self::SourceFileInUse,
             "ignore_control_git_reference" => Self::IgnoreControlGitReference,
             "ignore_control_git_layout" | "ignore_control_git_name_equivalence" => {

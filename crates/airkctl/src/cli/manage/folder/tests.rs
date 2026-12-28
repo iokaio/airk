@@ -263,6 +263,7 @@ fn move_docs(native: &Library, step: Step, input: &str) -> (Outcome, String) {
             )
             .unwrap(),
             likely_omitted: None,
+            untracked_folders: Vec::new(),
         }),
     );
     let outcome = move_index(

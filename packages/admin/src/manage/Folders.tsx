@@ -13,7 +13,7 @@ import * as actions from './actions';
 import type { Catalog, Folder } from './catalog';
 import { Exclusions } from './Exclusions';
 import { MoveIndex } from './MoveIndex';
-import { MissingExclusionsNote, useExclusionNotes, type ExclusionNote } from './MissingExclusions';
+import { MissingExclusionsNote, RenamedExclusionsNote, useExclusionNotes, type ExclusionNote } from './MissingExclusions';
 import { Suggestion } from './Generated';
 import { foundText, mostText } from './generatedFiles';
 import { healthLine, nextAction, type Health } from './health';
@@ -132,6 +132,10 @@ export function NextStep({ folder, state, after }: { folder: Folder; state: Heal
 
 function Card({ folder, state, missing, open, toggle, show, go, reloadHealth, checked }: PageProps & { folder: Folder; state: Health | null; missing: ExclusionNote | undefined; open: boolean; toggle(): void }): JSX.Element {
   const watching = useAction(), more = `folder-${folder.id}`;
+  // A note that names the folder that AIRK misses replaces the usual advice, to remove this folder. Without such a note, the advice stays.
+  const unplaced = state?.sourceChanged === true && (missing?.renamed?.unplacedPaths.length ?? 0) > 0;
+  const openExclusions = <Button look="link" onClick={() => show({ name: 'exclusions', folder: folder.id })}>Open Exclusions</Button>;
+  const noteLabel = (at: { source_root_id: string }) => missing?.labels.get(at.source_root_id) ?? null;
   const openWorkbench = () => { pageHost().openWorkbench({ base: { kind: 'named', name: `folder:${folder.name}` } }, go); };
   return <li class="card">
     <div class="card-head">
@@ -140,7 +144,7 @@ function Card({ folder, state, missing, open, toggle, show, go, reloadHealth, ch
         <p class="path">{folder.path}</p>
         {/* The state arrives later. Its lines and its action keep their place, so that nothing moves under the pointer. */}
         {!state && <><p class="muted">AIRK is reading the state of this index.</p><p class="muted facts"><span>Revision <span class="mono">…</span></span></p></>}
-        {state && <p class="muted">{checked && `${checked}. `}{healthLine(state)}</p>}
+        {state && <p class="muted">{checked && `${checked}. `}{!unplaced && healthLine(state)}</p>}
         {state && (state.revision || state.files !== null) && <p class="muted facts">
           {state.revision && <span>Revision <span class="mono">{state.revision}</span></span>}
           {state.files !== null && <span>{plural(state.files, 'file')}</span>}
@@ -152,10 +156,10 @@ function Card({ folder, state, missing, open, toggle, show, go, reloadHealth, ch
       <Button look={open ? 'primary' : 'link'} icon="panel" onClick={openWorkbench}>Open Workbench</Button>
       <button type="button" class="button icon" aria-label={`Actions for ${folder.name}`} aria-expanded={open ? 'true' : 'false'} aria-controls={more} onClick={toggle}><Icon name="chevron" /></button>
     </div>
-    {state?.tooLarge && <Notice action={<Button look="link" onClick={() => show({ name: 'exclusions', folder: folder.id })}>Choose what to leave out</Button>}>{leftOutText(state.tooLarge, missing !== undefined)}</Notice>}
+    {state?.tooLarge && <Notice action={<Button look="link" onClick={() => show({ name: 'exclusions', folder: folder.id })}>Choose what to leave out</Button>}>{leftOutText(state.tooLarge, !!missing?.report)}</Notice>}
     {state?.generated?.suggested && <Suggestion found={state.generated.suggested} onOpen={() => show({ name: 'exclusions', folder: folder.id })} />}
-    {missing && <MissingExclusionsNote report={missing.report} label={at => missing.labels.get(at.source_root_id) ?? null}
-      action={<Button look="link" onClick={() => show({ name: 'exclusions', folder: folder.id })}>Open Exclusions</Button>} />}
+    {missing?.renamed && <RenamedExclusionsNote report={missing.renamed} folder={folder.name} label={noteLabel} action={openExclusions} />}
+    {missing?.report && <MissingExclusionsNote report={missing.report} label={noteLabel} action={openExclusions} />}
     {open && <div id={more} class="card-more">
       <div class="card-row">
         {state ? <NextStep folder={folder} state={state} after={reloadHealth} /> : <Button look="link" icon="refresh" disabled>Refresh now</Button>}

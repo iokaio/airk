@@ -312,7 +312,7 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
             "index-exclude",
             vec![
                 "airk folder edit Exporter --exclude docs/drafts/",
-                "It does not accept wildcards",
+                "Exclusions do not accept wildcards",
                 "An exclusion always wins over an ignore file.",
             ],
         ),

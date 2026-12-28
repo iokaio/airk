@@ -413,6 +413,20 @@ partial rows. The report carries the total, up to
 is a lower bound. The field appears only when a missing path
 is confirmed. See the [service contract](../../../airk-service/src/service_runtime/CONTRACT.md#missing-exclusions).
 
+`airk index status` also prints what became of excluded folders that AIRK
+follows (Decision 210): each old path with its new one, folders that AIRK
+cannot follow, and folders that are missing in a restored source folder. With
+`--json` that is `renamed` beside `missing_exclusions`. The review of an
+exclusion of one folder says what a rename means and has `folder_tracking`
+with `--preview --json`. `folder add` with `--exclude`, and `folder edit` that
+excludes several folders, print the warning below each folder that AIRK cannot
+follow and have these folders in `untracked_folders` beside the draft or the
+preview, as the service gave them. The field is missing when there is none, and it
+does not change the `request_id`. The `request_id` of these reviews belongs to one run of the service,
+and so does that of `folder add` with `--exclude`: after a restart the apply is
+refused with `change_review_expired`. A changed folder is refused with
+`excluded_folder_changed`.
+
 `folder edit --storage <path>` gives the index of a folder other storage. It is a
 setup review (`CatalogIndexMoveDraft`, then the apply and the receipt of a new
 folder), so its `request_id` has the setup kind and no name is asked for. The

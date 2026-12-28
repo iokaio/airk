@@ -521,6 +521,21 @@ from `IndexStatus` and `CatalogPolicyStatus`. The first owner membership
 page for a single group can carry the optional report within its existing
 page and frame bounds. See the [service contract](../airk-service/src/service_runtime/CONTRACT.md#missing-exclusions).
 
+Three optional fields of Decision 210 are absent when there is nothing to say, so
+their absence keeps the earlier bytes: `renamed` in `CatalogMissingExclusions`,
+`folder_tracking` beside `draft` in `CatalogSourceMutationDraft`, and
+`untracked_folders` beside `draft` in `CatalogSourceMutationDraft` and
+`CatalogIndexSetupDraft`. `folder_tracking` is `tracked`, `not_there` or
+`no_creation_time`, only for the exclusion of one folder. `untracked_folders` names
+the excluded folders whose look gave `no_creation_time`, in the order of the draft.
+A mutation has it only when it excludes more than one folder, and then as catalog
+locations. A setup has it for any number, as source path and path, because its
+index has no source folder IDs yet. It has at most as many entries as the draft has
+exclusions (128 and 64). None of them is part of the draft, the preview or a
+digest. The reply types refuse
+unknown fields, so a client of an earlier version cannot read a reply that has one
+of them. Service and clients of one installation always have the same version.
+
 ## Final-plan D04 endpoint presentation
 
 `ControlResponse::AgentEndpoint` adds `manual`, the three Core-rendered

@@ -11,6 +11,7 @@ use airk_core::{
     service_configuration::ConfigurationRequest,
 };
 
+mod folders;
 mod size;
 
 fn fixture() -> Result<(tempfile::TempDir, ServiceRegistry, CatalogRequest)> {
@@ -2011,7 +2012,8 @@ fn b5_apply_source_policy_work_stalled_retries_across_cooperative_and_forced_sto
 fn c5_exclusion_attempts_are_independent_of_work_budget_console_limit_is_3_and_waiting_retry_is_automatic()
 -> Result<()> {
     assert_exclusion_attempt_budget("work_stalled")?;
-    assert_exclusion_attempt_budget("current_database_admission_busy")
+    assert_exclusion_attempt_budget("current_database_admission_busy")?;
+    assert_exclusion_attempt_budget("source_unavailable")
 }
 
 fn assert_exclusion_attempt_budget(code: &str) -> Result<()> {

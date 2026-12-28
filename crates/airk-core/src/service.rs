@@ -990,6 +990,15 @@ pub enum ControlResponse {
     },
     CatalogSourceMutationDraft {
         draft: crate::catalog_source_draft::SourceMutationDraft,
+        /// Only for the exclusion of one folder. It is no part of what is reviewed
+        /// or of a digest.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder_tracking: Option<crate::catalog_source_draft::FolderTracking>,
+        /// Only for the exclusion of several folders: those that AIRK cannot
+        /// follow to another name, in the order of the reviewed change. No digest
+        /// covers it either.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        untracked_folders: Vec<crate::location_selection::Location>,
     },
     CatalogSourceChangeObservation {
         observation: crate::catalog_source_change::SourceChangeObservation,
@@ -1008,6 +1017,8 @@ pub enum ControlResponse {
         policy_digest: Option<Sha256Digest>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         missing_exclusions: Option<crate::missing_exclusions::MissingExclusions>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        renamed: Option<crate::missing_exclusions::RenamedExclusions>,
     },
     CatalogIndexSetupDraft {
         draft: crate::catalog_setup::IndexSetupDraft,
@@ -1017,6 +1028,10 @@ pub enum ControlResponse {
         /// on it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         likely_omitted: Option<crate::index_omissions::LikelyOmissions>,
+        /// The excluded folders that AIRK cannot follow to another name, in the
+        /// order of the reviewed exclusions. No digest covers it either.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        untracked_folders: Vec<crate::catalog_setup::UntrackedSetupFolder>,
     },
     CatalogIndexSetupMeasured {
         /// The digest of the measured request, as its draft reported it.

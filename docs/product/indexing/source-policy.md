@@ -4,12 +4,13 @@ In AIRK 1.10, open **Folders**, select the folder and choose **Review exclusions
 
 An exclusion takes precedence over includes and ignore negation. If restricted ignore rules cannot be read safely, AIRK reports the affected coverage gap or refuses the source. Git worktree or commondir references at the selected root can block indexing with exclusions. Review read scope and omissions in Admin. Excluding a path does not erase original files or guarantee secure erasure of earlier copies. [Source scope contract](../../../crates/airk-ingest/src/source_scope/CONTRACT.md)
 
-An exclusion follows the path you selected. If you rename or move a folder
-or file, exclude its new path to keep it out. When AIRK confirms that an
-excluded path is gone, Admin and `airk index status` show a note. If it has
-moved, its files may now be indexed. Open **Exclusions** to exclude the new
-path or remove the old exclusion. If the old path returns, the saved
-exclusion applies again.
+An excluded folder stays excluded when you rename it or move it inside the
+indexed folder. A copy is a new folder. If you rename an excluded file,
+exclude its new path.
+
+**Folders**, **Exclusions** and `airk index status` show missing paths and
+tracked moves. The original path stays excluded. If AIRK says it can’t track a
+folder, exclude its new path after a move or rename.
 
 ## Earlier source policy
 

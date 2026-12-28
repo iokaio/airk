@@ -63,6 +63,7 @@ pub use project_schemas::{
 };
 mod razor;
 pub mod read_counts;
+pub mod remembered_folders;
 mod repository_binding;
 pub mod repository_discovery;
 mod repository_syntax;
@@ -71,8 +72,8 @@ mod scss;
 mod semantic_projection;
 mod source_read;
 pub use source_read::{
-    capture_input, read_git_marker, read_live_source, read_protected_path, verify_admitted_source,
-    verify_saved_source,
+    capture_input, may_stay, read_git_marker, read_live_source, read_protected_path,
+    verify_admitted_source, verify_saved_source,
 };
 mod shader_and_kernel_sources;
 pub mod source_scope;
@@ -805,6 +806,7 @@ fn scan_observed_profiled_controlled(
 ) -> Result<(Snapshot, IndexReport, observations::ScanObservation)> {
     let _counting = read_counts::start();
     let source_policy = rules.policy;
+    let remembered = rules.remembered();
     if let Some(source_policy) = source_policy {
         source_policy.validate()?;
     }
@@ -860,6 +862,7 @@ fn scan_observed_profiled_controlled(
         &mut observation.usage,
         &mut read_bytes,
         source_policy,
+        &remembered,
     )?;
     // Stored values count only under the same inputs. The check starts here,
     // with its clocks, before any walk.
@@ -940,6 +943,7 @@ fn scan_observed_profiled_controlled(
                 &data_dir,
                 selected_in(prefix.as_str()),
                 source_policy.cloned(),
+                &remembered,
                 controls.clone(),
                 Some(examiner.clone()),
                 stamping.as_ref(),
@@ -1019,6 +1023,7 @@ fn scan_observed_profiled_controlled(
                     &data_dir,
                     selected_in(prefix.as_str()),
                     source_policy.cloned(),
+                    &remembered,
                     controls.clone(),
                     Some(examiner.clone()),
                     stamping.as_ref(),
@@ -1055,9 +1060,15 @@ fn scan_observed_profiled_controlled(
             let Some(kind) = entry.file_type() else {
                 continue;
             };
+            // What is recorded by its name alone stands where the walk met it, or it
+            // is gone by now and left out.
+            let stands = || source_read::stands(entry.path(), &remembered);
             if !kind.is_file() {
                 if entry.depth() > 0 {
                     if let Some(link_kind) = repository_discovery::classify_link(&kind) {
+                        if !stands()? {
+                            continue;
+                        }
                         match entry
                             .path()
                             .strip_prefix(source)
@@ -1130,6 +1141,9 @@ fn scan_observed_profiled_controlled(
                 continue;
             }
             if path.len() > 4096 {
+                if !stands()? {
+                    continue;
+                }
                 sink.drain(&mut pool, &mut report, &mut observation)?;
                 report.skip(SkippedFile {
                     path,
@@ -1139,6 +1153,9 @@ fn scan_observed_profiled_controlled(
                 continue;
             }
             if left_out.is_some_and(|judged| judged.leaves_out(&rel_path)) {
+                if !stands()? {
+                    continue;
+                }
                 if previous.artifacts.contains_key(&path) {
                     observation
                         .disappeared
@@ -1147,6 +1164,9 @@ fn scan_observed_profiled_controlled(
                 continue;
             }
             if documents::is_pdf_input(&path) {
+                if !stands()? {
+                    continue;
+                }
                 // The format alone keeps this file out, so it is never opened.
                 sink.drain(&mut pool, &mut report, &mut observation)?;
                 observation.omit(prefix, &path);
@@ -1168,6 +1188,9 @@ fn scan_observed_profiled_controlled(
             let source_size = source_meta.len();
             let source_modified_ns = metadata_modified_ns(&source_meta);
             if source_size > limits.file_bytes as u64 {
+                if !stands()? {
+                    continue;
+                }
                 if previous.artifacts.contains_key(&path) {
                     observation
                         .disappeared
@@ -1198,6 +1221,7 @@ fn scan_observed_profiled_controlled(
                     source,
                     path: &path,
                     native: entry.path(),
+                    remembered: &remembered,
                 };
                 match unopened(candidate, values, &mut observation.checked) {
                     Unopened::Open => {}
@@ -1304,6 +1328,7 @@ fn scan_observed_profiled_controlled(
                 let read_result = source_read::read_scan_source(
                     source,
                     entry.path(),
+                    &remembered,
                     limits.file_bytes,
                     remaining,
                     values.as_deref_mut(),
@@ -1717,10 +1742,12 @@ fn scan_observed_profiled_controlled(
         .collect();
     let setting = setting.digest()?;
     let mut judged = judged.into_iter();
+    let mut everywhere = observation.complete;
     for (prefix, source, examiner) in &admitted {
         let judged = judged.next();
         let mut examiner = repository_discovery::lock(examiner);
         let (withheld, unnamed) = examiner.take_withheld();
+        everywhere &= withheld.is_empty() && unnamed == 0;
         for branch in withheld {
             report.skip(SkippedFile {
                 path: format!("{prefix}{branch}"),
@@ -1770,6 +1797,9 @@ fn scan_observed_profiled_controlled(
             observation.examined.insert(alias.into(), examination);
         }
     }
+    if everywhere {
+        remembered.ended_everywhere();
+    }
     // Parsing and extraction reuse are independent from inventory changes.
     let changed = artifacts.len() != previous.artifacts.len()
         || artifacts.iter().any(|(path, artifact)| {
@@ -1800,7 +1830,7 @@ fn scan_observed_profiled_controlled(
     next.generation = report.generation;
     next.artifacts = artifacts;
     if !changed && let Some(manifest) = &previous.analysis {
-        match semantic::check_build_inputs(&root, manifest) {
+        match semantic::check_build_inputs(&root, manifest, &remembered) {
             semantic::BuildInputsCheck::Valid => {
                 next.analysis = previous.analysis.clone();
                 next.imported_facts = previous.imported_facts.clone();
@@ -1897,6 +1927,7 @@ struct Candidate<'a> {
     source: &'a Path,
     path: &'a str,
     native: &'a Path,
+    remembered: &'a remembered_folders::RememberedFolders,
 }
 
 /// A file with an index entry may stay unopened only by its entry's stamp,
@@ -1914,6 +1945,7 @@ fn unopened(
         source,
         path,
         native,
+        remembered,
     } = candidate;
     let Some(controls) = controls else {
         return Unopened::Open;
@@ -1923,7 +1955,7 @@ fn unopened(
             return file_checks::Observation::Unreliable;
         }
         checked.probes += 1;
-        source_read::probe(source, native, values)
+        source_read::probe(source, native, remembered, values)
     };
     match previous.artifacts.get(path) {
         Some(artifact) => {
@@ -1982,6 +2014,7 @@ impl IndexReport {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn capture_header_inputs(
     sources: &[(String, std::path::PathBuf)],
     data_dir: &Path,
@@ -1990,6 +2023,7 @@ fn capture_header_inputs(
     usage: &mut observations::ScanUsage,
     read_bytes: &mut usize,
     source_policy: Option<&airk_core::source_policy::SourcePolicy>,
+    remembered: &remembered_folders::RememberedFolders,
 ) -> Result<(header_context::CapturedMap, BTreeMap<String, Vec<u8>>)> {
     // A PDF is never opened, whatever declares it. The main scan reports it.
     let mut wanted: std::collections::BTreeSet<_> = policy
@@ -2076,6 +2110,7 @@ fn capture_header_inputs(
             data_dir,
             Some(selected),
             dependency_policy.clone(),
+            remembered,
         ) {
             ensure!(
                 usage.charged_entries() < limits.discovery_entries,
@@ -2108,7 +2143,12 @@ fn capture_header_inputs(
                 );
                 let bytes = {
                     let _stage = airk_core::stage_timing::scope("scan.control.headers");
-                    read_source_with_budget(root, entry.path(), remaining.min(maximum + 1))?
+                    read_source_with_budget(
+                        root,
+                        entry.path(),
+                        remaining.min(maximum + 1),
+                        remembered,
+                    )?
                 };
                 read_counts::read(read_counts::Kind::Header, bytes.len());
                 *read_bytes += bytes.len();
@@ -2131,8 +2171,9 @@ fn discovery_selected_with_policy(
     data_dir: &Path,
     selected: Option<Vec<String>>,
     policy: Option<airk_core::source_policy::SourcePolicy>,
+    remembered: &remembered_folders::RememberedFolders,
 ) -> impl Iterator<Item = Result<ignore::DirEntry>> {
-    discovery_selected_with_controls(root, data_dir, selected, policy, None, None)
+    discovery_selected_with_controls(root, data_dir, selected, policy, remembered, None, None)
 }
 
 fn discovery_selected_with_controls(
@@ -2140,10 +2181,14 @@ fn discovery_selected_with_controls(
     data_dir: &Path,
     selected: Option<Vec<String>>,
     policy: Option<airk_core::source_policy::SourcePolicy>,
+    remembered: &remembered_folders::RememberedFolders,
     controls: Option<std::sync::Arc<control_snapshot::ControlSnapshot>>,
     examiner: Option<repository_discovery::SharedExaminer>,
 ) -> impl Iterator<Item = Result<ignore::DirEntry>> {
-    discovery_walk(root, data_dir, selected, policy, controls, examiner, None).0
+    discovery_walk(
+        root, data_dir, selected, policy, remembered, controls, examiner, None,
+    )
+    .0
 }
 
 /// The protected walker of one root, which keeps what it captured.
@@ -2154,11 +2199,13 @@ type Walker = std::sync::Arc<std::sync::Mutex<policy_ignore::ProtectedIgnore>>;
 /// walker. So is one without them when `stamping` is given, for file checks:
 /// that walk then ends with [`policy_ignore::WalkRepeated`] if it withholds a
 /// branch or refuses, and its caller repeats it as the ordinary walk.
+#[allow(clippy::too_many_arguments)]
 fn discovery_walk(
     root: &Path,
     data_dir: &Path,
     selected: Option<Vec<String>>,
     policy: Option<airk_core::source_policy::SourcePolicy>,
+    remembered: &remembered_folders::RememberedFolders,
     controls: Option<std::sync::Arc<control_snapshot::ControlSnapshot>>,
     examiner: Option<repository_discovery::SharedExaminer>,
     stamping: Option<&file_checks::Environment>,
@@ -2168,6 +2215,13 @@ fn discovery_walk(
 ) {
     let data_dir = data_dir.to_path_buf();
     let filter_examiner = examiner.clone();
+    let remembered = remembered.clone();
+    if let Some(examiner) = &examiner {
+        examiner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remember(&remembered);
+    }
     let ordering_root = root.to_path_buf();
     let credential_root = root.to_path_buf();
     let policy_root = root.to_path_buf();
@@ -2218,10 +2272,15 @@ fn discovery_walk(
             }
         };
         let captured = match controls {
-            Some(controls) => {
-                policy_ignore::ProtectedIgnore::tracked(root, policy.as_ref(), controls)
+            Some(controls) => policy_ignore::ProtectedIgnore::tracked(
+                root,
+                policy.as_ref(),
+                &remembered,
+                controls,
+            ),
+            None => {
+                policy_ignore::ProtectedIgnore::new(root, policy.as_ref(), &remembered, environment)
             }
-            None => policy_ignore::ProtectedIgnore::new(root, policy.as_ref(), environment),
         };
         match captured {
             Ok(matcher) => Some(std::sync::Arc::new(std::sync::Mutex::new(matcher))),
@@ -2324,7 +2383,11 @@ fn discovery_walk(
                             permanent_policy::qualify(policy, root, &relative, false)?;
                         }
                     }
-                    Ok(allowed)
+                    // An excluded folder stays out under every name and place, and
+                    // nothing of it, not even its ignore files, was read yet.
+                    let stays_out = directory
+                        && remembered.walked(&policy_root, &relative, entry.path(), !allowed)?;
+                    Ok(allowed && !stays_out)
                 })();
                 match decision {
                     Ok(true) => (),
@@ -2450,13 +2513,23 @@ fn discovery_walk(
     (walk, walker)
 }
 
-fn read_source(root: &Path, path: &Path) -> Result<Vec<u8>> {
-    read_source_with_budget(root, path, MAX_FILE_BYTES + 1)
+fn read_source(
+    root: &Path,
+    path: &Path,
+    remembered: &remembered_folders::RememberedFolders,
+) -> Result<Vec<u8>> {
+    read_source_with_budget(root, path, MAX_FILE_BYTES + 1, remembered)
 }
 
 /// Explicit extraction still respects normal ignore rules and source boundaries.
 pub fn read_selected_source(root: &Path, data_dir: &Path, relative: &str) -> Result<Vec<u8>> {
-    read_selected_source_with_policy(root, data_dir, relative, None)
+    read_selected_source_with_policy(
+        root,
+        data_dir,
+        relative,
+        None,
+        &remembered_folders::RememberedFolders::none(),
+    )
 }
 
 pub fn read_selected_source_with_policy(
@@ -2464,6 +2537,7 @@ pub fn read_selected_source_with_policy(
     data_dir: &Path,
     relative: &str,
     policy: Option<&airk_core::source_policy::SourcePolicy>,
+    remembered: &remembered_folders::RememberedFolders,
 ) -> Result<Vec<u8>> {
     semantic::validate_path(relative)?;
     let root = root.canonicalize()?;
@@ -2483,6 +2557,7 @@ pub fn read_selected_source_with_policy(
         &data_dir,
         Some(vec![relative.into()]),
         policy.cloned(),
+        remembered,
     )
     .enumerate()
     {
@@ -2496,7 +2571,7 @@ pub fn read_selected_source_with_policy(
                 entry.file_type().is_some_and(|kind| kind.is_file()),
                 "selected source is not a regular file"
             );
-            let bytes = read_source(&root, &expected)?;
+            let bytes = read_source(&root, &expected, remembered)?;
             ensure!(
                 bytes.len() <= MAX_FILE_BYTES,
                 "selected source exceeds file limit"
@@ -2507,8 +2582,13 @@ pub fn read_selected_source_with_policy(
     anyhow::bail!("selected source is missing or excluded by source discovery policy")
 }
 
-fn read_source_with_budget(root: &Path, path: &Path, remaining: usize) -> Result<Vec<u8>> {
-    source_read::read(root, path, MAX_FILE_BYTES, remaining)
+fn read_source_with_budget(
+    root: &Path,
+    path: &Path,
+    remaining: usize,
+    remembered: &remembered_folders::RememberedFolders,
+) -> Result<Vec<u8>> {
+    source_read::read(root, path, MAX_FILE_BYTES, remaining, remembered)
 }
 
 /// Hard exclusions apply to every path component and cannot be re-included.

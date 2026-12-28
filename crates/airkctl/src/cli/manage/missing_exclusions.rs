@@ -4,7 +4,7 @@ use airk_core::{
     identity::Sha256Digest,
     index_catalog::{IndexId, MAX_SELECTION},
     location_selection::Location,
-    missing_exclusions::{MissingExclusions, MissingExclusionsRequest},
+    missing_exclusions::{MissingExclusions, MissingExclusionsRequest, RenamedExclusions},
     service::{ControlMethod, ControlResponse},
 };
 use std::collections::BTreeMap;
@@ -48,8 +48,15 @@ pub(super) fn add_to_status(
     attach_to_status(ordinary, folders, &found.notes, &found.roots)
 }
 
+/// What the service found about the exclusions of one folder.
+#[derive(Debug)]
+struct Note {
+    missing: Option<MissingExclusions>,
+    renamed: Option<RenamedExclusions>,
+}
+
 struct StatusNotes {
-    notes: BTreeMap<IndexId, MissingExclusions>,
+    notes: BTreeMap<IndexId, Note>,
     roots: BTreeMap<IndexId, Vec<CatalogSource>>,
 }
 
@@ -74,14 +81,16 @@ where
             pending.spawn(async move {
                 let Some(ControlResponse::CatalogMissingExclusions {
                     policy_digest: Some(digest),
-                    missing_exclusions: Some(note),
+                    missing_exclusions: missing,
+                    renamed,
                 }) = ask(ControlMethod::CatalogMissingExclusions { request }, until).await
                 else {
                     return None;
                 };
-                if digest != expected {
+                if digest != expected || missing.is_none() && renamed.is_none() {
                     return None;
                 }
+                let note = Note { missing, renamed };
                 // The note can be printed even if the label read runs out of time.
                 reported.send((request.index_id, note)).ok()?;
                 let rows = ask(
@@ -144,7 +153,7 @@ where
 fn attach_to_status(
     ordinary: super::Answer,
     folders: &[super::Folder],
-    notes: &BTreeMap<IndexId, MissingExclusions>,
+    notes: &BTreeMap<IndexId, Note>,
     roots: &BTreeMap<IndexId, Vec<CatalogSource>>,
 ) -> super::Outcome {
     if notes.is_empty() {
@@ -159,14 +168,21 @@ fn attach_to_status(
         let Some(note) = notes.get(&folder.id) else {
             continue;
         };
-        row["missing_exclusions"] = super::value(note)?;
+        let label = |at: &Location| source_alias(roots, at).unwrap_or_default().into();
         words.push_str(&format!("{}\n", super::printable(&folder.name)));
-        words.push_str(&text(
-            note,
-            |at| source_alias(roots, at).unwrap_or_default().into(),
-            "Open Exclusions to exclude the new path or remove the old exclusion.",
-            false,
-        ));
+        if let Some(renamed) = &note.renamed {
+            row["renamed"] = super::value(renamed)?;
+            words.push_str(&renamed_text(renamed, &folder.name, label));
+        }
+        if let Some(missing) = &note.missing {
+            row["missing_exclusions"] = super::value(missing)?;
+            words.push_str(&text(
+                missing,
+                label,
+                "Open Exclusions to exclude the new path or remove the old exclusion.",
+                false,
+            ));
+        }
     }
     super::Answer::new(document, words)
 }
@@ -230,33 +246,97 @@ pub(super) fn text(
     };
     let mut text = format!("  {prefix}{summary}");
     if report.truncated {
-        let shown = report.paths.len();
-        let word = if shown == 1 { "path" } else { "paths" };
-        let _ = write!(text, " Showing {shown} {word}.");
+        text.push_str(&showing(report.paths.len()));
     }
     text.push('\n');
-    for path in &report.paths {
-        let name = label(path);
-        let repeated = report.paths.iter().any(|other| {
-            other.source_root_id != path.source_root_id
-                && other.path == path.path
-                && label(other) == name
-        });
-        let kind = crate::contract::literal::printable(&name);
-        let prefix = if kind.is_empty() {
-            String::new()
-        } else {
-            format!("{kind}: ")
-        };
-        let root = if repeated {
-            format!("{}: ", path.source_root_id)
-        } else {
-            String::new()
-        };
-        let path = crate::contract::literal::printable(&path.path);
-        let _ = writeln!(text, "    {prefix}{root}{path}");
+    for path in spelled(&report.paths.iter().collect::<Vec<_>>(), &label) {
+        let _ = writeln!(text, "    {path}");
     }
     let _ = writeln!(text, "  {action}");
+    text
+}
+
+fn showing(shown: usize) -> String {
+    let word = if shown == 1 { "path" } else { "paths" };
+    format!(" Showing {shown} {word}.")
+}
+
+/// The paths with the name of their source folder where they need one.
+fn spelled(paths: &[&Location], label: &impl Fn(&Location) -> String) -> Vec<String> {
+    use crate::contract::literal::printable;
+    paths
+        .iter()
+        .map(|path| {
+            let name = label(path);
+            let repeated = paths.iter().any(|other| {
+                other.source_root_id != path.source_root_id
+                    && other.path == path.path
+                    && label(other) == name
+            });
+            let mut text = String::new();
+            if !name.is_empty() {
+                let _ = write!(text, "{}: ", printable(&name));
+            }
+            if repeated {
+                let _ = write!(text, "{}: ", path.source_root_id);
+            }
+            text + &printable(&path.path)
+        })
+        .collect()
+}
+
+/// What became of the excluded folders of the indexed folder `name`.
+fn renamed_text(
+    report: &RenamedExclusions,
+    name: &str,
+    label: impl Fn(&Location) -> String,
+) -> String {
+    use crate::contract::literal::printable;
+    let mut text = String::new();
+    if report.renamed_total > 0 {
+        let prefix = if report.truncated { "At least " } else { "" };
+        let summary = if report.renamed_total == 1 {
+            "1 excluded folder was renamed or moved. It stays out of the index.".into()
+        } else {
+            format!(
+                "{} excluded folders were renamed or moved. They stay out of the index.",
+                report.renamed_total
+            )
+        };
+        let _ = write!(text, "  {prefix}{summary}");
+        if report.truncated {
+            text.push_str(&showing(report.folders.len()));
+        }
+        text.push('\n');
+        let from: Vec<_> = report.folders.iter().map(|folder| &folder.from).collect();
+        for (from, folder) in spelled(&from, &label).iter().zip(&report.folders) {
+            let _ = writeln!(text, "    {from} is now {}", printable(&folder.to));
+        }
+    }
+    if report.untracked_total > 0 {
+        text.push_str(if report.untracked_total == 1 {
+            "  AIRK can’t track this excluded folder if you rename or move it. Exclude its new path if you do."
+        } else {
+            "  AIRK can’t track these excluded folders if you rename or move them. Exclude their new paths if you do."
+        });
+        if report.untracked.len() < report.untracked_total {
+            text.push_str(&showing(report.untracked.len()));
+        }
+        text.push('\n');
+        for path in spelled(&report.untracked.iter().collect::<Vec<_>>(), &label) {
+            let _ = writeln!(text, "    {path}");
+        }
+    }
+    for path in spelled(&report.unplaced.iter().collect::<Vec<_>>(), &label) {
+        let _ = writeln!(
+            text,
+            "  AIRK can’t find the excluded folder {path} in the restored or replaced folder {}. Updates are paused. If the excluded folder moved, exclude its new path before removing the old exclusion.",
+            printable(name)
+        );
+    }
+    if !report.unplaced.is_empty() && report.unplaced.len() < report.unplaced_total {
+        let _ = writeln!(text, " {}", showing(report.unplaced.len()));
+    }
     text
 }
 
@@ -343,6 +423,7 @@ async fn notes_use_two_places_and_keep_completed_paths_at_the_command_deadline()
                                 path: "archive".into(),
                             }],
                         }),
+                        renamed: None,
                     })
                 }
                 ControlMethod::CatalogPage { request }
@@ -360,7 +441,119 @@ async fn notes_use_two_places_and_keep_completed_paths_at_the_command_deadline()
         assert_eq!(found.notes.len(), 3);
         assert!(!found.notes.contains_key(&blocked));
         for index in [second, third, fourth] {
-            assert_eq!(found.notes[&index].paths[0].path, "archive");
+            let note = &found.notes[&index];
+            assert_eq!(note.missing.as_ref().unwrap().paths[0].path, "archive");
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn renamed_untracked_and_unplaced_folders_each_get_their_own_words() {
+    use airk_core::{
+        identity::Incarnation, index_catalog::SourceRootId, missing_exclusions::RenamedFolder,
+    };
+
+    let at = |path: &str| Location {
+        index_id: IndexId::from_identity(Incarnation::from_bytes([1; 16])),
+        source_root_id: SourceRootId::from_identity(Incarnation::from_bytes([2; 16])),
+        path: path.into(),
+    };
+    let folder = |from: &str, to: &str| RenamedFolder {
+        from: at(from),
+        to: to.into(),
+    };
+    let one = RenamedExclusions {
+        renamed_total: 1,
+        untracked_total: 1,
+        unplaced_total: 1,
+        truncated: false,
+        folders: vec![folder("old", "new")],
+        untracked: vec![at("held")],
+        unplaced: vec![at("lost")],
+    };
+    assert_eq!(
+        renamed_text(&one, "Docs", |_| String::new()),
+        concat!(
+            "  1 excluded folder was renamed or moved. It stays out of the index.\n",
+            "    old is now new\n",
+            "  AIRK can’t track this excluded folder if you rename or move it. Exclude its new path if you do.\n",
+            "    held\n",
+            "  AIRK can’t find the excluded folder lost in the restored or replaced folder Docs. Updates are paused. If the excluded folder moved, exclude its new path before removing the old exclusion.\n",
+        )
+    );
+    let many = RenamedExclusions {
+        renamed_total: 3,
+        untracked_total: 2,
+        unplaced_total: 0,
+        truncated: true,
+        folders: vec![folder("a", "b"), folder("c", "d")],
+        untracked: vec![at("held")],
+        unplaced: Vec::new(),
+    };
+    assert_eq!(
+        renamed_text(&many, "Docs", |_| "shared".into()),
+        concat!(
+            "  At least 3 excluded folders were renamed or moved. They stay out of the index. Showing 2 paths.\n",
+            "    shared: a is now b\n",
+            "    shared: c is now d\n",
+            "  AIRK can’t track these excluded folders if you rename or move them. Exclude their new paths if you do. Showing 1 path.\n",
+            "    shared: held\n",
+        )
+    );
+    // Without a name there is nothing to list, and no line about zero paths.
+    let nameless = RenamedExclusions {
+        unplaced_total: 1,
+        truncated: true,
+        ..RenamedExclusions::default()
+    };
+    assert_eq!(renamed_text(&nameless, "Docs", |_| String::new()), "");
+}
+
+#[cfg(test)]
+#[tokio::test(start_paused = true)]
+async fn a_folder_with_only_a_renamed_exclusion_gets_a_note() {
+    use airk_core::{
+        identity::Incarnation,
+        index_catalog::{CatalogRevision, SourceRootId},
+        missing_exclusions::RenamedFolder,
+    };
+
+    let index = IndexId::from_identity(Incarnation::from_bytes([1; 16]));
+    let namespace = Incarnation::from_bytes([6; 16]);
+    let digest = Sha256Digest::from_bytes([5; 32]);
+    let request = MissingExclusionsRequest {
+        index_id: index,
+        namespace,
+        expected_catalog_revision: CatalogRevision::INITIAL,
+    };
+    // A report about earlier exclusions says nothing about these.
+    for (expected, kept) in [(digest, true), (Sha256Digest::from_bytes([7; 32]), false)] {
+        let found = observe_status(vec![(request, expected)], move |method, _| async move {
+            matches!(method, ControlMethod::CatalogMissingExclusions { .. }).then(|| {
+                ControlResponse::CatalogMissingExclusions {
+                    policy_digest: Some(digest),
+                    missing_exclusions: None,
+                    renamed: Some(RenamedExclusions {
+                        renamed_total: 1,
+                        folders: vec![RenamedFolder {
+                            from: Location {
+                                index_id: index,
+                                source_root_id: SourceRootId::from_identity(namespace),
+                                path: "old".into(),
+                            },
+                            to: "new".into(),
+                        }],
+                        ..RenamedExclusions::default()
+                    }),
+                }
+            })
+        })
+        .await;
+        assert_eq!(found.notes.len(), usize::from(kept));
+        if let Some(note) = found.notes.get(&index) {
+            assert!(note.missing.is_none());
+            assert_eq!(note.renamed.as_ref().unwrap().folders[0].to, "new");
         }
     }
 }

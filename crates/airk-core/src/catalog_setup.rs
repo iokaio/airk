@@ -329,6 +329,18 @@ pub struct SetupExclusion {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<SizeExclusion>,
 }
+
+/// A folder that a new index excludes and that AIRK cannot follow to another
+/// name (Decision 210). It repeats the source and the path of its exclusion in
+/// the reviewed request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UntrackedSetupFolder {
+    /// The canonical path of the source.
+    pub source: String,
+    pub path: String,
+}
+
 impl SetupExclusion {
     fn order(&self) -> (&str, &str, PathScope) {
         (&self.source, &self.path, self.kind)

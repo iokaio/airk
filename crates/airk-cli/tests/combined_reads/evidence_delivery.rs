@@ -1970,7 +1970,7 @@ async fn owner_tree_ends_when_an_unrelated_off_folder_is_removed() -> Result<()>
         },
     )
     .await?;
-    let ControlResponse::CatalogSourceMutationDraft { draft } = reviewed else {
+    let ControlResponse::CatalogSourceMutationDraft { draft, .. } = reviewed else {
         anyhow::bail!(
             "unrelated folder did not review for removal: {}",
             serde_json::to_string(&reviewed)?

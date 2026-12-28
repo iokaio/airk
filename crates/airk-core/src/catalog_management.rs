@@ -257,6 +257,43 @@ pub enum CatalogOperation {
     },
 }
 impl CatalogOperation {
+    /// The exclusions that this change adds and that follow their folder, with all
+    /// exclusions as they are after it. `None` if it adds none.
+    pub fn followed_folders(
+        &self,
+    ) -> Option<(
+        &crate::source_policy::SourcePolicy,
+        Vec<&crate::source_policy::DenyRule>,
+    )> {
+        let Self::ChangeIndexPolicy {
+            change,
+            configuration,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let crate::service_configuration::ProjectConfiguration::ApplySourcePolicy {
+            policy, ..
+        } = &configuration.configuration
+        else {
+            return None;
+        };
+        let ids: Vec<DenyId> = match change {
+            crate::source_policy::PolicyChange::Trim { rule_id, .. } => vec![*rule_id],
+            crate::source_policy::PolicyChange::ReplaceSizeExclusions { added, .. } => {
+                added.iter().map(|rule| rule.rule_id).collect()
+            }
+            _ => return None,
+        };
+        let rules: Vec<_> = policy
+            .denies
+            .iter()
+            .filter(|rule| crate::remembered_folders::follows(rule) && ids.contains(&rule.rule_id))
+            .collect();
+        (!rules.is_empty()).then_some((policy, rules))
+    }
+
     /// Whether this operation schedules changes to derived index files.
     pub fn changes_derived_files(&self) -> bool {
         use crate::catalog_source_change::IndexRetirementReason;

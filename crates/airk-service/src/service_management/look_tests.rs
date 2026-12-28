@@ -39,6 +39,9 @@ use std::{
 };
 use tokio::sync::{Semaphore, mpsc};
 
+mod unfinished_setup;
+mod untracked_folders;
+
 const INSTANCE: Incarnation = Incarnation::from_bytes([31; 16]);
 
 #[tokio::test]

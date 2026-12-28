@@ -1290,9 +1290,12 @@ fn canonical_control(
                     state.management.request_guarded(request, effect_check)
                 })
                 .await;
-                setup_preview::measure_policy(response, policy, |method| {
-                    state.management.request(method)
-                })
+                setup_preview::measure_policy(
+                    response,
+                    policy,
+                    state.control_root.clone(),
+                    |method| state.management.request(method),
+                )
                 .await
             }
             method => {

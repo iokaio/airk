@@ -41,6 +41,7 @@ use airk_core::{
     service::ProjectBinding,
     verification::SourceCheckState,
 };
+use airk_ingest::remembered_folders::RememberedFolders;
 use airk_store::current::{CurrentRead, postings::Lookup};
 use anyhow::{Result, ensure};
 use search::{Bounds, Search};
@@ -425,6 +426,7 @@ impl Kernel {
                 // What was found by then still has time to reach the caller.
                 let stop = crate::location_tree::stop(Instant::now(), deadline);
                 let mut budget = (MAX_OVERVIEW_CHECKED_FILES, MAX_OVERVIEW_CHECKED_BYTES);
+                let remembered = self.remembered_folders();
                 let (profile, cuts) = overview_member(
                     &ProfileSource {
                         read,
@@ -436,7 +438,7 @@ impl Kernel {
                     },
                     member,
                     ask,
-                    &mut |path| source_check(read, path, stop, &mut budget),
+                    &mut |path| source_check(read, &remembered, path, stop, &mut budget),
                 )?;
                 gaps.extend(cuts);
                 MemberOutput::Overview(Box::new(profile))
@@ -487,13 +489,22 @@ impl Kernel {
                     &stopped,
                 )?))))
             }
-            MemberOperation::CitedFile { at, content_hash } => MemberOutput::CitedFile(
-                cited::state(read, member, &narrowed, at, *content_hash, clock)?,
-            ),
+            MemberOperation::CitedFile { at, content_hash } => {
+                MemberOutput::CitedFile(cited::state(
+                    read,
+                    &self.remembered_folders(),
+                    member,
+                    &narrowed,
+                    at,
+                    *content_hash,
+                    clock,
+                )?)
+            }
             MemberOperation::Copies { content_hash } => {
                 let stop = crate::location_tree::stop(Instant::now(), deadline);
                 MemberOutput::Copies(cited::copies(
                     read,
+                    &self.remembered_folders(),
                     member,
                     &narrowed,
                     *content_hash,
@@ -673,7 +684,13 @@ impl Kernel {
             left -= size;
             page.entries.push(entry);
         }
-        let state = source_check(read, path, deadline, &mut (1, MAX_FILE_CHECK_BYTES));
+        let state = source_check(
+            read,
+            &self.remembered_folders(),
+            path,
+            deadline,
+            &mut (1, MAX_FILE_CHECK_BYTES),
+        );
         page.verification = state;
         page.staleness = file_staleness(read, member, path, Some(state))?;
         // A page that shows nothing of what is there would never end.
@@ -791,7 +808,13 @@ impl Kernel {
         code.truncated = code.lines.end < end;
         code.citation = cited(code.lines)?;
         code.reference = reference_to(&code.citation);
-        let state = source_check(read, path, deadline, &mut (1, MAX_FILE_CHECK_BYTES));
+        let state = source_check(
+            read,
+            &self.remembered_folders(),
+            path,
+            deadline,
+            &mut (1, MAX_FILE_CHECK_BYTES),
+        );
         code.verification = state;
         code.staleness = file_staleness(read, member, path, Some(state))?;
         Ok(code)
@@ -1413,6 +1436,7 @@ pub(super) fn file_staleness(
 /// budget or deadline does not reach is `budget_exhausted`, never a pass.
 fn source_check(
     read: &CurrentRead,
+    remembered: &RememberedFolders,
     path: &str,
     deadline: Instant,
     budget: &mut (usize, u64),
@@ -1435,6 +1459,7 @@ fn source_check(
         let check = airk_ingest::verify_saved_source(
             Path::new(&location.root),
             Path::new(&location.relative_path),
+            remembered,
             expected,
             budget.1.min(MAX_FILE_CHECK_BYTES),
             deadline,

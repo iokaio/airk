@@ -286,7 +286,7 @@ pub(super) fn qualify(path: &Path, directory: bool) -> Result<()> {
         // SAFETY: a live, nul-terminated drive root of four UTF-16 units.
         local_drive(unsafe { GetDriveTypeW(drive.as_ptr()) })?;
     }
-    crate::control_capture::strict_path(path)
+    crate::control_capture::strict_path(path, &Default::default())
         .and_then(|captured| captured.qualify(directory))
         .map_err(capture_failure)
 }

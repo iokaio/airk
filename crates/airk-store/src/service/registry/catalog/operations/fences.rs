@@ -476,14 +476,17 @@ impl ServiceRegistry {
         );
         Ok(Some(intent))
     }
-    /// Take back a prepared change that would let agents read a folder. Nothing of
-    /// it is applied. A service that starts holds no grant that the fence was for,
-    /// and it has not looked at the directories that the change rests on. A fence
-    /// that waited for them could keep the owner from withholding any folder.
+    /// Take back a prepared change that would let agents read a folder, or that
+    /// excludes a folder. Nothing of it is applied. A service that starts holds no
+    /// grant that the fence was for, and it has not looked at the directories that
+    /// the change rests on: which folder the owner saw in the review was known
+    /// only to the service before it. A fence that waited for them could keep the
+    /// owner from withholding any folder.
     pub fn catalog_withdraw_fence(&mut self, intent: &FenceIntent) -> Result<()> {
         ensure!(
-            intent.request.operation.enables_agents().is_some(),
-            "only a change that lets agents read can be taken back"
+            intent.request.operation.enables_agents().is_some()
+                || intent.request.operation.followed_folders().is_some(),
+            "only a change that rests on a look can be taken back"
         );
         let tx = begin(&mut self.connection, "catalog_withdraw_fence")?;
         require_exact_pending(&tx, intent.operation_id)?;
@@ -602,6 +605,7 @@ impl ServiceRegistry {
         prepared_digest: Sha256Digest,
     ) -> Result<FencedReceipt> {
         request.validate()?;
+        let folders = std::mem::take(&mut self.new_folders);
         let tx = begin(&mut self.connection, "catalog_apply_fenced")?;
         ready(&tx)?;
         let intent = match observation(&tx, request.caller, &request.key)? {
@@ -633,6 +637,9 @@ impl ServiceRegistry {
             self.look.as_ref(),
             preview_digest,
         )?;
+        if let CatalogOperation::ChangeIndexPolicy { id, .. } = &request.operation {
+            super::super::remembered::keep_new_folders(&tx, *id, &folders)?;
+        }
         let receipt = FencedReceipt {
             request: request.clone(),
             metadata: CatalogReceipt {

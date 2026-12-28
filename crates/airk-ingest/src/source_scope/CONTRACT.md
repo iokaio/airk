@@ -443,3 +443,30 @@ temporary folder), `source_read.rs`
 `file_values/tests.rs`. `file_checks::Environment` holds the working
 directory, home directory and git configuration locations that the walk and
 the controls digest share.
+
+## Folders that exclusions remember (Decision 210)
+
+Every protected reader and walk takes `remembered_folders::RememberedFolders`, so a
+caller that has none must say so (`none()`). The walk asks it about each folder
+before it reads the ignore files of the folder or enters it. A read asks it about
+every folder on the way that it holds open, up to the last one, before the first
+byte.
+
+- A folder that the walk meets is left out like an excluded path. The scan does not
+  report its new name.
+- A folder that a read meets ends the scan with `ExcludedFolderMet`, because the
+  walk was out of date. The next scan starts again.
+- An identity that cannot be read is an error, never "another folder". `unknown()`
+  refuses every walk and read.
+- A folder that is new at the path of an exclusion is saved before anything else is
+  read. If it cannot be saved, the scan ends.
+- Results without a read, for example links and PDF files, count only while their
+  folder is held and checked.
+- The file watch asks `DirectoryIgnore::stays_out` about each folder before it looks
+  at anything in it. `SourceWatcher::read_remembered_with` gives it the saved list in
+  every turn that walks. While that list cannot be read, no walk begins or goes on.
+- The place of a folder is the spelling of its exclusion if only its case differs.
+
+Tests: `remembered_folders::tests` and, in `airk-kernel`,
+`source_watch::continuity_tests` (`a_folder_that_a_scan_learned_stays_out_after_a_rename`,
+`no_walk_goes_on_while_the_excluded_folders_cannot_be_read`).

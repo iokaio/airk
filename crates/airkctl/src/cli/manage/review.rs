@@ -36,8 +36,11 @@ use airk_core::{
         CatalogItem, CatalogKind, CatalogOperation, CatalogPreview, CatalogRequest,
         CatalogRevisionChanged, CatalogSource, ConfirmationTarget, RetainedIndex,
     },
-    catalog_setup::{IndexSetupDraft, SetupStage, SetupStorageAction},
-    catalog_source_draft::{SourceMutationDraftSelection, SourceMutationSelection},
+    catalog_setup::{
+        IndexSetupDraft, IndexSetupRequest, SetupExclusion, SetupStage, SetupStorageAction,
+        UntrackedSetupFolder,
+    },
+    catalog_source_draft::{FolderTracking, SourceMutationDraftSelection, SourceMutationSelection},
     generated_files::GeneratedFilesStatus,
     group_rules::GroupRuleDraft,
     identity::{Incarnation, Sha256Digest, framed_digest},
@@ -269,6 +272,61 @@ struct Reviewed {
     request: CatalogRequest,
     preview: CatalogPreview,
     digest: Sha256Digest,
+    tracking: Option<FolderTracking>,
+    /// The folders of a change with several that AIRK cannot follow.
+    untracked: Vec<Location>,
+}
+
+impl Edit {
+    /// The service keeps in memory which folder such a review saw.
+    fn may_exclude_a_folder(&self) -> bool {
+        matches!(
+            self,
+            Self::Source(
+                _,
+                SourceMutationSelection::TrimPath { .. }
+                    | SourceMutationSelection::ReplaceSizeExclusions { .. }
+            )
+        )
+    }
+}
+
+/// The review half of a request ID. If the service keeps in memory what the
+/// review saw, the ID belongs to that run of the service. To ask a restarted
+/// service for the same review again would show it the folder of today, which is
+/// not the one that was agreed to.
+fn review_half(review: Incarnation, run: Option<Incarnation>) -> Incarnation {
+    run.map_or(review, |run| {
+        short(&framed_digest(
+            b"airk.cli/review-of-run/1",
+            &[review.as_bytes(), run.as_bytes()],
+        ))
+    })
+}
+
+/// The present run of the service.
+fn service_run(native: &dyn Native) -> Result<Incarnation, CliFailure> {
+    match native.ask(ControlMethod::Health)? {
+        ControlResponse::Health { observation } => Ok(observation.instance),
+        other => Err(refusal(&other)),
+    }
+}
+
+/// Why the ID of an apply is not the one of its review now.
+fn another_review(expected: &RequestId, now: &RequestId, of_run: bool) -> CliFailure {
+    let only_the_review = RequestId {
+        review: now.review,
+        ..expected.clone()
+    } == *now;
+    if of_run && only_the_review {
+        review_expired()
+    } else {
+        review_changed()
+    }
+}
+
+fn review_expired() -> CliFailure {
+    refused("change_review_expired", crate::journal::REVIEW_EXPIRED)
 }
 
 fn review(
@@ -297,6 +355,8 @@ fn review(
                     request,
                     preview,
                     digest: preview_digest,
+                    tracking: None,
+                    untracked: Vec::new(),
                 }),
                 ControlResponse::CatalogPreview { .. } => Err(review_changed()),
                 other => Err(refusal(&other)),
@@ -311,7 +371,12 @@ fn review(
                     change,
                 },
             })?;
-            let ControlResponse::CatalogSourceMutationDraft { draft } = response else {
+            let ControlResponse::CatalogSourceMutationDraft {
+                draft,
+                folder_tracking: tracking,
+                untracked_folders: untracked,
+            } = response
+            else {
                 return Err(refusal(&response));
             };
             if draft.validate().is_err()
@@ -324,6 +389,8 @@ fn review(
                 request: draft.request,
                 preview: draft.preview,
                 digest: draft.preview_digest,
+                tracking,
+                untracked,
             })
         }
     }
@@ -444,7 +511,18 @@ pub(in crate::cli) fn catalog(
         Step::Preview | Step::Ask => (mint(native)?, crate::journal::mint()?),
     };
     let edit = edit(&library, key.nonce)?;
+    let follows = edit.may_exclude_a_folder();
+    // Before the preview and after the review of an apply, so that a restart
+    // between the two calls never fits.
+    let before = match step {
+        Step::Preview if follows => Some(service_run(native)?),
+        _ => None,
+    };
     let reviewed = review(native, edit, &key, caller, library.revision)?;
+    let run = match step {
+        Step::Apply { .. } if follows => Some(service_run(native)?),
+        _ => before,
+    };
     let name = confirmation(&library, &reviewed.request.operation);
     let id = RequestId {
         kind: Kind::Catalog,
@@ -453,19 +531,13 @@ pub(in crate::cli) fn catalog(
         revision: library.revision,
         change: change.digest(),
         request: short(&reviewed.preview.request_digest),
-        review: short(&reviewed.digest),
+        review: review_half(short(&reviewed.digest), run),
     };
     let mut described = |step: &Step| -> Result<(Option<Measured>, String), CliFailure> {
         let before = excluded_before(native, &reviewed.request.operation);
         let size =
             measured_exclusions(native, &reviewed, &library, before.as_ref(), step, terminal)?;
-        let text = proposal(
-            native,
-            &reviewed.preview,
-            &library,
-            before.as_ref(),
-            size.as_ref(),
-        )?;
+        let text = proposal(native, &reviewed, &library, before.as_ref(), size.as_ref())?;
         Ok((size, text))
     };
     match step {
@@ -477,12 +549,20 @@ pub(in crate::cli) fn catalog(
                 "preview_digest": reviewed.digest,
                 "confirm": name,
             });
+            if let Some(tracking) = &reviewed.tracking {
+                document["folder_tracking"] = value(tracking)?;
+            }
+            if !reviewed.untracked.is_empty() {
+                document["untracked_folders"] = value(&reviewed.untracked)?;
+            }
             if let Some(size) = &size {
                 size.add_to(&mut document)?;
             }
             return Answer::new(document, text + &next(&id, name.as_deref(), Shell::host()));
         }
-        Step::Apply { id: expected, .. } if *expected != id => return Err(review_changed()),
+        Step::Apply { id: expected, .. } if *expected != id => {
+            return Err(another_review(&expected, &id, run.is_some()));
+        }
         Step::Apply { confirm, .. } => match &name {
             Some(name) if confirm.as_ref() != Some(name) => {
                 return Err(refused(
@@ -939,6 +1019,14 @@ pub(in crate::cli) fn setup(
         automatic_collection,
     } = select(key.clone(), revision)?;
     let from = from.as_deref();
+    let follows = matches!(
+        &method,
+        ControlMethod::CatalogIndexSetupDraft { selection } if !selection.exclusions.is_empty()
+    );
+    let before = match step {
+        Step::Preview if follows => Some(service_run(native)?),
+        _ => None,
+    };
     let suggested = match &method {
         ControlMethod::CatalogIndexSetupDraft { selection } if automatic_collection => {
             Some(selection.collection.clone())
@@ -955,6 +1043,7 @@ pub(in crate::cli) fn setup(
         draft,
         request_digest,
         likely_omitted,
+        untracked_folders: untracked,
     } = &response
     else {
         let failure = refusal(&response);
@@ -966,6 +1055,10 @@ pub(in crate::cli) fn setup(
             },
         );
     };
+    let run = match step {
+        Step::Apply { .. } if follows => Some(service_run(native)?),
+        _ => before,
+    };
     let id = RequestId {
         kind: Kind::Setup,
         key,
@@ -973,18 +1066,24 @@ pub(in crate::cli) fn setup(
         revision,
         change: change.digest(),
         request: short(request_digest),
-        review: short(&framed_digest(
-            b"airk.cli/setup-review/1",
-            &[value(draft)?.to_string().as_bytes()],
-        )),
+        review: review_half(
+            short(&framed_digest(
+                b"airk.cli/setup-review/1",
+                &[value(draft)?.to_string().as_bytes()],
+            )),
+            run,
+        ),
     };
     let mut proposal = || -> Result<(Option<Measured>, String), CliFailure> {
         let size = measured(native, draft, &step, terminal)?;
         let text = setup_proposal(
             draft,
-            from,
-            suggested.as_deref(),
+            SetupLocation {
+                from,
+                suggested: suggested.as_deref(),
+            },
             &existing,
+            untracked,
             likely_omitted.as_ref(),
             size.as_ref(),
             Shell::host(),
@@ -1002,12 +1101,17 @@ pub(in crate::cli) fn setup(
             if let Some(omitted) = likely_omitted {
                 document["likely_omitted"] = value(omitted)?;
             }
+            if !untracked.is_empty() {
+                document["untracked_folders"] = value(untracked)?;
+            }
             if let Some(size) = &size {
                 size.add_to(&mut document)?;
             }
             return Answer::new(document, text + &next(&id, None, Shell::host()));
         }
-        Step::Apply { id: expected, .. } if *expected != id => return Err(review_changed()),
+        Step::Apply { id: expected, .. } if *expected != id => {
+            return Err(another_review(&expected, &id, run.is_some()));
+        }
         Step::Apply { .. } => {}
         Step::Ask => {
             let (_, text) = proposal()?;
@@ -1236,15 +1340,44 @@ fn format_likely_omitted(omitted: &LikelyOmissions) -> String {
     }
 }
 
+/// Said of each excluded folder that AIRK cannot follow, before the change is sent.
+const CANNOT_TRACK: &str =
+    "AIRK can’t track this folder if you rename or move it. If you do, exclude its new path.";
+
+/// A path in a list with one entry on each line. The terminal keeps line breaks,
+/// so a name with one could look like another entry.
+fn one_line(path: &str) -> String {
+    path.replace('\n', "\\u{a}")
+}
+
+/// An exclusion of a new index. That of another source folder names its alias.
+fn spell_setup(request: &IndexSetupRequest, exclusion: &SetupExclusion) -> String {
+    let other = request
+        .sources
+        .iter()
+        .find(|source| !source.owner && source.canonical_path == exclusion.source);
+    match other.and_then(|source| source.aliases.first()) {
+        Some(alias) => format!("@{alias}/{}", exclusion.path),
+        None => exclusion.path.clone(),
+    }
+}
+
+#[derive(Default)]
+struct SetupLocation<'a> {
+    from: Option<&'a str>,
+    suggested: Option<&'a str>,
+}
+
 fn setup_proposal(
     draft: &IndexSetupDraft,
-    from: Option<&str>,
-    suggested: Option<&str>,
+    location: SetupLocation<'_>,
     existing: &[(String, String)],
+    untracked: &[UntrackedSetupFolder],
     likely_omitted: Option<&LikelyOmissions>,
     measured: Option<&Measured>,
     shell: Shell,
 ) -> String {
+    let SetupLocation { from, suggested } = location;
     let request = &draft.request;
     let to = shown_path(&request.registration.data_root);
     if let Some(from) = from {
@@ -1271,12 +1404,18 @@ fn setup_proposal(
     for exclusion in &request.exclusions {
         text.push_str(&format!(
             "  Left out: {}{}\n",
-            exclusion.path,
+            one_line(&spell_setup(request, exclusion)),
             match exclusion.kind {
                 PathScope::Exact => "",
                 PathScope::Subtree => " and everything below it",
             }
         ));
+        if exclusion.kind == PathScope::Subtree
+            && (untracked.iter())
+                .any(|folder| folder.source == exclusion.source && folder.path == exclusion.path)
+        {
+            text.push_str(&format!("    {CANNOT_TRACK}\n"));
+        }
     }
     if let Some(omitted) = likely_omitted {
         text.push_str(&format!(
@@ -1359,21 +1498,29 @@ impl Places {
             .map_or_else(|| path.to_owned(), |root| self.spell(root.id, path))
     }
 
-    /// What an exclusion takes away, one line for each path.
-    fn left_out<'a>(&self, atoms: impl IntoIterator<Item = &'a ScopeAtom>) -> String {
-        atoms
-            .into_iter()
-            .map(|atom| {
-                format!(
-                    "    {}{}\n",
-                    self.spell(atom.source_root_id, &atom.path),
-                    match atom.kind {
-                        PathScope::Exact => "",
-                        PathScope::Subtree => " and everything below it",
-                    }
-                )
-            })
-            .collect()
+    /// What an exclusion takes away, one line for each path, and below it the
+    /// warning for a folder that AIRK cannot follow.
+    fn left_out<'a>(
+        &self,
+        atoms: impl IntoIterator<Item = &'a ScopeAtom>,
+        untracked: &[Location],
+    ) -> String {
+        let mut text = String::new();
+        for atom in atoms {
+            let path = one_line(&self.spell(atom.source_root_id, &atom.path));
+            text.push_str(&match atom.kind {
+                PathScope::Exact => format!("    {path}\n"),
+                PathScope::Subtree => format!("    {path} and everything below it\n"),
+            });
+            if atom.kind == PathScope::Subtree
+                && untracked.iter().any(|folder| {
+                    folder.source_root_id == atom.source_root_id && folder.path == atom.path
+                })
+            {
+                text.push_str(&format!("      {CANNOT_TRACK}\n"));
+            }
+        }
+        text
     }
 
     fn rules(&self, library: &Catalog, rules: &[GroupRuleDraft]) -> String {
@@ -1408,11 +1555,17 @@ impl Places {
 /// The change in words, from the operation the service reviewed.
 fn proposal(
     native: &dyn Native,
-    preview: &CatalogPreview,
+    reviewed: &Reviewed,
     library: &Catalog,
     before: Option<&SourcePolicy>,
     measured: Option<&Measured>,
 ) -> Result<String, CliFailure> {
+    let Reviewed {
+        preview,
+        tracking,
+        untracked,
+        ..
+    } = reviewed;
     let places = |folders: Vec<IndexId>| Places::read(native, library, folders);
     let of_rules =
         |rules: &[GroupRuleDraft]| places(rules.iter().map(|rule| rule.at.index_id).collect());
@@ -1477,6 +1630,11 @@ fn proposal(
                     Shell::host(),
                 ));
             }
+            text.push_str(&after_a_rename(
+                selector.kind,
+                *tracking,
+                &library.name_of(*id),
+            ));
             text
         }
         CatalogOperation::ChangeIndexPolicy {
@@ -1496,7 +1654,7 @@ fn proposal(
                 "Choose what to leave out of folder {}, instead of what AIRK chose because of its size. Your files stay.\n  Indexed again:\n{}  Left out instead:\n{}  AIRK then updates the index.\n",
                 library.name_of(*id),
                 left_out_rows(&taken),
-                places(vec![*id])?.left_out(added.iter().map(|rule| &rule.selector)),
+                places(vec![*id])?.left_out(added.iter().map(|rule| &rule.selector), untracked),
             );
             if taken
                 .iter()
@@ -1505,6 +1663,19 @@ fn proposal(
                 text.push_str(
                     "  AIRK chose them because of the extracted text. Only the update shows whether the rest is within that limit.\n",
                 );
+            }
+            // The service tells about the only folder, whatever files are with it.
+            let mut folders = added
+                .iter()
+                .map(|rule| rule.selector.kind)
+                .filter(|kind| *kind == PathScope::Subtree);
+            let kind = match (folders.next(), folders.next(), &added[..]) {
+                (Some(folder), None, _) => Some(folder),
+                (None, _, [file]) => Some(file.selector.kind),
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                text.push_str(&after_a_rename(kind, *tracking, &library.name_of(*id)));
             }
             text
         }
@@ -1548,6 +1719,26 @@ fn proposal(
         ));
     }
     Ok(text)
+}
+
+/// What a rename means for one new exclusion in the indexed folder `name`.
+fn after_a_rename(kind: PathScope, tracking: Option<FolderTracking>, name: &str) -> String {
+    let text = match (kind, tracking) {
+        (PathScope::Exact, _) => {
+            "If you rename this file, AIRK may index it again. Exclude its new path.".into()
+        }
+        (PathScope::Subtree, Some(FolderTracking::Tracked)) => {
+            format!("If you rename this folder or move it inside {name}, it stays excluded.")
+        }
+        (PathScope::Subtree, Some(FolderTracking::NotThere)) => {
+            "This folder doesn’t exist yet. AIRK excludes this path and will remember the folder when it first finds it here.".into()
+        }
+        (PathScope::Subtree, Some(FolderTracking::NoCreationTime)) => {
+            CANNOT_TRACK.into()
+        }
+        (PathScope::Subtree, None) => return String::new(),
+    };
+    format!("  {text}\n")
 }
 
 /// A path below a folder that AIRK left out for its size is not in the index.

@@ -5,19 +5,24 @@
 import { call, callReviewed, recoveryOf, reviewedCall, reviewOf } from '../api';
 import { body, CALLS, type SourceMutationSelection } from '../operations';
 import type { DraftId, Sendable } from '../kept';
-import { failureOf, pickReply, rec, str, type Failure, type Rec, type Reply } from './native';
+import type { FolderTracking, Location } from '../../../contracts-gen/i3';
+import { failureOf, pickReply, rec, recs, str, type Failure, type Rec, type Reply } from './native';
 
 /** `confirm` is the name that a person must type before the change runs. */
-export type Reviewed = { method: unknown; review: string; preview: Rec; doing: string };
+/** `tracking` says whether the exclusion of one folder follows it to another name. With several folders, `untracked` has those that AIRK cannot follow. */
+export type Reviewed = { method: unknown; review: string; preview: Rec; doing: string } & Folders;
+type Folders = { tracking?: FolderTracking | null; untracked?: readonly Pick<Location, 'source_root_id' | 'path'>[] };
+/** Said of each excluded folder that AIRK cannot follow, before the change is sent. */
+export const CANNOT_TRACK = 'AIRK can’t track this folder if you rename or move it. If you do, exclude its new path.';
 export type Applied = { state: 'done' | 'running'; result: Rec };
 export type Outcome = { ok: true; value: Applied } | { ok: false; failure: Failure };
 
-function reviewed(reply: Awaited<ReturnType<typeof call>>, doing: string, method: (result: Rec) => { request: unknown; digest: string | null; preview: unknown }): Reply<Reviewed> {
+function reviewed(reply: Awaited<ReturnType<typeof call>>, doing: string, method: (result: Rec) => { request: unknown; digest: string | null; preview: unknown } & Folders): Reply<Reviewed> {
   const review = reviewOf(reply);
   return pickReply(reply, doing, result => {
-    const { request, digest, preview } = method(result);
+    const { request, digest, preview, tracking = null, untracked = [] } = method(result);
     return review === null || digest === null || request === undefined ? null
-      : { method: body.catalogApply(request, digest), review, preview: rec(preview) ?? {}, doing };
+      : { method: body.catalogApply(request, digest), review, preview: rec(preview) ?? {}, doing, tracking, untracked };
   });
 }
 export async function review(revision: number, operation: Rec & { operation: string }, doing: string): Promise<Reply<Reviewed>> {
@@ -28,7 +33,8 @@ export async function review(revision: number, operation: Rec & { operation: str
 export async function reviewSource(revision: number, folder: string, change: SourceMutationSelection, doing: string): Promise<Reply<Reviewed>> {
   return reviewed(await call(CALLS.sourceDraft, body.sourceDraft(revision, folder, change)), doing, result => {
     const draft = rec(result.draft);
-    return { request: draft?.request, digest: str(draft?.preview_digest), preview: draft?.preview };
+    return { request: draft?.request, digest: str(draft?.preview_digest), preview: draft?.preview, tracking: str(result.folder_tracking) as FolderTracking | null,
+      untracked: recs(result.untracked_folders).flatMap(row => { const source_root_id = str(row.source_root_id), path = str(row.path); return source_root_id === null || path === null ? [] : [{ source_root_id, path }]; }) };
   });
 }
 

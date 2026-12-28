@@ -73,6 +73,8 @@ export type Health = {
   generated: GeneratedFiles | null;
   /** The last indexing stopped because the folder is over a size limit. */
   overSize: boolean;
+  /** The source folder is another one, or an excluded folder is missing in it. */
+  sourceChanged: boolean;
   job: Job | null; needsRebuild: boolean; storageMissing: boolean; policyFailed: boolean;
   cleanupPending: boolean; cleanupError: string | null; cleanupRetrying: boolean;
   watching: Watching | null;
@@ -275,7 +277,7 @@ function stateOf(status: Rec | null, progress: Rec | null, watch: Rec | null, un
     skippedLinksCount: num(rec(rec(status?.omissions)?.skipped_links)?.total) ?? 0,
     omissions: leftOut(status?.omissions, { autoRetry }),
     generated: generatedOf(status?.generated_files),
-    tooLarge: leftOutOf(status?.left_out_for_size), overSize: code === 'source_limit_exceeded',
+    tooLarge: leftOutOf(status?.left_out_for_size), overSize: code === 'source_limit_exceeded', sourceChanged: code === 'source_changed',
     revision: str(rec(status?.publication)?.token)?.split(':').at(-1)?.slice(0, 7) ?? null,
     needsRebuild: code === 'index_old_format' || code === 'index_damaged' || /^rebuild_[a-z_]+_unverified$/.test(problemCode ?? ''),
     storageMissing: problemCode === 'rebuild_index_storage_missing',

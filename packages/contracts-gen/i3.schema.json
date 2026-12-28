@@ -1045,6 +1045,27 @@
         }
       ]
     },
+    "FolderTracking": {
+      "description": "Whether the exclusion of a folder can follow it to another name or place.",
+      "oneOf": [
+        {
+          "enum": [
+            "tracked"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "not_there",
+          "description": "No folder lies at the path yet.",
+          "type": "string"
+        },
+        {
+          "const": "no_creation_time",
+          "description": "The drive does not say when the folder was created.",
+          "type": "string"
+        }
+      ]
+    },
     "HookClient": {
       "description": "`Copilot` is GitHub Copilot's CLI and its VS Code agent, which share one user\nhook configuration.",
       "enum": [
@@ -1518,6 +1539,77 @@
       },
       "required": [
         "recover"
+      ],
+      "type": "object"
+    },
+    "RenamedExclusions": {
+      "additionalProperties": false,
+      "description": "What became of excluded folders, seen on the disk at this moment. It names\nplaces that the index leaves out, so only the owner's own reply holds it,\nnever a group page or a reply to an agent (Decision 210).",
+      "properties": {
+        "folders": {
+          "items": {
+            "$ref": "#/$defs/RenamedFolder"
+          },
+          "type": "array"
+        },
+        "renamed_total": {
+          "description": "Folders that lie elsewhere in their source folder and stay excluded.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "truncated": {
+          "description": "A list is shorter than its number, or a number can be too small.",
+          "type": "boolean"
+        },
+        "unplaced": {
+          "items": {
+            "$ref": "#/$defs/Location"
+          },
+          "type": "array"
+        },
+        "unplaced_total": {
+          "description": "Folders that are missing in a restored or replaced source folder. AIRK\ndoes not update the index while there is one.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "untracked": {
+          "items": {
+            "$ref": "#/$defs/Location"
+          },
+          "type": "array"
+        },
+        "untracked_total": {
+          "description": "Folders that AIRK could not find again after a rename.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "renamed_total",
+        "untracked_total",
+        "unplaced_total",
+        "truncated"
+      ],
+      "type": "object"
+    },
+    "RenamedFolder": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/Location",
+          "description": "The path of the exclusion."
+        },
+        "to": {
+          "description": "Where the folder lies now, relative to the same source folder.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
       ],
       "type": "object"
     },
@@ -3026,6 +3118,24 @@
       ],
       "type": "object"
     },
+    "UntrackedSetupFolder": {
+      "additionalProperties": false,
+      "description": "A folder that a new index excludes and that AIRK cannot follow to another\nname (Decision 210). It repeats the source and the path of its exclusion in\nthe reviewed request.",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "source": {
+          "description": "The canonical path of the source.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "path"
+      ],
+      "type": "object"
+    },
     "UsageLoss": {
       "oneOf": [
         {
@@ -3518,6 +3628,9 @@
     "IndexStatusRequest",
     "MissingExclusionsRequest",
     "MissingExclusions",
+    "RenamedExclusions",
+    "FolderTracking",
+    "UntrackedSetupFolder",
     "OperationRow",
     "LogKind",
     "PreviousServiceExit",

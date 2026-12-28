@@ -310,13 +310,18 @@ fn watching_verification_and_coverage_agree_about_a_withheld_branch() -> Result<
     tree.file("private/secret.md", "Excluded by the owner.\n")?;
     let policy = tree.excluding(&["private"]);
 
-    let mut watch = DirectoryIgnore::with_source_policy(&tree.root, Some(&policy))?;
+    let mut watch =
+        DirectoryIgnore::with_source_policy(&tree.root, Some(&policy), &RememberedFolders::none())?;
     assert!(watch.ignored(&tree.root.join("nested"))?);
     assert!(watch.ignored(&tree.root.join("nested/hidden.md"))?);
     assert!(!watch.ignored(&tree.root.join("other"))?);
 
-    let mut selected =
-        SelectedSourcePolicy::with_source_policy(&tree.root, &tree.data, Some(&policy))?;
+    let mut selected = SelectedSourcePolicy::with_source_policy(
+        &tree.root,
+        &tree.data,
+        Some(&policy),
+        &RememberedFolders::none(),
+    )?;
     assert!(selected.allows("nested/hidden.md").is_err());
     assert!(selected.allows("other/open.md")?);
 
@@ -674,9 +679,9 @@ fn no_marker_is_probed_after_a_bound_or_for_a_walk_without_a_roster() -> Result<
     thread_local! {
         static PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
-    fn counted(directory: &Path) -> Marker {
+    fn counted(directory: &Path, remembered: &RememberedFolders) -> Marker {
         PROBES.set(PROBES.get() + 1);
-        probe(directory)
+        probe(directory, remembered)
     }
     let tree = Tree::new()?;
     for path in ["aa", "bb", "cc", "dd"] {
@@ -828,6 +833,7 @@ fn the_preview_does_not_count_what_a_scan_leaves_out_as_generated() -> Result<()
         SourceRules {
             policy,
             generated_files: Some(GeneratedFilesDefault::ON),
+            remembered: crate::remembered_folders::RememberedFolders::none(),
         }
     }
     let look =
@@ -876,6 +882,7 @@ fn the_names_that_a_preview_holds_are_bounded_and_the_count_stays_true() -> Resu
     let on = SourceRules {
         policy: None,
         generated_files: Some(GeneratedFilesDefault::ON),
+        remembered: crate::remembered_folders::RememberedFolders::none(),
     };
     let look = |rules, undecided_bytes, checkpoint: &dyn Fn() -> Result<()>| {
         let limits = PreviewLimits {
@@ -891,11 +898,11 @@ fn the_names_that_a_preview_holds_are_bounded_and_the_count_stays_true() -> Resu
     // The three names in the packages, and the one that a program could have
     // written, each with two bytes more.
     let needed = 30 + 30 + 29 + 32 + 4 * 2;
-    let whole = look(on, needed, &|| Ok(()))?;
+    let whole = look(on.clone(), needed, &|| Ok(()))?;
     assert!(whole.complete);
     assert_eq!(whole.omitted, own);
     assert_eq!(whole.skipped_links, 1);
-    let partial = look(on, needed - 1, &|| Ok(()))?;
+    let partial = look(on.clone(), needed - 1, &|| Ok(()))?;
     assert!(!partial.complete);
     assert!(partial.omitted.files() <= 1 && partial.skipped_links <= 1);
     // With the rule off nothing waits for the end.
@@ -908,7 +915,7 @@ fn the_names_that_a_preview_holds_are_bounded_and_the_count_stays_true() -> Resu
     assert_eq!((off.omitted.files(), off.skipped_links), (4, 2));
     // The walk itself asks as often as without the rule.
     let left = std::cell::Cell::new(calls.get());
-    let abandoned = look(on, needed, &|| {
+    let abandoned = look(on.clone(), needed, &|| {
         ensure!(left.get() > 0, "nobody waits");
         left.set(left.get() - 1);
         Ok(())
@@ -1278,15 +1285,21 @@ fn changing_a_linked_checkout_marker_invalidates_its_tracked_controls() -> Resul
     for submodule in [false, true] {
         let tree = linked_checkout(submodule, true)?;
         let policy = tree.excluding(&["private"]);
-        let controls = Arc::new(ControlSnapshot::capture());
-        let mut matcher = ProtectedIgnore::tracked(&tree.root, Some(&policy), controls.clone())?;
+        let controls = Arc::new(ControlSnapshot::capture(&RememberedFolders::none()));
+        let mut matcher = ProtectedIgnore::tracked(
+            &tree.root,
+            Some(&policy),
+            &RememberedFolders::none(),
+            controls.clone(),
+        )?;
         assert_eq!(
             matcher.decision(Path::new("git-ignored.md"), false)?,
             Decision::Ignore
         );
         let digest = Sha256Digest::from_bytes([9; 32]);
         let baseline = controls.seal_complete(digest, digest)?;
-        ControlSnapshot::revalidate(baseline.clone())?.revalidate_inputs()?;
+        ControlSnapshot::revalidate(baseline.clone(), &RememberedFolders::none())?
+            .revalidate_inputs()?;
         let checkout = tree.root.parent().context("checkout root")?;
         let git = fixture_git(
             tree._temp.path(),
@@ -1296,16 +1309,20 @@ fn changing_a_linked_checkout_marker_invalidates_its_tracked_controls() -> Resul
         let exclude = Path::new(git.trim()).join("info/exclude");
         let original = fs::read(&exclude)?;
         fs::write(&exclude, "different.md\n")?;
-        let stale = Arc::new(ControlSnapshot::revalidate(baseline.clone())?);
-        let error = ProtectedIgnore::tracked(&tree.root, Some(&policy), stale)
-            .err()
-            .context("changed linked exclude accepted")?;
+        let stale = Arc::new(ControlSnapshot::revalidate(
+            baseline.clone(),
+            &RememberedFolders::none(),
+        )?);
+        let error =
+            ProtectedIgnore::tracked(&tree.root, Some(&policy), &RememberedFolders::none(), stale)
+                .err()
+                .context("changed linked exclude accepted")?;
         assert_git_failure(&error, crate::GitReferenceFailure::Unreadable);
         assert!(error.is::<ControlDrift>(), "{error:#}");
         fs::write(&exclude, original)?;
         let marker = tree.root.parent().context("checkout root")?.join(".git");
         fs::write(marker, "gitdir: ../unavailable\n")?;
-        let error = ControlSnapshot::revalidate(baseline)?
+        let error = ControlSnapshot::revalidate(baseline, &RememberedFolders::none())?
             .revalidate_inputs()
             .unwrap_err();
         assert!(error.is::<ControlDrift>(), "{error:#}");
@@ -1634,10 +1651,13 @@ fn valid_nested_worktree_stays_withheld_by_the_enclosing_restricted_walk() -> Re
         scanned.skipped,
         [("source".into(), "ignore_rules_unavailable".into())]
     );
-    let controls = std::sync::Arc::new(crate::control_snapshot::ControlSnapshot::capture());
+    let controls = std::sync::Arc::new(crate::control_snapshot::ControlSnapshot::capture(
+        &RememberedFolders::none(),
+    ));
     let mut tracked = crate::policy_ignore::ProtectedIgnore::tracked(
         &tree.root,
         Some(&tree.excluding(&["private"])),
+        &RememberedFolders::none(),
         controls,
     )?;
     assert!(
@@ -1656,6 +1676,7 @@ fn no_exclusion_does_not_apply_shared_linked_rules() -> Result<()> {
         let protected = crate::policy_ignore::ProtectedIgnore::new(
             &tree.root,
             Some(&unrestricted),
+            &RememberedFolders::none(),
             &crate::file_checks::Environment::native(),
         );
         assert!(

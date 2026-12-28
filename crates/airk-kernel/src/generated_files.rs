@@ -39,6 +39,7 @@ impl Kernel {
         Ok(SourceRules {
             policy,
             generated_files: self.generated_files_default()?,
+            remembered: self.remembered_folders(),
         })
     }
 

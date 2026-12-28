@@ -62,6 +62,7 @@ async fn a_draft_is_answered_unchanged_beside_its_counts() -> Result<()> {
             Sha256Digest::from_bytes([4; 32]),
         )?,
         likely_omitted: None,
+        untracked_folders: Vec::new(),
     };
     let before = serde_json::to_value(&response)?;
     assert!(before.get("likely_omitted").is_none());
@@ -132,7 +133,7 @@ async fn a_change_is_measured_only_after_the_registry_accepted_it() -> Result<()
     let refused = || ControlResponse::Failure {
         code: "catalog_preview_changed".into(),
     };
-    let answer = measure_policy(refused(), reviewed.clone(), nobody).await;
+    let answer = measure_policy(refused(), reviewed.clone(), Default::default(), nobody).await;
     assert!(
         matches!(answer, ControlResponse::Failure { code } if code == "catalog_preview_changed")
     );
@@ -141,13 +142,13 @@ async fn a_change_is_measured_only_after_the_registry_accepted_it() -> Result<()
         size_check: SizeCheck::Unavailable {},
         generated_files: None,
     };
-    let answer = measure_policy(accepted(), None, nobody).await;
+    let answer = measure_policy(accepted(), None, Default::default(), nobody).await;
     assert!(matches!(
         answer,
         ControlResponse::CatalogPolicyMeasured { .. }
     ));
     let asked = std::cell::Cell::new(false);
-    let answer = measure_policy(accepted(), reviewed, |method| {
+    let answer = measure_policy(accepted(), reviewed, Default::default(), |method| {
         asked.set(matches!(
             method,
             ControlMethod::CatalogDetail {

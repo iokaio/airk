@@ -19,9 +19,17 @@ use std::time::Duration;
 /// How long an unknown epoch outcome is retried, as the CLI did.
 const EPOCH_BUDGET: Duration = Duration::from_secs(15);
 
+/// The service no longer knows what a review saw.
+pub(crate) const REVIEW_EXPIRED: &str =
+    "This review is too old, so nothing was changed. Review the change again.";
+
 /// What to do about a change that needs its own review.
 pub fn refusal_guidance(code: &str) -> Option<&'static str> {
     Some(match code {
+        "change_review_expired" => REVIEW_EXPIRED,
+        "excluded_folder_changed" => {
+            "This folder changed after you opened the review. Nothing changed in AIRK. Choose the folder again."
+        }
         "source_change_review_required" => {
             "This change to a folder needs a review. Use 'airk folder edit' or 'airk folder remove', or make the change in AIRK Management."
         }

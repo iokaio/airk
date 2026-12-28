@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic source bytes only. No config archives or writer consumers exist.
 use airk_core::{Snapshot, identity::Sha256Digest, verification::SourceCheckState};
+use airk_ingest::remembered_folders::RememberedFolders;
 use airk_ingest::{inventory, source_scope::SelectedSourcePolicy};
 use anyhow::Result;
 use sha2::{Digest, Sha256};
@@ -140,7 +141,14 @@ fn retained_archive_protected_administrative_capture_refuses_even_when_caller_au
 -> Result<()> {
     let f = Fixture::new()?;
     assert!(
-        airk_ingest::capture_input(&f.archive.join("before.rs"), 4096, false, &|_| Ok(())).is_err()
+        airk_ingest::capture_input(
+            &f.archive.join("before.rs"),
+            4096,
+            false,
+            &RememberedFolders::none(),
+            &|_| Ok(())
+        )
+        .is_err()
     );
     // Generic explicit administrative input keeps its existing authority outside
     // this archive subtree, including unrelated legacy .airk assets.
@@ -148,7 +156,14 @@ fn retained_archive_protected_administrative_capture_refuses_even_when_caller_au
     let legacy = f.base.join(".airk/models/explicit.txt");
     fs::write(&legacy, b"explicit legacy input")?;
     assert_eq!(
-        airk_ingest::capture_input(&legacy, 4096, false, &|_| Ok(()))?.1,
+        airk_ingest::capture_input(
+            &legacy,
+            4096,
+            false,
+            &RememberedFolders::none(),
+            &|_| Ok(())
+        )?
+        .1,
         b"explicit legacy input"
     );
     Ok(())
@@ -157,8 +172,24 @@ fn retained_archive_protected_administrative_capture_refuses_even_when_caller_au
 #[test]
 fn retained_archive_direct_protected_path_read_refuses() -> Result<()> {
     let f = Fixture::new()?;
-    assert!(airk_ingest::read_protected_path(&f.archive.join("before.rs"), 4096, false).is_err());
-    assert!(!airk_ingest::read_protected_path(&f.base.join("visible.rs"), 4096, false)?.is_empty());
+    assert!(
+        airk_ingest::read_protected_path(
+            &f.archive.join("before.rs"),
+            4096,
+            false,
+            &RememberedFolders::none()
+        )
+        .is_err()
+    );
+    assert!(
+        !airk_ingest::read_protected_path(
+            &f.base.join("visible.rs"),
+            4096,
+            false,
+            &RememberedFolders::none()
+        )?
+        .is_empty()
+    );
     Ok(())
 }
 
@@ -170,6 +201,7 @@ fn retained_archive_saved_source_verification_refuses_without_reading_or_hashing
     let check = airk_ingest::verify_saved_source(
         &f.archive,
         Path::new("before.rs"),
+        &RememberedFolders::none(),
         expected,
         4096,
         Instant::now() + Duration::from_secs(5),
@@ -209,7 +241,14 @@ fn retained_archive_canonical_alias_capture_cannot_hide_private_ancestry() -> Re
     let alias = f.base.join("ordinary-alias");
     std::os::unix::fs::symlink(&f.archive, &alias)?;
     assert!(
-        airk_ingest::capture_input(&alias.join("before.rs"), 4096, false, &|_| Ok(())).is_err()
+        airk_ingest::capture_input(
+            &alias.join("before.rs"),
+            4096,
+            false,
+            &RememberedFolders::none(),
+            &|_| Ok(())
+        )
+        .is_err()
     );
     Ok(())
 }
@@ -220,11 +259,13 @@ fn retained_archive_fixed_artifact_roles_refuse_all_direct_capture_routes() -> R
     for role in ["before", "prepared", "receipt.json"] {
         let path = f.archive.join(role);
         assert!(
-            airk_ingest::capture_input(&path, 4096, false, &|_| Ok(())).is_err(),
+            airk_ingest::capture_input(&path, 4096, false, &RememberedFolders::none(), &|_| Ok(()))
+                .is_err(),
             "capture {role}"
         );
         assert!(
-            airk_ingest::read_protected_path(&path, 4096, false).is_err(),
+            airk_ingest::read_protected_path(&path, 4096, false, &RememberedFolders::none())
+                .is_err(),
             "protected {role}"
         );
         assert!(
@@ -235,6 +276,7 @@ fn retained_archive_fixed_artifact_roles_refuse_all_direct_capture_routes() -> R
         let check = airk_ingest::verify_saved_source(
             &f.archive,
             Path::new(role),
+            &RememberedFolders::none(),
             expected,
             4096,
             Instant::now() + Duration::from_secs(5),
@@ -252,10 +294,16 @@ fn retained_archive_protected_capture_keeps_authorization_before_resolution() ->
     let f = Fixture::new()?;
     let mut observed = false;
     let authorization = std::cell::Cell::new(false);
-    let result = airk_ingest::capture_input(&f.archive.join("prepared"), 4096, false, &|_| {
-        authorization.set(true);
-        anyhow::bail!("independent authority refusal")
-    });
+    let result = airk_ingest::capture_input(
+        &f.archive.join("prepared"),
+        4096,
+        false,
+        &RememberedFolders::none(),
+        &|_| {
+            authorization.set(true);
+            anyhow::bail!("independent authority refusal")
+        },
+    );
     if let Err(error) = result {
         observed = error.to_string() == "independent authority refusal";
     }
@@ -283,11 +331,20 @@ fn retained_archive_windows_native_dot_alias_is_excluded_after_metadata_resoluti
         f.archive,
         "observe an actual Win32 name alias before the capture test"
     );
-    assert!(airk_ingest::read_protected_path(&alias.join("prepared"), 4096, false).is_err());
+    assert!(
+        airk_ingest::read_protected_path(
+            &alias.join("prepared"),
+            4096,
+            false,
+            &RememberedFolders::none()
+        )
+        .is_err()
+    );
     let expected = Sha256Digest::from_bytes(Sha256::digest(CONTENT).into());
     let check = airk_ingest::verify_saved_source(
         &alias,
         Path::new("prepared"),
+        &RememberedFolders::none(),
         expected,
         4096,
         Instant::now() + Duration::from_secs(5),

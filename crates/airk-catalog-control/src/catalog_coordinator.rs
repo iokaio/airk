@@ -169,6 +169,9 @@ pub struct CatalogCoordinator<C: CatalogControl> {
     /// was admitted with. Its commit can come in a later turn, and that turn
     /// looks at no directory.
     look: Option<(CatalogRequest, Look)>,
+    /// The accepted exclusion of a folder, with what its review saw. The commit
+    /// remembers exactly this folder, also if it has another name by then.
+    excluded: Option<(Incarnation, crate::reviewed_folders::Seen)>,
     /// Source policy fences that no durable fence owns, with the operation of
     /// each. They are released once that operation is no longer pending.
     unowned_policy_fences: Vec<(ProjectBinding, Incarnation)>,
@@ -262,6 +265,7 @@ impl<C: CatalogControl> CatalogCoordinator<C> {
             cleanup: None,
             receipt_reconciliation_pending: false,
             look: None,
+            excluded: None,
             unowned_policy_fences: Vec::new(),
             own: None,
             repeatable: Vec::new(),
@@ -509,6 +513,16 @@ impl<C: CatalogControl> CatalogCoordinator<C> {
                 self.repeatable.retain(|id| *id != operation);
             }
         }
+        // Without what its review saw, an exclusion is refused before anything is
+        // closed for it.
+        let reviewed = match pending {
+            Some(_) => None,
+            None => self
+                .gate
+                .reviewed_folders()
+                .reviewed(request)
+                .map_err(|error| error.context(CatalogApplyRejectedNoEffects))?,
+        };
         let mut plan = match (&pending, self.gate.matching_plan(request)?) {
             (_, Some(plan)) => plan,
             (Some(intent), None) => self.gate.restore_pending_fence(intent)?,
@@ -529,6 +543,26 @@ impl<C: CatalogControl> CatalogCoordinator<C> {
             }
         }
         before_prepare();
+        if let Some(reviewed) = reviewed {
+            let now = self.gate.reviewed_folders().look(request).and_then(|now| {
+                ensure!(
+                    now.as_ref() == Some(&reviewed),
+                    crate::reviewed_folders::ExcludedFolderChanged
+                );
+                Ok(())
+            });
+            if let Err(error) = now {
+                self.reopen_unprepared(registry, request)?;
+                self.gate
+                    .forget_unprepared(catalog_operation_id(request.caller, &request.key)?)?;
+                let _ = self.release_unowned_policy_fences();
+                return Err(error.context(CatalogApplyRejectedNoEffects));
+            }
+            self.excluded = Some((
+                catalog_operation_id(request.caller, &request.key)?,
+                reviewed,
+            ));
+        }
         let prepared = registry.catalog_prepare_fence(request, preview_digest, &plan.durable);
         if prepared.is_ok() {
             let saved = catalog_operation_id(request.caller, &request.key)?;
@@ -618,6 +652,18 @@ impl<C: CatalogControl> CatalogCoordinator<C> {
             intent.prepared_digest,
             &confirmations,
         )?;
+        registry.see_new_folders(match &self.excluded {
+            Some((operation, seen)) if *operation == intent.operation_id => seen.clone(),
+            _ => {
+                // A service that starts takes such a change back, so this one
+                // accepted it itself.
+                ensure!(
+                    request.operation.followed_folders().is_none(),
+                    "an accepted exclusion lost its folder"
+                );
+                Vec::new()
+            }
+        });
         let receipt =
             registry.catalog_apply_fenced(request, preview_digest, intent.prepared_digest)?;
         self.gate.finish_commit(
@@ -921,7 +967,8 @@ impl<C: CatalogControl> CatalogCoordinator<C> {
     /// Startup calls this before publishing native admission. No old worker is
     /// considered gone just because this process lacks its child pipe.
     ///
-    /// A prepared change that lets agents read a folder is taken back instead:
+    /// A prepared change that lets agents read a folder, or that excludes one, is
+    /// taken back instead:
     /// see [`ServiceRegistry::catalog_withdraw_fence`]. Its receipt then says that
     /// nothing was saved, and the owner reviews it again.
     pub fn restore_pending(
@@ -931,7 +978,9 @@ impl<C: CatalogControl> CatalogCoordinator<C> {
         let Some(intent) = registry.catalog_pending_fence()? else {
             return Ok(None);
         };
-        if intent.request.operation.enables_agents().is_some() {
+        if intent.request.operation.enables_agents().is_some()
+            || intent.request.operation.followed_folders().is_some()
+        {
             registry.catalog_withdraw_fence(&intent)?;
             return Ok(None);
         }

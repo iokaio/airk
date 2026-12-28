@@ -129,6 +129,9 @@ fn pinned_inputs_refuse_late_leaf_and_directory_redirects() -> Result<()> {
         fs::create_dir(directory)?;
         fs::write(directory.join("selection.json"), b"{}")?;
     }
+    use airk_kernel::{
+        remembered_folders::RememberedFolders, service_configuration::verified_input,
+    };
     let prepared =
         airk_kernel::service_configuration::prepare_input(&allowed.join("selection.json"), 16_384)?;
     fs::remove_file(allowed.join("selection.json"))?;
@@ -136,10 +139,10 @@ fn pinned_inputs_refuse_late_leaf_and_directory_redirects() -> Result<()> {
         denied.join("selection.json"),
         allowed.join("selection.json"),
     )?;
-    assert!(airk_kernel::service_configuration::verified_input(&prepared, 16_384).is_err());
+    assert!(verified_input(&prepared, 16_384, &RememberedFolders::none()).is_err());
     fs::remove_file(allowed.join("selection.json"))?;
     fs::rename(&allowed, root.join("retained-allowed"))?;
     symlink(&denied, &allowed)?;
-    assert!(airk_kernel::service_configuration::verified_input(&prepared, 16_384).is_err());
+    assert!(verified_input(&prepared, 16_384, &RememberedFolders::none()).is_err());
     Ok(())
 }

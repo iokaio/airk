@@ -2,13 +2,11 @@
 //! Explicit selected-index source recovery. This is a bounded native metadata
 //! receipt scan, not an indexed lookup or work performed for retrieval/startup.
 use super::{
-    super::{is_whole_receipt, receipt_body},
+    super::{is_whole_receipt, receipt_body, setup::SavedSetup},
     *,
 };
 use airk_core::{
-    catalog_fences::FenceIntent,
-    catalog_setup::{IndexSetupReceipt, SetupStage},
-    index_catalog::SourceImportState,
+    catalog_fences::FenceIntent, catalog_setup::SetupStage, index_catalog::SourceImportState,
 };
 
 pub(super) fn source_observation(
@@ -139,8 +137,7 @@ impl ServiceRegistry {
                     }
                 }
                 "catalog_index_setup" => {
-                    let receipt: IndexSetupReceipt = serde_json::from_slice(&bytes)?;
-                    receipt.validate()?;
+                    let receipt = SavedSetup::decode(&bytes)?.receipt;
                     ensure!(
                         receipt.operation_id.to_string() == operation
                             && receipt.stage.as_str() == stage

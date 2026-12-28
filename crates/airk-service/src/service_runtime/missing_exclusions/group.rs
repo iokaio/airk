@@ -143,6 +143,7 @@ async fn observe(
     while work.join_next().await.is_some() {}
     collect_findings(
         total.saturating_sub(present),
+        MAX_MISSING_EXCLUSION_PATHS,
         room,
         std::iter::from_fn(|| heard.try_recv().ok()),
     )

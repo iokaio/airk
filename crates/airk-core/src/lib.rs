@@ -66,6 +66,7 @@ mod read_limits;
 pub mod read_scope;
 pub mod readiness;
 pub mod references;
+pub mod remembered_folders;
 pub mod reply;
 pub mod repository_boundaries;
 pub mod result_page;

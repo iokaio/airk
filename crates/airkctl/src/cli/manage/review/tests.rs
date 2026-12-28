@@ -5,7 +5,10 @@ use super::super::{
 };
 use super::*;
 use airk_core::{
-    catalog_setup::{IndexSetupRequest, IndexSetupSelection, SetupSource, SetupStorageAction},
+    catalog_setup::{
+        IndexSetupRequest, IndexSetupSelection, SetupExclusion, SetupExclusionSelection,
+        SetupSource, SetupStorageAction, UntrackedSetupFolder,
+    },
     group_rules::RuleMode,
     service::ProjectRegistration,
     size_exclusions::SourceSize,
@@ -571,7 +574,7 @@ fn an_exclusion_shows_its_root_its_path_and_its_reach() {
             library.revision,
         )
         .unwrap();
-        proposal(&native, &reviewed.preview, &library, None, None).unwrap()
+        proposal(&native, &reviewed, &library, None, None).unwrap()
     };
     assert_eq!(
         shown(DOCS_ROOT, PathScope::Exact),
@@ -579,6 +582,7 @@ fn an_exclusion_shows_its_root_its_path_and_its_reach() {
             "Leave one file out of folder Docs and delete what AIRK indexed there. Your files stay.\n\
              \x20 Source root: /source/{DOCS_ROOT}\n\
              \x20 Path: old (this file only)\n\
+             \x20 If you rename this file, AIRK may index it again. Exclude its new path.\n\
              \x20 Reads that are running may stop.\n"
         )
     );
@@ -591,6 +595,160 @@ fn an_exclusion_shows_its_root_its_path_and_its_reach() {
              \x20 Reads that are running may stop.\n"
         )
     );
+}
+
+/// `airk folder edit Docs --exclude old`, or `old/` for a folder.
+fn exclude(native: &Library, step: Step, kind: PathScope) -> (Outcome, String) {
+    let change = Change {
+        command: "folder edit",
+        typed: json!({"folder": "Docs", "exclude": "old"}),
+    };
+    if matches!(step, Step::Preview) {
+        // The state of the index decides only whether its size is measured.
+        native.push("index_status", failure("registry_unavailable"));
+    }
+    let mut shown = Vec::new();
+    let outcome = catalog(
+        native,
+        &change,
+        step,
+        &mut Terminal {
+            input: &mut "y\n".as_bytes(),
+            output: &mut shown,
+        },
+        |library, _| {
+            Ok(Edit::Source(
+                library.folder("Docs")?.id,
+                SourceMutationSelection::TrimPath {
+                    source_root_id: DOCS_ROOT.parse().unwrap(),
+                    kind,
+                    path: "old".into(),
+                },
+            ))
+        },
+    );
+    (outcome, String::from_utf8(shown).unwrap())
+}
+
+/// The owner approved this sentence for every folder that AIRK cannot follow.
+const CANNOT_TRACK: &str =
+    "AIRK can’t track this folder if you rename or move it. If you do, exclude its new path.";
+
+/// The review says what a rename means for this folder on this drive, also in
+/// JSON. A service that says nothing gets no sentence.
+#[test]
+fn an_exclusion_of_a_folder_says_what_a_rename_means() {
+    for (tracking, name, sentence) in [
+        (
+            FolderTracking::Tracked,
+            "tracked",
+            "If you rename this folder or move it inside Docs, it stays excluded.",
+        ),
+        (
+            FolderTracking::NotThere,
+            "not_there",
+            "This folder doesn’t exist yet. AIRK excludes this path and will remember the folder when it first finds it here.",
+        ),
+        (
+            FolderTracking::NoCreationTime,
+            "no_creation_time",
+            CANNOT_TRACK,
+        ),
+    ] {
+        let native = Library::new();
+        native.tracking.set(Some(tracking));
+        let shown = exclude(&native, Step::Preview, PathScope::Subtree)
+            .0
+            .unwrap();
+        assert!(
+            shown.text.contains(&format!("  {sentence}\n")),
+            "{}",
+            shown.text
+        );
+        assert_eq!(data(Ok(shown))["folder_tracking"], name);
+    }
+    let shown = exclude(&Library::new(), Step::Preview, PathScope::Subtree)
+        .0
+        .unwrap();
+    assert!(!shown.text.contains("rename"), "{}", shown.text);
+    assert!(data(Ok(shown)).get("folder_tracking").is_none());
+}
+
+/// The service keeps in memory which folder a review saw. After a restart the ID
+/// is refused, although the service answers the same review again: the folder of
+/// now may be another one. Asking again does not help.
+#[test]
+fn an_exclusion_needs_a_new_review_after_a_restart_of_the_service() {
+    let native = Library::new();
+    native.tracking.set(Some(FolderTracking::Tracked));
+    let id = |native: &Library| -> String {
+        let shown = exclude(native, Step::Preview, PathScope::Subtree).0;
+        data(shown)["request_id"].as_str().unwrap().to_owned()
+    };
+    let old = id(&native);
+    native.run.set(native.run.get() + 1);
+    for _ in 0..2 {
+        let (outcome, _) = exclude(&native, apply_step(&old, Some("Docs")), PathScope::Subtree);
+        assert_eq!(
+            refusal_of(outcome),
+            (ExitClass::Refused, "change_review_expired".into())
+        );
+    }
+    let applies = |native: &Library| {
+        let methods = native.methods.borrow();
+        methods
+            .iter()
+            .filter(|name| *name == "catalog_apply")
+            .count()
+    };
+    assert_eq!(applies(&native), 0);
+    let fresh = id(&native);
+    let applied = |id: &str| exclude(&native, apply_step(id, Some("Docs")), PathScope::Subtree).0;
+    let first = data(applied(&fresh));
+    // An applied change stays answered, whatever the service run is.
+    native.run.set(native.run.get() + 1);
+    assert_eq!(data(applied(&fresh)), first);
+    assert_eq!(applies(&native), 1);
+}
+
+/// Other changes do not depend on what the service remembers.
+#[test]
+fn a_rename_is_still_applied_after_a_restart_of_the_service() {
+    let native = Library::new();
+    let id = preview(&native);
+    native.run.set(native.run.get() + 1);
+    let (outcome, _) = edit(&native, &rename("Papers"), apply_step(&id, None), "");
+    assert!(outcome.is_ok());
+    assert!(!native.methods.borrow().contains(&"health".to_owned()));
+}
+
+#[test]
+fn a_changed_or_lost_review_says_what_to_do() {
+    for (code, text) in [
+        (
+            "excluded_folder_changed",
+            "This folder changed after you opened the review. Nothing changed in AIRK. Choose the folder again.",
+        ),
+        (
+            "change_review_expired",
+            "This review is too old, so nothing was changed. Review the change again.",
+        ),
+    ] {
+        let native = Library::new().script("catalog_apply", [failure(code)]);
+        let id = data(exclude(&native, Step::Preview, PathScope::Subtree).0)["request_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let refused = exclude(&native, apply_step(&id, Some("Docs")), PathScope::Subtree)
+            .0
+            .err()
+            .unwrap();
+        assert_eq!(refused.class, ExitClass::Refused);
+        assert_eq!(
+            (&refused.error.code[..], &refused.error.message[..]),
+            (code, text)
+        );
+    }
 }
 
 #[test]
@@ -817,6 +975,7 @@ fn add_folder(native: &Library, step: Step, watch: bool) -> (Outcome, Option<Ind
                     request_digest: draft.request.identity().unwrap(),
                     draft: draft.clone(),
                     likely_omitted: None,
+                    untracked_folders: Vec::new(),
                 }),
             );
             if !applying {
@@ -838,6 +997,69 @@ fn add_folder(native: &Library, step: Step, watch: bool) -> (Outcome, Option<Ind
         },
     );
     (outcome, asked.into_inner())
+}
+
+/// The first exclusions of a new folder are bound to the run of the service in
+/// the same way. Without exclusions a restart does not matter.
+#[test]
+fn a_new_folder_with_exclusions_needs_a_new_review_after_a_restart() {
+    for excluded in [true, false] {
+        let native = Library::new();
+        let run = |step| {
+            let change = Change {
+                command: "folder add",
+                typed: json!({"path": absolute("work"), "name": "Work"}),
+            };
+            setup(
+                &native,
+                &change,
+                step,
+                &mut Terminal {
+                    input: &mut std::io::empty(),
+                    output: &mut Vec::new(),
+                },
+                |key, revision| {
+                    let mut selection = select(key, revision);
+                    if excluded {
+                        selection.exclusions = vec![SetupExclusionSelection {
+                            root: None,
+                            kind: PathScope::Subtree,
+                            path: "old".into(),
+                        }];
+                    }
+                    let draft = rebuilt(&selection, true);
+                    native.push(
+                        "catalog_index_setup_draft",
+                        Ok(ControlResponse::CatalogIndexSetupDraft {
+                            request_digest: draft.request.identity().unwrap(),
+                            draft,
+                            likely_omitted: None,
+                            untracked_folders: Vec::new(),
+                        }),
+                    );
+                    native.push("catalog_index_setup_measure", lost());
+                    Ok(SetupChange {
+                        automatic_collection: false,
+                        method: ControlMethod::CatalogIndexSetupDraft { selection },
+                        from: None,
+                    })
+                },
+            )
+        };
+        let id = data(run(Step::Preview))["request_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        native.run.set(native.run.get() + 1);
+        let outcome = run(apply_step(&id, None));
+        if excluded {
+            assert_eq!(refusal_of(outcome).1, "change_review_expired");
+            let methods = native.methods.borrow();
+            assert!(!methods.contains(&"catalog_index_setup_apply".to_owned()));
+        } else {
+            assert!(outcome.is_ok());
+        }
+    }
 }
 
 /// A new folder is reviewed the same way, and the apply sends the draft that
@@ -919,6 +1141,7 @@ impl Native for Storage {
                 None => ControlResponse::CatalogIndexSetupDraft {
                     request_digest: draft.request.identity().unwrap(),
                     draft,
+                    untracked_folders: Vec::new(),
                     likely_omitted: None,
                 },
             });
@@ -1348,9 +1571,9 @@ fn setup_proposal_names_overlapping_added_folders() {
     };
     let same = setup_proposal(
         &make(r"D:/Long Folder/Trip/"),
-        None,
-        None,
+        SetupLocation::default(),
         &existing,
+        &[],
         None,
         None,
         Shell::Posix,
@@ -1361,9 +1584,9 @@ fn setup_proposal_names_overlapping_added_folders() {
     );
     let case_different = setup_proposal(
         &make(r"d:/long folder/trip/"),
-        None,
-        None,
+        SetupLocation::default(),
         &existing,
+        &[],
         None,
         None,
         Shell::Posix,
@@ -1374,9 +1597,9 @@ fn setup_proposal_names_overlapping_added_folders() {
     );
     let parent = setup_proposal(
         &make(r"D:\Long Folder"),
-        None,
-        None,
+        SetupLocation::default(),
         &existing,
+        &[],
         None,
         None,
         Shell::Posix,
@@ -1389,9 +1612,9 @@ fn setup_proposal_names_overlapping_added_folders() {
     );
     let child = setup_proposal(
         &make(r"D:\Long Folder\Trip\notes"),
-        None,
-        None,
+        SetupLocation::default(),
         &existing,
+        &[],
         None,
         None,
         Shell::Posix,
@@ -1402,9 +1625,9 @@ fn setup_proposal_names_overlapping_added_folders() {
     );
     let separate = setup_proposal(
         &make(r"D:\Other"),
-        None,
-        None,
+        SetupLocation::default(),
         &existing,
+        &[],
         None,
         None,
         Shell::Posix,
@@ -1414,8 +1637,8 @@ fn setup_proposal_names_overlapping_added_folders() {
     // F7-B3-9: `airk folder add` prints likely left-out files and skipped links.
     let with_links = setup_proposal(
         &make(r"D:\Other"),
-        None,
-        None,
+        SetupLocation::default(),
+        &[],
         &[],
         Some(&LikelyOmissions::Complete {
             files: 4,
@@ -1441,8 +1664,8 @@ fn setup_proposal_names_overlapping_added_folders() {
     );
     let zero_with_one_link = setup_proposal(
         &make(r"D:\Other"),
-        None,
-        None,
+        SetupLocation::default(),
+        &[],
         &[],
         Some(&LikelyOmissions::Complete {
             files: 0,
@@ -1627,11 +1850,14 @@ fn a_replacement_is_measured_and_applied_in_one_step() {
         )
     );
     assert_eq!(native.count("catalog_apply"), 1);
-    // A measurement that failed says so, and the review stands.
+    // A measurement that failed says so, and the review stands. What a rename
+    // means for the only folder is said beside a file too.
     native.push("catalog_policy_measure", lost());
+    native.tracking.set(Some(FolderTracking::NoCreationTime));
     let (previewed, _) = exclusions(&native, Step::Preview, replacement(), "");
     let text = previewed.unwrap().text;
     assert!(text.contains("could not measure this folder"), "{text}");
+    assert!(text.contains(&format!("  {CANNOT_TRACK}\n")), "{text}");
 }
 
 /// A path inside a folder that AIRK left out is not in the index already. The
@@ -1734,4 +1960,172 @@ fn a_change_after_a_scan_that_stopped_for_the_size_is_measured() {
     let native = Library::new().script("index_status", []);
     preview(&native);
     assert_eq!(native.count("index_status"), 0);
+}
+
+/// With several folders, the sentence stands below each one that AIRK cannot
+/// follow, in the order of the change. A folder of the same path in another source
+/// folder, a file and a path without a folder get none. JSON has the same list.
+/// Nobody reads a path as two lines, and the request ID does not change.
+#[test]
+fn a_replacement_by_several_folders_says_which_ones_airk_cannot_track() {
+    let native = Library::new().left_out_for_size(&[(DOCS_ROOT, "media", 1)]);
+    let rule = format!("deny_{}", "60".repeat(16)).parse().unwrap();
+    let hidden = "a\u{202e}b\n  Left out c";
+    let change = || SourceMutationSelection::ReplaceSizeExclusions {
+        removed: vec![rule],
+        added: vec![
+            atom(SHARED_ROOT, PathScope::Subtree, "old"),
+            atom(DOCS_ROOT, PathScope::Exact, "old"),
+            atom(DOCS_ROOT, PathScope::Subtree, "old"),
+            atom(DOCS_ROOT, PathScope::Subtree, "later"),
+            atom(DOCS_ROOT, PathScope::Subtree, hidden),
+        ],
+    };
+    let previewed = |native: &Library| {
+        native.push("catalog_policy_measure", lost());
+        exclusions(native, Step::Preview, change(), "").0.unwrap()
+    };
+    let printed = |answer: &Answer| printable(&answer.text).into_owned();
+    let plain = previewed(&native);
+    assert!(!printed(&plain).contains("track"), "{}", printed(&plain));
+    let document = data(Ok(plain));
+    assert!(document.get("untracked_folders").is_none(), "{document}");
+
+    let folder = |root: &str, path: &str| Location {
+        index_id: DOCS.parse().unwrap(),
+        source_root_id: root.parse().unwrap(),
+        path: path.into(),
+    };
+    let untracked = vec![folder(SHARED_ROOT, "old"), folder(DOCS_ROOT, hidden)];
+    native.untracked.replace(untracked.clone());
+    let named = previewed(&native);
+    let below = " and everything below it";
+    assert!(
+        printed(&named).contains(&format!(
+            "  Left out instead:\n    @shared/old{below}\n      {CANNOT_TRACK}\n    old\n    old{below}\n    later{below}\n    a\\u{{202e}}b\\u{{a}}  Left out c{below}\n      {CANNOT_TRACK}\n  AIRK then updates the index.\n"
+        )),
+        "{}",
+        printed(&named)
+    );
+    assert_eq!(
+        data(Ok(named))["untracked_folders"],
+        serde_json::to_value(&untracked).unwrap()
+    );
+    // The list is there before the question, and an apply of the review holds
+    // with or without it.
+    native.push("catalog_policy_measure", lost());
+    let (declined, shown) = exclusions(&native, Step::Ask, change(), "no\n");
+    assert_eq!(refusal_of(declined).1, "review_declined");
+    assert_eq!(shown.matches(CANNOT_TRACK).count(), 2, "{shown}");
+    let id = data(Ok(previewed(&native)))["request_id"].clone();
+    native.untracked.take();
+    let step = apply_step(id.as_str().unwrap(), Some("Docs"));
+    assert!(exclusions(&native, step, change(), "").0.is_ok());
+}
+
+/// The review of a new folder says it in the same way, for one folder too. The
+/// path of another source folder has its name.
+#[test]
+fn a_new_folder_says_which_exclusions_airk_cannot_track() {
+    let shared = absolute("shared");
+    let excluded = |source: &str, kind, path: &str| SetupExclusion {
+        source: source.into(),
+        kind,
+        path: path.into(),
+        size: None,
+    };
+    let folder = |source: &str, path: &str| UntrackedSetupFolder {
+        source: source.into(),
+        path: path.into(),
+    };
+    let work = absolute("work");
+    let several = vec![
+        excluded(&shared, PathScope::Subtree, "old"),
+        excluded(&work, PathScope::Subtree, "later"),
+        excluded(&work, PathScope::Exact, "old"),
+        excluded(&work, PathScope::Subtree, "old"),
+        excluded(&work, PathScope::Subtree, "secret"),
+    ];
+    let below = " and everything below it";
+    for (exclusions, untracked, expected) in [
+        (
+            several[4..].to_vec(),
+            vec![folder(&work, "secret")],
+            format!("  Left out: secret{below}\n    {CANNOT_TRACK}\n"),
+        ),
+        (
+            several.clone(),
+            vec![folder(&shared, "old"), folder(&work, "secret")],
+            format!(
+                "  Left out: @shared/old{below}\n    {CANNOT_TRACK}\n  Left out: later{below}\n  Left out: old\n  Left out: old{below}\n  Left out: secret{below}\n    {CANNOT_TRACK}\n"
+            ),
+        ),
+        (
+            several[3..].to_vec(),
+            vec![],
+            format!("  Left out: old{below}\n  Left out: secret{below}\n"),
+        ),
+    ] {
+        let native = Library::new();
+        let count = untracked.len();
+        let mut said = Vec::new();
+        let mut run = |step, input: &str| {
+            let change = Change {
+                command: "folder add",
+                typed: json!({"path": work, "name": "Work"}),
+            };
+            let terminal = &mut Terminal {
+                input: &mut input.as_bytes(),
+                output: &mut said,
+            };
+            setup(&native, &change, step, terminal, |key, revision| {
+                let selection = select(key, revision);
+                let mut request = rebuilt(&selection, true).request;
+                request.sources.push(SetupSource {
+                    canonical_path: shared.clone(),
+                    aliases: vec!["shared".into()],
+                    owner: false,
+                });
+                request.exclusions = exclusions.clone();
+                let draft = IndexSetupDraft::new(
+                    request,
+                    SetupStorageAction::CreateMissingLeaf,
+                    Sha256Digest::from_bytes([6; 32]),
+                );
+                let draft = draft.unwrap();
+                native.push(
+                    "catalog_index_setup_draft",
+                    Ok(ControlResponse::CatalogIndexSetupDraft {
+                        request_digest: draft.request.identity().unwrap(),
+                        draft,
+                        likely_omitted: None,
+                        untracked_folders: untracked.clone(),
+                    }),
+                );
+                native.push("catalog_index_setup_measure", lost());
+                Ok(SetupChange {
+                    automatic_collection: false,
+                    method: ControlMethod::CatalogIndexSetupDraft { selection },
+                    from: None,
+                })
+            })
+        };
+        let shown = run(Step::Preview, "").unwrap();
+        let start = "  Watching: on\n";
+        assert!(
+            shown.text.contains(&format!("{start}{expected}")),
+            "{}",
+            shown.text
+        );
+        let document = data(Ok(shown));
+        let listed = document.get("untracked_folders").cloned();
+        assert_eq!(
+            listed,
+            (count > 0).then(|| serde_json::to_value(&untracked).unwrap())
+        );
+        assert!(!document["draft"].to_string().contains("untracked"));
+        assert_eq!(refusal_of(run(Step::Ask, "no\n")).1, "review_declined");
+        let said = String::from_utf8(said).unwrap();
+        assert_eq!(said.matches(CANNOT_TRACK).count(), count, "{said}");
+    }
 }

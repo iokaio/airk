@@ -38,6 +38,8 @@ mod combined_reads {
     mod management_help;
     mod management_runtime;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    mod renamed_exclusion;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod ui_review;
 
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]

@@ -135,6 +135,11 @@ pub struct ServiceRegistry {
     connection: Connection,
     /// Answers about registered directories, while a call may not ask for them.
     look: Option<catalog::look::Look>,
+    /// What the exclusion that is accepted next names, read just before.
+    new_folders: Vec<(
+        airk_core::index_catalog::DenyId,
+        catalog::remembered::AtPath,
+    )>,
 }
 
 #[derive(Clone, Copy)]
@@ -690,6 +695,7 @@ impl ServiceRegistry {
             root,
             connection,
             look: None,
+            new_folders: Vec::new(),
         };
         scope::scope_remaining(deadline)?;
         ensure!(
@@ -826,6 +832,7 @@ impl ServiceRegistry {
             root,
             connection,
             look: None,
+            new_folders: Vec::new(),
         };
         ensure!(
             registry.incarnation()? == owner.incarnation,

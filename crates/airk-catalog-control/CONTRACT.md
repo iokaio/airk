@@ -38,6 +38,45 @@ On Windows the native setup pins directory ancestors without following
 reparse points. A symbolic link, junction or folder mount that redirects the
 path uses the existing `index_setup_path_redirected` refusal.
 
+## The reviewed folder of an exclusion
+
+`reviewed_folders::ReviewedFolders` keeps in memory what lay at the path of each
+exclusion that follows its folder ([Decision 210](../../docs/campaigns/workbench-v2/decisions.md)),
+for each request by itself. Apply looks again before it asks a worker to stop, and
+once more right before it saves the change.
+
+| At Apply | Answer |
+| --- | --- |
+| The same folder, or still none | Accepted |
+| Another folder, a file, or none any more | `excluded_folder_changed`, no effects |
+| The service does not know the review, after a restart or behind 256 newer reviews | `change_review_expired`, no effects, also if a folder is there |
+| The request is already applied | The saved receipt, whatever is known of the review |
+| A setup that reserved its storage together with the look of its review | It goes on with the folders of that look. The disk is not asked again |
+| An unfinished setup that has no such look, for example from an earlier version | `change_review_expired`, no further effects |
+
+The review tells its owner what it saw, from that one look. `FolderReview` has
+`tracking` for a change that excludes one folder and `untracked` for one that
+excludes several: the folders that gave `NoCreationTime`, in the order of the
+change. `review_setup` gives the same list for a new index, for any number of
+folders, with the path of the source folder. A path with nothing there, a file and
+an exclusion by size are never listed.
+
+The first review of a request stays. A second look at the same request that finds
+something else is refused, and a review that gave way is not made again under its
+request. The service knows the last 65,536 of those. After a restart it knows none,
+so a client that keeps a request must not ask for its review again: the CLI binds
+its request ID to the run of the service. A change that was prepared but not saved
+before a restart is taken back when the service starts.
+
+An interrupted setup without a look cannot get one, because a later look may see
+another folder. Its owner removes the unfinished folder and adds it again.
+
+Tests: `catalog_coordinator::tests::reviewed_folders`,
+`catalog_index_setup::tests::interrupted`, in `airk-service`
+`service_management::look_tests::unfinished_setup`, in `airk-cli`
+`an_agent_never_finds_what_an_interrupted_setup_excluded` and, in `airkctl`,
+`an_exclusion_needs_a_new_review_after_a_restart_of_the_service`.
+
 ## A change that stops a worker
 
 A change may stop the worker of its index before it commits. That worker is asked

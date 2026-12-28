@@ -453,7 +453,9 @@ impl LocalTools {
                             SettingsView::ExtractionPolicy => {
                                 let policy = serde_json::from_slice(
                                     &airk_kernel::service_configuration::verified_input(
-                                        &input, 131_072,
+                                        &input,
+                                        131_072,
+                                        &kernel.remembered_folders(),
                                     )?,
                                 )?;
                                 serde_json::to_value(kernel.validate_extraction_policy(&policy)?)?
@@ -462,7 +464,9 @@ impl LocalTools {
                                 let limits: airk_kernel::limits::ScanLimits =
                                     serde_json::from_slice(
                                         &airk_kernel::service_configuration::verified_input(
-                                            &input, 65_536,
+                                            &input,
+                                            65_536,
+                                            &kernel.remembered_folders(),
                                         )?,
                                     )?;
                                 limits.validate()?;
@@ -472,7 +476,9 @@ impl LocalTools {
                                 let policy: airk_kernel::storage::QuotaPolicy =
                                     serde_json::from_slice(
                                         &airk_kernel::service_configuration::verified_input(
-                                            &input, 16_384,
+                                            &input,
+                                            16_384,
+                                            &kernel.remembered_folders(),
                                         )?,
                                     )?;
                                 policy.validate()?;

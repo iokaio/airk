@@ -181,7 +181,7 @@ fn native_ancestor_errors_distinguish_a_link_from_temporary_io() {
 fn a_marker_cannot_designate_its_own_checkout_as_git_metadata() -> Result<()> {
     let fixture = tempfile::tempdir()?;
     let root = fixture.path().canonicalize()?;
-    let mut matcher = ProtectedIgnore::local_with_controls(&root, None, None)?;
+    let mut matcher = ProtectedIgnore::local_with_controls(&root, None, &Default::default(), None)?;
     let marker = root.join(".git");
     std::fs::write(&marker, "gitdir: .\n")?;
     std::fs::write(root.join("HEAD"), "ref: refs/heads/main\n")?;

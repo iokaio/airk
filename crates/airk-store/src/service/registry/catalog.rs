@@ -164,6 +164,7 @@ mod descriptions;
 pub(super) mod fixture;
 mod groups;
 pub mod look;
+pub mod remembered;
 mod root_witness;
 pub use operations::GroupExclusionProbe;
 pub use root_witness::{RootLook, exclusion_roots_digest, look_at};

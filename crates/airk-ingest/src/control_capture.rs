@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Control-only native capture. Generic source/admin readers never receive this capability.
+use crate::remembered_folders::RememberedFolders;
 use anyhow::{Result, ensure};
 use std::path::{Path, PathBuf};
 #[cfg(any(test, target_os = "macos"))]
@@ -11,14 +12,24 @@ mod tests;
 
 #[derive(Default)]
 pub(crate) struct Owner {
+    remembered: RememberedFolders,
     #[cfg(target_os = "macos")]
     anchor: std::sync::Mutex<Option<std::sync::Arc<macos::SystemEtc>>>,
     #[cfg(target_os = "macos")]
     failed: std::sync::atomic::AtomicBool,
 }
 impl Owner {
+    pub(crate) fn new(remembered: RememberedFolders) -> Self {
+        Self {
+            remembered,
+            #[cfg(target_os = "macos")]
+            anchor: Default::default(),
+            #[cfg(target_os = "macos")]
+            failed: Default::default(),
+        }
+    }
     pub(crate) fn path(&self, path: &Path) -> Result<ControlPath> {
-        let captured = strict_path(path)?;
+        let captured = strict_path(path, &self.remembered)?;
         #[cfg(target_os = "macos")]
         let captured = ControlPath {
             anchor: self.system_anchor(path)?,
@@ -78,7 +89,7 @@ impl Owner {
     }
 }
 /// Git references do not inherit the fixed macOS system-control alias.
-pub(crate) fn strict_path(path: &Path) -> Result<ControlPath> {
+pub(crate) fn strict_path(path: &Path, remembered: &RememberedFolders) -> Result<ControlPath> {
     ensure!(
         path.is_absolute()
             && path.as_os_str().len() <= 32768
@@ -91,6 +102,7 @@ pub(crate) fn strict_path(path: &Path) -> Result<ControlPath> {
     );
     Ok(ControlPath {
         original: path.to_path_buf(),
+        remembered: remembered.clone(),
         #[cfg(target_os = "macos")]
         anchor: None,
     })
@@ -98,6 +110,8 @@ pub(crate) fn strict_path(path: &Path) -> Result<ControlPath> {
 
 pub(crate) struct ControlPath {
     original: PathBuf,
+    /// The folders whose ignore files are never read.
+    remembered: RememberedFolders,
     #[cfg(target_os = "macos")]
     anchor: Option<std::sync::Arc<macos::SystemEtc>>,
 }
@@ -174,7 +188,7 @@ impl ControlPath {
             anchor.recheck()?;
             return Ok(result);
         }
-        crate::source_read::missing_protected_path(&self.original)
+        crate::source_read::missing_protected_path(&self.original, &self.remembered)
     }
     pub(crate) fn read(&self, limit: usize, remaining: usize) -> Result<Vec<u8>> {
         #[cfg(target_os = "macos")]
@@ -188,6 +202,7 @@ impl ControlPath {
             &self.original,
             limit,
             remaining,
+            &self.remembered,
         )
     }
 }

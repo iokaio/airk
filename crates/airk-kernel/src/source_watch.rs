@@ -8,6 +8,7 @@ use crate::watcher::{
 };
 use airk_core::{
     identity::Sha256Digest,
+    remembered_folders::{RememberedFolder, follows},
     service::{ProjectBinding, ProjectRegistration},
     service_watch::{
         NATIVE_WATCH_PROVES_CONTINUITY, UnreadableDirectory, WatchBackend, WatchContinuity,
@@ -92,6 +93,8 @@ const CATCH_UP: Duration = Duration::from_millis(50);
 
 pub struct Binding {
     pub source_policy: Option<airk_core::source_policy::SourcePolicy>,
+    /// The folders that its exclusions remember, when the binding was made.
+    pub remembered: airk_ingest::remembered_folders::RememberedFolders,
     pub registration: ProjectRegistration,
     pub epoch: u64,
     pub configuration_observed: bool,
@@ -213,6 +216,7 @@ impl Entry {
 }
 struct RootTask {
     policy: Option<airk_core::source_policy::SourcePolicy>,
+    remembered: airk_ingest::remembered_folders::RememberedFolders,
     project: ProjectBinding,
     index: usize,
     root: PathBuf,
@@ -262,6 +266,10 @@ type Refusal = Box<dyn Fn(&Path) -> bool>;
 #[cfg(all(windows, feature = "test-support"))]
 type TestEvents = Arc<std::sync::Mutex<Box<dyn FnMut(&notify::Event) + Send>>>;
 
+/// Reads which folders the exclusions of these indexes remember now, in their
+/// order. A scan can learn one at any time, and nothing else tells the watcher.
+pub type ReadRemembered = Box<dyn Fn(&[ProjectBinding]) -> Result<Vec<Vec<RememberedFolder>>>>;
+
 pub struct SourceWatcher {
     entries: BTreeMap<ProjectBinding, Entry>,
     weight: usize,
@@ -307,6 +315,7 @@ pub struct SourceWatcher {
     observations: BTreeMap<ProjectBinding, Observation>,
     force_rebind: bool,
     clock: Box<dyn Fn() -> Instant>,
+    read_remembered: Option<ReadRemembered>,
     /// Counts breaks and new directories, to order them against walks.
     breaks: u64,
     /// Numbers of the last unbroken watch and the last change notice. Neither
@@ -346,6 +355,7 @@ impl SourceWatcher {
             notice_after: None,
             watched: BTreeSet::new(),
             retry_after: BTreeMap::new(),
+            read_remembered: None,
             #[cfg(test)]
             refuse: None,
             #[cfg(all(test, windows))]
@@ -564,6 +574,47 @@ impl SourceWatcher {
     /// End the adapter that `retire_adapter` kept. This can block for seconds.
     pub fn end_retired(&mut self) {
         drop(self.retiring.take());
+    }
+    /// Ask `read` which folders are excluded in each turn that walks.
+    pub fn read_remembered_with(&mut self, read: ReadRemembered) {
+        self.read_remembered = Some(read);
+    }
+    /// Whether the walks know every folder that an exclusion remembers. No walk
+    /// starts or goes on without that, or it could look into an excluded folder
+    /// that was renamed.
+    fn knows_remembered(&mut self, now: Instant) -> bool {
+        let Some(read) = &self.read_remembered else {
+            return true;
+        };
+        let excluding: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| {
+                let policy = entry.binding.source_policy.as_ref();
+                policy.is_some_and(|policy| policy.denies.iter().any(follows))
+            })
+            .map(|(project, _)| *project)
+            .collect();
+        if excluding.is_empty() {
+            return true;
+        }
+        let lists = match read(&excluding) {
+            Ok(lists) if lists.len() == excluding.len() => lists,
+            _ => return false,
+        };
+        for (project, saved) in excluding.iter().zip(lists) {
+            let Some(entry) = self.entries.get_mut(project) else {
+                continue;
+            };
+            let binding = &mut entry.binding;
+            let later = crate::remembered_folders::known(binding.source_policy.as_ref(), &saved);
+            if !binding.remembered.renew(&later) {
+                binding.remembered = later;
+                self.plan = None;
+                self.refresh = long_ago(now);
+            }
+        }
+        true
     }
     /// Withdraw source authority before native policy changes or requalification.
     /// Repeated fences for an already absent binding do not disrupt other roots.
@@ -903,6 +954,13 @@ impl SourceWatcher {
                 entry.closed = entry.closing.take().or(entry.closed);
             }
         }
+        let walks = match &self.plan {
+            Some(plan) => !plan.publishing,
+            None => now.duration_since(self.refresh) >= Duration::from_secs(10),
+        };
+        if walks && !self.knows_remembered(now) {
+            return Ok(());
+        }
         if self.plan.is_none() && now.duration_since(self.refresh) >= Duration::from_secs(10) {
             self.refresh = now;
             if self.watcher.is_none() {
@@ -919,6 +977,7 @@ impl SourceWatcher {
                     for (index, root) in entry.binding.roots().enumerate() {
                         tasks.push_back(RootTask {
                             policy: entry.binding.source_policy.clone(),
+                            remembered: entry.binding.remembered.clone(),
                             project: *project,
                             index,
                             root: PathBuf::from(root),
@@ -1393,6 +1452,7 @@ impl Plan {
                 let ignores = match airk_ingest::source_scope::DirectoryIgnore::with_source_policy(
                     &root,
                     task.policy.as_ref(),
+                    &task.remembered,
                 ) {
                     Ok(ignores) => ignores,
                     Err(_) => {
@@ -1440,10 +1500,11 @@ impl Plan {
                         if !relevant(&path, &walk.task.root, &walk.task.data) {
                             continue;
                         }
+                        let is_directory = entry.file_type().is_ok_and(|kind| kind.is_dir());
                         // This is a potential directory: ignored subtrees do not
                         // need even child type metadata. Its parent was admitted
                         // before the matcher can load that parent's rules.
-                        match walk.ignores.ignored(&path) {
+                        match walk.ignores.stays_out(&path, is_directory) {
                             Ok(true) => continue,
                             Ok(false) => (),
                             Err(_) => {

@@ -318,14 +318,14 @@ airk folder edit Exporter --exclude docs/drafts/
 ```
 
 - Give a path inside the folder and use `/` between its parts. A slash at the end names a subfolder with everything in it.
-- An exclusion follows the path you selected. If you rename or move a folder or file, exclude its new path to keep it out. It does not accept wildcards such as `*.pdf`. For patterns, use an ignore file: `airk help ignore-files`.
-- Indexed text of an excluded path leaves the index. Your files stay as they are.
-- An exclusion always wins over an ignore file.
+- An excluded folder stays excluded when you rename it or move it inside the indexed folder. A copy is a new folder. If you rename an excluded file, exclude its new path.
+- AIRK removes the excluded text from the index. Your files stay where they are.
+- An exclusion always wins over an ignore file. Exclusions do not accept wildcards. For patterns such as `*.pdf`, use an ignore file. See `airk help ignore-files`.
 - With an exclusion, AIRK leaves out nested Git worktrees and submodules. Add each one as its own folder.
 - AIRK adds some when a folder is too large: `airk help folder-size`.
-- For logs and the like, see `airk help generated-files`.
+- For logs: `airk help generated-files`.
 
-When AIRK can confirm that an excluded path is gone, **Folders**, **Exclusions**, and `airk index status` show a note. If the path was renamed or moved, its files may now be indexed. Open **Exclusions** to exclude the new path or remove the old exclusion. If the original path returns, the saved exclusion applies again.
+**Folders**, **Exclusions** and `airk index status` show missing paths and tracked moves. The original path stays excluded. If AIRK says it can’t track a folder, exclude its new path after a move or rename.
 
 To keep a subfolder searchable for yourself but closed to agents, use an exception instead: `airk help sharing`.
 

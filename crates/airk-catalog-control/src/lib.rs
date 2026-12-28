@@ -12,3 +12,4 @@ pub mod catalog_index_setup;
 pub mod catalog_index_setup_control;
 pub mod catalog_source_change_control;
 pub mod registry_console;
+pub mod reviewed_folders;

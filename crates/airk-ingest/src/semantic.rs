@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Opt-in SCIP adapter. Producer assertions are hash-bound, not compiler-certified.
+use crate::remembered_folders::RememberedFolders;
 use airk_core::*;
 use anyhow::{Context, Result, bail, ensure};
 use protobuf::Message;
@@ -17,10 +18,10 @@ const MAX_RECORDS: usize = 100_000;
 pub fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
-pub fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>> {
+pub fn read_bounded(path: &Path, limit: usize, remembered: &RememberedFolders) -> Result<Vec<u8>> {
     // The owning kernel authorizes this spelling before import. Never resolve
     // it again: a replacement link must refuse rather than capture its target.
-    super::source_read::read_protected_path(&std::path::absolute(path)?, limit, false)
+    super::source_read::read_protected_path(&std::path::absolute(path)?, limit, false, remembered)
 }
 
 pub fn source_inventory(snapshot: &Snapshot) -> BTreeMap<String, String> {
@@ -67,6 +68,7 @@ pub fn prepare(
     producer: &str,
     version: &str,
     build_inputs: &[String],
+    remembered: &RememberedFolders,
 ) -> Result<AnalysisManifest> {
     ensure!(
         !producer.trim().is_empty()
@@ -82,7 +84,7 @@ pub fn prepare(
     let mut hashes = BTreeMap::new();
     let mut total = 0;
     for input in build_inputs {
-        let bytes = read_bounded(&bound_path(root, input)?, 8_388_608)?;
+        let bytes = read_bounded(&bound_path(root, input)?, 8_388_608, remembered)?;
         total += bytes.len();
         ensure!(total <= MAX_IMPORT_BYTES, "build inputs exceed 64 MiB");
         hashes.insert(input.clone(), digest(&bytes));
@@ -111,7 +113,11 @@ pub enum BuildInputsCheck {
     InUse(Vec<String>),
 }
 
-pub fn check_build_inputs(root: &Path, m: &AnalysisManifest) -> BuildInputsCheck {
+pub fn check_build_inputs(
+    root: &Path,
+    m: &AnalysisManifest,
+    remembered: &RememberedFolders,
+) -> BuildInputsCheck {
     if m.build_inputs.is_empty() || m.build_inputs.len() > 1000 {
         return BuildInputsCheck::Changed;
     }
@@ -122,7 +128,7 @@ pub fn check_build_inputs(root: &Path, m: &AnalysisManifest) -> BuildInputsCheck
             Ok(bound) => bound,
             Err(_) => return BuildInputsCheck::Changed,
         };
-        match read_bounded(&bound, 8_388_608) {
+        match read_bounded(&bound, 8_388_608, remembered) {
             Ok(bytes) => {
                 total = total.saturating_add(bytes.len());
                 if total > MAX_IMPORT_BYTES || digest(&bytes) != *expected {
@@ -142,14 +148,18 @@ pub fn check_build_inputs(root: &Path, m: &AnalysisManifest) -> BuildInputsCheck
     }
 }
 
-pub fn validate_build_inputs(root: &Path, m: &AnalysisManifest) -> Result<()> {
+pub fn validate_build_inputs(
+    root: &Path,
+    m: &AnalysisManifest,
+    remembered: &RememberedFolders,
+) -> Result<()> {
     ensure!(
         !m.build_inputs.is_empty() && m.build_inputs.len() <= 1000,
         "invalid build inventory"
     );
     let mut total = 0;
     for (path, expected) in &m.build_inputs {
-        let bytes = read_bounded(&bound_path(root, path)?, 8_388_608)?;
+        let bytes = read_bounded(&bound_path(root, path)?, 8_388_608, remembered)?;
         total += bytes.len();
         ensure!(total <= MAX_IMPORT_BYTES, "build inputs exceed 64 MiB");
         ensure!(digest(&bytes) == *expected, "build input changed: {path}");

@@ -5,6 +5,7 @@ use airk_core::{
     service::ProjectBinding,
     service_configuration::{ConfigurationRequest, ProjectConfiguration},
 };
+use airk_ingest::remembered_folders::RememberedFolders;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -19,12 +20,13 @@ pub fn prepare_input(
     path: &Path,
     limit: u64,
 ) -> Result<airk_core::service_configuration::InputFile> {
-    prepare_input_authorized(path, limit, &|_| Ok(()))
+    prepare_input_authorized(path, limit, &RememberedFolders::none(), &|_| Ok(()))
 }
 
 fn prepare_input_authorized(
     path: &Path,
     limit: u64,
+    remembered: &RememberedFolders,
     authorize: &dyn Fn(&Path) -> Result<()>,
 ) -> Result<airk_core::service_configuration::InputFile> {
     use sha2::{Digest, Sha256};
@@ -33,7 +35,8 @@ fn prepare_input_authorized(
         path.is_absolute() && text.len() <= 4096 && !text.chars().any(char::is_control),
         "configuration input requires a bounded absolute path"
     );
-    let (path, bytes) = airk_ingest::capture_input(path, usize::try_from(limit)?, true, authorize)?;
+    let (path, bytes) =
+        airk_ingest::capture_input(path, usize::try_from(limit)?, true, remembered, authorize)?;
     let reference = airk_core::service_configuration::InputFile {
         path: path
             .to_str()
@@ -47,10 +50,12 @@ fn prepare_input_authorized(
 pub fn verified_input(
     input: &airk_core::service_configuration::InputFile,
     limit: usize,
+    remembered: &RememberedFolders,
 ) -> Result<Vec<u8>> {
     input.validate()?;
     use sha2::{Digest, Sha256};
-    let bytes = airk_ingest::read_protected_path(input_path(&input.path)?, limit, false)?;
+    let bytes =
+        airk_ingest::read_protected_path(input_path(&input.path)?, limit, false, remembered)?;
     ensure!(
         airk_core::identity::Sha256Digest::from_bytes(Sha256::digest(&bytes).into())
             == input.sha256,
@@ -88,7 +93,12 @@ impl Kernel {
         input.validate()?;
         let epoch = self.source_policy_input_epoch()?;
         self.require_source_policy_capture_path(input_path(&input.path)?)?;
-        let bytes = airk_ingest::read_protected_path(input_path(&input.path)?, limit, false)?;
+        let bytes = airk_ingest::read_protected_path(
+            input_path(&input.path)?,
+            limit,
+            false,
+            &self.remembered_folders(),
+        )?;
         ensure!(
             airk_core::identity::Sha256Digest::from_bytes(Sha256::digest(&bytes).into())
                 == input.sha256,
@@ -109,9 +119,10 @@ impl Kernel {
             "source input pin byte limit must be 1..=1048576"
         );
         let epoch = self.source_policy_input_epoch()?;
-        let input = prepare_input_authorized(path, limit, &|canonical| {
-            self.require_source_policy_capture_path(canonical)
-        })?;
+        let input =
+            prepare_input_authorized(path, limit, &self.remembered_folders(), &|canonical| {
+                self.require_source_policy_capture_path(canonical)
+            })?;
         epoch.validate()?;
         Ok(input)
     }

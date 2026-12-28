@@ -48,6 +48,7 @@ mod publication;
 mod read_wait;
 mod rebuild_observation;
 mod references;
+pub mod remembered_folders;
 pub mod retrieval_retry;
 pub mod roots;
 pub mod scheduler;
@@ -953,12 +954,20 @@ impl Kernel {
         for input in build_inputs {
             self.require_source_policy_source(&self.root_id(), input)?;
         }
-        airk_ingest::semantic::prepare(&self.root, &snapshot, producer, version, build_inputs)
+        airk_ingest::semantic::prepare(
+            &self.root,
+            &snapshot,
+            producer,
+            version,
+            build_inputs,
+            &self.remembered_folders(),
+        )
     }
 
     pub fn import_scip(&self, index: &Path, manifest: &Path) -> Result<Status> {
         self.require_source_policy_input(index)?;
         self.require_source_policy_input(manifest)?;
+        let remembered = self.remembered_folders();
         let writer = self.store.lock()?;
         let baseline = self.load()?;
         let source = airk_store::blobs::RetainedSource {
@@ -970,12 +979,13 @@ impl Kernel {
             snapshot.roots.is_empty(),
             "SCIP imports require a single primary root; additional source aliases are not supported by this adapter"
         );
-        let binding: airk_core::AnalysisManifest =
-            serde_json::from_slice(&airk_ingest::semantic::read_bounded(manifest, 8_388_608)?)?;
+        let binding: airk_core::AnalysisManifest = serde_json::from_slice(
+            &airk_ingest::semantic::read_bounded(manifest, 8_388_608, &remembered)?,
+        )?;
         for input in binding.build_inputs.keys() {
             self.require_source_policy_source(&self.root_id(), input)?;
         }
-        airk_ingest::semantic::validate_build_inputs(&self.root, &binding)?;
+        airk_ingest::semantic::validate_build_inputs(&self.root, &binding, &remembered)?;
         let current = self.verify_source_inventory(&snapshot)?;
         ensure!(
             airk_ingest::semantic::source_inventory(&snapshot)
@@ -983,10 +993,13 @@ impl Kernel {
                 && snapshot.extractor_version == airk_core::EXTRACTOR_VERSION,
             "source changed; reindex and regenerate analysis"
         );
-        let bytes =
-            airk_ingest::semantic::read_bounded(index, airk_ingest::semantic::MAX_IMPORT_BYTES)?;
+        let bytes = airk_ingest::semantic::read_bounded(
+            index,
+            airk_ingest::semantic::MAX_IMPORT_BYTES,
+            &remembered,
+        )?;
         airk_ingest::semantic::import_with_source(&mut snapshot, binding.clone(), &bytes, &source)?;
-        airk_ingest::semantic::validate_build_inputs(&self.root, &binding)?;
+        airk_ingest::semantic::validate_build_inputs(&self.root, &binding, &remembered)?;
         snapshot.generation = snapshot
             .generation
             .checked_add(1)
@@ -994,7 +1007,7 @@ impl Kernel {
         snapshot.persistent_indexes = true;
         let verified = snapshot;
         self.with_pressure_retry(&writer, || {
-            airk_ingest::semantic::validate_build_inputs(&self.root, &binding)?;
+            airk_ingest::semantic::validate_build_inputs(&self.root, &binding, &remembered)?;
             let current = self.verify_source_inventory(&verified)?;
             ensure!(
                 airk_ingest::semantic::source_inventory(&current)

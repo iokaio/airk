@@ -158,7 +158,7 @@ impl std::fmt::Display for SelectionLeaseFull {
 impl std::error::Error for SelectionLeaseFull {}
 
 #[derive(Clone)]
-pub struct NativeCatalogAdmission(Arc<Mutex<State>>);
+pub struct NativeCatalogAdmission(Arc<Mutex<State>>, crate::reviewed_folders::ReviewedFolders);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IssueTicket {
@@ -544,24 +544,27 @@ impl NativeCatalogAdmission {
         authority_contract: u32,
     ) -> Result<Self> {
         ensure!(authority_contract <= 1, ScopeReadRefused);
-        Ok(Self(Arc::new(Mutex::new(State {
-            service,
-            namespace,
-            revision,
-            authority_contract,
-            generation: 1,
-            next_nonce: 1,
-            workers: BTreeMap::new(),
-            retired_workers: BTreeMap::new(),
-            installed: BTreeMap::new(),
-            highwater: BTreeMap::new(),
-            lease_highwater: BTreeMap::new(),
-            live_selections: BTreeMap::new(),
-            owner_reads: BTreeMap::new(),
-            owner_basis: 1,
-            pending: None,
-            unprepared: BTreeMap::new(),
-        }))))
+        Ok(Self(
+            Arc::new(Mutex::new(State {
+                service,
+                namespace,
+                revision,
+                authority_contract,
+                generation: 1,
+                next_nonce: 1,
+                workers: BTreeMap::new(),
+                retired_workers: BTreeMap::new(),
+                installed: BTreeMap::new(),
+                highwater: BTreeMap::new(),
+                lease_highwater: BTreeMap::new(),
+                live_selections: BTreeMap::new(),
+                owner_reads: BTreeMap::new(),
+                owner_basis: 1,
+                pending: None,
+                unprepared: BTreeMap::new(),
+            })),
+            crate::reviewed_folders::ReviewedFolders::default(),
+        ))
     }
     pub fn register_worker(&self, identity: WorkerIdentity) -> Result<()> {
         let mut state = self.0.lock().map_err(|_| ScopeReadRefused)?;
@@ -2185,6 +2188,10 @@ impl NativeCatalogAdmission {
                 .clone(),
             durable: intent.plan.clone(),
         })
+    }
+    /// What the reviews of exclusions saw, for every holder of this admission.
+    pub fn reviewed_folders(&self) -> &crate::reviewed_folders::ReviewedFolders {
+        &self.1
     }
     pub fn matching_plan(&self, request: &CatalogRequest) -> Result<Option<FencePlan>> {
         let key = FenceKey::new(request)?;

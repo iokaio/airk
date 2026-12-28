@@ -7,6 +7,7 @@ import { topicPath } from '../address';
 import { call, reviewOf } from '../api';
 import { dataLocationOf } from '../dataRootDefault';
 import { browse, FolderPicker, joinPath, readableFolderPath } from '../folderPicker';
+import { visibleText } from '../helpText';
 import { Icon } from '../icons';
 import { isCurrentDraft, useDraft, type DraftId } from '../kept';
 import { Link } from '../navigation';
@@ -21,6 +22,7 @@ import { PathForm } from './paths';
 import { Button, Field, listOf, Notice, Pill, Switch, Trouble, useAction, useSent } from './parts';
 import { SizeReview } from './SizeReview';
 import { measureSetup, type Place } from './sizeCheck';
+import { CANNOT_TRACK } from './change';
 import { approval, setupOf, type Added, type Setup } from './setup';
 
 /** The last part of a path, or '' for a whole drive. */
@@ -181,7 +183,8 @@ function Approval({ setup, folders, onSent, onBack, onLeaveOut, onChoose, onAgai
     <h3 ref={heading} tabIndex={-1}>Review {setup.name}</h3>
     <dl class="summary">
       <dt>Folder</dt><dd class="mono">{setup.root}</dd>
-      <dt>Excluded</dt><dd>{setup.exclusions.length ? setup.exclusions.map(item => <span class="mono line" key={item.path}>{item.path}{item.kind === 'subtree' && '/'}</span>) : 'Only .git and what the ignore files name'}</dd>
+      <dt>Excluded</dt><dd>{setup.exclusions.length ? setup.exclusions.map(item => <span class="line" key={`${item.root}/${item.kind}/${item.path}`}><span class="mono">{item.root && `${visibleText(item.root)}: `}{visibleText(item.path)}{item.kind === 'subtree' && '/'}</span>
+        {item.untracked && <><br />{CANNOT_TRACK}</>}</span>) : 'Only .git and what the ignore files name'}</dd>
       <dt>Private storage</dt><dd class="mono">{setup.storage}</dd>
       <dt>Watch for saved changes</dt><dd>{setup.watch ? 'On' : 'Off'}</dd>
       <dt>Available to AI agents</dt><dd>Off</dd>

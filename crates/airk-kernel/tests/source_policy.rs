@@ -275,8 +275,12 @@ fn permanent_trim_rejects_redirected_ignore_control_before_discovery_or_coverage
     let error = kernel.coverage(true).unwrap_err();
     assert!(format!("{error:#}").contains("ignore_control"), "{error:#}");
     assert!(
-        airk_ingest::source_scope::DirectoryIgnore::with_source_policy(&source, Some(&denied))
-            .is_err()
+        airk_ingest::source_scope::DirectoryIgnore::with_source_policy(
+            &source,
+            Some(&denied),
+            &airk_ingest::remembered_folders::RememberedFolders::none(),
+        )
+        .is_err()
     );
     let evidence = serde_json::to_value(
         kernel.file_info_conditional("public.md", &EvidenceReadOptions::default())?,
@@ -452,7 +456,8 @@ fn excluded_ignore_control_cannot_be_read_by_discovery_or_saved_source_verificat
             &root,
             kernel.data_dir(),
             "public.md",
-            Some(&denied)
+            Some(&denied),
+            &airk_ingest::remembered_folders::RememberedFolders::none(),
         )
         .is_err()
     );
@@ -628,7 +633,8 @@ fn positive_partition_build_coverage_and_verification_use_controls_without_index
                 &source,
                 bound.data_dir(),
                 "outside.md",
-                Some(&selected)
+                Some(&selected),
+                &airk_ingest::remembered_folders::RememberedFolders::none(),
             )
             .is_err()
         );
@@ -1658,6 +1664,7 @@ fn refused_access_beside_an_exclusion_never_publishes_deletions() -> Result<()> 
             let mut watch = airk_ingest::source_scope::DirectoryIgnore::with_source_policy(
                 &root.canonicalize()?,
                 Some(&denied),
+                &airk_ingest::remembered_folders::RememberedFolders::none(),
             )?;
             assert!(watch.ignored(&nested.canonicalize()?).is_err());
         }

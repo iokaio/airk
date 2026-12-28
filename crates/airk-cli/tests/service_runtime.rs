@@ -6171,7 +6171,7 @@ fn automatic_check_yields_to_policy_change_and_runs_again_in_real_worker() -> Re
             ControlMethod::CatalogSourceMutationDraft { selection },
         )
         .await?;
-        let ControlResponse::CatalogSourceMutationDraft { draft } = draft_reply else {
+        let ControlResponse::CatalogSourceMutationDraft { draft, .. } = draft_reply else {
             anyhow::bail!(
                 "policy draft refused while automatic check running: {}",
                 serde_json::to_string(&draft_reply)?

@@ -11,6 +11,7 @@
 //! repeat. The highest such folder counts. Every other file stays.
 mod name;
 
+use crate::remembered_folders::RememberedFolders;
 use airk_core::{
     generated_files::{
         FolderReason, GeneratedFilesDefault, GeneratedFilesSetting, JudgedFolder, KeptFolders,
@@ -32,10 +33,12 @@ const LEAST_CLASS: usize = 3;
 
 /// What decides, beside the files themselves, which files of an index are read:
 /// its source policy, and its default for generated files.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub struct SourceRules<'a> {
     pub policy: Option<&'a SourcePolicy>,
     pub generated_files: Option<GeneratedFilesDefault>,
+    /// The folders that its exclusions remember. Without exclusions there are none.
+    pub remembered: RememberedFolders,
 }
 
 impl<'a> From<Option<&'a SourcePolicy>> for SourceRules<'a> {
@@ -43,11 +46,15 @@ impl<'a> From<Option<&'a SourcePolicy>> for SourceRules<'a> {
         Self {
             policy,
             generated_files: None,
+            remembered: RememberedFolders::none(),
         }
     }
 }
 
 impl SourceRules<'_> {
+    pub(crate) fn remembered(&self) -> RememberedFolders {
+        self.remembered.clone()
+    }
     pub fn setting(&self) -> GeneratedFilesSetting {
         let choices = self
             .policy

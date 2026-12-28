@@ -112,7 +112,7 @@ pub(super) async fn policy_draft(
         }
         break response;
     };
-    let ControlResponse::CatalogSourceMutationDraft { draft } = response else {
+    let ControlResponse::CatalogSourceMutationDraft { draft, .. } = response else {
         anyhow::bail!(
             "native policy draft refused: {}; fixture diagnostics: {}",
             serde_json::to_string(&response)?,

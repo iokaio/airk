@@ -65,6 +65,7 @@ impl Bench {
             epoch: 1,
             configuration_observed: true,
             additional_roots: vec![],
+            remembered: airk_ingest::remembered_folders::RememberedFolders::none(),
         })?;
         Ok(project)
     }
@@ -759,6 +760,7 @@ fn a_root_spelled_in_another_case_is_registered_under_its_own() -> Result<()> {
         epoch: 1,
         configuration_observed: true,
         additional_roots: vec![],
+        remembered: airk_ingest::remembered_folders::RememberedFolders::none(),
     })?;
     bench.settle()?;
     assert!(bench.watcher.watched.contains(&actual));
@@ -831,6 +833,7 @@ fn a_root_reached_through_a_link_that_differs_only_in_case_is_refused() -> Resul
         epoch: 1,
         configuration_observed: true,
         additional_roots: vec![],
+        remembered: airk_ingest::remembered_folders::RememberedFolders::none(),
     })?;
     let mut observed = None;
     for _ in 0..400 {
@@ -1121,6 +1124,7 @@ fn removing_the_marker_of_a_withheld_branch_waits_for_the_periodic_walk() -> Res
         epoch: 2,
         configuration_observed: true,
         additional_roots: vec![],
+        remembered: airk_ingest::remembered_folders::RememberedFolders::none(),
     })?;
     bench.settle()?;
     assert!(!bench.watcher.watched.contains(&nested));
@@ -1141,4 +1145,167 @@ fn removing_the_marker_of_a_withheld_branch_waits_for_the_periodic_walk() -> Res
     }
     assert!(bench.watcher.watched.contains(&nested));
     Ok(())
+}
+
+/// The folder `source` of the bench with an exclusion of its folder `secret`,
+/// which does not exist when the watch begins. The list is what a scan saved.
+struct Excluding {
+    bench: Bench,
+    list: Rc<std::cell::RefCell<Option<Vec<RememberedFolder>>>>,
+    rule: airk_core::index_catalog::DenyId,
+}
+
+impl Excluding {
+    fn new() -> Result<Self> {
+        use airk_core::{
+            identity::Incarnation,
+            index_catalog::{CatalogRevision, DenyId, IndexId, PathScope, SourceRootId},
+            source_policy::{DenyReason, DenyRule, POLICY_SCHEMA, SourcePolicy, SourceRoot},
+        };
+        let mut bench = Bench::new()?;
+        let id = Incarnation::from_bytes([1; 16]);
+        let rule = DenyId::from_identity(id);
+        let source = SourceRootId::from_identity(id);
+        let registration = (bench.watcher.entries[&bench.project].binding.registration).clone();
+        let policy = SourcePolicy {
+            schema: POLICY_SCHEMA.into(),
+            index_id: IndexId::from_identity(id),
+            owner_binding: bench.project,
+            namespace: "collections-1.4".into(),
+            collection: registration.collection.clone(),
+            epoch: CatalogRevision::INITIAL,
+            roots: vec![SourceRoot {
+                id: source,
+                canonical_path: registration.root.clone(),
+                aliases: vec![],
+                owner: true,
+            }],
+            positive_includes: None,
+            denies: vec![DenyRule {
+                source_root_id: source,
+                kind: PathScope::Subtree,
+                path: "secret".into(),
+                rule_id: rule,
+                reason: DenyReason::Trim,
+                created_epoch: CatalogRevision::INITIAL,
+                size: None,
+            }],
+            generated_files: None,
+        };
+        let list = Rc::new(std::cell::RefCell::new(Some(Vec::new())));
+        let saved = list.clone();
+        bench
+            .watcher
+            .read_remembered_with(Box::new(move |projects| {
+                let list = saved.borrow().clone().context("the registry is busy")?;
+                Ok(projects.iter().map(|_| list.clone()).collect())
+            }));
+        bench.watcher.install(Binding {
+            remembered: crate::remembered_folders::known(Some(&policy), &[]),
+            source_policy: Some(policy),
+            registration,
+            epoch: 2,
+            configuration_observed: true,
+            additional_roots: vec![],
+        })?;
+        Ok(Self { bench, list, rule })
+    }
+
+    /// `secret` appears with ignore files that nobody can read, and a scan saves
+    /// which folder it is.
+    fn learned(&self) -> Result<()> {
+        use airk_store::service::registry::catalog::remembered::entry;
+        let identity = |path: &Path| -> Result<_> {
+            airk_ingest::remembered_folders::FolderIdentity::of(path)?.context("a folder")
+        };
+        let secret = self.bench.root.join("secret");
+        fs::create_dir_all(secret.join("inner"))?;
+        fs::write(secret.join(".airkignore"), b"\0\xff")?;
+        fs::write(secret.join(".gitignore"), "[z-a]\n")?;
+        let folder = entry(self.rule, &identity(&self.bench.root)?, &identity(&secret)?);
+        *self.list.borrow_mut() = Some(vec![folder]);
+        Ok(())
+    }
+
+    fn rename(&self) -> Result<()> {
+        let (from, to) = (
+            self.bench.root.join("secret"),
+            self.bench.root.join("moved"),
+        );
+        fs::rename(&from, &to)?;
+        self.bench.move_notice(&from)?;
+        self.bench.move_notice(&to)
+    }
+
+    /// The watcher is through with a walk that saw the new name, and knows nothing
+    /// of the folder behind it.
+    fn stays_out(&mut self, case: &str) -> Result<()> {
+        if let Err(error) = self.bench.settle() {
+            let observed = &self.bench.watcher.observations[&self.bench.project];
+            let traversal = observed.traversal.as_ref();
+            anyhow::bail!("{case}: {error}: {:?} {traversal:?}", observed.failure);
+        }
+        assert!(self.bench.root.join("moved/.airkignore").exists());
+        let observed = &self.bench.watcher.observations[&self.bench.project];
+        assert_eq!(observed.failure, None, "{case}");
+        let unread = observed.traversal.as_ref();
+        assert!(
+            unread.is_none_or(|unread| unread.incomplete_roots.is_empty()),
+            "{case}"
+        );
+        let inside = |path: &&PathBuf| path.starts_with(self.bench.root.join("moved"));
+        assert_eq!(
+            self.bench.watcher.watched.iter().find(inside),
+            None,
+            "{case}"
+        );
+        Ok(())
+    }
+}
+
+/// A scan learns which folder an exclusion means without any change of the
+/// configuration. After a rename, the watcher neither reads the ignore files in it
+/// nor watches it, also if it learned about the folder during a walk.
+#[test]
+fn a_folder_that_a_scan_learned_stays_out_after_a_rename() -> Result<()> {
+    let mut at = Excluding::new()?;
+    at.bench.settle()?;
+    at.learned()?;
+    at.rename()?;
+    at.stays_out("learned between two walks")?;
+
+    let mut at = Excluding::new()?;
+    // More than one turn of the walk takes, listed before the folder. So the walk
+    // has its list of excluded folders and has not come to this one.
+    for n in 0..2_000 {
+        fs::write(at.bench.root.join(format!("a{n}")), "")?;
+    }
+    at.bench.watcher.poll()?;
+    assert!(
+        at.bench
+            .watcher
+            .plan
+            .as_ref()
+            .is_some_and(|plan| plan.walk.is_some())
+    );
+    at.learned()?;
+    at.rename()?;
+    at.stays_out("learned during a walk")
+}
+
+/// As long as nobody can tell which folders are excluded, no walk begins or goes
+/// on. The next answer sets it going again.
+#[test]
+fn no_walk_goes_on_while_the_excluded_folders_cannot_be_read() -> Result<()> {
+    let mut at = Excluding::new()?;
+    at.bench.settle()?;
+    at.learned()?;
+    let list = at.list.borrow_mut().take();
+    at.rename()?;
+    for _ in 0..40 {
+        at.bench.turn()?;
+        assert!(at.bench.watcher.plan.is_none());
+    }
+    *at.list.borrow_mut() = list;
+    at.stays_out("read again")
 }

@@ -441,6 +441,7 @@ mod watcher_freshness {
                 epoch: 1,
                 configuration_observed: true,
                 additional_roots: vec![],
+                remembered: airk_ingest::remembered_folders::RememberedFolders::none(),
             })?);
             Ok(Self {
                 _fixture: fixture,
@@ -627,6 +628,7 @@ mod watcher_freshness {
                 epoch: 1,
                 configuration_observed: true,
                 additional_roots: vec![],
+                remembered: airk_ingest::remembered_folders::RememberedFolders::none(),
             })?
         );
         let before = folder.reconcile(1)?;

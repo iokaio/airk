@@ -124,6 +124,40 @@ Tests: `airk_store::generated_files::tests`,
 `a_stopped_setup_ends_with_the_setting_for_generated_files` and, in the installer,
 `a_rebuilt_index_has_the_setting_for_generated_files_of_the_old_one`.
 
+### Folders that exclusions remember (Decision 210)
+
+`PolicySnapshot.remembered` holds the folders of the exclusions with the reason
+`trim` and the kind `subtree` (`airk_core::remembered_folders::follows`). It is
+private, like `size_adjustment_open`: it is outside the policy digest,
+`CatalogPolicyStatus` leaves it out, and a record without it keeps its bytes.
+
+- **Saved with the exclusion.** The review's look (`see_new_folders`) is stored in
+  the transaction that stores the policy, so there is never an exclusion without the
+  identity that its review promised.
+- **Setup.** The policy of a new index is stored only in the last step. Until then the
+  saved setup holds the look (`setup::saved::SavedSetup`), from the transaction that
+  reserves the storage. It is a private member beside the receipt, at most 24 KiB. Its
+  rule IDs must be those of the followed exclusions of the request, in their order,
+  and a path without a folder is an entry of its own. A setup without such exclusions,
+  a finished one and one that moves an index keep the bytes of their receipt alone.
+  `index_setup_reviewed` says whether an unfinished setup has the look. Without it,
+  the setup must not go on.
+- **Limits.** At most 4 folders for each exclusion and 128 KiB for the list. A fifth
+  folder replaces one with the place `gone`, never one that may exist. If a place
+  does not fit, only the place is left out.
+- **Scans.** The worker looks at every path before a scan (`remembered::look`), and
+  a complete scan saves where it met the folders. Both are saved only if the policy
+  digest and the list are the ones that the look was made for. No file system call
+  is made inside a transaction.
+- **Another source folder.** If the source folder is not the one of the entry, the
+  folders at their path are remembered anew. A missing one ends the job with
+  `excluded_folder_unplaced`, unless a complete scan had already not found it.
+- **Changes.** The entries go with their exclusion. An index that moves takes them
+  along by source folder and path.
+
+Tests: `catalog::policy::tests::folders`, `catalog::setup::saved::tests` and
+`a_move_takes_the_exclusions_along_and_waits_for_a_change_that_is_not_applied`.
+
 ### Folders that AIRK leaves out for their size (Decision 194)
 
 An exclusion that AIRK made has the reason `size` and the object `size`

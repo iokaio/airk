@@ -2822,6 +2822,7 @@ fn a_move_takes_the_exclusions_along_and_waits_for_a_change_that_is_not_applied(
         catalog_policy::SourcePolicyApplyReport,
         catalog_source_change::source_job_id,
         index_catalog::{DenyId, PathScope},
+        remembered_folders::{FolderNumber, FolderPlace, RememberedFolder},
         size_exclusions::{SizeExclusion, SizeLimit},
         source_policy::{DenyReason, DenyRule, SourcePolicy},
     };
@@ -2913,6 +2914,15 @@ fn a_move_takes_the_exclusions_along_and_waits_for_a_change_that_is_not_applied(
         cleanup_error: None,
     });
     policy.application_job = Some(policy.job);
+    // What the first exclusion remembers moves along too.
+    let folder = |rule_id| RememberedFolder {
+        rule_id,
+        volume: Some(5),
+        source: FolderNumber::new(1, None),
+        folder: FolderNumber::new(2, Some(3)),
+        place: FolderPlace::Moved(Some("renamed".into())),
+    };
+    policy.remembered = vec![folder(policy.policy.denies[0].rule_id)];
     super::super::policy::write_snapshot(&registry.connection, &policy)?;
     // An applied policy keeps a record of itself next to the index and in its owner.
     let first = request.registration.clone();
@@ -2986,6 +2996,7 @@ fn a_move_takes_the_exclusions_along_and_waits_for_a_change_that_is_not_applied(
             ("runs".into(), DenyReason::Size, Some(size)),
         ]
     );
+    assert_eq!(after.remembered, [folder(after.policy.denies[0].rule_id)]);
     assert_eq!(after.policy.owner_binding, moving.registration.binding);
     assert_eq!(after.operation_id, moved.operation_id);
     assert!(after.application.is_none());

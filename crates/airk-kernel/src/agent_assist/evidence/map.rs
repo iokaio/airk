@@ -203,11 +203,12 @@ impl<'a> Maps<'a> {
             answered.answers.push(answer);
         }
         let mut budget = (MAX_CHECKED_FILES, MAX_CHECKED_BYTES);
+        let remembered = self.kernel.remembered_folders();
         for at in &ask.checks {
             let path = own_spelling(&self.member.roots, at)
                 .filter(|path| self.admits(path))
                 .ok_or(EvidenceRefused::LocationNotFound)?;
-            let check = source_check(self.read, &path, self.deadline, &mut budget);
+            let check = source_check(self.read, &remembered, &path, self.deadline, &mut budget);
             answered.verification.push(CitedSource {
                 at: at.clone(),
                 check,

@@ -14,7 +14,7 @@ use std::{
 };
 
 /// Another connection takes the registry when the workers are counted.
-struct Busy {
+pub(super) struct Busy {
     gate: NativeCatalogAdmission,
     other: Connection,
     /// How the other connection takes it.
@@ -72,15 +72,15 @@ const WRITES: &str = "BEGIN IMMEDIATE";
 /// Holds the registry, and nobody else can read it either.
 const EVERYTHING: &str = "BEGIN EXCLUSIVE";
 
-struct Fixture {
-    registry: ServiceRegistry,
-    coordinator: CatalogCoordinator<Busy>,
-    gate: NativeCatalogAdmission,
-    index: IndexId,
-    root: PrivateRuntimeFixture,
+pub(super) struct Fixture {
+    pub(super) registry: ServiceRegistry,
+    pub(super) coordinator: CatalogCoordinator<Busy>,
+    pub(super) gate: NativeCatalogAdmission,
+    pub(super) index: IndexId,
+    pub(super) root: PrivateRuntimeFixture,
 }
 
-fn busy(lock: Option<&'static str>) -> Result<Fixture> {
+pub(super) fn busy(lock: Option<&'static str>) -> Result<Fixture> {
     let (root, registry, _, _, gate) = fixture()?;
     // An exclusion is checked against the storage of its folder.
     let namespace = registry.incarnation()?;
@@ -120,6 +120,15 @@ fn busy(lock: Option<&'static str>) -> Result<Fixture> {
 impl Fixture {
     /// A reviewed exclusion of the file `path`.
     fn exclusion(&mut self, nonce: u8, path: &str) -> Result<(CatalogRequest, Sha256Digest)> {
+        self.exclusion_of(nonce, PathScope::Exact, path)
+    }
+
+    pub(super) fn exclusion_of(
+        &mut self,
+        nonce: u8,
+        kind: PathScope,
+        path: &str,
+    ) -> Result<(CatalogRequest, Sha256Digest)> {
         let (namespace, epoch) = self.registry.saved_request_epoch()?;
         let revision = (self.registry.catalog_state()?.context("catalog")?).revision;
         let index = CatalogEntity::Index { id: self.index };
@@ -144,7 +153,7 @@ impl Fixture {
                 index_id: self.index,
                 change: SourceMutationSelection::TrimPath {
                     source_root_id: source.source_root_id,
-                    kind: PathScope::Exact,
+                    kind,
                     path: path.into(),
                 },
             },
@@ -177,7 +186,7 @@ impl Fixture {
     }
 
     /// Whether folders can be read, which every read asks the gate first.
-    fn reads(&self) -> bool {
+    pub(super) fn reads(&self) -> bool {
         let clock = self.gate.catalog_clock().unwrap();
         self.gate
             .begin_issue(clock.namespace, clock.revision)
@@ -188,7 +197,7 @@ impl Fixture {
         Ok((self.coordinator.control.other).execute_batch("ROLLBACK")?)
     }
 
-    fn stopped(&self) -> usize {
+    pub(super) fn stopped(&self) -> usize {
         self.coordinator.control.stopped.borrow().len()
     }
 }

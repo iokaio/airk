@@ -7,6 +7,7 @@
 use crate::{
     generated_files::{self, SourceFiles, SourceRules},
     policy_ignore::is_alias,
+    remembered_folders::RememberedFolders,
     root_identity::RootIdentity,
 };
 use airk_core::{
@@ -330,7 +331,7 @@ enum Marker {
     Uncertain(BoundaryGapReason),
 }
 
-fn probe(directory: &Path) -> Marker {
+fn probe(directory: &Path, remembered: &RememberedFolders) -> Marker {
     let git = directory.join(".git");
     let metadata = match fs::symlink_metadata(&git) {
         Ok(metadata) => metadata,
@@ -356,7 +357,7 @@ fn probe(directory: &Path) -> Marker {
     }
     let marker = {
         let _stage = airk_core::stage_timing::scope("scan.control.repository");
-        crate::source_read::read_git_marker(directory, Path::new(".git"))
+        crate::source_read::read_git_marker(directory, Path::new(".git"), remembered)
     };
     if let Ok(bytes) = &marker {
         crate::read_counts::read(crate::read_counts::Kind::Repository, bytes.len());
@@ -404,7 +405,8 @@ impl Default for Limits {
 pub(crate) struct Examiner {
     root: PathBuf,
     /// Absent for a walk that keeps no roster. It then reads no marker file.
-    probe: Option<fn(&Path) -> Marker>,
+    probe: Option<fn(&Path, &RememberedFolders) -> Marker>,
+    remembered: RememberedFolders,
     limits: Limits,
     repositories: BTreeMap<String, RepositoryEvidence>,
     gaps: BTreeMap<String, BoundaryGapReason>,
@@ -437,6 +439,7 @@ impl Examiner {
         Self {
             root: root.to_path_buf(),
             probe: Some(probe),
+            remembered: RememberedFolders::none(),
             limits,
             repositories: BTreeMap::new(),
             gaps: BTreeMap::new(),
@@ -447,13 +450,18 @@ impl Examiner {
         }
     }
 
+    /// The folders whose markers this walk must not read.
+    pub(crate) fn remember(&mut self, folders: &RememberedFolders) {
+        self.remembered = folders.clone();
+    }
+
     /// Probe one admitted directory.
     pub(crate) fn directory(&mut self, directory: &Path) {
         // One reached bound already makes every repository here uncertain.
         let Some(probe) = self.probe.filter(|_| self.unlocalized.is_none()) else {
             return;
         };
-        let marker = probe(directory);
+        let marker = probe(directory, &self.remembered);
         if marker == Marker::Absent {
             return;
         }
@@ -676,11 +684,13 @@ fn walk(
         complete: true,
         ..Default::default()
     };
+    let remembered = source_rules.remembered();
     let walk = crate::discovery_selected_with_controls(
         &root,
         &data_dir,
         None,
         source_rules.policy.cloned(),
+        &remembered,
         None,
         Some(examiner.clone()),
     );

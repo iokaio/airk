@@ -1410,6 +1410,31 @@ observation never counts as missing, and a shortened report gives a lower
 bound. With no confirmed miss the field is absent. The check writes no state.
 Search, refresh, group admission and MCP replies keep their existing rules.
 
+The owner's folder read, and only this one, may also carry `renamed`
+([Decision 210](../../../../docs/campaigns/workbench-v2/decisions.md)). It is beside
+`missing_exclusions`, so a group page cannot carry it.
+
+- `folders` has the old and the new path of excluded folders that lie elsewhere in
+  their source folder. A pair is there only if the disk shows the folder at the new
+  path and not at the old one now. A folder that moved with an excluded folder
+  around it is not listed.
+- `untracked` has folders that AIRK could not find again after a rename.
+- `unplaced` has folders that are missing in a restored or replaced source folder.
+  The index is not updated while there is one.
+- `renamed_total`, `untracked_total` and `unplaced_total` count each kind by itself.
+  Together with `missing_exclusions` the lists have at most 128 rows. `unplaced` gets
+  its rows and its bytes first, then the missing paths, `untracked` and `folders`, so
+  missing paths never hide why the updates are paused. `truncated` says that a list
+  is shorter than its total or that a total can be too small.
+- A path in one of these lists is not in `missing_exclusions`. Between a rename and
+  the end of the next complete scan, AIRK does not know the new place yet, so the
+  path can be in `missing_exclusions` for that time.
+
+It shares the 500 ms, the probe pool and the frame bound of the read. Nothing of it
+is stored or logged, and a refusal never names a new path.
+Tests: `missing_exclusions::renamed::tests` and, in `airk-cli`,
+`combined_reads::renamed_exclusion`.
+
 ### Personal skills for the browser
 
 The service never writes agent settings. For a signed-in Admin session it

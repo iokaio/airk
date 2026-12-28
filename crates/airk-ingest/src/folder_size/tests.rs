@@ -479,7 +479,12 @@ fn the_start_of_a_file_decides_whether_it_is_text() -> Result<()> {
     ] {
         tree.file("x", content)?;
         assert_eq!(
-            source_read::starts_as_text(&tree.root, &tree.root.join("x"), limit)?,
+            source_read::starts_as_text(
+                &tree.root,
+                &tree.root.join("x"),
+                limit,
+                &crate::remembered_folders::RememberedFolders::none()
+            )?,
             text,
             "{content:?} up to {limit}"
         );

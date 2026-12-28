@@ -18,6 +18,39 @@ pub const PROFILE: &str = "airk-native-name-boundary/linux-known-noncasefold-v1"
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub const PROFILE: &str = "airk-native-name-boundary/unsupported-v1";
 
+pub(crate) fn same(left: &str, right: &str) -> bool {
+    left == right
+        || cfg!(any(windows, target_os = "macos"))
+            && left.is_ascii()
+            && right.is_ascii()
+            && left.eq_ignore_ascii_case(right)
+}
+
+pub(crate) fn native_components(value: &str) -> Vec<String> {
+    #[cfg(windows)]
+    let value = value
+        .strip_prefix(r"\\?\UNC\")
+        .map(|tail| format!(r"\\{tail}"))
+        .unwrap_or_else(|| value.strip_prefix(r"\\?\").unwrap_or(value).to_owned());
+    #[cfg(not(windows))]
+    let value = value.to_owned();
+    #[cfg(windows)]
+    let value = value.replace('\\', "/");
+    value
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+pub(crate) fn components_start_with(candidate: &[String], prefix: &[String]) -> bool {
+    candidate.len() >= prefix.len()
+        && candidate
+            .iter()
+            .zip(prefix)
+            .all(|(left, right)| same(left, right))
+}
+
 /// No source locator is included in this error's public display.
 pub struct NativeNameBoundaryUnavailable {
     reason: &'static str,

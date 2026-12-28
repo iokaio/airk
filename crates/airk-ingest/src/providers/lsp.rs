@@ -517,8 +517,9 @@ pub fn run_lsp(
     snapshot: &Snapshot,
     source: &dyn ArtifactSource,
     request: &LiveRequest,
+    remembered: &RememberedFolders,
 ) -> Result<ProviderAnalysis> {
-    let workspace = Workspace::prepare(root, snapshot, source, request)?;
+    let workspace = Workspace::prepare(root, snapshot, source, request, remembered)?;
     let mut session = Session::start(&workspace, request)?;
     let initialized = session.request("initialize", json!({"processId":std::process::id(),"clientInfo":{"name":"AIRK","version":env!("CARGO_PKG_VERSION")},"rootUri":session.root_uri,"workspaceFolders":[{"uri":session.root_uri,"name":"airk-private-source"}],"capabilities":{"experimental":{"serverStatusNotification":true},"general":{"positionEncodings":["utf-8","utf-16","utf-32"]},"workspace":{"applyEdit":false,"configuration":true},"textDocument":{"documentSymbol":{"hierarchicalDocumentSymbolSupport":true},"definition":{"linkSupport":true},"typeDefinition":{"linkSupport":true},"implementation":{"linkSupport":true},"references":{},"callHierarchy":{}}},"initializationOptions":initialization_options()}))?;
     let capabilities = initialized
@@ -737,7 +738,7 @@ pub fn run_lsp(
     session.request("shutdown", Value::Null)?;
     session.notify("exit", Value::Null)?;
     drop(session);
-    workspace.finish(output, root, snapshot, request)
+    workspace.finish(output, root, snapshot, request, remembered)
 }
 
 #[cfg(test)]

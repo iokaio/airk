@@ -365,7 +365,7 @@ fn both_measurements_count_the_same_files_under_the_same_folders() -> Result<()>
         extracted_bytes: 1,
     };
     let none = SourceRules::default();
-    let names = folder.kernel.source_sizes(limits(), tight, none)?;
+    let names = folder.kernel.source_sizes(limits(), tight, none.clone())?;
     let (names, _) = names.context("measured completely")?;
     let (text, _) = folder.kernel.extracted_sizes(limits(), none)?;
     let sizes = |tree: &FolderTree| -> Vec<(String, String, u64, u64)> {
@@ -465,6 +465,7 @@ fn a_reviewed_change_of_the_exclusions_is_measured_like_the_next_scan() -> Resul
         let check = crate::setup_preview::size_check_with(
             &registration,
             policy,
+            Default::default(),
             std::time::Duration::from_secs(120),
             &|| false,
         );
@@ -493,6 +494,7 @@ fn a_reviewed_change_of_the_exclusions_is_measured_like_the_next_scan() -> Resul
     let check = crate::setup_preview::size_check_with(
         &missing,
         &folder.policy(DenyReason::Trim, "runs")?,
+        Default::default(),
         std::time::Duration::from_secs(120),
         &|| false,
     );

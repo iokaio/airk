@@ -330,6 +330,11 @@ export type FailureEnvelope = {
 export type FileChosenBy = "codex_home" | "claude_config_dir" | "copilot_home" | "vscode_portable" | "default" | "project_folder";
 
 /**
+ * Whether the exclusion of a folder can follow it to another name or place.
+ */
+export type FolderTracking = "tracked" | "not_there" | "no_creation_time";
+
+/**
  * `Copilot` is GitHub Copilot's CLI and its VS Code agent, which share one user
  * hook configuration.
  */
@@ -502,6 +507,45 @@ export type PreviousServiceExit = {
  */
 export type RecoverMutationCall = {
     recover: string;
+};
+
+/**
+ * What became of excluded folders, seen on the disk at this moment. It names
+ * places that the index leaves out, so only the owner's own reply holds it,
+ * never a group page or a reply to an agent (Decision 210).
+ */
+export type RenamedExclusions = {
+    folders?: Array<RenamedFolder>;
+    /**
+     * Folders that lie elsewhere in their source folder and stay excluded.
+     */
+    renamed_total: number;
+    /**
+     * A list is shorter than its number, or a number can be too small.
+     */
+    truncated: boolean;
+    unplaced?: Array<Location>;
+    /**
+     * Folders that are missing in a restored or replaced source folder. AIRK
+     * does not update the index while there is one.
+     */
+    unplaced_total: number;
+    untracked?: Array<Location>;
+    /**
+     * Folders that AIRK could not find again after a rename.
+     */
+    untracked_total: number;
+};
+
+export type RenamedFolder = {
+    /**
+     * The path of the exclusion.
+     */
+    from: Location;
+    /**
+     * Where the folder lies now, relative to the same source folder.
+     */
+    to: string;
 };
 
 /**
@@ -1039,6 +1083,19 @@ export type TestedLocation = {
     folders: number;
     kind: LocationKind;
     name: string;
+};
+
+/**
+ * A folder that a new index excludes and that AIRK cannot follow to another
+ * name (Decision 210). It repeats the source and the path of its exclusion in
+ * the reviewed request.
+ */
+export type UntrackedSetupFolder = {
+    path: string;
+    /**
+     * The canonical path of the source.
+     */
+    source: string;
 };
 
 export type UsageLoss = "not_saved" | "file_replaced" | "other_version";

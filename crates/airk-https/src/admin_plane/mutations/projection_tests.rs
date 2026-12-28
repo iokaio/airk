@@ -195,6 +195,10 @@ fn r18_actual_setup_review_apply_receipt_and_unknown_preserve_public_evidence() 
             draft,
             request_digest,
             likely_omitted: Some(airk_core::index_omissions::LikelyOmissions::Unavailable {}),
+            untracked_folders: vec![airk_core::catalog_setup::UntrackedSetupFolder {
+                source: "/fiction/docs".into(),
+                path: "secret".into(),
+            }],
         },
         ControlResponse::CatalogIndexSetupApplied {
             receipt: receipt.clone(),
@@ -285,4 +289,34 @@ fn r18_read_only_lifecycle_status_does_not_reveal_a_prior_mutation_identity() {
             "expected_instance":record.request.expected_instance,"runtime":record.request.runtime,
             "manager":true},"phase":"draining"}})
     );
+}
+
+/// The browser gets the folders that AIRK cannot follow beside the draft, and no
+/// identity of the request with them.
+#[test]
+fn a_reviewed_exclusion_keeps_its_untracked_folders_in_projection() {
+    let private = receipt(0xc1);
+    let request = json!({"caller": private.caller, "key": private.key, "expected_catalog_revision": 1,
+        "operation": {"operation": "create_group", "id": "prj_01010101010101010101010101010101",
+            "name": "Docs", "rules": []}});
+    let digest = "31".repeat(32);
+    let listed = json!([
+        {"index_id": "idx_02020202020202020202020202020202",
+            "source_root_id": "src_03030303030303030303030303030303", "path": "secret"},
+        {"index_id": "idx_02020202020202020202020202020202",
+            "source_root_id": "src_04040404040404040404040404040404", "path": "secret"},
+    ]);
+    let mut reply = json!({"status": "catalog_source_mutation_draft",
+        "draft": {"request": request, "preview_digest": digest, "preview": {
+            "request_digest": digest, "catalog_revision": 1, "next_revision": 2,
+            "operation": request["operation"], "before": [], "after": [],
+            "authority_fence_required": false, "file_data_changes": false}},
+        "untracked_folders": listed});
+    let response: ControlResponse = serde_json::from_value(reply.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&response).unwrap(), reply);
+    let (public, _) = public_projection(&response, None).unwrap();
+    let own = reply["draft"]["request"].as_object_mut().unwrap();
+    own.remove("caller");
+    own.remove("key");
+    assert_eq!(public, reply);
 }

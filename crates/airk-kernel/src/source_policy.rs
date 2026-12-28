@@ -98,6 +98,8 @@ pub(crate) struct PolicyRuntime {
     required_policy_digest: Option<Sha256Digest>,
     retained_policy_unknown: bool,
     fence: Arc<AtomicBool>,
+    /// See [`Kernel::set_remembered_folders`].
+    pub(crate) remembered: airk_ingest::remembered_folders::RememberedFolders,
 }
 
 impl PolicyRuntime {
@@ -153,6 +155,7 @@ impl PolicyRuntime {
             required_policy_digest: None,
             retained_policy_unknown: false,
             fence: Arc::new(AtomicBool::new(false)),
+            remembered: Default::default(),
         })
     }
     fn ready(&self) -> Result<Option<Arc<SourcePolicy>>> {
@@ -178,6 +181,71 @@ impl PolicyRuntime {
             }
             _ => Err(SourcePolicyReadUnavailable.into()),
         }
+    }
+}
+
+/// Whether `policy` excludes a folder that the policy before it did not. An
+/// attempt that is repeated no longer knows, so it counts as one that does.
+fn adds_followed_folder(before: Option<&PolicyCapsule>, policy: &SourcePolicy) -> bool {
+    before.is_none_or(|before| {
+        before.policy == *policy
+            || policy.denies.iter().any(|rule| {
+                airk_core::remembered_folders::follows(rule)
+                    && !before
+                        .policy
+                        .denies
+                        .iter()
+                        .any(|other| other.rule_id == rule.rule_id)
+            })
+    })
+}
+
+/// The last scan may have found an excluded folder at another path than the one
+/// it has now. Before reads open again, the files of such a folder leave the
+/// index, and those of folders that are gone (Decision 210).
+struct PublishedFolders<'a> {
+    remembered: Option<&'a airk_ingest::remembered_folders::RememberedFolders>,
+    kept: std::collections::HashMap<PathBuf, bool>,
+}
+
+impl<'a> PublishedFolders<'a> {
+    fn new(
+        checked: bool,
+        remembered: &'a airk_ingest::remembered_folders::RememberedFolders,
+    ) -> Self {
+        Self {
+            remembered: checked.then_some(remembered),
+            kept: Default::default(),
+        }
+    }
+
+    fn require_sources(&self, policy: &SourcePolicy) -> Result<()> {
+        let Some(remembered) = self.remembered else {
+            return Ok(());
+        };
+        for root in &policy.roots {
+            ensure!(
+                airk_ingest::may_stay(std::path::Path::new(&root.canonical_path), remembered),
+                crate::service_projects::SourceUnavailable
+            );
+        }
+        Ok(())
+    }
+
+    fn keep(&mut self, source: &airk_store::roots::SourceLocation) -> bool {
+        let Some(remembered) = self.remembered else {
+            return true;
+        };
+        let path = std::path::Path::new(&source.root).join(&source.relative_path);
+        let Some(directory) = path.parent() else {
+            return true;
+        };
+        if let Some(kept) = self.kept.get(directory) {
+            return *kept;
+        }
+        let kept = airk_ingest::may_stay(directory, remembered);
+        self.kept.insert(directory.to_path_buf(), kept);
+        kept
     }
 }
 
@@ -370,6 +438,7 @@ impl Kernel {
             std::path::Path::new(root),
             &self.data_root,
             self.source_policy_for_work()?.as_deref(),
+            &self.remembered_folders(),
         )
     }
 
@@ -548,11 +617,16 @@ impl Kernel {
         }
         let quota = self.collection_quota()?;
         let reservation = self.publication_reservation_with_limit(64 << 20)?;
+        let remembered = self.remembered_folders();
+        let mut folders_checked = false;
         let mut capsule = {
             let mut state = self
                 .source_policy
                 .lock()
                 .map_err(|_| SourcePolicyReadUnavailable)?;
+            if remembered.any() {
+                folders_checked = adds_followed_folder(state.capsule.as_ref(), policy);
+            }
             if state.authoritative {
                 ensure!(
                     state.expected.as_deref() == Some(policy),
@@ -677,6 +751,8 @@ impl Kernel {
                         );
                     }
                     let mut changes = Vec::new();
+                    let mut folders = PublishedFolders::new(folders_checked, &remembered);
+                    folders.require_sources(policy)?;
                     for (checked, path) in paths.paths.into_iter().enumerate() {
                         if checked % 256 == 0 {
                             crate::service_execution::checkpoint()?;
@@ -691,10 +767,13 @@ impl Kernel {
                             &source.root,
                             &source.relative_path,
                             false,
-                        )? {
+                        )? || !folders.keep(&source)
+                        {
                             changes.push(ArtifactChange::Delete(path));
                         }
                     }
+                    // A source folder that went away meanwhile kept nothing.
+                    folders.require_sources(policy)?;
                     removed_artifacts = changes.len() as u64;
                     crate::service_execution::progress_total_files(Some(removed_artifacts));
                     let mut retired_components = Vec::new();
@@ -703,7 +782,9 @@ impl Kernel {
                     }
                     if let Some(plan) = &capsule.planned_removal {
                         ensure!(
-                            plan.removed_artifacts == removed_artifacts
+                            // Folders can move between two attempts. Nothing was
+                            // published from the earlier plan yet.
+                            (plan.removed_artifacts == removed_artifacts || folders_checked)
                                 && plan.retired_components == retired_components,
                             "policy removal plan changed before publication"
                         );
@@ -1087,6 +1168,7 @@ mod tests {
             required_policy_digest: None,
             retained_policy_unknown: false,
             fence: Arc::new(AtomicBool::new(false)),
+            remembered: airk_ingest::remembered_folders::RememberedFolders::none(),
         }))
     }
 
