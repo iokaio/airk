@@ -1200,6 +1200,23 @@ def require_usage_only(before, after):
     require(not other, f"The predecessor's read changed more than its usage ledger: {other}")
 
 
+def same_replacement_offer(reviewed, current, folders):
+    """Every Windows review runs in two new folders and names them in the last line of its summary.
+    Their two IDs must both be new. Everything else of the offer must be unchanged."""
+    if current == reviewed:
+        return True
+    if not WINDOWS or not all(isinstance(offer.get("summary"), str) for offer in (reviewed, current)):
+        return False
+    details = re.compile(
+        re.escape(f"\r\nSummary only. Full details: {folders['LOCALAPPDATA']}\\airk-setup-recovery-")
+        + r"([0-9a-f]{32})\\airk-setup-([0-9a-f]{32})\\plan\.json\r\n\Z")
+    before, after = (details.search(offer["summary"]) for offer in (reviewed, current))
+    return (before is not None and after is not None
+            and before[1] != after[1] and before[2] != after[2]
+            and reviewed["summary"][:before.start()] == current["summary"][:after.start()]
+            and {**current, "summary": reviewed["summary"]} == reviewed)
+
+
 @with_earlier
 def failed_replacement(machine):
     """A replacement that stops before it takes over leaves 1.9.201 working. The upgrade can be made later."""
@@ -1239,7 +1256,8 @@ def failed_replacement(machine):
     retry_data = tree_state(old_data)
     census("after-predecessor-read", retry_data)
     require_usage_only(before_data, retry_data)
-    require(machine.standalone.review() == offer, "The original replacement is no longer offered")
+    require(same_replacement_offer(offer, machine.standalone.review(), machine.custody.folders),
+            "The original replacement is no longer offered")
     census("after-second-preview", tree_state(old_data), retry_data)
     machine.approve(machine.standalone, "replace", replacement=offer["locations"])
     census("after-approved-replacement", tree_state(old_data), retry_data)

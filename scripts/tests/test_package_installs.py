@@ -605,6 +605,172 @@ class PackageInstalls(unittest.TestCase):
             with self.assertRaisesRegex(driver.Failed, "more than its usage ledger"):
                 driver.require_usage_only(before, after)
 
+    # Two reviews of one Windows replacement, written by hand. Only the two IDs of the last line differ.
+    offer_folders = {"LOCALAPPDATA": r"C:\Users\Example\AppData\Local"}
+    offer_warning = (
+        "AIRK Service 1.9.201 is installed in C:\\Users\\Example\\AppData\\Local\\AIRK Service\\program. "
+        "This setup replaces the program and creates fresh storage in the folders shown.\r\n"
+        "Earlier AIRK programs, registrations, or possible restart risks\r\n"
+        "  - C:\\Users\\Example\\AppData\\Local\\AIRK Service\\program\\bin\\rk.cmd — AIRK kept this unlisted file\r\n"
+        "Files kept in place and other setup observations\r\n"
+        "  - 5 items in C:\\Users\\Example\\AppData\\Local\\AIRK Service\\program — kept for their original owner.\r\n")
+    first_details = (
+        "Summary only. Full details: C:\\Users\\Example\\AppData\\Local"
+        "\\airk-setup-recovery-0123456789abcdef0123456789abcdef"
+        "\\airk-setup-00112233445566778899aabbccddeeff\\plan.json\r\n")
+    second_details = (
+        "Summary only. Full details: C:\\Users\\Example\\AppData\\Local"
+        "\\airk-setup-recovery-fedcba9876543210fedcba9876543210"
+        "\\airk-setup-ffeeddccbbaa99887766554433221100\\plan.json\r\n")
+
+    def replacement_offer(self, summary, **changed):
+        home = r"C:\Users\Example\AppData\Local\AIRK Service"
+        return {"schema": "airk-installer-result/1", "state": "reviewed", "action": "replace", "blockers": [],
+                "damage": None, "needs_acknowledgement": False, "package_version": "9.9.9", "placement_kind": "upgrade",
+                "installed": {"version": "1.9.201", "program": home + r"\program", "cli": home + r"\program\bin\airk.exe",
+                              "shortcut": {"name": "rk", "path": home + r"\program\bin\rk.cmd"}},
+                "locations": {"program": home + r"\program", "data": home + r"\trim\id\state-3\data\indexes",
+                              "state": home + r"\trim\id\state-3\state\service"},
+                "summary": summary, **changed}
+
+    def test_a_second_windows_review_may_change_only_its_two_folder_ids(self):
+        first = self.replacement_offer(self.offer_warning + self.first_details)
+        second = self.replacement_offer(self.offer_warning + self.second_details)
+        self.assertNotEqual(first, second)
+        with mock.patch.object(driver, "WINDOWS", True):
+            self.assertTrue(driver.same_replacement_offer(first, second, self.offer_folders))
+            self.assertTrue(driver.same_replacement_offer(second, first, self.offer_folders))
+        for windows, folders in ((True, self.offer_folders), (False, {"HOME": "/home/example"})):
+            with self.subTest(windows=windows), mock.patch.object(driver, "WINDOWS", windows):
+                self.assertTrue(driver.same_replacement_offer(first, json.loads(json.dumps(first)), folders))
+        with mock.patch.object(driver, "WINDOWS", False):
+            self.assertFalse(driver.same_replacement_offer(first, second, {"HOME": "/home/example"}))
+            self.assertFalse(driver.same_replacement_offer(first, second, self.offer_folders))
+
+    def test_a_second_windows_review_with_another_offer_is_refused(self):
+        warning, details = self.offer_warning, self.second_details
+        first = self.replacement_offer(warning + self.first_details)
+        second = self.replacement_offer(warning + details)
+        without_summary = {key: value for key, value in second.items() if key != "summary"}
+        cases = {
+            "action": {**second, "action": "resume"},
+            "blocker": {**second, "blockers": ["AIRK is running"]},
+            "damage": {**second, "damage": "NOTICE is missing"},
+            "acknowledgement": {**second, "needs_acknowledgement": True},
+            "package version": {**second, "package_version": "9.9.10"},
+            "placement": {**second, "placement_kind": "install"},
+            "state": {**second, "state": "complete"},
+            "installed version": {**second, "installed": {**second["installed"], "version": "1.9.202"}},
+            "shortcut": {**second, "installed": {**second["installed"], "shortcut": None}},
+            "data folder": {**second, "locations": {**second["locations"], "data": r"C:\Other\indexes"}},
+            "missing folder": {**second, "locations": {"program": second["locations"]["program"]}},
+            "added field": {**second, "note": ""},
+            "missing field": {key: value for key, value in second.items() if key != "damage"},
+            "missing summary": without_summary,
+            "empty summary": {**second, "summary": ""},
+            "null summary": {**second, "summary": None},
+            "list summary": {**second, "summary": [warning + details]},
+        }
+        summaries = {
+            "changed warning": warning.replace("fresh storage", "new storage") + details,
+            "changed count": warning.replace("5 items", "6 items") + details,
+            "changed file": warning.replace("rk.cmd", "ak.cmd") + details,
+            "changed dash": warning.replace("—", "-") + details,
+            "changed letter case": warning.replace("AIRK kept", "airk kept") + details,
+            "missing notice": warning[:warning.index("Files kept")] + details,
+            "missing warning": details,
+            "added notice": warning + "  - and 1 more folders\r\n" + details,
+            "added blank line": warning + "\r\n" + details,
+            "warning line endings": warning.replace("\r\n", "\n") + details,
+            "missing details": warning,
+            "details without a path": warning + "Summary only. Full details: plan.json in the retained setup operation folder\r\n",
+            "changed label": warning + details.replace("Summary only.", "Summary Only."),
+            "indented details": warning + "  " + details,
+            "details on the warning line": warning.removesuffix("\r\n") + details,
+            "line feed at the end": warning + details.replace("\r\n", "\n"),
+            "no line ending": warning + details.removesuffix("\r\n"),
+            "carriage return at the end": warning + details.removesuffix("\n"),
+            "added line feed": warning + details + "\n",
+            "text after the details": warning + details + "Setup cannot continue yet:\r\n",
+            "second line ending": warning + details + "\r\n",
+            "other account": warning + details.replace("Example", "Another"),
+            "other folder": warning + details.replace(r"AppData\Local", r"AppData\Roaming"),
+            "other drive": warning + details.replace("C:", "D:"),
+            "root letter case": warning + details.replace("Example", "example"),
+            "root dot": warning + details.replace("AppData", "AppDat."),
+            "extended root": warning + details.replace("C:", "\\\\?\\C:"),
+            "forward slashes": warning + details.replace("\\", "/"),
+            "doubled separator": warning + details.replace(r"\plan", r"\\plan"),
+            "parent folder": warning + details.replace(r"\plan", r"\..\plan"),
+            "added folder": warning + details.replace(r"\airk-setup-recovery", r"\Temp\airk-setup-recovery"),
+            "missing setup folder": warning + details.replace(r"\airk-setup-ffeeddccbbaa99887766554433221100", ""),
+            "other recovery folder": warning + details.replace("airk-setup-recovery-", "airk-setup-cleanup-"),
+            "other setup folder": warning + details.replace(r"\airk-setup-f", r"\airk-operation-f"),
+            "other file": warning + details.replace("plan.json", "leftovers.txt"),
+            "file letter case": warning + details.replace("plan.json", "Plan.json"),
+            "file dot": warning + details.replace("plan.json", "plan_json"),
+            "file suffix": warning + details.replace("plan.json", "plan.json.partial"),
+        }
+        recovery, setup = "fedcba9876543210fedcba9876543210", "ffeeddccbbaa99887766554433221100"
+        for name, folder_id in (("recovery", recovery), ("setup", setup)):
+            for fault, other in (("short", folder_id[:-1]), ("long", folder_id + "0"), ("uppercase", folder_id.upper()),
+                                 ("not hexadecimal", folder_id[:-1] + "g"), ("wide digit", folder_id[:-1] + "\uff10"),
+                                 ("hyphenated", folder_id[:8] + "-" + folder_id[9:]), ("empty", "")):
+                summaries[f"{fault} {name} ID"] = warning + details.replace(folder_id, other)
+        # Each review makes both folders, so an ID of the first review is not a new one.
+        summaries["repeated recovery ID"] = warning + details.replace(recovery, "0123456789abcdef0123456789abcdef")
+        summaries["repeated setup ID"] = warning + details.replace(setup, "00112233445566778899aabbccddeeff")
+        summaries["earlier lookalike"] = details + warning + details
+        summaries["repeated details"] = warning + details + details
+        cases |= {name: self.replacement_offer(summary) for name, summary in summaries.items()}
+        with mock.patch.object(driver, "WINDOWS", True):
+            for name, other in cases.items():
+                with self.subTest(name=name):
+                    self.assertNotEqual(other, second, "The control changes nothing")
+                    self.assertFalse(driver.same_replacement_offer(first, other, self.offer_folders))
+                    self.assertFalse(driver.same_replacement_offer(other, first, self.offer_folders))
+            # The details must be a line of their own in both reviews.
+            joined = warning.removesuffix("\r\n")
+            self.assertFalse(driver.same_replacement_offer(
+                self.replacement_offer(joined + self.first_details), self.replacement_offer(joined + details), self.offer_folders))
+            # The same words in the warning are no details line, so their IDs may not change either.
+            self.assertFalse(driver.same_replacement_offer(
+                self.replacement_offer(self.first_details + warning + self.first_details),
+                self.replacement_offer(details + warning + details), self.offer_folders))
+            self.assertFalse(driver.same_replacement_offer(
+                self.replacement_offer(self.first_details + warning), self.replacement_offer(details + warning),
+                self.offer_folders))
+            self.assertFalse(driver.same_replacement_offer(first, second, {"LOCALAPPDATA": r"C:\Users\Another\AppData\Local"}))
+
+    def test_a_failed_replacement_is_approved_again_only_for_the_same_offer(self):
+        first = self.replacement_offer(self.offer_warning + self.first_details)
+        second = self.replacement_offer(self.offer_warning + self.second_details)
+        data = self.account / "indexes"
+        data.mkdir()
+        (data / "index").write_bytes(b"held publication")
+        before, seen, held = {"index": "id"}, {"locations": {"data": str(data)}}, driver.tree_state(data)
+        for again, refused in ((second, False), (first, False), ({**second, "blockers": ["AIRK is running"]}, True)):
+            with self.subTest(blockers=again["blockers"], refused=refused):
+                machine = mock.Mock(work=self.root)
+                machine.frozen.side_effect = lambda: {"program": "files"}
+                machine.custody.folders, machine.custody.operation = self.offer_folders, None
+                machine.cli.return_value.observe.return_value = before
+                machine.standalone.review.return_value = again
+                with (mock.patch.object(driver, "WINDOWS", True), mock.patch.object(driver, "stop_when"),
+                      mock.patch.object(driver, "recovery_folders", return_value=set()),
+                      mock.patch.object(driver, "program_files", return_value="files"),
+                      mock.patch.object(driver, "replacement_baseline", return_value=(before, seen, first, held)),
+                      mock.patch.object(driver, "require_replaced") as replaced):
+                    if refused:
+                        with self.assertRaisesRegex(driver.Failed, "no longer offered"):
+                            driver.failed_replacement(machine)
+                        machine.approve.assert_not_called()
+                        replaced.assert_not_called()
+                    else:
+                        driver.failed_replacement(machine)
+                        machine.approve.assert_called_once_with(machine.standalone, "replace", replacement=first["locations"])
+                        replaced.assert_called_once_with(machine, seen, first, held)
+
     def test_the_retention_case_needs_the_second_installer_and_digest(self):
         arguments = ["--packages", str(self.root), "--work", str(self.root / "new"),
                      "--report", str(self.root / "report.json"), "--delete-airk-from-this-account"]
