@@ -30,6 +30,15 @@ priority = 100
 test-group = "storage-heavy"
 threads-required = 2
 
+# Each document read in this test has the product's real five-second deadline.
+# Beside other tests on the two-CPU Linux gate, and under a controlled CPU load,
+# one read ran short of time and returned no row. Run the test alone there.
+[[profile.ci.overrides]]
+platform = 'cfg(target_os = "linux")'
+filter = 'binary_id(=airk-kernel::read_document) & test(=a_workbook_whose_facts_fill_the_limit_keeps_its_cells_and_discloses_lost_visibility)'
+test-group = "storage-heavy"
+threads-required = "num-test-threads"
+
 [[profile.ci.overrides]]
 filter = 'package(airk-kernel) | package(airk-store) | package(airk-retrieval)'
 test-group = "storage-heavy"
