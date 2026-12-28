@@ -604,6 +604,181 @@ function Public-Error([string]$Command, [string]$Code, [bool]$Retryable) {
     Write-Host 'Search evidence controls passed (32 cases).'
 }
 
+# The reference searches must cite the expected file and its text. The places below are written by hand.
+& {
+    . (Import-SuiteFunctions @('Search-Cases','Air','Assert-Exit','Read-Json','Require-Search','Assert-SearchCoverage','Assert-CitedText','Require'))
+    $whatIf = $false
+    $cli = 'airk'
+    $empty = 'unindexed'
+    $searchDeadlineSeconds = 120
+    $cases = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'munarium-queries.json') -Raw | ConvertFrom-Json -AsHashtable
+    $pin = 'server/tools/matrix_pin.py'
+    $document = 'server/docs/design/matrix-switch-receipts.md'
+    $steps = [ordered]@{}
+    $searches = @{}
+    function Comparable-Read($id, $words, $check, $seconds) { Air $id $words $repo $check $seconds }
+    function Run-Native($id, $exe, $words, $directory, $validate) {
+        $searches[$id] = $words -join '|'
+        $step = @{ id=$id; verdict='PASS'; reason='' }
+        $stdout = Public-Reply 'search' (Search-Body $places[$id.Substring(4)])
+        try { & $validate @{ exit_code=0; stdout=$stdout; stderr='' } | Out-Null } catch { $step.verdict = 'FAIL'; $step.reason = $_.Exception.Message }
+        $steps[$id] = $step
+        $step
+    }
+    function Search-Body([object[]]$Cited) {
+        $rows = @(foreach ($place in $Cited) {
+            $at = @{ index_id='idx'; path=$place.path }
+            @{ at=$at; path=$place.path; revision='r3'; content_hash='h'; hit='text'
+                citation=@{ at=$at; revision='r3'; content_hash='h'; location=@{ Lines=@{ start=$place.line; end=$place.line } } } }
+        })
+        @{ coverage='partial'; coverage_gaps=@(@{ files=247; index_id='idx'; reason='unsupported_format' })
+            members=@(@{ index_id='idx'; name='munarium'; revision='r3' }); total=@{ kind='exact'; count=$rows.Count }; results=$rows
+            verification=@($rows | ForEach-Object { @{ at=$_.at; check='matched' } }) }
+    }
+    $repo = Join-Path ([IO.Path]::GetTempPath()) "airk-suite-control-$([guid]::NewGuid().ToString('N'))"
+    try {
+        foreach ($path in $pin, $document) { [IO.Directory]::CreateDirectory((Split-Path (Join-Path $repo $path))) | Out-Null }
+        $lines = [string[]]@('') * 70
+        $lines[61] = 'def pin_matrix_root(environment):'
+        $lines[63] = '    chosen = environment.get("MUNARIUM_MATRIX_PIN_ROOT")'
+        $lines[67] = '    # A configured root that is not a Matrix checkout fails; it never falls back.'
+        [IO.File]::WriteAllLines((Join-Path $repo $pin), $lines)
+        [IO.File]::WriteAllLines((Join-Path $repo $document), [string[]]@('# Receipts','','The vendored v1.4 bundle are byte-identical.'))
+        $expected = @{
+            identifier=@(@{ path=$pin; line=62 }); 'behaviour-cited'=@(@{ path=$pin; line=68 }); config=@(@{ path=$pin; line=64 })
+            markdown=@(@{ path=$document; line=3 }); behaviour=@(); nonsense=@()
+        }
+        $places = $expected
+        Search-Cases '4.1'
+        $failed = @($steps.Values | Where-Object verdict -CNE 'PASS')
+        if ($failed.Count -or $steps.Count -ne 6) { throw "A reference search was lost: $($steps.Count) steps, $($failed.reason)" }
+        if ($searches['4.1-behaviour-cited'] -cne 'search|configured root that is not a Matrix checkout|--limit|8|--json') { throw 'The cited behaviour search changed.' }
+
+        # Only the named search may fail, and for the reason of its case.
+        $others = @(1..8 | ForEach-Object { @{ path="server/tools/other_$_.py"; line=1 } })
+        foreach ($case in @(
+            @{ name='behaviour-cited'; cited=$others; text="Expected cited source $pin" }
+            @{ name='behaviour-cited'; cited=@(@{ path=$pin; line=62 }); text='covers a line' }
+            @{ name='behaviour-cited'; cited=@(@{ path=$pin; line=68 }); line='    # A configured root that is not a directory fails.'; text='covers a line' }
+            @{ name='behaviour-cited'; cited=@(@{ path=$pin; line=68 }); line=$lines[67].Replace('Matrix', 'matrix'); text='covers a line' }
+            @{ name='behaviour-cited'; cited=@(); text='search result with a citation' }
+            @{ name='behaviour'; cited=@(@{ path=$pin; line=68 }); text='absent term returned results' }
+        )) {
+            $changed = $lines.Clone()
+            if ($case.line) { $changed[67] = $case.line }
+            [IO.File]::WriteAllLines((Join-Path $repo $pin), $changed)
+            $places = $expected.Clone()
+            $places[$case.name] = $case.cited
+            $steps.Clear()
+            Search-Cases '4.1'
+            $failed = @($steps.Values | Where-Object verdict -CNE 'PASS')
+            if ($failed.Count -ne 1 -or $failed[0].id -cne "4.1-$($case.name)" -or $failed[0].reason -notlike "*$($case.text)*") {
+                throw "Expected '$($case.text)' for $($case.name), got: $($failed.id) $($failed.reason)"
+            }
+        }
+    } finally { Remove-Item -LiteralPath $repo -Recurse }
+    Write-Host 'Reference search controls passed (7 cases).'
+}
+
+# A second setup of the indexed folder must be refused without a change. The version decides where:
+# 1.10.4 refuses the preview by name, and an earlier version refuses the apply.
+& {
+    . (Import-SuiteFunctions @('Index-Munarium','Find-Folder','Air','Read-Json','Assert-Exit','Require','New-Step','Record-Conditional'))
+    $whatIf = $false
+    $cli = 'airk'
+    $empty = 'unindexed'
+    $repo = 'C:\source'
+    $commands = [Collections.Generic.List[string]]::new()
+    $receipts = [Collections.Generic.List[string]]::new()
+    $replies = [Collections.Generic.Queue[object]]::new()
+    function Record-Step($step, $verdict, $reason) { $receipts.Add("$($step.id) $verdict") }
+    function Need-Pass($step) { if ($step.verdict -cne 'PASS') { throw "$($step.id) did not pass: $($step.reason)" } }
+    function Wait-Index($prefix, $root, $clock, $id) { throw "section 3 continues with $id" }
+    function Run-Native($id, $exe, $words, $directory, $validate) {
+        $commands.Add("$id $($words -join ' ')")
+        $reply = $replies.Dequeue()
+        try { @{ id=$id; verdict='PASS'; data=(& $validate @{ exit_code=$reply.exit; stdout=$reply.stdout; stderr='' }) } }
+        catch { @{ id=$id; verdict='FAIL'; reason=$_.Exception.Message } }
+    }
+    $own = 'idx_' + 'a' * 32
+    $another = 'idx_' + 'b' * 32
+    function Catalog-Reply([scriptblock]$Change = {}) {
+        $library = @{ catalog_revision=7; folders=@(@{ index=@{ id=$own; name='munarium'; source_import='complete'
+            backing=@{ root='\\?\C:\source'; binding='c1' * 32; collection='default' } } }) }
+        & $Change $library | Out-Null
+        @{ exit=0; stdout=(Public-Reply 'folder list' $library) }
+    }
+    function Conflict-Reply([scriptblock]$Change = {}, [int]$Exit = 1) {
+        $body = @{ schema='airk.cli/1'; ok=$false; command='folder add'
+            error=@{ code='index_name_conflict'; retryable=$false; message='Recorded.' }
+            data=@{ status='catalog_index_name_conflict'; code='index_name_conflict'; index_id=$own } }
+        & $Change $body | Out-Null
+        @{ exit=$Exit; stdout=(ConvertTo-Json $body -Depth 20 -Compress) }
+    }
+    $reviewed = @{ request_id='req_9'; request_digest='made'; draft=@{ storage_action='reuse_owned_storage'
+        request=@{ name='munarium'; expected_catalog_revision=7; registration=@{ root='\\?\C:\source' } } } }
+    $draftReply = @{ exit=0; stdout=(Public-Reply 'folder add' $reviewed) }
+    $registered = @{ exit=1; stdout=(Public-Error 'folder add' 'index_setup_already_registered' $false) }
+    function Repeat-Setup([string]$Version, [object[]]$Answers) {
+        $commands.Clear(); $receipts.Clear(); $replies.Clear()
+        foreach ($answer in $Answers) { $replies.Enqueue($answer) }
+        Index-Munarium
+    }
+    $add = "folder add $repo --name munarium"
+    $before = "3.1-catalog folder list --json|3.2-preview $add --preview --json"
+
+    foreach ($current in '1.10.4', '1.11.0') {
+        Refuses { Repeat-Setup $current @((Catalog-Reply), (Conflict-Reply), (Catalog-Reply)) } "section 3 continues with $own"
+        if (($commands -join '|') -cne "$before|3.2-unchanged folder list --json" -or
+            ($receipts -join '|') -cne '3.1-create NOT_APPLICABLE|3.2-apply NOT_APPLICABLE') { throw "Unexpected duplicate check: $($commands -join '|') $($receipts -join '|')" }
+    }
+    # Another refusal, an incomplete one or a draft stops section 3 at the preview.
+    foreach ($case in @(
+        @{ answer=(Conflict-Reply { $args[0].data.index_id = $another }); text='does not name exactly' }
+        @{ answer=(Conflict-Reply { $args[0].data.index_id = $own.ToUpperInvariant() }); text='does not name exactly' }
+        @{ answer=(Conflict-Reply { $args[0].data.Remove('index_id') }); text='does not name exactly' }
+        @{ answer=(Conflict-Reply { $args[0].data.code = 'index_setup_already_registered' }); text='does not name exactly' }
+        @{ answer=(Conflict-Reply { $args[0].data.status = 'catalog_index_setup_refused' }); text='does not name exactly' }
+        @{ answer=(Conflict-Reply { $args[0].data.draft = $reviewed.draft }); text='does not name exactly' }
+        @{ answer=(Conflict-Reply { $args[0].error.request_id = 'req_9' }); text='does not name exactly' }
+        @{ answer=(Conflict-Reply { $args[0].Remove('data') }); text='does not name exactly' }
+        @{ answer=(Conflict-Reply { $args[0].error.code = 'index_setup_already_registered' }); text='cli_reply_refusal' }
+        @{ answer=(Conflict-Reply { $args[0].error.retryable = $true }); text='cli_reply_refusal' }
+        @{ answer=(Conflict-Reply {} 6); text='cli_reply_refusal' }
+        @{ answer=(Conflict-Reply {} 0); text='cli_reply_exit' }
+        @{ answer=$registered; text='cli_reply_refusal' }
+        @{ answer=$draftReply; text='cli_reply_unexpected' }
+    )) {
+        Refuses { Repeat-Setup '1.10.4' @((Catalog-Reply), $case.answer, (Catalog-Reply)) } $case.text
+        if (($commands -join '|') -cne $before -or $receipts.Count -ne 1) { throw "A wrong refusal did not stop section 3: $($commands -join '|')" }
+    }
+    # An earlier version reviews the folder and refuses the apply of that request.
+    foreach ($earlier in '1.9.202', '1.10.3') {
+        Refuses { Repeat-Setup $earlier @((Catalog-Reply), $draftReply, $registered, (Catalog-Reply)) } "section 3 continues with $own"
+        if (($commands -join '|') -cne "$before|3.2-apply $add --apply req_9 --json|3.2-unchanged folder list --json" -or
+            ($receipts -join '|') -cne '3.1-create NOT_APPLICABLE') { throw "Unexpected earlier duplicate check: $($commands -join '|')" }
+    }
+    Refuses { Repeat-Setup '1.10.3' @((Catalog-Reply), (Conflict-Reply)) } 'cli_reply_failed: exit 1, index_name_conflict'
+    Refuses { Repeat-Setup '1.10.3' @((Catalog-Reply), $draftReply, $draftReply) } 'cli_reply_unexpected'
+    # Either refusal must leave the folder, its binding and the catalog as they were.
+    foreach ($case in @(
+        @{ change={ $args[0].catalog_revision = 8 } }
+        @{ change={ $args[0].folders[0].index.id = $another } }
+        @{ change={ $args[0].folders[0].index.backing.binding = 'd2' * 32 } }
+        @{ change={ $args[0].folders[0].index.backing.Remove('binding') } }
+        @{ change={ $args[0].folders = @() } }
+        @{ change={ $args[0].folders += $args[0].folders[0] }; text='More than one folder' }
+    )) {
+        $text = $case.text ?? 'changed the catalog'
+        Refuses { Repeat-Setup '1.10.4' @((Catalog-Reply), (Conflict-Reply), (Catalog-Reply $case.change)) } $text
+        Refuses { Repeat-Setup '1.10.3' @((Catalog-Reply), $draftReply, $registered, (Catalog-Reply $case.change)) } $text
+    }
+    $unbound = Catalog-Reply { $args[0].folders[0].index.backing.Remove('binding') }
+    Refuses { Repeat-Setup '1.10.4' @($unbound, (Conflict-Reply), $unbound) } 'changed the catalog'
+    Refuses { Repeat-Setup '1.10.4' @(,(Catalog-Reply { $args[0].folders = @() })) } 'reference_index_missing'
+    Write-Host 'Duplicate folder controls passed (34 cases).'
+}
+
 # A cited line is read where the search found it, and the read must return the same citation.
 & {
     . (Import-SuiteFunctions @('Read-SmokeLine','Assert-SameCitation','Require-Search','Assert-SearchCoverage','Require','Air','Need-Pass'))

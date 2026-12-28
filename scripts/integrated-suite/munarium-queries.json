@@ -20,9 +20,9 @@
     },
     {
       "id": "behaviour-cited",
-      "query": "configured root that is not",
+      "query": "configured root that is not a Matrix checkout",
       "path": "server/tools/matrix_pin.py",
-      "note": "The pin tool documents when it refuses to fall back."
+      "note": "Part of the comment on line 68 of the pin tool. No other tracked file of the fixture revision has this text."
     },
     {
       "id": "config",
