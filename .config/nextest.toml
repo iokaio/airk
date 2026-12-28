@@ -98,3 +98,15 @@ threads-required = 2
 platform = 'cfg(target_os = "windows")'
 filter = 'package(airk-cli) & kind(test)'
 test-group = "windows-cli-fixtures"
+
+# The Mac Setup journeys start real programs from private folders and delete
+# those folders while the programs run. Setup reviews every process of the
+# account, so one journey can refuse a program of another. The owner approved
+# running them one at a time on 28 December 2026. The ci profile inherits this.
+[test-groups.mac-setup-journeys]
+max-threads = 1
+
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "macos")'
+filter = 'package(airk-service) & test(/^setup_role::(mac_settings_journey|unix_removal_journey)::/)'
+test-group = "mac-setup-journeys"
