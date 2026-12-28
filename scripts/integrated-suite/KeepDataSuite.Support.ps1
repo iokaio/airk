@@ -402,7 +402,7 @@ function Install-Inno([string]$Name, $Layout, [string]$Exe = $InstallerPath,
     if (!$Gui) { $words = $silent + @('/SP-') + $words }
     else { Write-Host "In Setup, keep the supplied locations under $($Layout.root) and continue without reset consent." }
     $publicResult = $null
-    $finish = if ($Decision193 -and $Gui) { 'Your indexes and settings were kept.' }
+    $finish = if ($Decision193 -and $Gui) { 'Your indexes and saved service settings were kept.' }
     if ($Decision193) {
         $publicResult = Join-Path $receipt "$Name-result.json"
         Assert-AirkOutputPathObservation $publicResult $checkout $identity | Out-Null
@@ -427,13 +427,13 @@ function Assert-KeptFinish($Observation, $Old, [switch]$Fresh) {
     $result = $Observation.reply
     Require ($result.schema -ceq 'airk-installer-result/1' -and $result.state -ceq 'complete' -and
         $result.package_version -ceq $CandidateVersion) 'Setup did not publish the completed candidate result.'
-    $text = if ($Fresh) { 'Add your folders again' } else { 'uses the kept indexes and settings' }
+    $text = if ($Fresh) { 'Add your folders again' } else { 'uses the kept indexes and saved service settings' }
     Require ($result.summary -clike "*$text*") "Setup summary omitted $text."
     foreach ($role in 'data','state','cache','logs') {
         Require ($result.summary -like "*$($Old[$role])*") "Setup summary did not name the $role location of the kept store."
     }
     if ($Observation.graphical) {
-        Require ($Observation.finish -clike '*Your indexes and settings were kept.*') 'The visible wizard finish label did not confirm reuse.'
+        Require ([string]$Observation.finish -clike '*Your indexes and saved service settings were kept.*') 'The visible wizard finish label did not confirm reuse.'
     }
 }
 

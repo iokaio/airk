@@ -136,12 +136,60 @@ foreach ($row in @(
 
 $CandidateVersion = '1.9.204'
 $oldStorage = @{ data = 'C:\fixture\data'; state = 'C:\fixture\state'; cache = 'C:\fixture\cache'; logs = 'C:\fixture\logs' }
-$finish = @{ graphical = $true; finish = 'Your indexes and settings were kept.'; reply = @{
+# The words of the product, written out here so that they do not follow the harness.
+$keptFolders = " in these folders:`r`n" + (($oldStorage.Values | Sort-Object | ForEach-Object { "  - $_`r`n" }) -join '')
+$keptSummary = "AIRK $CandidateVersion is installed and uses the kept indexes and saved service settings${keptFolders}Nothing is indexed again.`r`n"
+$keptLabel = "AIRK Service is installed.`r`nYour indexes and saved service settings were kept.`r`n"
+$finish = @{ graphical = $true; finish = $keptLabel; reply = @{
     schema = 'airk-installer-result/1'; state = 'complete'; package_version = $CandidateVersion
-    summary = 'Setup uses the kept indexes and settings in ' + (($oldStorage.Values | Sort-Object) -join ', ')
+    summary = $keptSummary
 } }
 Assert-KeptFinish $finish $oldStorage
 Assert-Check $true 'The visible and structured reuse confirmations agreed.'
+foreach ($other in @(
+    "AIRK $CandidateVersion is installed and uses the kept indexes and settings$keptFolders"
+    "AIRK $CandidateVersion is installed and uses the saved service settings and any healthy indexes${keptFolders}AIRK queued these indexes for rebuilding."
+    "Setup will use the kept indexes and settings$keptFolders"
+    "AIRK $CandidateVersion was repaired. Your indexes and saved service settings were kept.$keptFolders"
+    "AIRK $CandidateVersion is installed with new, empty storage. An earlier uninstall kept indexes and settings$keptFolders"
+    $keptSummary.Replace('saved service', 'Saved service')
+)) {
+    $finish.reply.summary = $other
+    Assert-Rejected { Assert-KeptFinish $finish $oldStorage } 'omitted uses the kept indexes and saved service settings'
+}
+foreach ($role in $oldStorage.Keys) {
+    $finish.reply.summary = $keptSummary.Replace($oldStorage[$role], 'C:\elsewhere')
+    Assert-Rejected { Assert-KeptFinish $finish $oldStorage } "$role location"
+}
+$finish.reply.summary = $keptSummary
+# A graphical setup asks for the label that proves full reuse, and only that label passes.
+& {
+    $page = @{ label = $keptLabel; reply = ConvertTo-Json $finish.reply; asked = [Collections.Generic.List[string]]::new() }
+    $receipt = 'C:\fixture\receipt'
+    function Test-EmptySlot { $true }
+    foreach ($name in 'Approve-Layout', 'Resolve-Artifact', 'Assert-AirkOutputPathObservation', 'Assert-AirkCreatedOutput', 'Write-Host') {
+        Set-Item -Path "function:$name" -Value { }
+    }
+    function Get-Content { $page.reply }
+    # Read-SetupFinish returns a visible label only when it contains the text that was asked for, else nothing.
+    function Invoke-Logged([string]$Name, [string]$Exe, [string[]]$Words, [switch]$Gui, [switch]$Setup, [int]$Seconds, [string]$FinishText) {
+        $page.asked.Add($FinishText)
+        @{ exitCode = 0; finish = if ($FinishText -and $page.label.Contains($FinishText)) { $page.label } }
+    }
+    $place = @{ root = 'C:\fixture\row'; program = 'C:\fixture\row\program' }
+    Assert-KeptFinish (Install-Inno 'row' $place 'setup.exe' 'aa' -Gui -Decision193) $oldStorage
+    Assert-KeptFinish (Install-Inno 'row' $place 'setup.exe' 'aa' -Decision193) $oldStorage
+    Install-Inno 'row' $place 'setup.exe' 'aa' -Gui
+    Assert-Check (($page.asked -join '|') -ceq 'Your indexes and saved service settings were kept.||') "Setup waited for another finish label: $($page.asked -join '|')"
+    foreach ($label in 'Your indexes and settings were kept.', 'Your saved service settings and any healthy indexes were kept.',
+        'Your indexes and saved service settings', 'AIRK Service is installed and running.') {
+        $page.label = "AIRK Service is installed.`r`n$label`r`n"
+        Assert-Rejected { Assert-KeptFinish (Install-Inno 'row' $place 'setup.exe' 'aa' -Gui -Decision193) $oldStorage } 'visible wizard finish'
+        # The later check must refuse such a label also when the wait had returned it.
+        $finish.finish = $page.label
+        Assert-Rejected { Assert-KeptFinish $finish $oldStorage } 'visible wizard finish'
+    }
+}
 $finish.finish = 'AIRK is installed.'
 Assert-Rejected { Assert-KeptFinish $finish $oldStorage } 'visible wizard finish'
 $finish.graphical = $false
