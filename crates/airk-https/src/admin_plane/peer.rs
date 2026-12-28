@@ -78,15 +78,30 @@ impl ConnectionPeer {
                             if recheck(peer) {
                                 PeerProof::SameUser
                             } else {
+                                #[cfg(test)]
+                                eprintln!("account proof observation: recheck refused");
                                 PeerProof::Unavailable
                             }
                         }
-                        tcp_peer::Observation::Foreign => PeerProof::OtherUser,
-                        tcp_peer::Observation::Unavailable => PeerProof::Unavailable,
+                        tcp_peer::Observation::Foreign => {
+                            #[cfg(test)]
+                            eprintln!("account proof observation: foreign");
+                            PeerProof::OtherUser
+                        }
+                        tcp_peer::Observation::Unavailable => {
+                            #[cfg(test)]
+                            eprintln!("account proof observation: unavailable");
+                            PeerProof::Unavailable
+                        }
                     });
                     let result = match tokio::time::timeout_at(deadline, lookup).await {
                         Ok(Ok(result)) if tokio::time::Instant::now() <= deadline => result,
-                        _ => PeerProof::Unavailable,
+                        _ => {
+                            // This decides, whatever an observation reports.
+                            #[cfg(test)]
+                            eprintln!("account proof decision: timeout or task failure");
+                            PeerProof::Unavailable
+                        }
                     };
                     publish.send_replace(Some(result));
                 });

@@ -4,8 +4,9 @@
 use super::*;
 use crate::admin_plane::{AdminPlane, BrowserEvidenceRead};
 use airk_core::service::ControlResponse;
+use airk_endpoint::admin_contract::{AdminCode, FailureEnvelope};
 use airk_ipc::http_access::{self, LaunchReply};
-use http_body_util::BodyExt;
+use http_body_util::{BodyExt, Limited};
 use hyper::{body::Incoming, client::conn::http1};
 use serde_json::{Value, json};
 
@@ -147,6 +148,21 @@ impl Browser {
         Ok((status, String::from_utf8(body.to_vec())?))
     }
 
+    /// Why an entry did not redirect: its status and the typed Admin code. It
+    /// repeats no other part of the exchange, so no address, account, link or
+    /// token can reach a log.
+    async fn entry_refusal(mut entered: Exchange) -> String {
+        let status = entered.response.status().as_u16();
+        let body = Limited::new(entered.response.body_mut(), 4 * 1024).collect();
+        let code = match tokio::time::timeout(Duration::from_secs(20), body).await {
+            Ok(Ok(body)) => serde_json::from_slice::<FailureEnvelope>(&body.to_bytes())
+                .ok()
+                .and_then(|failure| AdminCode::parse(&failure.error.code)),
+            _ => None,
+        };
+        format!("entry status {status}, Admin code {code:?}")
+    }
+
     /// `airk open workbench --query …`, then the browser follows the address.
     pub(super) async fn sign_in(&mut self, token: &str, opening: Value) -> anyhow::Result<String> {
         // The CLI asks for the address. It has the access secret and no cookie.
@@ -165,8 +181,10 @@ impl Browser {
         let LaunchReply { proof } = serde_json::from_str(&body)?;
         let enter = format!("{}?l={proof}", http_access::ENTER_PATH);
         let entered = self.send(self.request("GET", &enter, &Value::Null)).await?;
+        if entered.response.status() != 303 {
+            anyhow::bail!(Self::entry_refusal(entered).await);
+        }
         let headers = entered.response.headers();
-        anyhow::ensure!(entered.response.status() == 303);
         let cookie = headers[http::header::SET_COOKIE].to_str()?;
         self.cookie = cookie.split_once(';').map(|(cookie, _)| cookie.to_owned());
         Ok(headers[http::header::LOCATION].to_str()?.to_owned())
@@ -205,6 +223,44 @@ async fn search_expression_requires_a_live_session_over_the_loopback_listener() 
         assert_eq!(browser.text(ask(&browser, &parse)).await?.0, 401);
         Ok(())
     }.await;
+    listener.stop().await?;
+    journey
+}
+
+/// The Host and the Origin are checked before the account, so these codes do
+/// not depend on its proof.
+#[tokio::test]
+async fn a_refused_entry_names_its_code_and_nothing_else_of_the_exchange() -> anyhow::Result<()> {
+    let listener = Listener::start(
+        |_, _| Box::pin(async { panic!("an entry reads no evidence") }),
+        Arc::new(PassDelivery),
+    )?;
+    let journey = async {
+        let browser = Browser {
+            port: listener.port,
+            cookie: None,
+        };
+        let enter = format!("{}?l=unused-link", http_access::ENTER_PATH);
+        for (name, value, refusal) in [
+            (
+                "host",
+                "elsewhere.invalid",
+                "entry status 403, Admin code Some(AdminHostRefused)",
+            ),
+            (
+                "origin",
+                "http://elsewhere.invalid",
+                "entry status 403, Admin code Some(AdminOriginRefused)",
+            ),
+        ] {
+            let mut request = browser.request("GET", &enter, &Value::Null);
+            request.headers_mut().insert(name, value.parse()?);
+            let entered = browser.send(request).await?;
+            assert_eq!(Browser::entry_refusal(entered).await, refusal);
+        }
+        Ok(())
+    }
+    .await;
     listener.stop().await?;
     journey
 }
@@ -257,7 +313,8 @@ async fn a_signed_in_browser_reads_until_it_signs_out() -> anyhow::Result<()> {
                 &token,
                 json!({"base": search("x")["base"], "search": {"query": "settlement window"}}),
             )
-            .await?;
+            .await
+            .context("the first sign-in")?;
         let name = location
             .strip_prefix("/admin/workbench#open=")
             .context("the address names no opening")?;
@@ -362,7 +419,8 @@ async fn a_signed_in_browser_reads_until_it_signs_out() -> anyhow::Result<()> {
         // A replaced access secret ends the session at the next request.
         browser
             .sign_in(&token, json!({"base": null, "search": null}))
-            .await?;
+            .await
+            .context("the sign-in after the sign-out")?;
         assert_eq!(browser.text(ask(&browser, "short")).await?.0, 200);
         http_access::rotate(root, &f.endpoint)?;
         assert_eq!(browser.text(ask(&browser, "short")).await?.0, 401);
