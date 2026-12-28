@@ -867,6 +867,38 @@ class ServiceClientTests(unittest.TestCase):
             with self.subTest(field=field, value=value), self.assertRaises(AssertionError):
                 CLIENTS.assert_folder_freshness({"freshness": {**current, field: value}})
 
+    def test_only_an_indexing_job_makes_a_whole_folder_refreshing(self):
+        dated = {"describes": "folder", "checked_unix_ms": 9, "last_reconciled_unix_ms": 7}
+        current = {**dated, "state": "current", "checked_unix_ms": 7}
+        changed = {**dated, "state": "changes_detected"}
+        unknown = {**dated, "state": "unknown", "reason": "watch_gap"}
+        refreshing = {**dated, "state": "refreshing"}
+        untyped = {"job_id": "05" * 32, "processed": 0}
+        # The automatic integrity check that a folder with a watch gap showed.
+        checking = {**untyped, "kind": "verify", "work": "checking", "retry": "automatic", "can_stop": True}
+        excluding = {**untyped, "kind": "configure", "work": "applying_exclusion"}
+        indexing = {**untyped, "kind": "index", "work": "indexing"}
+        # A repair can be an indexing pass or not. Its work says which.
+        repair_scan = {**untyped, "kind": "repair", "work": "indexing"}
+        repair_check = {**untyped, "kind": "repair", "work": "checking"}
+        for state, job in ((unknown, checking), (current, checking), (changed, checking), (current, excluding),
+                           (unknown, repair_check), (refreshing, indexing), (refreshing, repair_scan), (refreshing, untyped)):
+            with self.subTest(accepted=state["state"], job=job):
+                CLIENTS.assert_folder_freshness({"freshness": {**state, "job": job}})
+        for state in (current, changed, unknown):
+            for job in (indexing, repair_scan, untyped):
+                with self.subTest(hidden_indexing=state["state"], job=job), self.assertRaises(AssertionError):
+                    CLIENTS.assert_folder_freshness({"freshness": {**state, "job": job}})
+        for job in (checking, excluding, repair_check):
+            with self.subTest(false_refreshing=job), self.assertRaises(AssertionError):
+                CLIENTS.assert_folder_freshness({"freshness": {**refreshing, "job": job}})
+        malformed = [{**untyped, "kind": "verify"}, {**untyped, "work": "checking"}, "checking", ["checking"], True]
+        malformed += [{**checking, field: value} for field in ("kind", "work") for value in (None, "", 7, True, "Indexing", ["checking"])]
+        for state in (unknown, refreshing):
+            for job in malformed:
+                with self.subTest(malformed=job, state=state["state"]), self.assertRaises(AssertionError):
+                    CLIENTS.assert_folder_freshness({"freshness": {**state, "job": job}})
+
     def test_an_answer_for_a_selection_discloses_no_scheduler_state(self):
         current = {"describes": "selection", "state": "current", "checked_unix_ms": 7, "last_reconciled_unix_ms": 7}
         withheld = {"describes": "selection", "state": "unknown", "reason": "evidence_unavailable", "checked_unix_ms": 9}
@@ -878,6 +910,10 @@ class ServiceClientTests(unittest.TestCase):
                         {"last_reconciled_unix_ms": 7}):
             with self.subTest(changed=changed), self.assertRaises(AssertionError):
                 CLIENTS.assert_folder_freshness({"freshness": {**withheld, **changed}})
+        for running in (job, {**job, "kind": "index", "work": "indexing"}, {**job, "kind": "verify", "work": "checking"}):
+            for answer in (current, withheld, {**withheld, "state": "refreshing"}):
+                with self.subTest(leaked=running, state=answer["state"]), self.assertRaises(AssertionError):
+                    CLIENTS.assert_folder_freshness({"freshness": {**answer, "job": running}})
 
     def test_fixture_cleanup_failure_preserves_primary_and_retains_separate_evidence(self):
         with tempfile.TemporaryDirectory() as temporary:

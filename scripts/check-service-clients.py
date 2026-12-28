@@ -1909,6 +1909,20 @@ def source_work_settled(progress, watch, project):
             and completed == requested)
 
 
+def runs_indexing(job):
+    """Whether a folder's running job is an indexing pass, which alone makes the folder `refreshing` (Decision 196).
+
+    AIRK names the kind and the work of every job, and `work` decides. An entry with neither name has the
+    older form, which listed indexing passes only. A half-named or malformed entry is never taken for other work.
+    """
+    assert isinstance(job, dict), job
+    if "kind" not in job and "work" not in job:
+        return True
+    for name in (job.get("kind"), job.get("work")):
+        assert isinstance(name, str) and re.fullmatch(r"[a-z]+(?:_[a-z]+)*", name), job
+    return job["work"] == "indexing"
+
+
 def assert_folder_freshness(status):
     """One folder's dated answer. It carries no scheduler revisions, paths or other fields.
 
@@ -1921,7 +1935,9 @@ def assert_folder_freshness(status):
     assert freshness["state"] in ("current", "refreshing", "changes_detected", "unknown"), freshness
     assert type(freshness["checked_unix_ms"]) is int and freshness["checked_unix_ms"] > 0, freshness
     assert freshness["state"] != "unknown" or freshness.get("reason"), freshness
-    assert (freshness["state"] == "refreshing") or freshness.get("job") is None, freshness
+    job = freshness.get("job")
+    assert job is None or freshness["describes"] == "folder", freshness
+    assert job is None or runs_indexing(job) == (freshness["state"] == "refreshing"), freshness
     if freshness["state"] == "current":
         assert freshness["checked_unix_ms"] == freshness.get("last_reconciled_unix_ms"), freshness
     elif freshness["describes"] == "selection":
