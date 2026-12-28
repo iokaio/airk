@@ -109,15 +109,15 @@ The launcher also accepts `doctor`, `.\rk.cmd service stop` (`./rk service stop`
 action: Upgrade to a new version
 words: upgrade, update, new version, newer, version, roll back, rollback, downgrade, cancelled upgrade, failed upgrade, interrupted, move from 1.9, 1.9
 
-These steps cover upgrades from AIRK 1.10 and later. See **Moving from AIRK 1.9** below for released 1.9 versions.
+For AIRK 1.9, see **Moving from AIRK 1.9** below.
 
 1. **Check first.** Open **Diagnostics** in Admin or run `airk doctor --json` and look under `data.location` for the installed paths. For a portable copy use its own launcher. Note the version, the program folder and the data folder. Let indexing finish. Keep the old package.
 2. **Upgrade with the steps for your package.** Updating the extension never replaces the AIRK service by itself.
 3. **Check again.** Compare the service and command versions, the folders and groups, the exclusions, the shortcut and the MCP choices. Open a citation that you know in Workbench. Delete nothing until this works.
 
-A compatible upgrade preserves your sign-in choice and a saved Stop.
+After updating, run Refresh now and wait for it to finish before moving or renaming an excluded folder. If you already moved or renamed it, exclude its new path too.
 
-The steps for each package:
+A compatible upgrade preserves your sign-in choice and a saved Stop.
 
 - The VS Code package came first: `airk help upgrade-vsix`
 - The standalone installer came first: `airk help upgrade-installer`
@@ -305,7 +305,7 @@ airk index rebuild --in Exporter --preview --json
 action: Leave files out of an index permanently
 words: exclude, exclusion, permanent, ignore, skip, leave out, do not index, never index, node_modules, target, build output, drafts, secret files, exclude folder, exclude markdown files
 
-An exclusion belongs to a folder that you added. AIRK does not index what it names, now or later. To hide something for one search only, use `airk help search-hide-files`.
+Exclusions apply to the folder you added. To hide something for one search only, use `airk help search-hide-files`.
 
 **When you add a folder,** open **Exclusions** and choose a subfolder or a file. In a terminal repeat `--exclude`:
 
@@ -321,8 +321,9 @@ airk folder edit Exporter --exclude docs/drafts/
 
 - Give a path inside the folder and use `/` between its parts. A slash at the end names a subfolder with everything in it.
 - An excluded folder stays excluded when you rename it or move it inside the indexed folder. A copy is a new folder. If you rename an excluded file, exclude its new path.
+- After updating, run Refresh now and wait for it to finish before moving or renaming an excluded folder. If you already moved or renamed it, exclude its new path too.
 - AIRK removes the excluded text from the index. Your files stay where they are.
-- An exclusion always wins over an ignore file. Exclusions do not accept wildcards. For patterns such as `*.pdf`, use an ignore file. See `airk help ignore-files`.
+- An exclusion always wins over an ignore file. Exclusions do not accept wildcards. For patterns such as `*.pdf`, see `airk help ignore-files`.
 - With an exclusion, AIRK leaves out nested Git worktrees and submodules. Add each one as its own folder.
 - AIRK adds some when a folder is too large: `airk help folder-size`.
 - For logs: `airk help generated-files`.

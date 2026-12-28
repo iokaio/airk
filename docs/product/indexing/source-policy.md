@@ -8,6 +8,8 @@ An excluded folder stays excluded when you rename it or move it inside the
 indexed folder. A copy is a new folder. If you rename an excluded file,
 exclude its new path.
 
+After updating, run Refresh now and wait for it to finish before moving or renaming an excluded folder. If you already moved or renamed it, exclude its new path too.
+
 **Folders**, **Exclusions** and `airk index status` show missing paths and
 tracked moves. The original path stays excluded. If AIRK says it can’t track a
 folder, exclude its new path after a move or rename.

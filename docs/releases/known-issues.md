@@ -185,6 +185,12 @@ On Windows, if the original state folder is gone and you know this installation'
 
 ## Folders and indexes
 
+### Moving an excluded folder before the first refresh
+
+**Affects:** upgrades from AIRK 1.10.3 to 1.10.4. AIRK 1.10.3 recorded only the excluded path. If you move or rename the folder before the first refresh in 1.10.4, AIRK can index its contents at the new path and return them to agents.
+
+**Workaround.** After updating, run Refresh now and wait for it to finish before moving or renaming an excluded folder. If you already moved or renamed it, exclude its new path too.
+
 ### A Mac permission question can make a folder read time out
 
 **Affects:** macOS. AIRK may have trouble starting a read of a protected folder such as Documents while macOS asks for access. A search can take more than 10 seconds before AIRK shows “AIRK could not start reading this folder. On a Mac, check whether macOS is asking for access, then try again.”. AIRK cannot tell whether macOS is asking for permission. A slow drive can cause the same delay. We have not yet confirmed the sequence on a Mac.
