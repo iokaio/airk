@@ -58,23 +58,26 @@ pub(super) fn inventory(
     Ok((bytes, inventory))
 }
 
+/// `create` makes the missing folders and records them.
 fn private_parent(
     root: &OpenedDirectory,
     directory: &str,
-    create_missing: bool,
+    mut create: Option<&mut OwnFolder>,
 ) -> Result<OpenedDirectory, ErrorLine> {
     let mut parent = root.clone();
     if directory.is_empty() {
         return Ok(parent);
     }
+    let mut path = String::from(RECOVERY_PROGRAM);
     for part in directory.split('/') {
-        parent = match parent.open_child(std::ffi::OsStr::new(part)) {
-            Ok(child) => child,
-            Err(error) if create_missing && error.kind() == std::io::ErrorKind::NotFound => {
-                airk_ipc::endpoint::create_root_at(&parent, std::ffi::OsStr::new(part))
-                    .map_err(|error| failed(format!("recovery parent: {error:#}")))?
-            }
-            Err(error) => return Err(failed(format!("recovery parent: {error}"))),
+        path.push('/');
+        path.push_str(part);
+        parent = match (parent.open_child(std::ffi::OsStr::new(part)), &mut create) {
+            (Ok(child), _) => child,
+            (Err(error), Some(own)) if error.kind() == std::io::ErrorKind::NotFound => own
+                .make_folder(&parent, &path)
+                .map_err(|error| failed(format!("recovery parent: {error:#}")))?,
+            (Err(error), _) => return Err(failed(format!("recovery parent: {error}"))),
         };
         airk_ipc::endpoint::require_private_directory_handle(parent.as_file())
             .map_err(|error| failed(format!("recovery parent: {error:#}")))?;
@@ -98,18 +101,16 @@ fn recovery_sync_order<'a>(files: impl Iterator<Item = &'a str>) -> Vec<&'a str>
 
 pub(super) fn retain(
     program: &Path,
-    folder: &Path,
+    own: &mut OwnFolder,
     verified: &Verified,
     bytes: &[u8],
     inventory: &PayloadInventory,
     signature: impl Fn(&Signing, &[&Path]) -> Result<(), (String, String)>,
 ) -> Result<PathBuf, ErrorLine> {
-    let recovery = folder.join("recovery-program");
-    let folder_pin = OpenedDirectory::open(folder)
-        .map_err(|error| failed(format!("recovery custody: {error}")))?;
-    let recovery_pin =
-        airk_ipc::endpoint::create_root_at(&folder_pin, std::ffi::OsStr::new("recovery-program"))
-            .map_err(|error| failed(format!("recovery runtime: {error:#}")))?;
+    let recovery = own.path().join(RECOVERY_PROGRAM);
+    let recovery_pin = own
+        .make_folder(&own.held().clone(), RECOVERY_PROGRAM)
+        .map_err(|error| failed(format!("recovery runtime: {error:#}")))?;
     let source_root = OpenedDirectory::open(program)
         .map_err(|error| failed(format!("source program root: {error}")))?;
     for (relative, expected) in &inventory.files {
@@ -117,9 +118,10 @@ pub(super) fn retain(
         airk_ipc::private_record::require_regular_unlinked(&source)
             .map_err(|error| failed(format!("{}: {error:#}", source.display())))?;
         let (directory, filename) = relative.rsplit_once('/').unwrap_or(("", relative));
-        let parent = private_parent(&recovery_pin, directory, true)?;
+        let parent = private_parent(&recovery_pin, directory, Some(own))?;
         let destination_leaf = std::ffi::OsStr::new(filename);
-        let mut output = airk_ipc::endpoint::create_private_file_at(&parent, destination_leaf)
+        let mut output = own
+            .make_file(&parent, &format!("{RECOVERY_PROGRAM}/{relative}"))
             .map_err(|error| failed(format!("recovery file: {error:#}")))?;
         let mut source_parent = source_root.clone();
         let mut parts = relative.split('/').peekable();
@@ -185,18 +187,12 @@ pub(super) fn retain(
             )));
         }
     }
-    airk_ipc::private_record::write_private_at(
-        &folder_pin,
-        INVENTORY_FILE,
-        bytes,
-        MAX_INVENTORY_BYTES,
-        false,
-    )
-    .map_err(|error| failed(format!("recovery inventory: {error:#}")))?;
+    own.publish(INVENTORY_FILE, bytes)
+        .map_err(|error| failed(format!("recovery inventory: {error:#}")))?;
     // Flush the existing private directories from the leaves to the root.
     // Each walk drops its handles before the next, even for large payloads.
     for directory in recovery_sync_order(inventory.files.keys().map(String::as_str)) {
-        private_parent(&recovery_pin, directory, false)?
+        private_parent(&recovery_pin, directory, None)?
             .sync_all()
             .map_err(|error| failed(format!("sync recovery directory: {error}")))?;
     }
@@ -220,7 +216,7 @@ pub(super) fn verify_retained_executable(recovery: &Path, relative: &str) -> Res
         let root = OpenedDirectory::open(recovery)?;
         endpoint::require_private_directory_handle(root.as_file())?;
         let (directory, leaf) = relative.rsplit_once('/').unwrap_or(("", relative));
-        let parent = private_parent(&root, directory, false)
+        let parent = private_parent(&root, directory, None)
             .map_err(|line| anyhow::anyhow!("{}", line.message))?;
         let image = parent.open_file(std::ffi::OsStr::new(leaf))?;
         let meta = image.metadata()?;
@@ -275,16 +271,58 @@ pub(super) struct Inno {
     _files: Vec<File>,
 }
 
+/// Why the uninstaller cannot run.
+#[derive(Debug)]
+pub(super) enum InnoRefusal {
+    /// The system did not let AIRK read this file. It may be intact.
+    Unreadable {
+        path: PathBuf,
+        error: std::io::Error,
+        message: String,
+    },
+    Unverified(ErrorLine),
+}
+
+impl InnoRefusal {
+    /// Only the error of the failed attempt says that the file is unreadable.
+    fn of(path: &Path, refusal: FileRefusal) -> Self {
+        match refusal.unread {
+            Some(error) => Self::Unreadable {
+                path: path.to_owned(),
+                error,
+                message: refusal.message,
+            },
+            None => failed(refusal.message).into(),
+        }
+    }
+}
+
+impl From<ErrorLine> for InnoRefusal {
+    fn from(line: ErrorLine) -> Self {
+        Self::Unverified(line)
+    }
+}
+
+impl From<InnoRefusal> for ErrorLine {
+    fn from(refusal: InnoRefusal) -> Self {
+        match refusal {
+            InnoRefusal::Unreadable { message, .. } => failed(message),
+            InnoRefusal::Unverified(line) => line,
+        }
+    }
+}
+
 pub(super) fn inno(
     program: &Path,
     image: &InstallationImage,
     signature: impl Fn(&Signing, &[&Path]) -> Result<(), (String, String)>,
-) -> Result<Inno, ErrorLine> {
+) -> Result<Inno, InnoRefusal> {
     let held = OpenedDirectory::open(program).map_err(|error| failed(error.to_string()))?;
     airk_ipc::endpoint::require_private_directory_handle(held.as_file())
         .map_err(|error| failed(format!("{error:#}")))?;
-    let bytes = crate::install::owned_bytes(&program.join(HANDOFF_FILE), MAX_HANDOFF_BYTES)
-        .map_err(failed)?;
+    let handoff_file = program.join(HANDOFF_FILE);
+    let bytes = crate::install::read_owned(&handoff_file, MAX_HANDOFF_BYTES)
+        .map_err(|refusal| InnoRefusal::of(&handoff_file, refusal))?;
     let handoff = InnoHandoff::decode(&bytes, image).map_err(|error| failed(format!("uninstaller handoff: {}; repair with the current installer or use its original uninstaller", error.code())))?;
     let mut candidates = Vec::new();
     for entry in std::fs::read_dir(program).map_err(|error| failed(error.to_string()))? {
@@ -298,12 +336,14 @@ pub(super) fn inno(
         }
     }
     if candidates.len() != 1 || candidates[0] != handoff.uninstaller.path {
-        return Err(failed(
-            "uninstaller handoff is ambiguous or names another uninstaller",
-        ));
+        return Err(failed("uninstaller handoff is ambiguous or names another uninstaller").into());
     }
-    let hold = |file: &Executable| -> Result<File, ErrorLine> {
+    let hold = |file: &Executable| -> Result<File, InnoRefusal> {
         let path = program.join(&file.path);
+        let refuse = |refusal: FileRefusal| InnoRefusal::of(&path, refusal);
+        let system = |error: std::io::Error| refuse(FileRefusal::system(error.to_string(), error));
+        // Windows gives a folder in place of the file as an access error.
+        let other = std::fs::symlink_metadata(&path).is_ok_and(|found| !found.is_file());
         let mut options = OpenOptions::new();
         options.read(true);
         #[cfg(windows)]
@@ -320,24 +360,21 @@ pub(super) fn inno(
             use std::os::unix::fs::OpenOptionsExt;
             options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
         }
-        let held = options
-            .open(&path)
-            .map_err(|error| failed(error.to_string()))?;
+        let held = options.open(&path).map_err(|error| {
+            if other {
+                refuse(FileRefusal::invalid(error.to_string()))
+            } else {
+                system(error)
+            }
+        })?;
         airk_ipc::private_record::require_regular_unlinked(&path)
-            .map_err(|error| failed(format!("{error:#}")))?;
+            .map_err(|error| refuse(FileRefusal::check(format!("{error:#}"), error)))?;
         airk_ipc::endpoint::require_owner_private(&path)
             .map_err(|error| failed(format!("{error:#}")))?;
-        if held
-            .metadata()
-            .map_err(|error| failed(error.to_string()))?
-            .len()
-            != file.bytes
-            || file_digest(&path)? != file.sha256
+        if held.metadata().map_err(system)?.len() != file.bytes
+            || read_digest(&path, |file| file).map_err(refuse)? != file.sha256
         {
-            return Err(failed(format!(
-                "{} differs from the finalized handoff",
-                file.path
-            )));
+            return Err(failed(format!("{} differs from the finalized handoff", file.path)).into());
         }
         Ok(held)
     };

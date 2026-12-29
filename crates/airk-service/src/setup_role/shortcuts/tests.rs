@@ -273,6 +273,36 @@ fn alias_intent_binds_original_operation_and_refuses_recovery_overrides() {
 }
 
 #[test]
+fn refused_prepare_can_retry_the_same_or_a_changed_shortcut() -> Result<()> {
+    use crate::setup_role::CliAliasSelection;
+    let (_temp, context) = fixture();
+    let operation = context.home.as_path().join("operation.json");
+    let digest = Sha256Digest::from_bytes([3; 32]);
+    let name = CliAliasSelection::Named("rkprobe".into());
+
+    // The first Prepare saved an intent, then was refused before admission.
+    bind(&operation, digest, &context, Some(&name), Some(""), false)?;
+    let original = bind(&operation, digest, &context, Some(&name), Some(""), false)?
+        .context("same shortcut choice disappeared")?;
+    assert_eq!(original.alias.as_deref(), Some("rkprobe"));
+
+    let changed = bind(
+        &operation,
+        digest,
+        &context,
+        Some(&CliAliasSelection::None),
+        None,
+        false,
+    )?
+    .context("changed shortcut choice disappeared")?;
+    assert_eq!(changed.alias, None);
+    assert_eq!(load_intent(&operation, digest)?.unwrap().alias, None);
+    assert!(bind(&operation, digest, &context, Some(&name), Some(""), true).is_err());
+    assert_eq!(load_intent(&operation, digest)?.unwrap().alias, None);
+    Ok(())
+}
+
+#[test]
 fn legacy_operation_does_not_guess_alias_and_admitted_request_cannot_add_choice() {
     let (_temp, context) = fixture();
     let operation = context.home.as_path().join("operation.json");

@@ -30,7 +30,7 @@ test('the freshness line names the folder that limits the answer and never inven
   assert.deepEqual(line(status('current', [folder(EXPORTER, 'current'), folder(SPECS, 'current', { checked_unix_ms: NOW - 5 * MINUTE })])),
     { state: 'current', tone: 'good', parts: ['Index current', 'checked 5 min ago'] });
   assert.deepEqual(line(status('changes_detected', [folder(EXPORTER, 'current'), folder(SPECS, 'changes_detected', { changes: 3, last_reconciled_unix_ms: NOW - 2 * HOUR })])),
-    { state: 'changes_detected', tone: 'warn', parts: ['Indexed 2 hours ago', '3 changes detected', 'Specs'] });
+    { state: 'changes_detected', tone: 'warn', parts: ['Last checked 2 hours ago', '3 changes detected', 'Specs'] });
   assert.deepEqual(line(status('changes_detected', [folder(EXPORTER, 'changes_detected', { changes: 1 }), folder(SPECS, 'changes_detected')])).parts, ['Changes detected']);
   assert.deepEqual(line(status('unknown', [folder(EXPORTER, 'unknown', { reason: 'never_indexed' })])).parts, ['Freshness unknown', 'Never indexed']);
   assert.deepEqual(line(status('refreshing', [folder(EXPORTER, 'refreshing')])).parts, ['Refreshing', 'Showing earlier results']);
@@ -38,6 +38,108 @@ test('the freshness line names the folder that limits the answer and never inven
   // A read that left something out never looks whole, whatever the folders that answered say.
   const cut = line(status('current', [folder(EXPORTER, 'current')], { coverage: 'partial', coverage_gaps: [{ reason: 'time_budget' }] }));
   assert.deepEqual([cut.tone, cut.parts[0]], ['warn', 'Partly searched']);
+});
+
+test('a folder with a dated check has calm words: never current, never "changes are ignored", and unknown for every other reason', () => {
+  const line = reply => words.freshnessWords(reply, NOW);
+  const last = NOW - 2 * MINUTE, unwatched = (index, more = {}) => folder(index, 'unknown', { reason: 'unwatched', last_reconciled_unix_ms: last, ...more });
+  assert.deepEqual(line(status('unknown', [unwatched(EXPORTER)])), { state: 'unknown', tone: 'none', parts: ['Last checked 2 min ago', 'Watching off'] });
+  // A watched folder on a Mac is `polled`: a change is found when it is noticed, so the words never say that it is ignored.
+  assert.deepEqual(line(status('unknown', [unwatched(EXPORTER, { reason: 'polled' })])).parts, ['Last checked 2 min ago', 'Later changes may be missing']);
+  // Folders with different limits, checked at different times: the oldest check, and the statement that holds for each.
+  assert.deepEqual(line(status('unknown', [unwatched(EXPORTER, { reason: 'polled' }), unwatched(SPECS, { last_reconciled_unix_ms: NOW - 3 * HOUR })])).parts, ['Oldest check 3 hours ago', 'Later changes may be missing']);
+  assert.deepEqual(line(status('unknown', [unwatched(EXPORTER), unwatched(SPECS, { last_reconciled_unix_ms: NOW - 3 * HOUR })])).parts, ['Oldest check 3 hours ago', 'Later changes may be missing', 'Watching off']);
+  assert.deepEqual(line(status('unknown', [unwatched(EXPORTER), unwatched(SPECS)])).parts, ['Last checked 2 min ago', 'Watching off']);
+  // The folder that limits the answer is named, and the oldest check gives the age.
+  assert.deepEqual(line(status('unknown', [folder(EXPORTER, 'current'), unwatched(SPECS, { last_reconciled_unix_ms: NOW - 3 * HOUR })])),
+    { state: 'unknown', tone: 'none', parts: ['Last checked 3 hours ago', 'Watching off', 'Specs'] });
+  // Preserved: any other reason, or no finished check, is unknown and a warning. One such folder is enough.
+  assert.deepEqual(line(status('unknown', [folder(EXPORTER, 'unknown', { reason: 'watch_gap', last_reconciled_unix_ms: last })])),
+    { state: 'unknown', tone: 'warn', parts: ['Freshness unknown', 'Last checked 2 min ago'] });
+  assert.deepEqual(line(status('unknown', [folder(EXPORTER, 'unknown', { reason: 'unwatched' })])), { state: 'unknown', tone: 'warn', parts: ['Freshness unknown'] });
+  assert.deepEqual(line(status('unknown', [unwatched(EXPORTER), folder(SPECS, 'unknown', { reason: 'reconciliation_failed', last_reconciled_unix_ms: last })])).parts, ['Freshness unknown', 'Last checked 2 min ago']);
+  // A report about a part of a folder is not dated from the check of the whole folder.
+  assert.deepEqual(line(status('unknown', [unwatched(EXPORTER, { describes: 'selection' })])), { state: 'unknown', tone: 'warn', parts: ['Freshness unknown'] });
+  assert.deepEqual(line(status('current', [folder(EXPORTER, 'current', { describes: 'selection' })])).parts, ['Index current']);
+  assert.doesNotMatch(words.folderFreshnessText(unwatched(EXPORTER, { describes: 'selection' }), NOW), /ago/);
+  // Preserved: a read that left something out stays a warning.
+  const cut = line(status('unknown', [unwatched(EXPORTER)], { coverage: 'partial', coverage_gaps: [{ reason: 'time_budget' }] }));
+  assert.deepEqual([cut.tone, cut.parts], ['warn', ['Partly searched', 'Freshness unknown', 'Last checked 2 min ago']]);
+  // Preserved: only the service says current, and then the line says it, with or without watching.
+  assert.deepEqual(line(status('current', [folder(EXPORTER, 'current', { reason: 'unwatched', last_reconciled_unix_ms: NOW - 20_000 })])).parts, ['Index current', 'checked just now']);
+  for (const reply of [status('unknown', [unwatched(EXPORTER)]), status('unknown', [unwatched(EXPORTER, { reason: 'polled' })])]) assert.doesNotMatch(line(reply).parts.join(' '), /current/i);
+
+  // Details: one line for each folder.
+  assert.equal(words.folderFreshnessText(unwatched(EXPORTER), NOW), 'Watching off · last checked 2 min ago');
+  assert.equal(words.folderFreshnessText(unwatched(EXPORTER, { reason: 'polled' }), NOW), 'Later changes may be missing · last checked 2 min ago');
+  assert.equal(words.folderFreshnessText(folder(EXPORTER, 'unknown', { reason: 'watch_gap', last_reconciled_unix_ms: last }), NOW), 'Freshness unknown · some change events were missed · last checked 2 min ago');
+  assert.equal(words.folderFreshnessText(folder(EXPORTER, 'unknown', { reason: 'unwatched' }), NOW), 'Freshness unknown · not watched for changes');
+  assert.equal(words.folderFreshnessText(folder(EXPORTER, 'unknown', { reason: 'polled' }), NOW), 'Freshness unknown · later changes may be missing');
+  // A refresh that has just finished accounts for the saved files, so the line does not doubt it.
+  assert.equal(words.folderFreshnessText(folder(EXPORTER, 'current', { reason: 'polled', last_reconciled_unix_ms: NOW - 20_000 }), NOW), 'Index current · last checked just now');
+  assert.equal(words.folderFreshnessText(folder(EXPORTER, 'current', { reason: 'unwatched', last_reconciled_unix_ms: NOW - 20_000 }), NOW), 'Index current · not watched for changes · last checked just now');
+  assert.equal(words.folderFreshnessText(folder(EXPORTER, 'changes_detected', { reason: 'polled', changes: 3 }), NOW), '3 changes detected · later changes may be missing');
+
+  // Copied text is read later: it has the time of the check, in UTC, and no "2 min ago".
+  assert.deepEqual(words.datedSince(status('unknown', [unwatched(EXPORTER), unwatched(SPECS, { last_reconciled_unix_ms: NOW - 3 * HOUR })])), { at: NOW - 3 * HOUR, several: true, off: true });
+  assert.deepEqual(words.datedSince(status('unknown', [unwatched(EXPORTER, { reason: 'polled' })])), { at: last, several: false, off: false });
+  assert.equal(words.datedSince(status('unknown', [unwatched(EXPORTER), folder(SPECS, 'unknown', { reason: 'watch_gap', last_reconciled_unix_ms: last })])), null);
+  assert.equal(words.datedSince(status('current', [folder(EXPORTER, 'current')])), null);
+  const copied = reply => markdown.citationsMarkdown({ title: 'orchard', where: 'Exporter', status: reply, scopes: NONE, rows: [], filters: [], listing: 'All results listed', listed: 0, open: [] });
+  assert.match(copied(status('unknown', [unwatched(EXPORTER)])), /\n\*\*Freshness\*\* AIRK last checked this folder on 2026-03-04 11:58 UTC, and watching is off\. Later changes may be missing\.\n/);
+  assert.match(copied(status('unknown', [unwatched(EXPORTER, { reason: 'polled' })])), /\n\*\*Freshness\*\* AIRK last checked this folder on 2026-03-04 11:58 UTC\. Later changes may be missing\.\n/);
+  assert.match(copied(status('unknown', [unwatched(EXPORTER, { reason: 'polled' }), unwatched(SPECS, { last_reconciled_unix_ms: NOW - 3 * HOUR })])), /\n\*\*Freshness\*\* The oldest check of these folders was on 2026-03-04 09:00 UTC\. Later changes may be missing\.\n/);
+  assert.match(copied(status('unknown', [folder(EXPORTER, 'unknown', { reason: 'watch_gap', last_reconciled_unix_ms: last })])), /\n\*\*Freshness\*\* It is not known whether the index is current\.\n/);
+});
+
+test('mixed copied citations and briefings use the unknown sentence for the whole answer', () => {
+  const dated = index => folder(index, 'unknown', { reason: 'unwatched', last_reconciled_unix_ms: NOW - HOUR });
+  const citation = { title: 'Payments', where: 'Payments', scopes: NONE, rows: [], filters: [], listing: 'All results listed', listed: 0, open: [] };
+  const briefing = { where: 'Payments', scopes: NONE, reply: { sections: [], claims: [] }, more: false };
+  const two = status('unknown', [folder(EXPORTER, 'current'), dated(SPECS)]);
+  const three = {
+    ...two,
+    members: [...two.members, { index_id: IMPORTER, name: 'Importer', revision: REVISION }],
+    folders: [...two.folders, dated(IMPORTER)],
+  };
+  for (const reply of [two, three]) {
+    const citations = markdown.citationsMarkdown({ ...citation, status: reply });
+    const brief = markdown.briefingMarkdown({ ...briefing, status: reply });
+    assert.match(citations, /\*\*Freshness\*\* It is not known whether the index is current\./);
+    assert.match(brief, /Exporter,? (?:Specs and Importer|and Specs) · It is not known whether the index is current\./);
+    assert.doesNotMatch(citations + brief, /this folder|these folders/);
+  }
+});
+
+test('only a jointly dated check supplies the age and an away line keeps the report time', () => {
+  const dated = folder(EXPORTER, 'unknown', { reason: 'unwatched', last_reconciled_unix_ms: NOW - 3 * HOUR });
+  const undated = folder(SPECS, 'unknown', { reason: 'unwatched' });
+  const change = { ...dated, state: 'changes_detected', reason: undefined, changes: 3 };
+  assert.deepEqual(words.freshnessWords(status('unknown', [dated, undated]), NOW).parts, ['Freshness unknown']);
+  const report = 'Last check ' + new Date(dated.checked_unix_ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  assert.deepEqual(words.freshnessWords(status('changes_detected', [change]), NOW, true).parts, [report, '3 changes detected']);
+});
+
+test('an away line for dated folders gives the oldest check and includes a date for earlier days', () => {
+  const now = new Date(2026, 2, 4, 12).getTime();
+  const older = new Date(2026, 2, 3, 9), first = new Date(2026, 2, 4, 9), latest = new Date(2026, 2, 4, 10);
+  const time = at => at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  const dated = (index, check) => folder(index, 'unknown', {
+    reason: 'unwatched', checked_unix_ms: now - 20_000, last_reconciled_unix_ms: check.getTime(),
+  });
+  const parts = folders => words.freshnessWords(status('unknown', folders), now, true).parts;
+  assert.deepEqual(parts([dated(EXPORTER, first)]), [`Last check ${time(first)}`, 'Watching off']);
+  assert.deepEqual(parts([dated(EXPORTER, latest), dated(SPECS, first)]),
+    [`Last check ${time(first)}`, 'Later changes may be missing', 'Watching off']);
+  assert.deepEqual(parts([dated(EXPORTER, older)]), [`Last check ${older.toLocaleDateString()} ${time(older)}`, 'Watching off']);
+});
+
+test('the Workbench rounds down the age of a check like the terminal', () => {
+  assert.equal(words.ago(NOW - 90 * MINUTE, NOW), '1 hour ago');
+  assert.equal(words.ago(NOW - 47.6 * HOUR, NOW), '47 hours ago');
+  assert.equal(words.ago(NOW - 59_900, NOW), 'just now');
+  assert.equal(words.ago(NOW - 119_900, NOW), '1 min ago');
+  assert.equal(words.ago(NOW - 48 * HOUR, NOW), '2 days ago');
 });
 
 test('an empty list says which kind of empty it is', () => {
@@ -148,7 +250,14 @@ test('each failure gets a title, a plain sentence and one way on, without a code
     [refused('a_later_code', { retryable: true }), 'failed', 'Find did not finish', 'retry'],
     // The service said that the same request fails again, so nothing offers it.
     [refused('a_later_code'), 'failed', 'Find failed', 'diagnostics'],
-    [{ kind: 'cut_off' }, 'revoked', 'Access ended', 'retry'],
+    [refused('catalog_admission_pending', { retryable: true }), 'failed', 'AIRK is saving a change to your folders or access', 'retry'],
+    [refused('catalog_connection_busy', { retryable: true }), 'failed', 'The service is busy', 'retry'],
+    [refused('catalog_clock_pending', { retryable: true }), 'failed', 'The service is busy', 'retry'],
+    [refused('policy_applying', { retryable: true }), 'failed', 'AIRK is applying a change to this folder', 'retry'],
+    [refused('project_restart_backoff'), 'failed', 'AIRK could not start reading this folder', 'retry'],
+    [refused('project_restart_backoff', { retryable: true, retryAfterMs: 100 }), 'failed', 'AIRK could not start reading this folder', 'retry'],
+    [refused('catalog_revision_changed'), 'changed', 'The folder list changed', 'reload'],
+    [{ kind: 'cut_off' }, 'revoked', 'The read was interrupted', 'retry'],
     [{ kind: 'signed_out' }, 'revoked', 'This page is signed out', null],
     [{ kind: 'unreachable' }, 'failed', 'The service did not answer', 'retry'],
     [{ kind: 'not_served' }, 'not_served', 'Find is not yet available', null],
@@ -159,11 +268,26 @@ test('each failure gets a title, a plain sentence and one way on, without a code
     assert.doesNotMatch(problem.title + problem.text, /[a-z]_[a-z]|raw text|undefined/, title);
   }
   assert.equal(words.problemOf({ kind: 'cancelled' }, 'Find'), null);
+  assert.equal(words.problemOf(refused('catalog_admission_pending', { retryable: true }), 'Find').text, 'Try again in a few seconds.');
+  assert.equal(words.problemOf(refused('catalog_revision_changed'), 'Find').text, 'Reload it, then try again.');
+  for (const more of [{}, { retryable: true, retryAfterMs: 100 }]) {
+    const { title, text } = words.problemOf(refused('project_restart_backoff', more), 'Find');
+    assert.equal(`${title}. ${text}`, 'AIRK could not start reading this folder. On a Mac, check whether macOS is asking for access, then try again.');
+  }
+  assert.equal(words.problemOf({ kind: 'cut_off' }, 'Find').text, 'Run a new read.');
   assert.equal(words.problemOf(refused('registry_busy', { retryable: true, retryAfterMs: 250 }), 'Find').text, 'Try again in a second.');
   assert.equal(words.problemOf(refused('registry_busy', { retryable: true, retryAfterMs: 4_200 }), 'Find').text, 'Try again in 5 seconds.');
   assert.deepEqual(words.problemOf(refused('scope_name_ambiguous', { details: { kind: 'candidates', names: ['folder:Specs', 'group:Specs'] } }), 'Find').candidates, ['folder:Specs', 'group:Specs']);
   assert.deepEqual(['source_missing', 'stale', 'scope_refused'].map(code => { const { title, action } = words.previewProblem(refused(code)); return [title, action]; }),
     [['Original unavailable', 'locate'], ['Saved file changed', 'refresh'], ['This file is outside the selected locations', 'where']]);
+});
+
+test('a Rust member gap names a folder policy only when the cause is present', () => {
+  const cases = JSON.parse(readFileSync(new URL('../../contracts-gen/evidence-member-cases.json', import.meta.url), 'utf8'));
+  const status = golden('evidence', 'read_status', 'a protected reply with every detailed gap');
+  const policy = words.gapText(cases.owner, status, NONE);
+  assert.match(policy, /AIRK is applying a change to this folder\. Try again when its job has finished\./);
+  assert.equal(words.gapText(cases.unrecognized_cause, status, NONE), words.gapText(cases.agent, status, NONE));
 });
 
 test('a position of Rust reads as a person would look it up', () => {

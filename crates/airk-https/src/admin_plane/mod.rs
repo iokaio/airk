@@ -337,10 +337,9 @@ impl AdminPlane {
             .uri()
             .path_and_query()
             .map_or_else(String::new, |target| target.as_str().to_owned());
-        // Admission applies to static routes too. The TCP observation is
-        // cached per accepted connection.
+        // Static routes use the same decision as every other request on this connection.
         let proof = match &peer {
-            Some(peer) if peer.is_loopback() => peer.proof().await,
+            Some(peer) if peer.is_loopback() => peer.proof(),
             _ => PeerProof::Unavailable,
         };
         let facts = request_facts(&request, target, port, proof);
@@ -1270,7 +1269,9 @@ fn native_value(
         || class == ErrorClass::Refused
             && matches!(
                 code.as_str(),
-                "registry_busy" | "runtime_upgrade_in_progress"
+                "registry_busy"
+                    | "runtime_upgrade_in_progress"
+                    | airk_core::catalog_management::CatalogRevisionChanged::CODE
             );
     let envelope = FailureEnvelope {
         schema: contract::ENVELOPE_SCHEMA.to_owned(),

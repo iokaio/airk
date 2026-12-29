@@ -38,6 +38,8 @@ mod combined_reads {
     mod management_help;
     mod management_runtime;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    mod renamed_exclusion;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod ui_review;
 
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
@@ -3493,10 +3495,9 @@ async fn at_rest(f: &Fixture, folders: &[usize]) -> Result<()> {
     Ok(())
 }
 
-/// Wait until the worker of a folder whose state no longer changes holds the
-/// service's sample of it. A worker that has just started has none, so its
-/// first reads say `evidence_unavailable`, and equal reads then differ in their
-/// freshness. From here every whole read of the folder gives this one reason.
+/// Wait until the worker of a settled folder has the expected freshness.
+/// The activation sample may be unavailable. Once the worker has the settled
+/// sample, equivalent whole-folder reads give the same reason.
 async fn wait_at_rest(f: &Fixture, folder: usize, reason: &str) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
@@ -5318,7 +5319,26 @@ mod surface_closure {
                 json!({"index_id":index}),
             )
         };
-        let present = ordinary_status().await?;
+        // The policy receipt is durable before the worker's last job sample clears.
+        // Compare the rename against ordinary status after that exact job leaves.
+        let applying_job = json!(saved.job);
+        let present = tokio::time::timeout(Duration::from_secs(60), async {
+            let mut polls = tokio::time::interval(Duration::from_millis(100));
+            loop {
+                polls.tick().await;
+                let reply = ordinary_status().await?;
+                let status = body(&reply["result"])?;
+                let Some(job) = status["freshness"].get("job") else {
+                    return Ok::<_, anyhow::Error>(reply);
+                };
+                ensure!(
+                    job["job_id"] == applying_job,
+                    "unexpected job before the rename: {job}"
+                );
+            }
+        })
+        .await
+        .context("the completed exclusion job stayed in ordinary index status")??;
 
         fs::rename(root.join("private"), root.join("renamed"))?;
         let expected = json!({"total":1,"truncated":false,"paths":[place(&fixture,2,"private")]});

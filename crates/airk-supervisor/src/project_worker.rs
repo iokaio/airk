@@ -7,12 +7,18 @@ use crate::{
     worker_scope::Residency,
     worker_transport::{FrameSink, FrameSource, StdinFrames, StdoutFrames},
 };
-use airk_core::service::{ConnectionGrant, JobKind, JobOutcome, MAX_FRAME_BYTES, WorkerIdentity};
+use airk_core::{
+    index_freshness::SourceObservation,
+    service::{ConnectionGrant, JobKind, JobOutcome, MAX_FRAME_BYTES, WorkerIdentity},
+};
 use airk_kernel::{
     Kernel, RefreshRequest,
     service_broker::{Broker, BrokerLimits, SessionPurpose},
 };
-use airk_store::service::{ProjectLease, registry::ServiceRegistry};
+use airk_store::service::{
+    ProjectLease,
+    registry::{ServiceRegistry, catalog::remembered::ExcludedFolderUnplaced},
+};
 use anyhow::{Context, Result, ensure};
 use std::{
     path::Path,
@@ -59,9 +65,37 @@ pub struct Hooks {
     /// delivery. The project supervisor puts its own board here. A worker in a
     /// process of its own has an empty one, so it never extends a dated check.
     pub(crate) watch: crate::source_supervisor::ContinuityBoard,
+    /// Runs on the owner's thread where a start first opens the folder.
+    #[cfg(test)]
+    pub(crate) hold_start: Option<Arc<dyn Fn(StartStep) + Send + Sync>>,
     #[cfg(test)]
     pub(crate) hold_idle_exit: Option<Arc<dyn Fn(WorkerIdentity) + Send + Sync>>,
+    #[cfg(test)]
+    pub(crate) idle_limit: Duration,
+    #[cfg(test)]
+    pub(crate) skip_periodic_freshness: bool,
+    #[cfg(test)]
+    pub(crate) freshness_at_grant: Option<
+        mpsc::UnboundedSender<(WorkerIdentity, airk_core::index_freshness::FolderFreshness)>,
+    >,
 }
+
+/// The two steps of a start that the supervisor waits for.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StartStep {
+    BeforeReady,
+    Activated,
+}
+
+pub(crate) const WORKER_IDLE_LIMIT: Duration = Duration::from_secs(15);
+
+fn useful_activation_sample(sample: &SourceObservation) -> bool {
+    // A newly started owner may finish the waiting work before its next
+    // status sample. Let the regular poll supply the initial freshness evidence.
+    !sample.pending
+}
+
 struct State {
     control: std::path::PathBuf,
     identity: WorkerIdentity,
@@ -203,6 +237,41 @@ fn verify_turn_bytes(blocked_large: bool, working_memory_bytes: u64) -> u64 {
     } else {
         64 << 20
     }
+}
+
+/// The folders that the exclusions of this index remember, for reads.
+fn remember_for_reads(
+    kernel: &Kernel,
+    registry: &ServiceRegistry,
+    project: airk_core::service::ProjectBinding,
+) -> Result<()> {
+    let policy = match registry.catalog_index_for_binding(project)? {
+        Some(index) => registry.catalog_source_policy(index.id)?,
+        None => None,
+    };
+    kernel.set_remembered_folders(airk_kernel::remembered_folders::known(
+        policy.as_ref(),
+        &registry.remembered_folders(project)?,
+    ));
+    Ok(())
+}
+
+/// The same for a scan. The folders at the paths of the exclusions are saved
+/// first, and so is every one that the scan meets for the first time.
+fn remember_for_scan(
+    kernel: &Kernel,
+    registry: &mut ServiceRegistry,
+    runtime: &Path,
+    service: airk_core::identity::Incarnation,
+    project: airk_core::service::ProjectBinding,
+) -> Result<Option<airk_kernel::remembered_folders::ScanMemory>> {
+    let (policy, saved) = registry.remember_folders(project)?;
+    let runtime = runtime.to_path_buf();
+    let save = move |folder: &airk_core::remembered_folders::RememberedFolder| {
+        let policy = policy.context("a scan without exclusions met an excluded folder")?;
+        ServiceRegistry::open(&runtime, service)?.remember_met(project, policy, folder)
+    };
+    kernel.remember_for_scan(policy, saved, Box::new(save))
 }
 
 fn incompatible_publication(kernel: &Kernel) -> Result<bool> {
@@ -364,11 +433,16 @@ fn with_private_maintenance_log<T>(
     let warned = warned.clone();
     airk_kernel::diagnostics::with_private_index_maintenance_log(
         move |error| {
-            warned.set(true);
+            let code = if error.is::<airk_store::service::collection::PreservedRetirementCopy>() {
+                "retirement_copy_preserved"
+            } else {
+                warned.set(true);
+                airk_kernel::diagnostics::INDEX_MAINTENANCE_ERROR_CODE
+            };
             let _ = airk_host::service_logs::record_service_error(
                 &runtime,
                 "index_maintenance",
-                airk_kernel::diagnostics::INDEX_MAINTENANCE_ERROR_CODE,
+                code,
                 error,
             );
         },
@@ -968,6 +1042,10 @@ pub(crate) async fn serve(
         .catalog_state()?
         .is_some_and(|state| state.authority_contract >= 1);
     let registration = registry.get(init.project)?.registration;
+    #[cfg(test)]
+    if let Some(hold) = &hooks.hold_start {
+        hold(StartStep::BeforeReady);
+    }
     airk_kernel::service_projects::validate_retained(&registration)?;
     let _caches = crate::worker_scope::CollectionCaches::release_on_exit(
         &registration.data_root,
@@ -1010,6 +1088,10 @@ pub(crate) async fn serve(
             && allowance.response_bytes == allowance.concurrent_queries * MAX_FRAME_BYTES,
         "project activation identity or allowance mismatch"
     );
+    #[cfg(test)]
+    if let Some(hold) = &hooks.hold_start {
+        hold(StartStep::Activated);
+    }
     // Activation can take long. A stop requested meanwhile (an in-process
     // drain, which exists before `install`) is observed at each phase
     // boundary below; leaving there settles nothing and replays nothing.
@@ -1019,6 +1101,28 @@ pub(crate) async fn serve(
         &init.runtime,
         registry.incarnation()?,
     )?;
+    let selection_repaired_for = registry
+        .recover_waiting_rebuild_selection(
+            &lease,
+            &registration,
+            init.service,
+            init.engine,
+            airk_kernel::limits::encode_recovery_limits,
+        )
+        .map_err(|error| {
+            if matches!(
+                airk_store::capacity::storage_pressure_code(&error),
+                Some(
+                    "physical_storage_headroom" | "filesystem_storage_full" | "sqlite_storage_full"
+                )
+            ) {
+                // A full disk can leave the job's unpublished copy on disk.
+                // Give that exact job another start after space is available.
+                error.context(CollectionHeld)
+            } else {
+                held(error)
+            }
+        })?;
     let kernel = Kernel::open_service_collection_for_diagnostics(
         Path::new(&registration.root),
         Some((&registration.data_root).into()),
@@ -1040,6 +1144,7 @@ pub(crate) async fn serve(
     })?
     .with_retired_runtime_models(&init.runtime);
     if scopes_required {
+        remember_for_reads(&kernel, &registry, init.project)?;
         kernel.observe_catalog_sources(registry.catalog_index_sources(init.project)?)?;
     }
     let rebuild_control = init.runtime.clone();
@@ -1217,6 +1322,19 @@ pub(crate) async fn serve(
         scopes: Arc::new(Mutex::new(scopes::Scopes::new(identity, scopes_required))),
         execution: residency.scope().map(|scope| scope.execution.clone()),
     });
+    // Give the newly activated generation a sample before any grant can use
+    // it. Read the in-memory watcher board first, then sample SQLite without
+    // waiting for a writer. The normal WorkStatus poll brings later samples.
+    let reading = hooks.watch.reading(init.project);
+    if let Some(now_ms) = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
+        && let Ok(sample) = registry.try_source_freshness(init.project, now_ms, reading)
+        && useful_activation_sample(&sample)
+    {
+        let _ = kernel.observe_service_freshness(identity, Some(sample));
+    }
     replies.send(Reply::Activated)?;
     let mut control = commands;
     let (sender, mut commands) = mpsc::channel(8);
@@ -1251,7 +1369,7 @@ pub(crate) async fn serve(
     }));
     let job_status = work_status.clone();
     let freshness_kernel = kernel.clone();
-    let jobs = tokio::task::spawn_blocking(move || -> Result<ServiceRegistry> {
+    let jobs = tokio::task::spawn_blocking(move || -> Result<(ServiceRegistry, bool)> {
         let mut last_integrity_failure = initial_integrity_failure;
         while !job_closing.load(Ordering::Acquire) {
             // Until then no other job of this folder can be claimed.
@@ -1282,11 +1400,18 @@ pub(crate) async fn serve(
                     .is_some_and(|work| work.request.configuration.is_derived_cleanup()),
                 "cleanup requires a distinct inactive owner"
             );
-            if let Some(job) = registry.claim_job_id(&job_lease, allowance.job)? {
+            let claim = match selection_repaired_for {
+                Some((rebuild, _)) => {
+                    registry.claim_job_after_selection_recovery(&job_lease, allowance.job, rebuild)
+                }
+                None => registry.claim_job_id(&job_lease, allowance.job),
+            }?;
+            if let Some(job) = claim {
                 let mut automatic_settled = false;
                 let mut source_in_use = false;
                 let mut verify_admission = None;
                 let mut completed_maintenance = None;
+                let mut applying_source_policy = false;
                 let mut failure_detail = None;
                 let mut oversized_index = None;
                 // The exclusions of a scan of the whole folder that completed.
@@ -1297,6 +1422,7 @@ pub(crate) async fn serve(
                 let mut source_completion = None;
                 use airk_store::service::registry::RecoveryCondition;
                 let mut recovery_condition = RecoveryCondition::Delay;
+                let mut rebuild_source_wait = false;
                 let attempted = if registry.cancellation_requested(job.id)? {
                     if matches!(job.kind, JobKind::Verify | JobKind::Repair) {
                         audit_drain = registry
@@ -1325,6 +1451,10 @@ pub(crate) async fn serve(
                             let mut work = registry
                                 .configuration_work(job.id)?
                                 .context("configuration work missing")?;
+                            applying_source_policy = matches!(
+                                work.request.configuration,
+                                airk_core::service_configuration::ProjectConfiguration::ApplySourcePolicy { .. }
+                            );
                             ensure!(
                                 work.engine == init.engine,
                                 airk_kernel::service_configuration::ConfigurationChanged
@@ -1364,6 +1494,9 @@ pub(crate) async fn serve(
                             }
                             kernel
                                 .validate_service_configuration(identity.project, &work.request)?;
+                            if applying_source_policy {
+                                remember_for_reads(&kernel, &registry, identity.project)?;
+                            }
                             if let Some(roots) =
                                 kernel.service_configuration_roots(&work.request)?
                             {
@@ -1390,14 +1523,21 @@ pub(crate) async fn serve(
                             use airk_core::service_maintenance::{PlanError, RepairOperation};
                             let approved = registry.repair_work(&job_lease, job.id, init.engine)?;
                             let observed = kernel.inspect_service(identity.project)?;
+                            let repaired = selection_repaired_for
+                                == Some((job.id, observed.incarnation))
+                                && observed.settings_digest == approved.expected.settings_digest;
                             ensure!(
-                                observed.guard_digest()? == approved.expected.guard_digest()?,
+                                repaired
+                                    || observed.guard_digest()?
+                                        == approved.expected.guard_digest()?,
                                 PlanError::Stale
                             );
-                            if matches!(
-                                approved.operation,
-                                RepairOperation::Reconcile | RepairOperation::Rebuild
-                            ) {
+                            if !repaired
+                                && matches!(
+                                    approved.operation,
+                                    RepairOperation::Reconcile | RepairOperation::Rebuild
+                                )
+                            {
                                 ensure!(
                                     observed.source_state
                                         == airk_core::service_inspection::SourceState::Available,
@@ -1417,7 +1557,12 @@ pub(crate) async fn serve(
                         };
                         if matches!(kind, JobKind::Index | JobKind::Reconcile | JobKind::Rebuild) {
                             let selected = kernel.refresh_service_snapshot()?;
-                            selected.require_service_sources()?;
+                            selected.require_service_sources().inspect_err(|error| {
+                                rebuild_source_wait =
+                                    error.is::<airk_kernel::service_projects::SourceUnavailable>()
+                                        && selection_repaired_for
+                                            .is_some_and(|(id, _)| id == job.id);
+                            })?;
                             let roots = selected
                                 .configured_roots()?
                                 .into_values()
@@ -1590,14 +1735,64 @@ pub(crate) async fn serve(
                             explicit: registry.explicitly_requested(job.id, init.service)?,
                             watch,
                         };
-                        let executed = with_private_maintenance_log(&init.runtime, &warned, || {
-                            execute_observed(&kernel, kind, job.id, request)
-                        });
                         let scans_folder = scopes_required
                             && matches!(
                                 job.kind,
                                 JobKind::Index | JobKind::Reconcile | JobKind::Rebuild
                             );
+                        let remembers = scopes_required
+                            && matches!(
+                                kind,
+                                JobKind::Index | JobKind::Reconcile | JobKind::Rebuild
+                            );
+                        let mut attempts = 0;
+                        let executed = loop {
+                            attempts += 1;
+                            // What a scan must leave out is saved before it reads
+                            // anything (Decision 210).
+                            let memory = if remembers {
+                                remember_for_scan(
+                                    &kernel,
+                                    &mut registry,
+                                    &init.runtime,
+                                    init.service,
+                                    identity.project,
+                                )?
+                            } else {
+                                None
+                            };
+                            let executed =
+                                with_private_maintenance_log(&init.runtime, &warned, || {
+                                    execute_observed(&kernel, kind, job.id, request)
+                                });
+                            match &executed {
+                                // An excluded folder moved while the scan ran.
+                                Err(error)
+                                    if attempts < 3
+                                        && error.is::<airk_kernel::remembered_folders::ExcludedFolderMet>() =>
+                                {
+                                    airk_kernel::service_execution::checkpoint()?;
+                                    continue;
+                                }
+                                Ok((JobOutcome::Succeeded { .. }, _)) => {
+                                    // It only says where the folders were. The next
+                                    // scan finds that out again.
+                                    if let Some(memory) = &memory
+                                        && let Err(error) = registry
+                                            .record_folders_met(identity.project, &memory.met())
+                                    {
+                                        let _ = airk_host::service_logs::record_service_error(
+                                            &init.runtime,
+                                            "excluded_folder_places",
+                                            "excluded_folder_places_failed",
+                                            &error,
+                                        );
+                                    }
+                                }
+                                _ => (),
+                            }
+                            break executed;
+                        };
                         let outcome = match executed {
                             Ok((outcome, in_use)) => {
                                 source_in_use = in_use;
@@ -1792,6 +1987,21 @@ pub(crate) async fn serve(
                 {
                     anyhow::bail!(airk_kernel::service_execution::Draining);
                 }
+                if attempted.as_ref().err().is_some_and(|error| {
+                    error.is::<airk_store::service::collection::SelectionDamage>()
+                }) && registry.requeue_damaged_selection_rebuild(
+                    &job_lease,
+                    job.id,
+                    init.service,
+                    init.engine,
+                )? {
+                    // The old owner could not open its selection. Its clean
+                    // process exit gives the next owner the queued repair.
+                    job_closing.store(true, Ordering::Release);
+                    job_busy.store(false, Ordering::Release);
+                    job_activity.notify_one();
+                    return Ok((registry, true));
+                }
                 let attempted =
                     if defer_startup_wait(&mut registry, &job_lease, job.id, &attempted)? {
                         automatic_settled = true;
@@ -1869,12 +2079,21 @@ pub(crate) async fn serve(
                                 code
                             } else if error.is::<airk_store::current::CurrentReadContention>()
                                 || error.is::<airk_store::current::CurrentOpenContention>()
+                                || (applying_source_policy
+                                    && matches!(
+                                        error.downcast_ref::<airk_store::current::CurrentGateContention>(),
+                                        Some(airk_store::current::CurrentGateContention::Readers)
+                                    ))
                             {
                                 "current_database_admission_busy"
                             } else if error.is::<airk_store::quota::QuotaContention>() {
                                 "quota_ledger_busy"
                             } else if error.is::<airk_kernel::service_execution::WorkStalled>() {
                                 "work_stalled"
+                            } else if let Some(code) =
+                                airk_kernel::diagnostics::git_reference_failure_code(&error)
+                            {
+                                code
                             } else if error.is::<airk_kernel::SourceFileInUse>() {
                                 "source_file_in_use"
                             } else if error.is::<airk_kernel::service_projects::SourceUnavailable>()
@@ -1882,6 +2101,8 @@ pub(crate) async fn serve(
                                 "source_unavailable"
                             } else if error.is::<airk_kernel::SourceRootChanged>() {
                                 "source_root_changed"
+                            } else if error.is::<ExcludedFolderUnplaced>() {
+                                "excluded_folder_unplaced"
                             } else if error.is::<airk_store::service::registry::SourceBoundary>() {
                                 "protected_source_boundary"
                             } else if error
@@ -1969,13 +2190,17 @@ pub(crate) async fn serve(
                     registry.record_maintenance(&job_lease, &pending)?;
                 }
                 let deferred = if let JobOutcome::Failed { code } = &outcome {
-                    registry.defer_job_failure(
-                        &job_lease,
-                        job.id,
-                        code,
-                        &recovery_condition,
-                        now_ms,
-                    )?
+                    if rebuild_source_wait {
+                        registry.wait_for_recovered_rebuild_source(&job_lease, job.id, now_ms)?
+                    } else {
+                        registry.defer_job_failure(
+                            &job_lease,
+                            job.id,
+                            code,
+                            &recovery_condition,
+                            now_ms,
+                        )?
+                    }
                 } else {
                     false
                 };
@@ -2097,11 +2322,15 @@ pub(crate) async fn serve(
             job_busy.store(false, Ordering::Release);
             job_activity.notify_one();
         }
-        Ok(registry)
+        Ok((registry, false))
     });
     let permits = Arc::new(Semaphore::new(1024));
     let mut connections = JoinSet::new();
     let mut idle = Instant::now();
+    #[cfg(not(test))]
+    let idle_limit = WORKER_IDLE_LIMIT;
+    #[cfg(test)]
+    let idle_limit = hooks.idle_limit;
     let mut checkpoint_sealed = false;
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let resident_idle = residency.scope().map(|scope| &scope.idle);
@@ -2264,7 +2493,11 @@ pub(crate) async fn serve(
                         idle=Instant::now();
                     },
                     Some(Command::WorkStatus{identity:expected,control,keep_for_maintenance,freshness})=>{
-                        if expected==identity {freshness_kernel.observe_service_freshness(identity, freshness.map(|sample| *sample))?;}
+                        #[cfg(test)]
+                        let apply_freshness = !hooks.skip_periodic_freshness;
+                        #[cfg(not(test))]
+                        let apply_freshness = true;
+                        if expected==identity && apply_freshness {freshness_kernel.observe_service_freshness(identity, freshness.map(|sample| *sample))?;}
                         if expected==identity {maintenance_waiting.store(keep_for_maintenance,Ordering::Release);}
                         if expected==identity && let Some(control)=control {airk_kernel::service_execution::control(identity,control.grant,control.paused,control.canceled)?;}
                         let mut status=work_status.lock().map_err(|_|anyhow::anyhow!("work status unavailable"))?;
@@ -2277,6 +2510,10 @@ pub(crate) async fn serve(
                         replies.send(reply)?;
                     },
                     Some(Command::Grant{caller})=>{
+                        #[cfg(test)]
+                        if let Some(observed) = &hooks.freshness_at_grant {
+                            let _ = observed.send((identity, freshness_kernel.index_freshness()));
+                        }
                         let legacy = state.scopes.lock().map_err(|_|anyhow::anyhow!("scope policy unavailable"))?.legacy_allowed();
                         let grant=if legacy && !state.quarantined() {state.broker.lock().map_err(|_|anyhow::anyhow!("query policy unavailable"))?.issue(identity,caller,Instant::now(),Duration::from_secs(15))} else {Err(airk_core::service::AdmissionError::InvalidGrant)};
                         let reply=match grant{Ok(grant)=>Reply::Grant{grant},Err(_)=>Reply::Failed};
@@ -2311,7 +2548,13 @@ pub(crate) async fn serve(
                 if jobs.is_finished(){break;}
                 // A service-owned Answer job may run on after its caller's connection closed.
                 if busy.load(Ordering::Acquire)||maintenance_waiting.load(Ordering::Acquire){idle=Instant::now();}
-                if connections.is_empty()&&idle.elapsed()>Duration::from_secs(15){break;}
+                if connections.is_empty() && idle.elapsed() > idle_limit {
+                    #[cfg(test)]
+                    if let Some(observe) = &hooks.hold_idle_exit {
+                        observe(identity);
+                    }
+                    break;
+                }
                 // A generation has a bounded lifetime; replacement requires fresh brokerage.
                 if state.broker.lock().map_err(|_|anyhow::anyhow!("query policy unavailable"))?.status(Instant::now()).draining_projects>0 {break;}
             }
@@ -2330,7 +2573,7 @@ pub(crate) async fn serve(
     // completion; process/job ownership is still held through the native drain.
     connections.abort_all();
     while connections.join_next().await.is_some() {}
-    let mut registry = jobs.await??;
+    let (mut registry, damaged_selection_restart) = jobs.await??;
     let mut state = Arc::try_unwrap(state)
         .map_err(|_| anyhow::anyhow!("project query handlers survived drain"))?;
     // A quarantined owner did not drain: a native call may still be running.
@@ -2344,7 +2587,9 @@ pub(crate) async fn serve(
     state.tools.close().await?;
     // Only the explicit positive capability API arms a session. Strict owners
     // take the no-op path; never clear based solely on child exit or socket EOF.
-    freshness_kernel.settle_native_owner_after_owned_drain(&mut registry)?;
+    if !damaged_selection_restart {
+        freshness_kernel.settle_native_owner_after_owned_drain(&mut registry)?;
+    }
     drop(lease);
     Ok(())
 }

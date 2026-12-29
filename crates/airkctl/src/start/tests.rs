@@ -433,3 +433,32 @@ mod readiness {
         }
     }
 }
+
+/// macOS asks for a folder in the name of the program that is responsible for
+/// the service. The installed service is its own; a portable copy still
+/// belongs to its starter.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_installed_service_starts_with_its_own_identity_and_a_portable_copy_does_not() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    for (name, portable, expected) in [
+        ("installed", false, "mac_identity_own\n"),
+        ("portable", true, "none\n"),
+    ] {
+        let program = root.join(name);
+        std::fs::write(
+            &program,
+            "#!/bin/sh\necho \"${AIRK_START_IDENTITY:-none}\" > \"$0.identity\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let nonce = Incarnation::from_bytes([7; 16]);
+        let mut started = launch(&program, &root, nonce, portable)
+            .unwrap_or_else(|line| panic!("{name}: {}", line.message));
+        assert!(started.child.wait().unwrap().success(), "{name}");
+        let identity = std::fs::read_to_string(root.join(format!("{name}.identity"))).unwrap();
+        assert_eq!(identity, expected, "{name}");
+    }
+}

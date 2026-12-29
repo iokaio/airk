@@ -229,7 +229,7 @@ fn retirement_draft_after_restart_waits_for_the_writable_registry() -> anyhow::R
     let response = super::registry_request(&mut registry, &root, *method, None);
     assert!(reply.send(response).is_ok());
     let reply = rx.try_recv()?;
-    let ControlResponse::CatalogSourceMutationDraft { draft } = reply else {
+    let ControlResponse::CatalogSourceMutationDraft { draft, .. } = reply else {
         anyhow::bail!(
             "source draft refused on the returned owner: {}",
             serde_json::to_string(&reply)?

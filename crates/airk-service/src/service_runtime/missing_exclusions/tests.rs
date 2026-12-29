@@ -4,6 +4,7 @@ use airk_core::{
     generated_files::{GeneratedFilesChoices, KeptClass, KeptFolder, KeptFolders},
     identity::Incarnation,
     index_catalog::{CatalogRevision, DenyId, IndexId, SourceRootId},
+    service::MAX_FRAME_BYTES,
     size_exclusions::{SizeExclusion, SizeLimit},
     source_policy::{DenyReason, DenyRule, POLICY_SCHEMA, SourceRoot},
 };
@@ -57,6 +58,20 @@ fn policy(roots: &[PathBuf], paths: &[(usize, &str, PathScope, DenyReason)]) -> 
         denies,
         generated_files: None,
     }
+}
+
+/// The confirmed misses of a policy whose folders were never remembered.
+async fn missing(
+    probes: &Arc<RootProbes>,
+    context: &ReadAttemptContext,
+    policy: &SourcePolicy,
+    recorded: Sha256Digest,
+    room: usize,
+) -> Option<MissingExclusions> {
+    let (missing, renamed) =
+        observe_folder(probes, context, policy, Vec::new(), Some(recorded), room).await;
+    assert_eq!(renamed, None);
+    missing
 }
 
 fn root_digest(roots: &[PathBuf]) -> Result<Sha256Digest> {
@@ -304,7 +319,7 @@ async fn a_provisional_miss_is_discarded_when_the_saved_policy_or_registration_c
     saved.owner_binding = registration.binding;
     let digest = saved.identity()?;
     let probes = Arc::new(RootProbes::bounded(4, 2));
-    let report = observe_folder(
+    let report = missing(
         &probes,
         &read_for(Duration::from_secs(5)),
         &saved,
@@ -317,7 +332,7 @@ async fn a_provisional_miss_is_discarded_when_the_saved_policy_or_registration_c
     assert!(same_saved_policy(
         &registration,
         digest,
-        Some((registration.clone(), saved.clone()))
+        Some((registration.clone(), saved.clone(), Vec::new()))
     ));
 
     let mut changed = saved.clone();
@@ -325,12 +340,12 @@ async fn a_provisional_miss_is_discarded_when_the_saved_policy_or_registration_c
     assert!(!same_saved_policy(
         &registration,
         digest,
-        Some((registration.clone(), changed))
+        Some((registration.clone(), changed, Vec::new()))
     ));
     assert!(!same_saved_policy(
         &registration,
         digest,
-        Some((register("moved-data")?, saved))
+        Some((register("moved-data")?, saved, Vec::new()))
     ));
     assert!(!same_saved_policy(&registration, digest, None));
     Ok(())
@@ -376,7 +391,7 @@ async fn choices_about_generated_files_are_no_exclusions_but_part_of_the_policy(
     saved.validate()?;
 
     let probes = Arc::new(RootProbes::bounded(4, 2));
-    let report = observe_folder(
+    let report = missing(
         &probes,
         &read_for(Duration::from_secs(5)),
         &saved,
@@ -395,12 +410,12 @@ async fn choices_about_generated_files_are_no_exclusions_but_part_of_the_policy(
     assert!(!same_saved_policy(
         &registration,
         before,
-        Some((registration.clone(), saved.clone()))
+        Some((registration.clone(), saved.clone(), Vec::new()))
     ));
     assert!(same_saved_policy(
         &registration,
         saved.identity()?,
-        Some((registration.clone(), saved.clone()))
+        Some((registration.clone(), saved.clone(), Vec::new()))
     ));
 
     saved.denies.clear();
@@ -426,7 +441,7 @@ async fn a_second_root_uses_its_own_exclusion_and_both_roots_must_be_proved() ->
         ],
     );
     let probes = Arc::new(RootProbes::bounded(4, 2));
-    let report = observe_folder(
+    let report = missing(
         &probes,
         &read_for(Duration::from_secs(5)),
         &policy,
@@ -440,7 +455,7 @@ async fn a_second_root_uses_its_own_exclusion_and_both_roots_must_be_proved() ->
     assert!(!report.truncated);
     fs::rename(&roots[1], base.join("former-two"))?;
     assert!(
-        observe_folder(
+        missing(
             &probes,
             &read_for(Duration::from_secs(5)),
             &policy,
@@ -452,7 +467,7 @@ async fn a_second_root_uses_its_own_exclusion_and_both_roots_must_be_proved() ->
     );
     fs::create_dir(&roots[1])?;
     assert!(
-        observe_folder(
+        missing(
             &probes,
             &read_for(Duration::from_secs(5)),
             &policy,
@@ -507,7 +522,8 @@ fn confirmed_count_and_paths_fit_the_remaining_frame() -> Result<()> {
             Finding::Missing,
         )
     });
-    let report = collect_findings(132, 24 * 1024, locations.clone()).context("missing paths")?;
+    let report =
+        collect_findings(132, 128, 24 * 1024, locations.clone()).context("missing paths")?;
     assert_eq!(report.total, 131);
     assert_eq!(report.paths.len(), 128);
     assert_eq!(report.paths[0].path, "section-000");
@@ -517,14 +533,16 @@ fn confirmed_count_and_paths_fit_the_remaining_frame() -> Result<()> {
     let base = ControlResponse::CatalogMissingExclusions {
         policy_digest: None,
         missing_exclusions: None,
+        renamed: None,
     };
     let near_limit = serde_json::to_vec(&base)?.len() + FIELD_BYTES + 55;
-    let report =
-        collect_findings(131, field_room(near_limit, &base), locations).context("count fits")?;
+    let report = collect_findings(131, 128, field_room(near_limit, &base), locations)
+        .context("count fits")?;
     assert!(report.paths.is_empty() && report.truncated);
     let fitted = ControlResponse::CatalogMissingExclusions {
         policy_digest: None,
         missing_exclusions: Some(report),
+        renamed: None,
     };
     assert!(serde_json::to_vec(&fitted)?.len() <= near_limit);
     let exact = MissingExclusions {
@@ -533,11 +551,15 @@ fn confirmed_count_and_paths_fit_the_remaining_frame() -> Result<()> {
         paths: vec![sample.0.clone()],
     };
     let bytes = serde_json::to_vec(&exact)?.len();
-    assert_eq!(collect_findings(1, bytes, [sample.clone()]), Some(exact));
-    let shortened = collect_findings(1, bytes - 1, [sample.clone()]).context("the count fits")?;
+    assert_eq!(
+        collect_findings(1, 128, bytes, [sample.clone()]),
+        Some(exact)
+    );
+    let shortened =
+        collect_findings(1, 128, bytes - 1, [sample.clone()]).context("the count fits")?;
     assert!(shortened.paths.is_empty() && shortened.truncated);
-    assert!(collect_findings(1, 1, [sample]).is_none());
-    assert!(collect_findings(1, 1024, []).is_none());
+    assert!(collect_findings(1, 128, 1, [sample]).is_none());
+    assert!(collect_findings(1, 128, 1024, []).is_none());
     Ok(())
 }
 
@@ -551,7 +573,7 @@ async fn a_blocked_optional_root_leaves_other_folders_and_required_probes_availa
     fs::create_dir(&stalled)?;
     fs::create_dir(&healthy)?;
     let probes = Arc::new(RootProbes::bounded(4, 2));
-    let required = RootProbes::default();
+    let required = RootProbes::bounded(4, 2);
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, blocked) = std::sync::mpsc::channel::<()>();
     let held = {
@@ -580,8 +602,8 @@ async fn a_blocked_optional_root_leaves_other_folders_and_required_probes_availa
     let context = read_for(Duration::from_secs(2));
     let stalled_context = read_for(FOLDER_WAIT - POLICY_RECHECK_RESERVE);
     let (first, second, required_answer) = tokio::join!(
-        observe_folder(&probes, &stalled_context, &first, first_digest, 1024),
-        observe_folder(&probes, &context, &second, second_digest, 1024),
+        missing(&probes, &stalled_context, &first, first_digest, 1024),
+        missing(&probes, &context, &second, second_digest, 1024),
         required.run(&stalled, &context, |_| "required lookup")
     );
     assert!(first.is_none());
@@ -595,5 +617,122 @@ async fn a_blocked_optional_root_leaves_other_folders_and_required_probes_availa
         tokio::time::timeout(Duration::from_secs(5), held).await??,
         Some(())
     );
+    Ok(())
+}
+
+/// One look answers for both reports. A renamed folder is not missing at its old
+/// path, one that was undone or deleted is not renamed, and a folder that is not
+/// where the last scan met it is only missing.
+#[tokio::test]
+async fn a_renamed_folder_is_reported_with_its_new_path_and_not_as_missing() -> Result<()> {
+    use airk_store::service::registry::catalog::remembered::look;
+    let owner = tempfile::tempdir()?;
+    let root = owner.path().canonicalize()?.join("source");
+    for folder in ["secret", "gone", "stays", "open"] {
+        fs::create_dir_all(root.join(folder))?;
+    }
+    let trim = |path| (0, path, PathScope::Subtree, DenyReason::Trim);
+    let policy = policy(
+        std::slice::from_ref(&root),
+        &[
+            trim("secret"),
+            trim("gone"),
+            trim("stays"),
+            (0, "open/file.md", PathScope::Exact, DenyReason::Trim),
+        ],
+    );
+    let list = look(&policy, &[])?.list;
+    assert_eq!(list.len(), 3);
+    let met_at = |path: &str| {
+        let mut list = list.clone();
+        list[0].place = airk_core::remembered_folders::FolderPlace::Moved(Some(path.into()));
+        list
+    };
+    let probes = Arc::new(RootProbes::bounded(4, 2));
+    let recorded = root_digest(std::slice::from_ref(&root))?;
+    fs::rename(root.join("secret"), root.join("open/renamed"))?;
+    fs::remove_dir(root.join("gone"))?;
+    let observe = async |list: Vec<RememberedFolder>, recorded| -> Result<_> {
+        let context = read_for(Duration::from_secs(20));
+        let (missing, renamed) =
+            observe_folder(&probes, &context, &policy, list, recorded, 16 * 1024).await;
+        let paths =
+            |found: Vec<Location>| -> Vec<String> { found.into_iter().map(|at| at.path).collect() };
+        Ok((
+            missing.map(|found| paths(found.paths)),
+            renamed.map(|found| {
+                assert!(!found.truncated);
+                let folders = found.folders.into_iter();
+                folders
+                    .map(|folder| (folder.from.path, folder.to))
+                    .collect::<Vec<_>>()
+            }),
+        ))
+    };
+    let named = |to: &str| Some(vec![("secret".to_owned(), to.to_owned())]);
+    let missing = |paths: &[&str]| Some(paths.iter().map(|&path| path.to_owned()).collect());
+
+    let now = observe(met_at("open/renamed"), Some(recorded)).await?;
+    assert_eq!(
+        now,
+        (missing(&["gone", "open/file.md"]), named("open/renamed"))
+    );
+    // Nothing is known about missing paths before a scan of this folder.
+    let now = observe(met_at("open/renamed"), None).await?;
+    assert_eq!(now, (None, named("open/renamed")));
+    // Between a rename and the next scan, its new path is not known.
+    let now = observe(met_at("before"), Some(recorded)).await?;
+    assert_eq!(now, (missing(&["gone", "open/file.md", "secret"]), None));
+    fs::rename(root.join("open/renamed"), root.join("secret"))?;
+    let now = observe(met_at("open/renamed"), Some(recorded)).await?;
+    assert_eq!(now, (missing(&["gone", "open/file.md"]), None));
+    Ok(())
+}
+
+/// The note that says why the updates are paused does not depend on how many
+/// excluded paths are missing. It takes its entry from them.
+#[tokio::test]
+async fn many_missing_paths_leave_the_folder_that_pauses_the_updates_named() -> Result<()> {
+    use airk_core::remembered_folders::FolderNumber;
+    use airk_store::service::registry::catalog::remembered::look;
+    let owner = tempfile::tempdir()?;
+    let root = owner.path().canonicalize()?.join("source");
+    fs::create_dir_all(root.join("zz"))?;
+    let gone: Vec<_> = (0..MAX_MISSING_EXCLUSION_PATHS + 2)
+        .map(|n| format!("gone-{n:03}.md"))
+        .collect();
+    let mut rules: Vec<_> = gone
+        .iter()
+        .map(|path| (0, path.as_str(), PathScope::Exact, DenyReason::Trim))
+        .collect();
+    rules.push((0, "zz", PathScope::Subtree, DenyReason::Trim));
+    let policy = policy(std::slice::from_ref(&root), &rules);
+    // The source folder was replaced since, and its copy has no folder there.
+    let mut list = look(&policy, &[])?.list;
+    list[0].source = FolderNumber::new(1, Some(1));
+    fs::remove_dir(root.join("zz"))?;
+    let probes = Arc::new(RootProbes::bounded(4, 2));
+    let recorded = root_digest(std::slice::from_ref(&root))?;
+    let observe = async |room: usize| {
+        let context = read_for(Duration::from_secs(20));
+        let list = list.clone();
+        observe_folder(&probes, &context, &policy, list, Some(recorded), room).await
+    };
+    let (missing, renamed) = observe(MAX_FRAME_BYTES).await;
+    let missing = missing.context("the missing paths")?;
+    assert_eq!((missing.total, missing.paths.len()), (130, 127));
+    assert!(missing.truncated);
+    let renamed = renamed.context("the pause")?;
+    assert_eq!((renamed.unplaced_total, renamed.unplaced.len()), (1, 1));
+    assert_eq!(renamed.unplaced[0].path, "zz");
+    assert!(!renamed.truncated);
+    // Both notes together keep to a room that the paths alone would fill.
+    let (missing, renamed) = observe(2_048).await;
+    let missing = missing.context("the missing paths")?;
+    let renamed = renamed.context("the pause")?;
+    assert_eq!((missing.total, renamed.unplaced.len()), (130, 1));
+    assert!((1..127).contains(&missing.paths.len()));
+    let bytes = serde_json::to_vec(&missing)?.len() + serde_json::to_vec(&renamed)?.len();
+    assert!(bytes + ",\"renamed\":".len() <= 2_048, "{bytes}");
     Ok(())
 }

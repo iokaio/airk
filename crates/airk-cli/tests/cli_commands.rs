@@ -956,7 +956,7 @@ fn a_folder_kept_from_agents_answers_its_owner_during_an_exclusion() -> Result<(
     let applying = service.cli().args(search).arg("--json").output()?;
     let (exit, error, _) = common::ctl::error(&applying)?;
     assert_eq!(exit, 1, "{error}");
-    assert_eq!(error["code"], "scoped_connection_unavailable", "{error}");
+    assert_eq!(error["code"], "policy_applying", "{error}");
     assert_eq!(error["retryable"], true, "{error}");
     assert!(
         error["retry_after_ms"]
@@ -971,6 +971,433 @@ fn a_folder_kept_from_agents_answers_its_owner_during_an_exclusion() -> Result<(
     let left: std::collections::BTreeSet<_> = [String::from("src/csv.rs")].into();
     assert_eq!(paths(&service.ask(&search)?)?, left);
     assert!(Path::new(source).join("src/deep/more.rs").is_file());
+    service.shutdown_reviewed()
+}
+
+/// Run each kind of real save alongside owner search, tree and status.
+#[test]
+fn an_allowed_folder_keeps_its_read_reason_during_real_saves() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let data = tempfile::tempdir()?;
+    let other_root = tempfile::tempdir()?;
+    let other_data = tempfile::tempdir()?;
+    fs::write(root.path().join("harbor.md"), "# Harbor tide table\n")?;
+    for base in [root.path(), other_root.path()] {
+        for step in 0..40 {
+            let path = base.join(format!("fixture-{step}"));
+            fs::create_dir(&path)?;
+            fs::write(path.join("note.md"), "# Small fixture\n")?;
+        }
+    }
+    let service = common::Service::reviewed(root.path(), data.path(), "harbor");
+    service.additional_project(other_root.path(), other_data.path(), "tides")?;
+    let folder = service.folder();
+    let mut other_name = "Owned additional tides".to_owned();
+    let own_name = "Owned native fixture Index";
+    service.run(&["index", "refresh", "--in", &folder, "--wait"])?;
+    service.run(&["index", "refresh", "--in", &other_name, "--wait"])?;
+    let other_folder =
+        service.ask(&["index", "status", "--in", &other_name])?["folders"][0]["index_id"]
+            .as_str()
+            .context("other index ID")?
+            .parse()?;
+    let own_folder = service.reviewed_scope().index_id;
+
+    for mode in ["mcp", "rename", "other-exclude", "own-exclude"] {
+        let mut counts = std::collections::BTreeMap::new();
+        for step in 0..40 {
+            let rename = format!("Reviewed tides {step}");
+            let exclusion = format!("fixture-{step}/");
+            let (selector, flag, value, confirm) = match mode {
+                "mcp" => (
+                    other_name.as_str(),
+                    "--mcp",
+                    if step % 2 == 0 { "off" } else { "on" },
+                    Some(other_name.as_str()),
+                ),
+                "rename" => (other_name.as_str(), "--rename", rename.as_str(), None),
+                "other-exclude" => (
+                    other_name.as_str(),
+                    "--exclude",
+                    exclusion.as_str(),
+                    Some(other_name.as_str()),
+                ),
+                _ => (
+                    folder.as_str(),
+                    "--exclude",
+                    exclusion.as_str(),
+                    Some(own_name),
+                ),
+            };
+            let change = ["folder", "edit", selector, flag, value];
+            let preview = previewed_edit(&service, &change)
+                .with_context(|| format!("{mode} {step} preview"))?;
+            let request = preview["request_id"].as_str().context("save preview key")?;
+            let mut edit = service.cli();
+            edit.args(change).args(["--apply", request, "--json"]);
+            if let Some(name) = confirm {
+                edit.args(["--confirm", name]);
+            }
+            let verb = match step % 3 {
+                0 => ["search", "harbor"],
+                1 => ["folder", "tree"],
+                _ => ["index", "status"],
+            };
+            let mut read = service.cli();
+            read.args(verb).args(["--in", &folder, "--json"]);
+            let barrier = std::sync::Barrier::new(2);
+            let (edit, read) = std::thread::scope(|scope| {
+                let changing = scope.spawn(|| {
+                    barrier.wait();
+                    edit.output()
+                });
+                barrier.wait();
+                let answer = read.output();
+                (changing.join().expect("folder edit thread"), answer)
+            });
+            let applied =
+                common::ctl::data(&edit?).with_context(|| format!("{mode} {step} apply"))?;
+            let read = read?;
+            let result = if read.status.success() {
+                common::ctl::data(&read)?;
+                "ok".to_owned()
+            } else {
+                let (_, error, _) = common::ctl::error(&read)?;
+                let code = error["code"].as_str().context("read failure code")?;
+                let guidance = match code {
+                    "catalog_admission_pending" => Some(
+                        "AIRK is saving a change to your folders or access. Try again in a few seconds.",
+                    ),
+                    "catalog_revision_changed" => Some("The folder list changed. Try again."),
+                    "read_interrupted" => Some("The read was interrupted. Run a new read."),
+                    _ => None,
+                };
+                if let Some(message) = guidance {
+                    assert_eq!(error["retryable"], true, "{mode} {step} {verb:?}: {error}");
+                    assert_eq!(error["message"], message, "{mode} {step} {verb:?}: {error}");
+                }
+                if matches!(
+                    code,
+                    "scoped_read_unavailable" | "scoped_connection_unavailable"
+                ) {
+                    let reasons =
+                        airk_host::service_logs::recent(&service.control, 32).map(|page| {
+                            page.records
+                                .into_iter()
+                                .filter_map(|record| record.code)
+                                .filter(|code| code.starts_with("scoped_connect_"))
+                                .collect::<Vec<_>>()
+                        });
+                    eprintln!("{mode} {step} {verb:?}: {error}; setup codes: {reasons:?}");
+                }
+                code.to_owned()
+            };
+            *counts.entry((verb[0], result)).or_insert(0) += 1;
+            if mode == "rename" {
+                other_name = rename;
+            } else if flag == "--exclude" {
+                use airk_core::service::{ControlMethod, ControlResponse, JobOutcome};
+                let index_id = if mode == "own-exclude" {
+                    own_folder
+                } else {
+                    other_folder
+                };
+                let response = service.request(ControlMethod::CatalogPolicyStatus { index_id });
+                let ControlResponse::CatalogPolicyStatus {
+                    snapshot: Some(snapshot),
+                    ..
+                } = response
+                else {
+                    anyhow::bail!("{mode} {step} has no saved exclusion job");
+                };
+                assert_eq!(
+                    snapshot.operation_id.to_string(),
+                    applied["receipt"]["operation_id"]
+                );
+                let job = service
+                    .wait_outcome_until(snapshot.job, Instant::now() + Duration::from_secs(60));
+                assert!(
+                    matches!(job.outcome, Some(JobOutcome::Succeeded { .. })),
+                    "{mode} {step}: {job:?}"
+                );
+            }
+        }
+        eprintln!("{mode}: 40 saves and 40 owner reads: {counts:?}");
+        assert!(
+            counts.keys().all(|(_, code)| !matches!(
+                code.as_str(),
+                "scoped_read_unavailable" | "scoped_connection_unavailable"
+            )),
+            "{mode} changed the read reason: {counts:?}"
+        );
+    }
+    service.shutdown_reviewed()
+}
+
+/// What the service can still say about a refused first group search by the
+/// owner or an agent, in closed words and codes only. It sends one bounded
+/// request, repeats nothing and never fails, so the refusal stays the result of
+/// the test. The job may have moved on since then, and a missing log record does
+/// not show that nothing happened.
+fn refused_search_evidence(
+    service: &common::Service,
+    since_unix_ms: u128,
+    preview: &Value,
+) -> String {
+    use airk_core::{
+        service::{ControlMethod, ControlResponse, JobOutcome},
+        service_logs::LogKind,
+    };
+
+    // The rule for a log record's code, which allows the numbers of system
+    // errors. It would also allow an ID, so a long hexadecimal part is not shown.
+    fn log_code(code: Option<&str>) -> &str {
+        let allowed = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
+        let id = |part: &str| part.len() >= 16 && part.bytes().all(|b| b.is_ascii_hexdigit());
+        match code {
+            None => "no_code",
+            Some(code)
+                if (1..=128).contains(&code.len())
+                    && code.bytes().all(allowed)
+                    && !code.split('_').any(id) =>
+            {
+                code
+            }
+            Some(_) => "other_code",
+        }
+    }
+
+    // The page is never proof that a record is absent. Its newest line may be
+    // unfinished, and the service may not have written a record or a drop yet.
+    let (log, log_state) = match airk_host::service_logs::recent(&service.control, 32) {
+        Ok(mut page) => {
+            page.records
+                .retain(|record| u128::from(record.observed_unix_ms) >= since_unix_ms);
+            let dropped = page
+                .records
+                .iter()
+                .filter(|record| record.kind == LogKind::RecordsDropped)
+                .fold(0_u64, |sum, record| sum.saturating_add(record.count));
+            let state = format!(
+                "may miss records (truncated {}, malformed {}, reported dropped {dropped})",
+                page.tail_truncated, page.malformed_records
+            );
+            (page.records, state)
+        }
+        Err(_) => (Vec::new(), "log_unavailable".into()),
+    };
+    let setup: Vec<&str> = log
+        .iter()
+        .filter_map(|record| record.code.as_deref())
+        .filter(|code| code.starts_with("scoped_connect_"))
+        .map(|code| log_code(Some(code)))
+        .collect();
+    let ask = || -> Result<ControlResponse> {
+        // The preview has already named the folder that changes.
+        let index_id = serde_json::from_value(preview["preview"]["operation"]["id"].clone())?;
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(airk_ipc::control::request_once_before(
+                &service.control,
+                ControlMethod::CatalogPolicyStatus { index_id },
+                env!("CARGO_PKG_VERSION"),
+                None,
+                tokio::time::Instant::now() + Duration::from_secs(2),
+            ))
+    };
+    let closed =
+        |code: &str| code.len() <= 64 && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    let mut changing = None;
+    let policy = match ask() {
+        Ok(ControlResponse::CatalogPolicyStatus {
+            snapshot: Some(snapshot),
+            job: Some(job),
+            ..
+        }) => {
+            changing = Some(snapshot.policy.owner_binding);
+            let outcome = match &job.outcome {
+                None => "none",
+                Some(JobOutcome::Succeeded { .. }) => "succeeded",
+                Some(JobOutcome::Canceled) => "canceled",
+                Some(JobOutcome::Failed { code }) if closed(code) => code.as_str(),
+                Some(JobOutcome::Failed { .. }) => "failed_other",
+            };
+            let applied = snapshot.application.is_some();
+            format!("job {:?}, outcome {outcome}, applied {applied}", job.state)
+        }
+        Ok(ControlResponse::CatalogPolicyStatus { .. }) => "no saved policy".into(),
+        Ok(_) => "status refused".into(),
+        Err(_) => "no answer".into(),
+    };
+    let workers: Vec<String> = log
+        .iter()
+        .filter(|record| {
+            matches!(
+                record.kind,
+                LogKind::WorkerFailed
+                    | LogKind::WorkerStopped
+                    | LogKind::JobFailed
+                    | LogKind::MetadataUnavailable
+            )
+        })
+        .map(|record| {
+            let folder = match (record.project, changing) {
+                (None, _) => "no",
+                (Some(_), None) => "unknown",
+                (Some(project), Some(changing)) if project == changing => "changing",
+                (Some(_), Some(_)) => "other",
+            };
+            let code = log_code(record.code.as_deref());
+            let after = u128::from(record.observed_unix_ms) - since_unix_ms;
+            format!("{:?} {code}, {folder} folder, {after} ms", record.kind)
+        })
+        .collect();
+    format!("setup codes {setup:?}; policy: {policy}; log {log_state}; worker events {workers:?}")
+}
+
+#[test]
+fn a_policy_being_applied_is_a_named_owner_gap_and_a_plain_agent_gap() -> Result<()> {
+    use airk_core::{
+        service::{ControlMethod, ControlResponse},
+        usage::ClientFamily,
+    };
+
+    let root = tempfile::tempdir()?;
+    let data = tempfile::tempdir()?;
+    let changing = tempfile::tempdir()?;
+    let changing_data = tempfile::tempdir()?;
+    fs::create_dir(root.path().join("open"))?;
+    fs::write(root.path().join("open/harbor.md"), "# Harbor tide table\n")?;
+    fs::create_dir(changing.path().join("blocked"))?;
+    fs::write(
+        changing.path().join("blocked/tides.md"),
+        "# Harbor details\n",
+    )?;
+    let service = common::Service::reviewed(root.path(), data.path(), "harbor");
+    service.additional_project(changing.path(), changing_data.path(), "tides")?;
+    let allowed = service.folder();
+    let other = "Owned additional tides";
+    let group = "Reading fixture";
+    service.review(&["folder", "edit", other, "--mcp", "on"], Some(other))?;
+    service.review(
+        &[
+            "group", "create", group, "--member", &allowed, "--member", other,
+        ],
+        None,
+    )?;
+    service.run(&["index", "refresh", "--in", group, "--wait"])?;
+
+    let edit = ["folder", "edit", other, "--exclude", "blocked/"];
+    let preview = previewed_edit(&service, &edit)?;
+    let request = preview["request_id"]
+        .as_str()
+        .context("exclusion preview key")?;
+    let held = hold_storage(changing_data.path())?;
+    let locked = Instant::now();
+    let locked_unix_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis();
+    service.run(&[&edit[..], &["--apply", request, "--confirm", other]].concat())?;
+    let applied = locked.elapsed();
+
+    let search = service
+        .cli()
+        .args(["search", "harbor", "--in", group])
+        .output()?;
+    let answered = locked.elapsed();
+    eprintln!("first group search: applied {applied:?}, answered {answered:?} after the lock");
+    if !search.status.success() {
+        let evidence = refused_search_evidence(&service, locked_unix_ms, &preview);
+        eprintln!("first group search refused: {evidence}");
+    }
+    assert!(search.status.success(), "{search:?}");
+    let text = String::from_utf8(search.stdout)?;
+    assert!(
+        text.contains(other)
+            && text.contains("AIRK is applying a change")
+            && text.contains("harbor.md"),
+        "{text}"
+    );
+    let status = service
+        .cli()
+        .args(["index", "status", "--in", group])
+        .output()?;
+    let answered = locked.elapsed();
+    eprintln!("owner group status: answered {answered:?} after the lock");
+    assert!(status.status.success(), "{status:?}");
+    let text = String::from_utf8(status.stdout)?;
+    assert!(
+        text.contains(other) && text.contains("AIRK is applying a change"),
+        "{text}"
+    );
+    let tree = service
+        .cli()
+        .args(["folder", "tree", "--in", group])
+        .output()?;
+    let answered = locked.elapsed();
+    eprintln!("owner group tree: answered {answered:?} after the lock");
+    assert!(tree.status.success(), "{tree:?}");
+    let text = String::from_utf8(tree.stdout)?;
+    assert!(
+        text.contains(other) && text.contains("AIRK is applying a change") && text.contains("open"),
+        "{text}"
+    );
+
+    let agent_search = |scope: &str| -> Result<Value> {
+        let reply = service.request(ControlMethod::AgentTool {
+            name: "search".into(),
+            arguments: serde_json::from_value(json!({"query":"harbor"}))?,
+            scope: Some(scope.into()),
+            workspace: None,
+            usage_client: ClientFamily::Unknown,
+            read_attempt: common::registry::read_attempt(
+                Instant::now() + airk_core::read_attempt::MAX_READ_BUDGET,
+            )?,
+        });
+        match reply {
+            ControlResponse::ToolResult { result } => Ok(result),
+            _ => anyhow::bail!("agent did not receive a tool result"),
+        }
+    };
+    // The start is printed first, so it survives a request that never answers.
+    let started = locked.elapsed();
+    eprintln!("first agent group search: started {started:?} after the lock");
+    let result = agent_search(group);
+    let finished = locked.elapsed();
+    eprintln!("first agent group search: finished {finished:?} after the lock");
+    if !matches!(&result, Ok(reply) if reply["isError"] == false) {
+        let evidence = refused_search_evidence(&service, locked_unix_ms, &preview);
+        eprintln!("first agent group search refused: {evidence}");
+    }
+    let result = result?;
+    assert_eq!(result["isError"], false, "{result}");
+    let answer = &result["structuredContent"];
+    assert_eq!(
+        answer["status"]["members"][0]["index_id"], allowed,
+        "{answer}"
+    );
+    let gaps = answer["status"]["coverage_gaps"]
+        .as_array()
+        .context("agent coverage gaps")?;
+    let gaps: Vec<_> = gaps
+        .iter()
+        .filter(|gap| gap["reason"] == "member_unavailable")
+        .collect();
+    assert_eq!(gaps.len(), 1, "{answer}");
+    assert_eq!(
+        gaps[0].as_object().unwrap().len(),
+        2,
+        "agent gap carried a reason: {gaps:?}"
+    );
+    let only_applying = agent_search(other)?;
+    let missing = agent_search("Absent fixture folder")?;
+    assert_eq!(only_applying, missing);
+    assert_eq!(
+        only_applying["structuredContent"]["error"]["code"],
+        "scoped_read_unavailable"
+    );
+    drop(held);
     service.shutdown_reviewed()
 }
 

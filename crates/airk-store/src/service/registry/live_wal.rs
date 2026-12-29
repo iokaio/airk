@@ -12,7 +12,7 @@ const FRAME_BYTES: u64 = 4096 + 24;
 const WRITE_RESERVE: u64 = MAX_DATABASE_BYTES / 4096 * FRAME_BYTES + 32;
 const WRITE_LIMIT: u64 = MAX_LOG_BYTES - WRITE_RESERVE;
 const CHECKPOINT_PAGES: i64 = 256;
-const HEADER_BYTES: usize = 100;
+pub(super) const HEADER_BYTES: usize = 100;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -103,7 +103,7 @@ pub(super) fn mode(path: &Path) -> Result<Mode> {
 }
 
 /// SQLite's documented header offsets: user_version at 60, application_id at 68.
-fn require_format(header: &[u8; HEADER_BYTES]) -> Result<()> {
+pub(super) fn require_format(header: &[u8; HEADER_BYTES]) -> Result<()> {
     let field = |at: usize| {
         i64::from(i32::from_be_bytes([
             header[at],
@@ -129,7 +129,7 @@ fn require_format(header: &[u8; HEADER_BYTES]) -> Result<()> {
     Ok(())
 }
 
-fn read_header(connection: &Connection, header: &mut [u8; HEADER_BYTES]) -> Result<()> {
+fn main_file(connection: &Connection) -> Result<*mut rusqlite::ffi::sqlite3_file> {
     use rusqlite::ffi;
     let mut file = std::ptr::null_mut::<ffi::sqlite3_file>();
     // Read via the SQLite VFS handle. Closing an unrelated POSIX file
@@ -147,18 +147,59 @@ fn read_header(connection: &Connection, header: &mut [u8; HEADER_BYTES]) -> Resu
         status == ffi::SQLITE_OK && !file.is_null(),
         "registry SQLite file pointer unavailable"
     );
+    Ok(file)
+}
+
+pub(super) fn read_header(connection: &Connection, header: &mut [u8; HEADER_BYTES]) -> Result<()> {
+    read_main(connection, header)
+}
+
+/// Read the bounded stopped database through the same VFS handle as its lock.
+pub(super) fn read_main(connection: &Connection, bytes: &mut [u8]) -> Result<()> {
+    let file = main_file(connection)?;
     // SAFETY: the VFS file and its methods remain live until connection close.
     let read = unsafe { (*(*file).pMethods).xRead }.context("registry SQLite read unavailable")?;
-    // SAFETY: header provides HEADER_BYTES writable bytes at the given pointer.
-    let status = unsafe { read(file, header.as_mut_ptr().cast(), HEADER_BYTES as i32, 0) };
+    let len = i32::try_from(bytes.len())?;
+    // SAFETY: bytes provides len writable bytes at the given pointer.
+    sqlite_result(unsafe { read(file, bytes.as_mut_ptr().cast(), len, 0) })
+}
+
+/// Pin main in shared mode and refuse an existing writer before reading the
+/// header, without talking to the WAL shared memory or running recovery.
+pub(super) fn lock_for_diagnosis(connection: &Connection) -> Result<()> {
+    use rusqlite::ffi;
+    let file = main_file(connection)?;
+    // SAFETY: the connection owns the live file and method table.
+    let methods = unsafe { &*(*file).pMethods };
+    let lock = methods.xLock.context("registry SQLite lock unavailable")?;
+    let reserved = methods
+        .xCheckReservedLock
+        .context("registry SQLite reserved lock unavailable")?;
+    // SAFETY: file is live. The VFS releases SHARED when its file closes.
+    sqlite_result(unsafe { lock(file, ffi::SQLITE_LOCK_SHARED) })?;
+    let mut held = 0;
+    // SAFETY: held is an initialized writable integer and file is live.
+    sqlite_result(unsafe { reserved(file, &mut held) })?;
     ensure!(
-        status == ffi::SQLITE_OK,
-        "registry SQLite header read failed ({status})"
+        held == 0,
+        rusqlite::Error::SqliteFailure(ffi::Error::new(ffi::SQLITE_BUSY), None)
     );
     Ok(())
 }
 
-fn require_local_volume(#[cfg(windows)] file: &fs::File, #[cfg(unix)] file: &Path) -> Result<()> {
+fn sqlite_result(status: i32) -> Result<()> {
+    use rusqlite::ffi;
+    ensure!(
+        status == ffi::SQLITE_OK,
+        rusqlite::Error::SqliteFailure(ffi::Error::new(status), None)
+    );
+    Ok(())
+}
+
+pub(super) fn require_local_volume(
+    #[cfg(windows)] file: &fs::File,
+    #[cfg(unix)] file: &Path,
+) -> Result<()> {
     ensure!(
         crate::private_storage::local_registry_volume(file)?,
         RegistryWalRefusal::LocalVolumeRequired

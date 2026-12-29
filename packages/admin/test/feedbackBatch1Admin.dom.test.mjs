@@ -61,12 +61,13 @@ test('A10 Add folder clears storage and name errors when derived values change, 
   });
   await page.see('Approve a folder');
 
-  // 1. Automatic storage: changing Name changes derived Private index storage, so storage error clears.
+  // 1. All automatic candidates are taken. Changing Name clears that failure.
   await page.type('Source folder', 'D:\\work\\trip');
   await page.press('Review folder');
-  await page.see('The storage folder already holds other files.');
+  await page.see('AIRK could not find free storage for this name.');
+  assert.equal(page.sent('catalog.index_setup_draft').length, 8);
   await page.type('Name', 'TripTwo');
-  assert.doesNotMatch(await page.read(), /The storage folder already holds other files/, 'changing Name changes automatic storage and must clear storage error');
+  assert.doesNotMatch(await page.read(), /AIRK could not find free storage for this name/, 'changing Name clears the automatic storage error');
 
   // 2. Explicit storage: changing Name leaves explicit storage unchanged, so storage error stays.
   await page.type('Private index storage', 'E:\\custom-storage');

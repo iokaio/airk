@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Explicit local provider adapters, bound to indexed sources and declared build inputs.
 pub use crate::provider_process::ProviderCommand;
-use crate::semantic;
+use crate::{remembered_folders::RememberedFolders, semantic};
 use airk_core::*;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -44,7 +44,12 @@ impl ProviderAnalysis {
         );
         Ok(semantic::digest(&bytes))
     }
-    fn finish(mut self, root: &Path, snapshot: &Snapshot) -> Result<Self> {
+    fn finish(
+        mut self,
+        root: &Path,
+        snapshot: &Snapshot,
+        remembered: &RememberedFolders,
+    ) -> Result<Self> {
         ensure!(
             self.facts.len() + self.relationships.len() <= MAX_RECORDS,
             "provider record limit exceeded"
@@ -60,8 +65,8 @@ impl ProviderAnalysis {
                 edge.citation.end_line,
             ))
         });
-        validate_live_sources(root, snapshot)?;
-        semantic::validate_build_inputs(root, &self.manifest)?;
+        validate_live_sources(root, snapshot, remembered)?;
+        semantic::validate_build_inputs(root, &self.manifest, remembered)?;
         self.manifest.index_sha256 = Some(self.digest()?);
         Ok(self)
     }
@@ -85,7 +90,11 @@ fn live_path(root: &Path, relative: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn validate_live_sources(root: &Path, snapshot: &Snapshot) -> Result<()> {
+fn validate_live_sources(
+    root: &Path,
+    snapshot: &Snapshot,
+    remembered: &RememberedFolders,
+) -> Result<()> {
     ensure!(
         root.canonicalize()?.to_string_lossy() == snapshot.root && snapshot.roots.is_empty(),
         "live providers currently require the bound single owner root"
@@ -96,7 +105,8 @@ fn validate_live_sources(root: &Path, snapshot: &Snapshot) -> Result<()> {
     );
     let mut total = 0usize;
     for (path, entry) in &snapshot.artifacts {
-        let bytes = semantic::read_bounded(&live_path(root, path)?, crate::MAX_FILE_BYTES)?;
+        let bytes =
+            semantic::read_bounded(&live_path(root, path)?, crate::MAX_FILE_BYTES, remembered)?;
         total += bytes.len();
         ensure!(total <= 67_108_864, "provider source copy exceeds 64 MiB");
         ensure!(
@@ -120,8 +130,9 @@ impl Workspace {
         snapshot: &Snapshot,
         source: &dyn ArtifactSource,
         request: &LiveRequest,
+        remembered: &RememberedFolders,
     ) -> Result<Self> {
-        validate_live_sources(root, snapshot)?;
+        validate_live_sources(root, snapshot, remembered)?;
         ensure!(
             !request.paths.is_empty() && request.paths.len() <= 64,
             "select 1..64 indexed provider paths explicitly"
@@ -137,10 +148,12 @@ impl Workspace {
             &request.producer,
             &request.producer_version,
             &request.build_inputs,
+            remembered,
         )?;
         let executable_digest = semantic::digest(&semantic::read_bounded(
             &request.command.validate()?,
             268_435_456,
+            &RememberedFolders::none(),
         )?);
         let directory = tempfile::Builder::new()
             .prefix("airk-provider-")
@@ -150,7 +163,8 @@ impl Workspace {
         // Copy the indexed inventory, including configuration, so cross-file locations
         // can be checked. Never expose the live root as the server workspace.
         for (path, entry) in &snapshot.artifacts {
-            let bytes = semantic::read_bounded(&live_path(root, path)?, crate::MAX_FILE_BYTES)?;
+            let bytes =
+                semantic::read_bounded(&live_path(root, path)?, crate::MAX_FILE_BYTES, remembered)?;
             ensure!(
                 semantic::digest(&bytes) == entry.content_hash,
                 "provider source changed while copying"
@@ -179,7 +193,7 @@ impl Workspace {
             }
         }
         for (path, hash) in &manifest.build_inputs {
-            let bytes = semantic::read_bounded(&live_path(root, path)?, 8_388_608)?;
+            let bytes = semantic::read_bounded(&live_path(root, path)?, 8_388_608, remembered)?;
             ensure!(
                 semantic::digest(&bytes) == *hash,
                 "provider build input changed while copying"
@@ -231,11 +245,13 @@ impl Workspace {
         root: &Path,
         snapshot: &Snapshot,
         request: &LiveRequest,
+        remembered: &RememberedFolders,
     ) -> Result<ProviderAnalysis> {
         ensure!(
             semantic::digest(&semantic::read_bounded(
                 &request.command.validate()?,
-                268_435_456
+                268_435_456,
+                &RememberedFolders::none(),
             )?) == self.executable_digest,
             "provider executable changed during analysis"
         );
@@ -245,14 +261,17 @@ impl Workspace {
             .iter()
             .chain(&self.manifest.build_inputs)
         {
-            let bytes =
-                semantic::read_bounded(&live_path(self.directory.path(), path)?, 16_777_216)?;
+            let bytes = semantic::read_bounded(
+                &live_path(self.directory.path(), path)?,
+                16_777_216,
+                &RememberedFolders::none(),
+            )?;
             ensure!(
                 semantic::digest(&bytes) == *expected,
                 "provider modified its bound source/build copy"
             );
         }
-        output.finish(root, snapshot)
+        output.finish(root, snapshot, remembered)
     }
     fn path(&self, value: &str) -> Result<String> {
         let candidate = if value.starts_with("file:") {
@@ -285,6 +304,7 @@ impl Workspace {
         let disk = semantic::read_bounded(
             &live_path(self.directory.path(), &relative)?,
             crate::MAX_FILE_BYTES,
+            &RememberedFolders::none(),
         )?;
         ensure!(
             semantic::digest(&disk) == self.artifacts[&relative].content_hash,
@@ -341,12 +361,13 @@ pub fn run_ctags(
     snapshot: &Snapshot,
     source: &dyn ArtifactSource,
     request: &LiveRequest,
+    remembered: &RememberedFolders,
 ) -> Result<ProviderAnalysis> {
     ensure!(
         request.command.args.is_empty(),
         "Ctags accepts no extra arguments; AIRK controls output/configuration flags"
     );
-    let workspace = Workspace::prepare(root, snapshot, source, request)?;
+    let workspace = Workspace::prepare(root, snapshot, source, request, remembered)?;
     let mut args: Vec<String> = [
         "--options=NONE",
         "--output-format=json",
@@ -369,7 +390,7 @@ pub fn run_ctags(
     )?;
     let mut output = parse_ctags(&workspace, &bytes)?;
     output.coverage.push("Ctags declarations preserve provider line/end coordinates; no inferred references or resolved edges".into());
-    workspace.finish(output, root, snapshot, request)
+    workspace.finish(output, root, snapshot, request, remembered)
 }
 
 fn parse_ctags(workspace: &Workspace, bytes: &[u8]) -> Result<ProviderAnalysis> {
@@ -461,6 +482,7 @@ pub fn apply(
     snapshot: &mut Snapshot,
     analysis: &ProviderAnalysis,
     source: &dyn ArtifactSource,
+    remembered: &RememberedFolders,
 ) -> Result<()> {
     let manifest = &analysis.manifest;
     ensure!(
@@ -487,8 +509,8 @@ pub fn apply(
             && manifest.producer_version.len() <= 128,
         "invalid provider identity"
     );
-    semantic::validate_build_inputs(Path::new(&snapshot.root), manifest)?;
-    validate_live_sources(Path::new(&snapshot.root), snapshot)?;
+    semantic::validate_build_inputs(Path::new(&snapshot.root), manifest, remembered)?;
+    validate_live_sources(Path::new(&snapshot.root), snapshot, remembered)?;
     let mut texts = BTreeMap::<String, String>::new();
     let mut total = 0;
     for citation in analysis
@@ -625,21 +647,28 @@ mod tests {
             .map(|index| (format!("empty-{index}.rs"), empty.clone()))
             .collect();
         assert!(
-            validate_live_sources(&root, &excessive)
+            validate_live_sources(&root, &excessive, &RememberedFolders::none())
                 .unwrap_err()
                 .to_string()
                 .contains("10000-file copy budget")
         );
-        let workspace = Workspace::prepare(&root, &snapshot, &snapshot, &request)?;
+        let workspace = Workspace::prepare(
+            &root,
+            &snapshot,
+            &snapshot,
+            &request,
+            &RememberedFolders::none(),
+        )?;
         assert_eq!(
             workspace.executable_digest,
             semantic::digest(b"original provider identity fixture\n")
         );
         let bytes = br#"{"_type":"tag","name":"one","path":"src/lib.rs","line":1,"end":1,"kind":"function","signature":"() -> u32"}
 "#;
-        let output = parse_ctags(&workspace, bytes)?.finish(&root, &snapshot)?;
+        let output =
+            parse_ctags(&workspace, bytes)?.finish(&root, &snapshot, &RememberedFolders::none())?;
         let mut next = snapshot.clone();
-        apply(&mut next, &output, &snapshot)?;
+        apply(&mut next, &output, &snapshot, &RememberedFolders::none())?;
         assert_eq!(
             next.artifacts["src/lib.rs"].facts.len(),
             snapshot.artifacts["src/lib.rs"].facts.len()
@@ -664,9 +693,9 @@ mod tests {
         let mut altered = output.clone();
         altered.facts[0].citation.content_hash = "00".repeat(32);
         altered.manifest.index_sha256 = Some(altered.digest()?);
-        assert!(apply(&mut next, &altered, &snapshot).is_err());
+        assert!(apply(&mut next, &altered, &snapshot, &RememberedFolders::none()).is_err());
         std::fs::write(root.join("Cargo.toml"), "changed build")?;
-        assert!(apply(&mut next, &output, &snapshot).is_err());
+        assert!(apply(&mut next, &output, &snapshot, &RememberedFolders::none()).is_err());
         Ok(())
     }
     #[test]
@@ -676,7 +705,13 @@ mod tests {
             return Ok(());
         };
         let (root, snapshot, request) = fixture(program.into())?;
-        let output = run_ctags(&root.path().canonicalize()?, &snapshot, &snapshot, &request)?;
+        let output = run_ctags(
+            &root.path().canonicalize()?,
+            &snapshot,
+            &snapshot,
+            &request,
+            &RememberedFolders::none(),
+        )?;
         assert!(output.facts.iter().any(|fact| fact.name == "one"));
         assert!(output.facts.iter().any(|fact| fact.name == "two"));
         assert!(output.relationships.is_empty());
@@ -691,7 +726,13 @@ mod tests {
         };
         let (root, snapshot, mut request) = fixture(program.into())?;
         request.command.timeout_ms = 120_000;
-        let output = run_lsp(&root.path().canonicalize()?, &snapshot, &snapshot, &request)?;
+        let output = run_lsp(
+            &root.path().canonicalize()?,
+            &snapshot,
+            &snapshot,
+            &request,
+            &RememberedFolders::none(),
+        )?;
         assert!(
             output
                 .facts
@@ -711,7 +752,7 @@ mod tests {
         );
         assert!(output.relationships.iter().any(|edge| edge.kind == "call"));
         let mut next = snapshot.clone();
-        apply(&mut next, &output, &snapshot)?;
+        apply(&mut next, &output, &snapshot, &RememberedFolders::none())?;
         assert!(!root.path().join("target").exists());
         assert!(!root.path().join("Cargo.lock").exists());
         Ok(())

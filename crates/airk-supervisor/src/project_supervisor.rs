@@ -85,7 +85,7 @@ impl ConnectionSetupPending {
             | Self::ResidentMemoryBudget
             | Self::ResidentMemoryReclaim
             | Self::ResidentCap { .. } => "project_capacity_busy",
-            Self::RestartBackoff => "project_restart_backoff",
+            Self::RestartBackoff => airk_core::service_resources::PROJECT_RESTART_BACKOFF,
             Self::RestartExhausted => airk_core::service_resources::WORKER_START_EXHAUSTED,
         }
     }
@@ -119,6 +119,38 @@ impl std::fmt::Display for WorkerStartFailed {
     }
 }
 impl std::error::Error for WorkerStartFailed {}
+
+/// The project's last start gave no answer within its time limit. It marks the
+/// failed start, the wait for its owner to leave and the wait before the next
+/// start. Only the timeout of that start is evidence for it: a start that ended
+/// with an error of its own, an owner that left after it had served, and a queue
+/// or capacity refusal never carry it. Why the start waited is unknown.
+#[derive(Debug)]
+pub struct ProjectStartUnanswered;
+impl std::fmt::Display for ProjectStartUnanswered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the last project start gave no answer")
+    }
+}
+impl std::error::Error for ProjectStartUnanswered {}
+
+/// The last allowed start gave no answer, and its owner has not left. No further
+/// start follows by itself. It marks only the wait for that owner, which stays
+/// the same wait in every other respect.
+#[derive(Debug)]
+pub struct LastStartUnanswered;
+impl std::fmt::Display for LastStartUnanswered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the last allowed project start gave no answer")
+    }
+}
+impl std::error::Error for LastStartUnanswered {}
+
+/// Whether the owner itself never answered. When the owner reported why it
+/// left, that error is the cause instead and says so.
+fn start_unanswered(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<mpsc::RecvTimeoutError>() == Some(&mpsc::RecvTimeoutError::Timeout)
+}
 
 struct ChildWorker {
     exiting: bool,
@@ -1390,6 +1422,15 @@ fn settle_failed_start(root: &Path, instance: Incarnation, project: ProjectBindi
     }
 }
 
+fn failed_start(error: anyhow::Error, unanswered: bool) -> anyhow::Error {
+    let error = error.context(WorkerStartFailed);
+    if unanswered {
+        error.context(ProjectStartUnanswered)
+    } else {
+        error
+    }
+}
+
 fn start_worker(
     workers: &mut BTreeMap<ProjectBinding, ChildWorker>,
     owner: WorkerOwnerContext<'_>,
@@ -1450,7 +1491,26 @@ fn start_worker(
             );
         }
         Ok(Some(saved))
-    })();
+    })()
+    .map_err(|error: anyhow::Error| {
+        let waiting = matches!(
+            error.downcast_ref(),
+            Some(ConnectionSetupPending::Draining | ConnectionSetupPending::RestartBackoff)
+        );
+        if !waiting || !drains.start_unanswered(project) {
+            return error;
+        }
+        // The owner of the last allowed start may not have left. Its circuit is
+        // exhausted all the same, and the wait for it promises no further start.
+        if backoff
+            .get(&project)
+            .is_some_and(|(_, attempts)| *attempts >= 3)
+        {
+            error.context(LastStartUnanswered)
+        } else {
+            error.context(ProjectStartUnanswered)
+        }
+    });
     let Some(saved) = preflight.inspect_err(|_| pressure.admitted(project, workers))? else {
         pressure.admitted(project, workers);
         return Ok(());
@@ -1502,6 +1562,9 @@ fn start_worker(
     let mut worker = match spawn() {
         Ok(worker) => worker,
         Err(error) => {
+            // A cleanup owner reads no folder.
+            let unanswered = !derived && start_unanswered(&error);
+            drains.start_ended(project, unanswered);
             trace_worker_control_failure(project, "startup", &error);
             let code =
                 record_worker_error(root, "project_worker_start", "worker_start_failed", &error);
@@ -1522,7 +1585,7 @@ fn start_worker(
                 settle_failed_start(root, instance, project);
                 return Err(error.context(ConnectionSetupPending::RestartExhausted));
             }
-            return Err(error.context(WorkerStartFailed));
+            return Err(failed_start(error, unanswered));
         }
     };
     let identity = worker.identity.context("missing worker identity")?;
@@ -1549,6 +1612,8 @@ fn start_worker(
         Ok(())
     });
     if let Err(error) = activated {
+        let unanswered = !derived && start_unanswered(&error);
+        drains.start_ended(project, unanswered);
         trace_worker_control_failure(project, "activation", &error);
         worker.exiting = true;
         workers.insert(project, worker);
@@ -1580,8 +1645,9 @@ fn start_worker(
             settle_failed_start(root, instance, project);
             return Err(error.context(ConnectionSetupPending::RestartExhausted));
         }
-        return Err(error.context(WorkerStartFailed));
+        return Err(failed_start(error, unanswered));
     }
+    drains.start_ended(project, false);
     workers.insert(project, worker);
     if let Some(gate) = catalog_gate {
         let registry = ServiceRegistry::open_saved(root).map_err(|error| {
@@ -2772,6 +2838,11 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks: 
 }
 
 #[cfg(test)]
+mod selection_recovery_tests;
+#[cfg(test)]
+mod unanswered_start_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -2948,7 +3019,7 @@ mod tests {
     }
 
     /// Poll the stopping owners at the real clock until one event is observed.
-    fn next_stop_events(drains: &mut WorkerResourceDrains) -> Result<Vec<StopEvent>> {
+    pub(super) fn next_stop_events(drains: &mut WorkerResourceDrains) -> Result<Vec<StopEvent>> {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             let events = poll_stopping_owners(drains, Instant::now());

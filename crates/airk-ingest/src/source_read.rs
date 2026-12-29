@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read-only source handles with no-follow traversal, independent of discovery metadata.
-use crate::root_identity::RootIdentity;
+use crate::{remembered_folders::RememberedFolders, root_identity::RootIdentity};
 use anyhow::{Context, Result, ensure};
 use std::{
     fs::File,
@@ -142,7 +142,11 @@ fn require_nonarchive(path: &Path) -> Result<()> {
 /// protected no-follow traversal. At most 4097 bytes are returned; the extra byte
 /// reports truncation and must never be parsed as a complete gitdir reference.
 /// This starts no discovery, extraction, model, writer or indexing operation.
-pub fn read_git_marker(root: &Path, relative: &Path) -> Result<Vec<u8>> {
+pub fn read_git_marker(
+    root: &Path,
+    relative: &Path,
+    remembered: &RememberedFolders,
+) -> Result<Vec<u8>> {
     ensure!(
         root.is_absolute() && relative.as_os_str().len() <= 4096,
         "invalid repository marker root or locator size"
@@ -156,7 +160,7 @@ pub fn read_git_marker(root: &Path, relative: &Path) -> Result<Vec<u8>> {
             && relative.file_name().is_some_and(|name| name == ".git"),
         "invalid repository marker locator"
     );
-    read(root, &root.join(relative), 4096, 4097)
+    read(root, &root.join(relative), 4096, 4097, remembered)
 }
 
 /// Look at one place below a source root that is known by its `identity`, and
@@ -168,10 +172,12 @@ pub fn read_git_marker(root: &Path, relative: &Path) -> Result<Vec<u8>> {
 /// root's path and a traversal that did not end are `Unreadable` or
 /// `Unsupported`, never `Missing`. Without `expected` nothing is read, and
 /// whatever lies there is `Unreadable`.
+#[allow(clippy::too_many_arguments)]
 pub fn verify_admitted_source(
     root: &Path,
     identity: &RootIdentity,
     relative: &Path,
+    remembered: &RememberedFolders,
     expected: Option<airk_core::identity::Sha256Digest>,
     max_bytes: u64,
     deadline: std::time::Instant,
@@ -179,7 +185,7 @@ pub fn verify_admitted_source(
 ) -> airk_core::verification::SourceCheck {
     use airk_core::verification::{SourceCheck, SourceCheckState as State};
     let hold = || -> Result<Opened> {
-        let held = open_directory(root)?;
+        let held = open_directory(root, remembered)?;
         ensure!(
             RootIdentity::of_opened(&held.file, Path::new(&identity.path))?.same(identity),
             "another directory is at the path of the source root"
@@ -193,6 +199,7 @@ pub fn verify_admitted_source(
     let check = saved_source(
         root,
         relative,
+        remembered,
         expected,
         max_bytes,
         deadline,
@@ -221,6 +228,7 @@ pub fn verify_admitted_source(
 pub fn verify_saved_source(
     root: &Path,
     relative: &Path,
+    remembered: &RememberedFolders,
     expected: airk_core::identity::Sha256Digest,
     max_bytes: u64,
     deadline: std::time::Instant,
@@ -229,6 +237,7 @@ pub fn verify_saved_source(
     saved_source(
         root,
         relative,
+        remembered,
         Some(expected),
         max_bytes,
         deadline,
@@ -238,9 +247,11 @@ pub fn verify_saved_source(
 }
 
 /// `admits` sees the open handles before any byte is read.
+#[allow(clippy::too_many_arguments)]
 fn saved_source(
     root: &Path,
     relative: &Path,
+    remembered: &RememberedFolders,
     expected: Option<airk_core::identity::Sha256Digest>,
     max_bytes: u64,
     deadline: std::time::Instant,
@@ -279,7 +290,7 @@ fn saved_source(
             }
             Err(error)
         })?;
-        let mut held = open(root, relative)?;
+        let mut held = open(root, relative, remembered)?;
         opened.set(true);
         admits(&held)?;
         let Some(expected) = expected else {
@@ -383,7 +394,7 @@ fn saved_source(
                 "source_metadata_changed",
             ));
         }
-        let current = match open(root, relative) {
+        let current = match open(root, relative, remembered) {
             Ok(current) => current,
             Err(error) if is_source_file_in_use(&error) => {
                 return Ok(SourceCheck::unchecked(
@@ -459,6 +470,9 @@ fn saved_source(
                 "private_archive_excluded",
             );
         }
+        if error.is::<crate::remembered_folders::ExcludedFolderMet>() {
+            return SourceCheck::unchecked(State::OutOfScope, bytes_read, "excluded_source");
+        }
         if is_source_file_in_use(&error) {
             return SourceCheck::unchecked(State::FileInUse, bytes_read, "file_in_use");
         }
@@ -481,7 +495,12 @@ fn saved_source(
 /// Read one live source file under a registered root, read-only and no-follow, for live
 /// confirmation of a location (`agent_assist/CONTRACT.md` decision A10). The locator rules are
 /// `verify_saved_source`'s; a file longer than `limit` is refused, never cut.
-pub fn read_live_source(root: &Path, relative: &Path, limit: usize) -> Result<Vec<u8>> {
+pub fn read_live_source(
+    root: &Path,
+    relative: &Path,
+    limit: usize,
+    remembered: &RememberedFolders,
+) -> Result<Vec<u8>> {
     let logical = relative.to_str().context("non-UTF-8 source locator")?;
     ensure!(
         root.is_absolute()
@@ -497,7 +516,7 @@ pub fn read_live_source(root: &Path, relative: &Path, limit: usize) -> Result<Ve
     );
     let path = root.join(relative);
     require_nonarchive(&path)?;
-    let bytes = read(root, &path, limit, limit.saturating_add(1))?;
+    let bytes = read(root, &path, limit, limit.saturating_add(1), remembered)?;
     ensure!(bytes.len() <= limit, "live source exceeds byte limit");
     Ok(bytes)
 }
@@ -509,6 +528,7 @@ pub fn capture_input(
     path: &Path,
     limit: usize,
     require_single_link: bool,
+    remembered: &RememberedFolders,
     authorize: &dyn Fn(&Path) -> Result<()>,
 ) -> Result<(std::path::PathBuf, Vec<u8>)> {
     ensure!(path.is_absolute(), "administrative input must be absolute");
@@ -516,7 +536,7 @@ pub fn capture_input(
     require_nonarchive(path)?;
     let canonical = path.canonicalize()?;
     authorize(&canonical)?;
-    let bytes = read_protected_path(&canonical, limit, require_single_link)?;
+    let bytes = read_protected_path(&canonical, limit, require_single_link, remembered)?;
     Ok((canonical, bytes))
 }
 
@@ -526,6 +546,7 @@ pub fn read_protected_path(
     path: &Path,
     limit: usize,
     require_single_link: bool,
+    remembered: &RememberedFolders,
 ) -> Result<Vec<u8>> {
     ensure!(path.is_absolute(), "protected input must be absolute");
     require_nonarchive(path)?;
@@ -536,6 +557,7 @@ pub fn read_protected_path(
         limit,
         limit.saturating_add(1),
         require_single_link,
+        remembered,
     )?;
     ensure!(
         bytes.len() <= limit,
@@ -547,7 +569,7 @@ pub fn read_protected_path(
 /// Observe absence through the same no-follow pinned traversal as source
 /// capture. Permission/type/redirect errors are uncertainty, never absence.
 /// Does not enumerate directories or read bytes from an existing file.
-pub(crate) fn missing_protected_path(path: &Path) -> Result<bool> {
+pub(crate) fn missing_protected_path(path: &Path, remembered: &RememberedFolders) -> Result<bool> {
     ensure!(
         path.is_absolute(),
         "protected missing locator must be absolute"
@@ -557,7 +579,7 @@ pub(crate) fn missing_protected_path(path: &Path) -> Result<bool> {
         .last()
         .context("protected missing locator has no root")?;
     let relative = path.strip_prefix(root)?;
-    match open(root, relative) {
+    match open(root, relative, remembered) {
         Ok(_) => Ok(false),
         Err(error) if not_found(&error) => Ok(true),
         Err(error) => Err(error),
@@ -570,8 +592,14 @@ fn not_found(error: &anyhow::Error) -> bool {
         .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
 }
 
-pub(crate) fn read(root: &Path, path: &Path, limit: usize, remaining: usize) -> Result<Vec<u8>> {
-    read_with_alias_policy(root, path, limit, remaining, false)
+pub(crate) fn read(
+    root: &Path,
+    path: &Path,
+    limit: usize,
+    remaining: usize,
+    remembered: &RememberedFolders,
+) -> Result<Vec<u8>> {
+    read_with_alias_policy(root, path, limit, remaining, false, remembered)
 }
 
 /// Maximum prefix bytes read for adapter selection and the first incremental
@@ -692,6 +720,7 @@ fn finish_identity_check(
 pub(crate) fn read_scan_source<S>(
     root: &Path,
     path: &Path,
+    remembered: &RememberedFolders,
     file_limit: usize,
     remaining: usize,
     mut values: Option<&mut (dyn crate::file_checks::ValueSource + '_)>,
@@ -702,7 +731,7 @@ pub(crate) fn read_scan_source<S>(
     Option<Option<crate::file_checks::FileValues>>,
 )> {
     let relative = source_relative(root, path)?;
-    let mut held = open(root, relative)?;
+    let mut held = open(root, relative, remembered)?;
     require_nonarchive(path)?;
     let before = held.file.metadata()?;
     ensure!(before.is_file(), "source is not a regular file");
@@ -764,7 +793,7 @@ pub(crate) fn read_scan_source<S>(
             path,
             &before,
             first,
-            || open(root, relative),
+            || open(root, relative, remembered),
             values,
             started_ns,
         )?;
@@ -785,7 +814,7 @@ pub(crate) fn read_scan_source<S>(
             path,
             &before,
             first,
-            || open(root, relative),
+            || open(root, relative, remembered),
             values,
             started_ns,
         )?;
@@ -835,7 +864,7 @@ pub(crate) fn read_scan_source<S>(
         path,
         &before,
         first,
-        || open(root, relative),
+        || open(root, relative, remembered),
         values,
         started_ns,
     )?;
@@ -862,12 +891,17 @@ pub(crate) fn read_scan_source<S>(
 /// Whether a source starts as text, judged from at most `limit` bytes of it.
 /// The file is opened through the same protected traversal as a read. A longer
 /// file can still turn out not to be text, which only a complete read shows.
-pub(crate) fn starts_as_text(root: &Path, path: &Path, limit: usize) -> Result<bool> {
+pub(crate) fn starts_as_text(
+    root: &Path,
+    path: &Path,
+    limit: usize,
+    remembered: &RememberedFolders,
+) -> Result<bool> {
     ensure!(
         !airk_core::source_policy::retained_agent_edit_path(&path.to_string_lossy()),
         PrivateArchive
     );
-    let held = open(root, source_relative(root, path)?)?;
+    let held = open(root, source_relative(root, path)?, remembered)?;
     let length = held.file.metadata()?.len();
     let mut bytes = Vec::with_capacity(limit.min(usize::try_from(length).unwrap_or(limit)));
     (&held.file).take(limit as u64).read_to_end(&mut bytes)?;
@@ -885,13 +919,71 @@ pub(crate) fn starts_as_text(root: &Path, path: &Path, limit: usize) -> Result<b
 pub(crate) fn probe(
     root: &Path,
     path: &Path,
+    remembered: &RememberedFolders,
     values: &mut dyn crate::file_checks::ValueSource,
 ) -> crate::file_checks::Observation {
     let _stage = airk_core::stage_timing::scope("scan.probe");
     crate::read_counts::probe();
-    match source_relative(root, path).and_then(|relative| open(root, relative)) {
+    match source_relative(root, path).and_then(|relative| open(root, relative, remembered)) {
         Ok(held) => values.file(&held.file, path),
         Err(_) => crate::file_checks::Observation::Unreliable,
+    }
+}
+
+/// Whether an entry that the walk named still stands there, below folders that
+/// may be read. What is recorded by its name alone was never opened, so its name
+/// could else come out of an excluded folder that took another one's place.
+pub(crate) fn stands(path: &Path, remembered: &RememberedFolders) -> Result<bool> {
+    if remembered.parts_below(path) == 0 {
+        return Ok(true);
+    }
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Ok(true);
+    };
+    let held = match open_directory(parent, remembered) {
+        Ok(held) => held,
+        Err(error) if not_found(&error) => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    match entry_of(&held, path, name) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Whether published files of `directory` may stay in the index: it is there, and
+/// neither it nor a folder above it is one that an exclusion remembers. Whatever
+/// cannot be told counts as no. The next scan finds the files again.
+pub fn may_stay(directory: &Path, remembered: &RememberedFolders) -> bool {
+    open_directory(directory, remembered).is_ok()
+}
+
+/// The held directories cannot be renamed on Windows, so the path is still theirs.
+#[cfg(windows)]
+fn entry_of(_held: &Opened, path: &Path, _name: &std::ffi::OsStr) -> std::io::Result<()> {
+    std::fs::symlink_metadata(path).map(drop)
+}
+
+#[cfg(unix)]
+fn entry_of(held: &Opened, _path: &Path, name: &std::ffi::OsStr) -> std::io::Result<()> {
+    use std::os::{fd::AsRawFd, unix::ffi::OsStrExt};
+    let name = std::ffi::CString::new(name.as_bytes())?;
+    let mut found = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: the held directory and the name outlive the call, and the output
+    // has the size that the call writes. It is never read.
+    let status = unsafe {
+        libc::fstatat(
+            held.file.as_raw_fd(),
+            name.as_ptr(),
+            found.as_mut_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
     }
 }
 
@@ -914,15 +1006,16 @@ fn read_with_alias_policy(
     limit: usize,
     remaining: usize,
     require_single_link: bool,
+    remembered: &RememberedFolders,
 ) -> Result<Vec<u8>> {
     let relative = source_relative(root, path)?;
     read_opened(
-        open(root, relative)?,
+        open(root, relative, remembered)?,
         path,
         limit,
         remaining,
         require_single_link,
-        || open(root, relative),
+        || open(root, relative, remembered),
     )
 }
 
@@ -1064,17 +1157,27 @@ struct Opened {
     _directories: Vec<File>,
 }
 
-fn open(root: &Path, relative: &Path) -> Result<Opened> {
-    traverse(root, relative, false)
+fn open(root: &Path, relative: &Path, remembered: &RememberedFolders) -> Result<Opened> {
+    #[cfg(test)]
+    crate::remembered_folders::hook::at(
+        crate::remembered_folders::hook::Step::Open,
+        &root.join(relative),
+    );
+    traverse(root, relative, false, remembered)
 }
 
 /// The root itself, held like the directories above it.
-fn open_directory(root: &Path) -> Result<Opened> {
-    traverse(root, Path::new(""), true)
+fn open_directory(root: &Path, remembered: &RememberedFolders) -> Result<Opened> {
+    traverse(root, Path::new(""), true, remembered)
 }
 
 #[cfg(unix)]
-fn traverse(root: &Path, relative: &Path, to_directory: bool) -> Result<Opened> {
+fn traverse(
+    root: &Path,
+    relative: &Path,
+    to_directory: bool,
+    remembered: &RememberedFolders,
+) -> Result<Opened> {
     use std::{
         ffi::CString,
         os::{
@@ -1094,6 +1197,9 @@ fn traverse(root: &Path, relative: &Path, to_directory: bool) -> Result<Opened> 
         .components()
         .filter(|part| !matches!(part, Component::RootDir))
         .collect();
+    let checked = components
+        .len()
+        .saturating_sub(remembered.parts_below(&joined));
     for (index, part) in components.iter().enumerate() {
         let Component::Normal(name) = part else {
             anyhow::bail!("invalid source traversal");
@@ -1125,6 +1231,9 @@ fn traverse(root: &Path, relative: &Path, to_directory: bool) -> Result<Opened> 
             return Err(err).context("open source without following links");
         }
         let file = unsafe { File::from_raw_fd(fd) };
+        if index >= checked {
+            remembered.refuse(&file)?;
+        }
         if !last {
             directories.push(file);
         } else {
@@ -1138,7 +1247,12 @@ fn traverse(root: &Path, relative: &Path, to_directory: bool) -> Result<Opened> 
 }
 
 #[cfg(windows)]
-fn traverse(root: &Path, relative: &Path, to_directory: bool) -> Result<Opened> {
+fn traverse(
+    root: &Path,
+    relative: &Path,
+    to_directory: bool,
+    remembered: &RememberedFolders,
+) -> Result<Opened> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
@@ -1149,6 +1263,7 @@ fn traverse(root: &Path, relative: &Path, to_directory: bool) -> Result<Opened> 
     let parts: Vec<_> = joined.components().collect();
     let mut current = std::path::PathBuf::new();
     let mut directories = Vec::new();
+    let checked = parts.len().saturating_sub(remembered.parts_below(&joined));
     for (index, part) in parts.iter().enumerate() {
         ensure!(
             !matches!(part, Component::ParentDir | Component::CurDir),
@@ -1197,6 +1312,9 @@ fn traverse(root: &Path, relative: &Path, to_directory: bool) -> Result<Opened> 
             },
             "source traversal changed type"
         );
+        if index >= checked {
+            remembered.refuse(&file)?;
+        }
         if !last {
             directories.push(file);
         } else {
@@ -1257,18 +1375,22 @@ mod tests {
         let path = root.join("input.json");
         std::fs::write(&path, b"original input")?;
         let admitted = RefCell::new(Vec::new());
-        let (canonical, bytes) = capture_input(&path, 14, true, &|candidate| {
-            admitted.borrow_mut().push(candidate.to_path_buf());
-            Ok(())
-        })?;
+        let (canonical, bytes) =
+            capture_input(&path, 14, true, &RememberedFolders::none(), &|candidate| {
+                admitted.borrow_mut().push(candidate.to_path_buf());
+                Ok(())
+            })?;
         assert_eq!(canonical, path);
         assert_eq!(bytes, b"original input");
         assert_eq!(admitted.into_inner(), vec![path.clone(), path.clone()]);
-        assert!(capture_input(&path, 13, true, &|_| Ok(())).is_err());
+        assert!(capture_input(&path, 13, true, &RememberedFolders::none(), &|_| Ok(())).is_err());
         let alias = root.join("alias.json");
         std::fs::hard_link(&path, &alias)?;
-        assert!(capture_input(&path, 14, true, &|_| Ok(())).is_err());
-        assert_eq!(read_protected_path(&path, 14, false)?, b"original input");
+        assert!(capture_input(&path, 14, true, &RememberedFolders::none(), &|_| Ok(())).is_err());
+        assert_eq!(
+            read_protected_path(&path, 14, false, &RememberedFolders::none())?,
+            b"original input"
+        );
         Ok(())
     }
 
@@ -1288,20 +1410,26 @@ mod tests {
             std::fs::write(&input, b"allowed input")?;
             std::fs::write(denied.join("input.json"), b"denied content")?;
             let checks = Cell::new(0);
-            let result = capture_input(&input, 100, false, &|candidate| {
-                ensure!(!candidate.starts_with(&denied), "denied input");
-                checks.set(checks.get() + 1);
-                if checks.get() == 2 {
-                    if replace_parent {
-                        std::fs::rename(&allowed, root.join("retained-allowed"))?;
-                        symlink(&denied, &allowed)?;
-                    } else {
-                        std::fs::remove_file(&input)?;
-                        symlink(denied.join("input.json"), &input)?;
+            let result = capture_input(
+                &input,
+                100,
+                false,
+                &RememberedFolders::none(),
+                &|candidate| {
+                    ensure!(!candidate.starts_with(&denied), "denied input");
+                    checks.set(checks.get() + 1);
+                    if checks.get() == 2 {
+                        if replace_parent {
+                            std::fs::rename(&allowed, root.join("retained-allowed"))?;
+                            symlink(&denied, &allowed)?;
+                        } else {
+                            std::fs::remove_file(&input)?;
+                            symlink(denied.join("input.json"), &input)?;
+                        }
                     }
-                }
-                Ok(())
-            });
+                    Ok(())
+                },
+            );
             assert!(result.is_err(), "redirected parent={replace_parent}");
             assert_eq!(checks.get(), 2);
             assert_eq!(std::fs::read(denied.join("input.json"))?, b"denied content");
@@ -1321,11 +1449,17 @@ mod tests {
         symlink(&denied, &allowed)?;
         let checks = Cell::new(0);
         assert!(
-            capture_input(&allowed, 100, false, &|candidate| {
-                checks.set(checks.get() + 1);
-                ensure!(candidate != denied.as_path(), "denied input");
-                Ok(())
-            })
+            capture_input(
+                &allowed,
+                100,
+                false,
+                &RememberedFolders::none(),
+                &|candidate| {
+                    checks.set(checks.get() + 1);
+                    ensure!(candidate != denied.as_path(), "denied input");
+                    Ok(())
+                }
+            )
             .is_err()
         );
         assert_eq!(checks.get(), 2);
@@ -1340,14 +1474,19 @@ mod tests {
         std::fs::write(root.join(".git"), "gitdir: outside\n")?;
         std::fs::write(root.join("child/.git"), vec![b'x'; 9000])?;
         assert_eq!(
-            read_git_marker(&root, Path::new(".git"))?,
+            read_git_marker(&root, Path::new(".git"), &RememberedFolders::none())?,
             b"gitdir: outside\n"
         );
-        assert_eq!(read_git_marker(&root, Path::new("child/.git"))?.len(), 4097);
+        assert_eq!(
+            read_git_marker(&root, Path::new("child/.git"), &RememberedFolders::none())?.len(),
+            4097
+        );
         for invalid in ["secret.txt", "../.git", "child/deeper/.git"] {
-            assert!(read_git_marker(&root, Path::new(invalid)).is_err());
+            assert!(
+                read_git_marker(&root, Path::new(invalid), &RememberedFolders::none()).is_err()
+            );
         }
-        assert!(read_git_marker(&root, &root.join(".git")).is_err());
+        assert!(read_git_marker(&root, &root.join(".git"), &RememberedFolders::none()).is_err());
         assert_eq!(std::fs::metadata(root.join("child/.git"))?.len(), 9000);
         Ok(())
     }
@@ -1367,6 +1506,7 @@ mod tests {
         let matched = verify_saved_source(
             &root,
             Path::new("raw.bin"),
+            &RememberedFolders::none(),
             expected,
             bytes.len() as u64 + 1,
             deadline(),
@@ -1378,6 +1518,7 @@ mod tests {
         let mismatch = verify_saved_source(
             &root,
             Path::new("raw.bin"),
+            &RememberedFolders::none(),
             Sha256Digest::from_bytes([0; 32]),
             bytes.len() as u64 + 1,
             deadline(),
@@ -1388,6 +1529,7 @@ mod tests {
         let bounded = verify_saved_source(
             &root,
             Path::new("raw.bin"),
+            &RememberedFolders::none(),
             expected,
             bytes.len() as u64 - 1,
             deadline(),
@@ -1399,6 +1541,7 @@ mod tests {
         let exact = verify_saved_source(
             &root,
             Path::new("raw.bin"),
+            &RememberedFolders::none(),
             expected,
             bytes.len() as u64,
             deadline(),
@@ -1415,6 +1558,7 @@ mod tests {
         let empty = verify_saved_source(
             &root,
             Path::new("empty.bin"),
+            &RememberedFolders::none(),
             empty_hash,
             1,
             deadline(),
@@ -1425,6 +1569,7 @@ mod tests {
         let missing = verify_saved_source(
             &root,
             Path::new("missing.bin"),
+            &RememberedFolders::none(),
             expected,
             10,
             deadline(),
@@ -1434,6 +1579,7 @@ mod tests {
         let expired = verify_saved_source(
             &root,
             Path::new("raw.bin"),
+            &RememberedFolders::none(),
             expected,
             u64::MAX,
             Instant::now(),
@@ -1454,6 +1600,7 @@ mod tests {
             let result = verify_saved_source(
                 &root,
                 Path::new(path),
+                &RememberedFolders::none(),
                 expected,
                 u64::MAX,
                 deadline(),
@@ -1483,6 +1630,7 @@ mod tests {
         let result = verify_saved_source(
             &root,
             Path::new("large.bin"),
+            &RememberedFolders::none(),
             Sha256Digest::from_bytes([0; 32]),
             u64::MAX,
             Instant::now() + Duration::from_secs(30),
@@ -1530,6 +1678,7 @@ mod tests {
                 &root,
                 &identity,
                 Path::new(path),
+                &RememberedFolders::none(),
                 expected,
                 u64::MAX,
                 std::time::Instant::now() + std::time::Duration::from_secs(30),
@@ -1591,6 +1740,7 @@ mod tests {
         let no_link = verify_saved_source(
             &root,
             Path::new("redirect/secret.bin"),
+            &RememberedFolders::none(),
             Sha256Digest::from_bytes([0; 32]),
             u64::MAX,
             Instant::now() + Duration::from_secs(30),
@@ -1603,6 +1753,7 @@ mod tests {
         let raced = verify_saved_source(
             &root,
             Path::new("large.bin"),
+            &RememberedFolders::none(),
             Sha256Digest::from_bytes([0; 32]),
             u64::MAX,
             Instant::now() + Duration::from_secs(30),
@@ -1626,8 +1777,26 @@ mod tests {
         let root = source.path().canonicalize()?;
         std::fs::write(root.join("safe.txt"), b"source")?;
         std::fs::write(outside.path().join("secret.txt"), b"not source")?;
-        assert_eq!(read(&root, &root.join("safe.txt"), 16, 17)?, b"source");
-        assert!(read(&root, &root.join("safe.txt"), 16, 3).is_err());
+        assert_eq!(
+            read(
+                &root,
+                &root.join("safe.txt"),
+                16,
+                17,
+                &RememberedFolders::none()
+            )?,
+            b"source"
+        );
+        assert!(
+            read(
+                &root,
+                &root.join("safe.txt"),
+                16,
+                3,
+                &RememberedFolders::none()
+            )
+            .is_err()
+        );
         #[cfg(unix)]
         std::os::unix::fs::symlink(outside.path(), root.join("redirected"))?;
         #[cfg(windows)]
@@ -1640,7 +1809,16 @@ mod tests {
                 .output()?;
             ensure!(status.status.success(), "junction fixture creation failed");
         }
-        assert!(read(&root, &root.join("redirected/secret.txt"), 16, 17).is_err());
+        assert!(
+            read(
+                &root,
+                &root.join("redirected/secret.txt"),
+                16,
+                17,
+                &RememberedFolders::none()
+            )
+            .is_err()
+        );
         assert_eq!(
             std::fs::read(outside.path().join("secret.txt"))?,
             b"not source"
@@ -1655,7 +1833,11 @@ mod tests {
         let root = source.path().canonicalize()?;
         std::fs::create_dir(root.join("nested"))?;
         std::fs::write(root.join("nested/source.txt"), b"stable")?;
-        let held = open(&root, Path::new("nested/source.txt"))?;
+        let held = open(
+            &root,
+            Path::new("nested/source.txt"),
+            &RememberedFolders::none(),
+        )?;
         assert!(std::fs::write(root.join("nested/source.txt"), b"changed").is_err());
         assert!(std::fs::rename(root.join("nested"), root.join("replaced")).is_err());
         drop(held);
@@ -1669,6 +1851,7 @@ mod tests {
         let check = verify_saved_source(
             &root,
             Path::new("nested/source.txt"),
+            &RememberedFolders::none(),
             airk_core::identity::Sha256Digest::from_bytes([0; 32]),
             1024,
             std::time::Instant::now() + std::time::Duration::from_secs(1),
@@ -1691,13 +1874,13 @@ mod tests {
         let root = source.path().canonicalize()?;
         std::fs::write(root.join("source.txt"), b"stable")?;
         std::fs::write(outside.path().join("secret.txt"), b"outside")?;
-        let mut held = open(&root, Path::new("source.txt"))?;
+        let mut held = open(&root, Path::new("source.txt"), &RememberedFolders::none())?;
         std::fs::rename(root.join("source.txt"), root.join("original.txt"))?;
         std::os::unix::fs::symlink(outside.path().join("secret.txt"), root.join("source.txt"))?;
         let mut bytes = Vec::new();
         held.file.read_to_end(&mut bytes)?;
         assert_eq!(bytes, b"stable");
-        assert!(open(&root, Path::new("source.txt")).is_err());
+        assert!(open(&root, Path::new("source.txt"), &RememberedFolders::none()).is_err());
         Ok(())
     }
 
@@ -1735,7 +1918,12 @@ mod tests {
         std::fs::write(outside.path().join("source.txt"), b"stable")?;
         let mut values = AnyValues(0);
         assert!(matches!(
-            probe(&root, &root.join("nested/source.txt"), &mut values),
+            probe(
+                &root,
+                &root.join("nested/source.txt"),
+                &RememberedFolders::none(),
+                &mut values
+            ),
             crate::file_checks::Observation::Reliable(_)
         ));
         assert_eq!(values.0, 1);
@@ -1753,12 +1941,22 @@ mod tests {
             ensure!(status.status.success(), "junction fixture creation failed");
         }
         assert_eq!(
-            probe(&root, &root.join("nested/source.txt"), &mut values),
+            probe(
+                &root,
+                &root.join("nested/source.txt"),
+                &RememberedFolders::none(),
+                &mut values
+            ),
             crate::file_checks::Observation::Unreliable
         );
         assert_eq!(values.0, 1, "no file was shown to the value source");
         assert_eq!(
-            probe(&root, &outside.path().join("source.txt"), &mut values),
+            probe(
+                &root,
+                &outside.path().join("source.txt"),
+                &RememberedFolders::none(),
+                &mut values
+            ),
             crate::file_checks::Observation::Unreliable,
             "a path outside the root is not probed"
         );
@@ -1778,7 +1976,7 @@ mod tests {
         let expected = Sha256Digest::from_bytes(Sha256::digest(bytes).into());
 
         let _guard = inject_in_use(&file);
-        let err = read(&root, &file, 1024, 1024).unwrap_err();
+        let err = read(&root, &file, 1024, 1024, &RememberedFolders::none()).unwrap_err();
         assert!(
             is_source_file_in_use(&err),
             "expected SourceFileInUse: {err:#}"
@@ -1787,6 +1985,7 @@ mod tests {
         let check = verify_saved_source(
             &root,
             Path::new("budget.txt"),
+            &RememberedFolders::none(),
             expected,
             1024,
             std::time::Instant::now() + std::time::Duration::from_secs(5),
@@ -1799,7 +1998,14 @@ mod tests {
         assert_eq!(check.reason.as_deref(), Some("file_in_use"));
 
         // Missing file must NOT be classified as SourceFileInUse.
-        let missing = read(&root, &root.join("missing.txt"), 1024, 1024).unwrap_err();
+        let missing = read(
+            &root,
+            &root.join("missing.txt"),
+            1024,
+            1024,
+            &RememberedFolders::none(),
+        )
+        .unwrap_err();
         assert!(
             !is_source_file_in_use(&missing),
             "missing file misclassified: {missing:#}"
@@ -1831,11 +2037,12 @@ mod tests {
             .write(true)
             .share_mode(0)
             .open(&f1)?;
-        let err1 = read(&root, &f1, 1024, 1024).unwrap_err();
+        let err1 = read(&root, &f1, 1024, 1024, &RememberedFolders::none()).unwrap_err();
         assert!(is_source_file_in_use(&err1), "share_mode(0): {err1:#}");
         let chk1 = verify_saved_source(
             &root,
             Path::new("no_share.txt"),
+            &RememberedFolders::none(),
             expected,
             1024,
             std::time::Instant::now() + std::time::Duration::from_secs(5),
@@ -1856,7 +2063,7 @@ mod tests {
             .write(true)
             .share_mode(FILE_SHARE_READ)
             .open(&f2)?;
-        let err2 = read(&root, &f2, 1024, 1024).unwrap_err();
+        let err2 = read(&root, &f2, 1024, 1024, &RememberedFolders::none()).unwrap_err();
         assert!(
             is_source_file_in_use(&err2),
             "writer with FILE_SHARE_READ: {err2:#}"
@@ -1883,7 +2090,7 @@ mod tests {
             )
         };
         assert_ne!(locked, 0, "LockFileEx failed");
-        let err3 = read(&root, &f3, 1024, 1024).unwrap_err();
+        let err3 = read(&root, &f3, 1024, 1024, &RememberedFolders::none()).unwrap_err();
         assert!(
             is_source_file_in_use(&err3),
             "LockFileEx byte range: {err3:#}"
@@ -1891,6 +2098,7 @@ mod tests {
         let chk3 = verify_saved_source(
             &root,
             Path::new("byte_locked.txt"),
+            &RememberedFolders::none(),
             expected,
             1024,
             std::time::Instant::now() + std::time::Duration::from_secs(5),

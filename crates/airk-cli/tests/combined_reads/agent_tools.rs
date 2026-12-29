@@ -1562,6 +1562,121 @@ async fn switch(fixture: &Fixture, step: &mut u8, enabled: bool) -> Result<()> {
     apply(fixture, *step, operation).await
 }
 
+/// A save on another folder must end this already-started evidence response.
+#[tokio::test]
+async fn http_evidence_beside_a_save_cannot_deliver_the_old_result() -> Result<()> {
+    use airk_core::catalog_management::{CatalogEntity, CatalogItem, CatalogOperation};
+
+    let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
+    let gate = Gate::new(&fixture)?;
+    let _service = fixture.start_with_env(&[gate.env()?]).await?;
+    publish(&fixture, 2, &PAGES).await?;
+    let mut mcp =
+        http::HttpMcpSession::start_configured(&fixture.control, &fixture.indexes[2].to_string())?;
+    mcp.send(json!({
+        "jsonrpc":"2.0","id":1,"method":"initialize",
+        "params":{"protocolVersion":"2025-11-25","capabilities":{},
+            "clientInfo":{"name":"airk-save-trial","version":"1"}}
+    }))?;
+    assert!(mcp.receive(1)?["result"].is_object());
+    mcp.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
+    let mcp = std::sync::Arc::new(std::sync::Mutex::new(mcp));
+    let search = |id| {
+        json!({
+            "jsonrpc":"2.0","id":id,"method":"tools/call",
+            "params":{"name":"search","arguments":{"query":"wb_page","limit":1}}
+        })
+    };
+    let detail = |id| ControlMethod::CatalogDetail {
+        entity: CatalogEntity::Index { id },
+        expected_catalog_revision: None,
+    };
+    let (mut cut, mut refused) = (0, 0);
+    for step in 0..40u8 {
+        let id = i64::from(step) + 2;
+        let peer = mcp.clone();
+        let request = search(id);
+        let response =
+            crate::common::registry::request(&fixture.control, detail(fixture.indexes[1])).await?;
+        let ControlResponse::CatalogDetail { detail, .. } = response else {
+            anyhow::bail!("other folder detail unavailable");
+        };
+        let Some(CatalogItem::Index(index)) = detail.item else {
+            anyhow::bail!("other folder unavailable");
+        };
+        let result = gate
+            .across(
+                async move {
+                    tokio::task::spawn_blocking(move || -> Result<Option<Value>> {
+                        let mut peer = peer.lock().unwrap();
+                        peer.fresh_tcp()?;
+                        match peer.send(request) {
+                            Ok(()) => Ok(Some(peer.receive(id)?)),
+                            Err(error) if error.downcast_ref::<http::HttpRefused>().is_some() => {
+                                Ok(Some(
+                                    error
+                                        .downcast_ref::<http::HttpRefused>()
+                                        .unwrap()
+                                        .body
+                                        .clone(),
+                                ))
+                            }
+                            Err(error) => {
+                                let text = format!("{error:#}");
+                                ensure!(
+                                    text.contains("unexpected EOF")
+                                        || text.contains("connection closed")
+                                        || text.contains("message completed"),
+                                    "{text}"
+                                );
+                                Ok(None)
+                            }
+                        }
+                    })
+                    .await?
+                },
+                apply(
+                    &fixture,
+                    step + 1,
+                    CatalogOperation::RenameIndex {
+                        id: index.id,
+                        expected_definition_revision: index.definition_revision,
+                        name: format!("Changed fixture {step}"),
+                    },
+                ),
+            )
+            .await?;
+        if let Some(reply) = result {
+            assert_eq!(reply["id"], id);
+            let code = reply
+                .pointer("/error/data/code")
+                .or_else(|| reply.pointer("/result/structuredContent/error/code"));
+            assert!(
+                matches!(
+                    code.and_then(Value::as_str),
+                    Some("catalog_admission_pending" | "read_interrupted")
+                ),
+                "{reply}"
+            );
+            refused += 1;
+        } else {
+            cut += 1;
+        }
+    }
+    eprintln!("40 HTTP reads overlapping a real rename: {cut} cut, {refused} complete advisories");
+    let final_read = async {
+        tokio::task::spawn_blocking(move || -> Result<Value> {
+            let mut peer = mcp.lock().unwrap();
+            peer.fresh_tcp()?;
+            peer.send(search(42))?;
+            peer.receive(42)
+        })
+        .await?
+    };
+    assert_eq!(gate.through(final_read).await?["result"]["isError"], false);
+    Ok(())
+}
+
 /// Access that ends between the check and the first byte, or between two pages,
 /// leaves only the fixed refusal.
 #[tokio::test]

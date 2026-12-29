@@ -56,6 +56,7 @@ COPY packages/ui/src/apiPort.ts ./packages/ui/src/apiPort.ts
 COPY packages/ui/src/displayPath.ts ./packages/ui/src/displayPath.ts
 COPY fixtures/split/i4/inno_handoff.json ./fixtures/split/i4/inno_handoff.json
 COPY installers/macos/bundle-files.txt ./installers/macos/bundle-files.txt
+COPY installers/unix-finish.sh.in ./installers/unix-finish.sh.in
 COPY fixtures/split/native_admin/chunks.json ./fixtures/split/native_admin/chunks.json
 COPY fixtures/split/catalog/split_grouping.json ./fixtures/split/catalog/split_grouping.json
 COPY fixtures/split/i4/wrapper_utf8_operation.json ./fixtures/split/i4/wrapper_utf8_operation.json
@@ -227,6 +228,7 @@ COPY packages/admin/src/skillCatalog.ts ./packages/admin/src/skillCatalog.ts
 COPY packages/admin/src/workbenchKept.ts ./packages/admin/src/workbenchKept.ts
 COPY packages/ui/src/evidence/boundary.ts ./packages/ui/src/evidence/boundary.ts
 COPY packages/admin/src/kept.ts ./packages/admin/src/kept.ts
+COPY packages/contracts-gen/evidence-member-cases.json ./packages/contracts-gen/evidence-member-cases.json
 COPY packages/contracts-gen/evidence.schema.json ./packages/contracts-gen/evidence.schema.json
 COPY packages/contracts-gen/evidence.ts ./packages/contracts-gen/evidence.ts
 COPY packages/admin/src/main.tsx ./packages/admin/src/main.tsx

@@ -12,6 +12,7 @@ use airk_core::{
         CatalogRevision, DenyId, IndexId, MAX_SOURCE_ROOTS, PathScope, ScopeAtom, SourceRootId,
         encoded_size,
     },
+    remembered_folders::MAX_REMEMBERED_BYTES,
     scoped_reads::SourceDescriptor,
     service::{JobKind, JobOutcome, JobState, ProjectBinding, RequestKey},
     service_configuration::{ConfigurationWork, ProjectConfiguration},
@@ -280,6 +281,13 @@ pub(super) fn write_snapshot(db: &Connection, value: &PolicySnapshot) -> Result<
     let capacity = policy_bytes
         .checked_add(airk_core::catalog_management::MAX_RECEIPT_BYTES)
         .context("policy completion capacity overflow")?;
+    // The list has its own limit, so it takes nothing of the reserve.
+    let capacity = if value.remembered.is_empty() {
+        capacity
+    } else {
+        const KEY: &str = r#","remembered":"#;
+        capacity + KEY.len() + encoded_size(&value.remembered, MAX_REMEMBERED_BYTES)?
+    };
     ensure!(
         payload.len() <= capacity,
         "policy completion exceeds reserved receipt capacity"
@@ -341,6 +349,10 @@ pub(super) fn mutate(
         mode,
         super::super::maintenance::clock_ms()?,
     )?;
+    let saved = current
+        .as_ref()
+        .map(|current| current.remembered.clone())
+        .unwrap_or_default();
     let after = if let Some(current) = current {
         if current.application.is_none() {
             // A terminal removal failure keeps its deny active. Only a newly
@@ -372,6 +384,7 @@ pub(super) fn mutate(
     } else {
         SourcePolicy::initial(&index, source_roots(db, *id)?, change)?
     };
+    let remembered = airk_core::remembered_folders::carried(&saved, &after);
     let operation_id =
         airk_core::catalog_management::catalog_operation_id(request.caller, &request.key)?;
     let ProjectConfiguration::ApplySourcePolicy {
@@ -394,7 +407,10 @@ pub(super) fn mutate(
         (request.caller, &request.key),
         *expected_source_revision,
         *expected_policy_epoch,
-        matches!(change, PolicyChange::LeaveOutForSize { .. }),
+        Beside {
+            size_adjustment_open: matches!(change, PolicyChange::LeaveOutForSize { .. }),
+            remembered,
+        },
     )?;
     super::super::watch::ensure_row(db, index.backing.binding)?;
     ensure!(db.execute("UPDATE service_watch SET configuration_epoch=configuration_epoch+1,roots_observed=0,native_roots=0,backend=CASE WHEN enabled=1 THEN 'periodic_fallback' ELSE 'disabled' END,failure='metadata_unavailable' WHERE project=?1 AND configuration_epoch<9223372036854775807",[index.backing.binding.to_string()])? == 1,
@@ -484,6 +500,13 @@ fn waiting_refresh(
     job.map(|job| job.parse()).transpose()
 }
 
+/// What the private record keeps beside the policy, outside its digest.
+#[derive(Default)]
+pub(super) struct Beside {
+    pub size_adjustment_open: bool,
+    pub remembered: Vec<airk_core::remembered_folders::RememberedFolder>,
+}
+
 /// Store the accepted policy, its fence and its one job. An index job of this
 /// index waits until that job is done.
 fn admit(
@@ -492,7 +515,7 @@ fn admit(
     (caller, key): (Incarnation, &RequestKey),
     source_revision: CatalogRevision,
     previous_epoch: u64,
-    size_adjustment_open: bool,
+    beside: Beside,
 ) -> Result<Sha256Digest> {
     let ProjectConfiguration::ApplySourcePolicy {
         policy,
@@ -520,7 +543,8 @@ fn admit(
         application: None,
         application_job: None,
         last_error: None,
-        size_adjustment_open,
+        size_adjustment_open: beside.size_adjustment_open,
+        remembered: beside.remembered,
     };
     let digest = value.policy.identity()?;
     write_snapshot(db, &value)?;
@@ -537,7 +561,7 @@ pub(super) fn admit_setup(
     db: &Connection,
     receipt: &IndexSetupReceipt,
     work: Option<&ConfigurationWork>,
-    size_adjustment_open: bool,
+    beside: Beside,
 ) -> Result<()> {
     let admission = receipt
         .completion
@@ -561,7 +585,7 @@ pub(super) fn admit_setup(
         (receipt.request.caller, &receipt.request.key),
         receipt.source_revision,
         0,
-        size_adjustment_open,
+        beside,
     )?;
     ensure!(job == admission.job, "index setup names another policy job");
     Ok(())
@@ -797,7 +821,13 @@ impl ServiceRegistry {
     pub fn missing_exclusion_policy(
         &self,
         request: airk_core::missing_exclusions::MissingExclusionsRequest,
-    ) -> Result<Option<(airk_core::service::ProjectRegistration, SourcePolicy)>> {
+    ) -> Result<
+        Option<(
+            airk_core::service::ProjectRegistration,
+            SourcePolicy,
+            Vec<airk_core::remembered_folders::RememberedFolder>,
+        )>,
+    > {
         let read = self.read_transaction()?;
         let catalog = super::operations::ready(&read)?;
         ensure!(
@@ -825,7 +855,7 @@ impl ServiceRegistry {
         if !saved.policy.denies.is_empty() && source_roots(&read, index.id)? != saved.policy.roots {
             return Ok(None);
         }
-        Ok(Some((index.backing, saved.policy)))
+        Ok(Some((index.backing, saved.policy, saved.remembered)))
     }
 
     pub fn catalog_source_policy(&self, id: IndexId) -> Result<Option<SourcePolicy>> {
@@ -881,7 +911,7 @@ impl ServiceRegistry {
             .as_ref()
             .is_some_and(|application| !application.physical_cleanup_pending)
         {
-            return Ok(current);
+            return Ok(project_snapshot(current));
         }
         let job = super::super::jobs::record(&tx, current.job)?;
         ensure!(
@@ -971,7 +1001,10 @@ impl ServiceRegistry {
     }
 }
 
+/// What leaves this module. The remembered folders stay in the service: their
+/// places are the owner's, and only [`super::remembered`] hands them out.
 fn project_snapshot(mut snapshot: PolicySnapshot) -> PolicySnapshot {
+    snapshot.remembered.clear();
     if let Some(report) = &mut snapshot.application {
         crate::diagnostics::project_policy_application(report);
     }

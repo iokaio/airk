@@ -312,7 +312,7 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
             "index-exclude",
             vec![
                 "airk folder edit Exporter --exclude docs/drafts/",
-                "It does not accept wildcards",
+                "Exclusions do not accept wildcards",
                 "An exclusion always wins over an ignore file.",
             ],
         ),
@@ -338,6 +338,8 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
             vec![
                 "**Freshness unknown.**",
                 "That check dates the results for one minute after it ends.",
+                "On a Mac, saved changes prompt scans, but AIRK cannot confirm that it saw every change.",
+                "If the folder is over a watch limit, AIRK checks it from time to time.",
             ],
         ),
         (

@@ -225,6 +225,7 @@
 .ev-preview-body > .ev-button { align-self: flex-start; }
 .ev-preview-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 11px 20px; border-top: 1px solid var(--ev-edge); }
 .ev-original { flex: 1 0 100%; color: var(--ev-muted); overflow-wrap: anywhere; }
+.ev-original.ev-warn { color: var(--ev-warn); }
 .ev-reason { color: var(--ev-muted); font-weight: 650; }
 .ev-links li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; }
 .ev-links .ev-button { max-width: 100%; margin-inline-start: -5px; overflow-wrap: anywhere; }

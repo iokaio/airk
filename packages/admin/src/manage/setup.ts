@@ -11,16 +11,21 @@ import type { SetupChoice } from './Generated';
 import { placeOf } from './generatedFiles';
 import { failureOf, rec, recs, str, type Rec, type Reply } from './native';
 
-export type Setup = { draft: Rec; review: string; doing: string; name: string; root: string; storage: string; watch: boolean; exclusions: readonly SetupExclusion[]; generated: SetupChoice; leftOut: string | null };
+export type Setup = { draft: Rec; review: string; doing: string; name: string; root: string; storage: string; watch: boolean; exclusions: readonly ReviewedExclusion[]; generated: SetupChoice; leftOut: string | null };
+/** `root` is the alias of a source folder beside the primary one. `untracked`: AIRK cannot follow the folder to another name. */
+type ReviewedExclusion = SetupExclusion & { untracked: boolean };
 export type Added = { id: string; name: string } | 'unfinished';
 
 export function setupOf(result: Rec, review: string | null, doing: (name: string) => string): Setup | null {
   const draft = rec(result.draft), request = rec(draft?.request), registration = rec(request?.registration), name = str(request?.name), root = str(registration?.root), storage = str(registration?.data_root);
   if (draft === null || review === null || name === null || root === null || storage === null) return null;
-  const chosen = rec(request?.generated_files);
+  const chosen = rec(request?.generated_files), sources = recs(request?.sources), untracked = recs(result.untracked_folders);
   return { draft, review, doing: doing(name), name, root: readableFolderPath(root), storage: readableFolderPath(storage), watch: request?.setup_watch === true, leftOut: likelyLeftOut(result.likely_omitted),
     generated: { on: chosen?.on !== false, kept: recs(chosen?.kept).flatMap(row => { const place = placeOf(row.place); return place === null ? [] : [place]; }) },
-    exclusions: recs(request?.exclusions).flatMap((row): SetupExclusion[] => str(row.path) === null ? [] : [{ root: null, kind: row.kind === 'exact' ? 'exact' : 'subtree', path: str(row.path)! }]) };
+    exclusions: recs(request?.exclusions).flatMap((row): ReviewedExclusion[] => {
+      const path = str(row.path), kind = row.kind === 'exact' ? 'exact' as const : 'subtree' as const, aliases = sources.find(source => source.owner !== true && source.canonical_path === row.source)?.aliases;
+      return path === null ? [] : [{ root: Array.isArray(aliases) ? str(aliases[0]) : null, kind, path, untracked: kind === 'subtree' && untracked.some(own => own.source === row.source && own.path === path) }];
+    }) };
 }
 const addedOf = (result: Rec, name: string): Added => {
   const receipt = rec(result.receipt), id = str(receipt?.index_id) ?? str(result.index_id);

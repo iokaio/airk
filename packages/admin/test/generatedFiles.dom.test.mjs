@@ -171,7 +171,7 @@ test('a choice of another window is never replaced by an older list', options, a
   const first = held(), second = held();
   reads.push(first, second);
   await page.press(KEEP_LOGS);
-  await page.see('Folders or groups changed in another window, so nothing was saved.');
+  await page.see('The folder list changed. Reload it, then try again.');
   await first.arrived;
   assert.deepEqual(await enabled(page), [], 'nothing starts from the old list while the new one is on its way');
   first.release(refused('registry_busy'));

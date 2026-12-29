@@ -243,7 +243,7 @@ impl Kernel {
                     true,
                     ExtractionExecution::default(),
                     None,
-                    source_rules,
+                    source_rules.clone(),
                     |_| Ok(None),
                     |_, artifact, _, _| {
                         crate::service_execution::progress_went_on();

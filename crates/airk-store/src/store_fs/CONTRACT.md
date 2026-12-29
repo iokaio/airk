@@ -73,6 +73,12 @@ regressions, which stay in
 
 ### Quota reservation publication
 
+The managed-file inventory counts observed file lengths and adds the full
+outstanding reservations. If a managed file or directory disappears during
+the walk, an explicit `NotFound` from opening a directory, advancing its
+cursor or inspecting an entry contributes no bytes. Other errors still
+refuse accounting. A missing entry does not add a retry or extend the deadline.
+
 The quota ledger lock covers creation of the reservation lease, writing the
 same-directory `r-*.pending` file and publishing the complete `r-*` record.
 Both ordinary and descriptor-relative setup writers flush and sync the file

@@ -13,7 +13,7 @@ const hex = (digits, length) => digits.repeat(length / digits.length);
 const HOME = 'C:\\Users\\Public\\airk';
 const minutesAgo = minutes => Date.now() - minutes * 60_000;
 
-/** One approved folder. `health` is ready, indexing, first, partial, stale, paused, missing, damaged, oversized, never or unread. `also` holds further source folders. `generated` is what the status says about generated files, and `choice` what the person chose. */
+/** One approved folder. `health` is ready, indexing, first, partial, stale, paused, missing, replaced, damaged, oversized, never or unread. `also` holds further source folders. `generated` is what the status says about generated files, and `choice` what the person chose. */
 export function folder(number, name, path, more = {}) {
   const pair = String(number).padStart(2, '0');
   return { id: 'idx_' + hex(pair, 32), root: 'src_' + hex(pair, 32), binding: hex(pair, 64), name, path, storage: `${HOME}\\${name.toLowerCase()}`,
@@ -57,7 +57,7 @@ export function evidenceFolders() {
 const policyDigest = hex('68', 64);
 const FRESH = {
   ready: { state: 'current' }, indexing: { state: 'refreshing' }, first: { state: 'refreshing' }, partial: { state: 'changes_detected' },
-  stale: { state: 'unknown', reason: 'watch_gap' }, paused: { state: 'unknown', reason: 'paused' }, missing: { state: 'unknown', reason: 'reconciliation_failed', failure: 'source_unavailable' },
+  stale: { state: 'unknown', reason: 'watch_gap' }, paused: { state: 'unknown', reason: 'paused' }, missing: { state: 'unknown', reason: 'reconciliation_failed', failure: 'source_unavailable' }, replaced: { state: 'unknown', reason: 'reconciliation_failed', failure: 'source_changed' },
   damaged: { state: 'unknown', failure: 'index_damaged' }, oversized: { state: 'unknown', reason: 'reconciliation_failed', failure: 'source_limit_exceeded' }, never: { state: 'unknown', reason: 'never_indexed' }, unread: { state: 'unknown', reason: 'evidence_unavailable' },
 };
 /** An exclusion that AIRK made because the folder is over the limit of 4 GB. */
@@ -145,14 +145,17 @@ export function answer(operation, body, state) {
       const { request } = body.catalog_missing_exclusions;
       const own = state.folders.find(item => item.id === request.index_id);
       return { status: 'catalog_missing_exclusions', policy_digest: policyDigest,
-        ...(own?.missingExclusions ? { missing_exclusions: own.missingExclusions } : {}) };
+        ...(own?.missingExclusions ? { missing_exclusions: own.missingExclusions } : {}), ...(own?.renamed ? { renamed: own.renamed } : {}) };
     }
     case 'catalog.preview': { const change = body.catalog_preview.request.operation; return { status: 'catalog_preview', preview_digest: hex('0d', 64), preview: preview(state, change) }; }
     case 'catalog.source_draft': {
       const { index_id: id, change } = body.catalog_source_mutation_draft.selection, request = { expected_catalog_revision: state.revision, operation: { operation: 'begin_index_source_change', id, change: change.operation, ...change, ...{ operation: 'begin_index_source_change' } } };
       // The real request holds the whole new policy.
       if (change.operation === 'choose_generated_files') request.operation.configuration = { configuration: { operation: 'apply_source_policy', policy: { denies: without(state.folders.find(item => item.id === id), change) } } };
-      return { status: 'catalog_source_mutation_draft', draft: { request, preview_digest: hex('0d', 64), preview: preview(state, request.operation) } };
+      // A replacement comes back with the paths as the folder on the disk spells them.
+      const reviewed = change.operation === 'replace_size_exclusions' ? { operation: 'change_index_policy', id, change: { ...change, added: change.added.map((selector, at) => ({ rule_id: `deny_${String(at).padStart(32, '0')}`, selector: { ...selector, path: state.spelled?.[selector.path] ?? selector.path } })) } } : request.operation;
+      return { status: 'catalog_source_mutation_draft', draft: { request, preview_digest: hex('0d', 64), preview: preview(state, reviewed) }, ...(state.tracking ? { folder_tracking: state.tracking } : {}),
+        ...(state.untracked ? { untracked_folders: state.untracked } : {}) };
     }
     case 'catalog.apply': {
       const change = body.method.catalog_apply.request.operation, own = state.folders.find(item => item.id === change.id);
@@ -177,7 +180,9 @@ export function answer(operation, body, state) {
     case 'catalog.policy_measure': return { status: 'catalog_policy_measured', request_digest: hex('0c', 64), size_check: { state: 'fits', limits: { source_bytes: 4_294_967_296, files: 100_000 }, measured: { source_bytes: 2_147_483_648, files: 40_000 } } };
     case 'catalog.index_setup_draft': {
       const { selection } = body.catalog_index_setup_draft;
-      return { status: 'catalog_index_setup_draft', likely_omitted: [], draft: { preview_digest: hex('0d', 64), request: { name: selection.name, registration: { root: selection.primary_root, data_root: selection.data_root, collection: selection.collection }, setup_watch: selection.setup_watch, ...(selection.exclusions ? { exclusions: selection.exclusions } : {}),
+      // The service names the source folder of each exclusion by its path.
+      const exclusions = selection.exclusions?.map(({ kind, path }) => ({ source: selection.primary_root, kind, path }));
+      return { status: 'catalog_index_setup_draft', likely_omitted: [], ...(state.untracked ? { untracked_folders: state.untracked } : {}), draft: { preview_digest: hex('0d', 64), request: { name: selection.name, registration: { root: selection.primary_root, data_root: selection.data_root, collection: selection.collection }, setup_watch: selection.setup_watch, ...(exclusions ? { exclusions } : {}),
         ...(selection.generated_files ? { generated_files: { rule: 1, on: selection.generated_files.on, ...(selection.generated_files.kept ? { kept: selection.generated_files.kept.map(({ place }) => ({ source: selection.primary_root, place })) } : {}) } } : {}) } } };
     }
     case 'catalog.index_setup_measure': return { generated_files: { rule: 1, state: body.method.catalog_index_setup_measure.draft.request.generated_files?.on === false ? 'off' : 'on' }, status: 'catalog_index_setup_measured', request_digest: hex('0c', 64), size_check: { state: 'fits', limits: { source_bytes: 4_294_967_296, files: 100_000 }, measured: { source_bytes: 3_145_728, files: 214 } } };

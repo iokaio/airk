@@ -11,6 +11,7 @@ use airk_core::{
     size_exclusions::AllowedSize,
     source_policy::{DenyReason, DenyRule, POLICY_SCHEMA, SourcePolicy, SourceRoot},
 };
+use airk_ingest::remembered_folders::RememberedFolders;
 use airk_ingest::{
     ExtractionExecution, ScanLimits,
     adapters::profile::ExtractionPolicy,
@@ -164,6 +165,7 @@ fn on(policy: Option<&SourcePolicy>) -> SourceRules<'_> {
     SourceRules {
         policy,
         generated_files: Some(GeneratedFilesDefault::ON),
+        remembered: RememberedFolders::none(),
     }
 }
 
@@ -416,7 +418,7 @@ fn the_coverage_count_and_the_size_measurement_leave_out_the_same_files() -> Res
         on(Some(&excluding)),
     ] {
         let empty = folders.empty()?;
-        let (snapshot, seen) = folders.scan(&empty, rules, None)?;
+        let (snapshot, seen) = folders.scan(&empty, rules.clone(), None)?;
         let inventory = scan_roots_with_source_policy(
             &folders.main,
             &folders.data,
@@ -426,7 +428,7 @@ fn the_coverage_count_and_the_size_measurement_leave_out_the_same_files() -> Res
             InventoryLimits::default(),
             InventoryPolicy {
                 scan_limits: ScanLimits::default(),
-                source_rules: rules,
+                source_rules: rules.clone(),
                 checkpoint: &|| Ok(()),
             },
         )?;
@@ -441,7 +443,7 @@ fn the_coverage_count_and_the_size_measurement_leave_out_the_same_files() -> Res
             &SizeRequest {
                 roots: &size_roots,
                 data_dir: &folders.data,
-                source_rules: rules,
+                source_rules: rules.clone(),
                 file_bytes: airk_ingest::MAX_FILE_BYTES as u64,
                 allowed: AllowedSize {
                     source_bytes: 1,

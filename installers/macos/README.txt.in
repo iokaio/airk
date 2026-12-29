@@ -4,26 +4,49 @@ This disk image installs AIRK Service for your account: the airk service and
 the airk command-line client inside AIRK.app. It does not install or open
 VS Code. The VS Code package is separate and reuses this installation.
 
-Open "Install AIRK.command" to start setup in Terminal. No administrator
-password is required. Setup verifies the disk image payload and the Developer
-ID signature of AIRK.app before running the packaged program.
+Install
+-------
 
-A current AIRK installation made from a disk image can upgrade in place.
-Open "Install AIRK.command" from the newer disk image. Setup keeps the
-indexes and settings, including the approved folders, and uses the same
-storage folders for index data, service state, cache and logs. If AIRK does
-not start after an interrupted upgrade, run the same installer again and
-follow the recovery command it prints.
+Open the AIRK disk image. For AIRK 1.10.4 or later, double-click "Install
+AIRK". Review the folders and select Install. Keep the disk image open until
+setup finishes. Choose Open AIRK Management to add or review your folders.
+If the app asks you to choose a disk, select the mounted AIRK disk under
+Locations.
+
+If macOS says it cannot verify Install AIRK, close the alert. Download a fresh
+disk image for your Mac from https://airk.ioka.io/#downloads. If the alert
+returns, stop and report the message.
+
+For AIRK 1.10.3 and earlier, use Terminal. You can also use Terminal or
+automation with a verified disk image from a newer AIRK release. Check its
+SHA-256 against SHA256SUMS on the release page. Replace <image> with the mounted
+folder, such as /Volumes/AIRK @@VERSION@@. Keep the quotes.
+
+  /bin/bash "<image>/Install AIRK.command"
+
+No administrator password is required. Setup verifies the disk image payload
+and the Developer ID signature of AIRK.app before running the packaged program.
+
+Update or repair
+----------------
+
+Open the newer disk image and start setup as described above. A compatible
+installation can upgrade in place. Setup keeps the indexes and settings, the
+approved folders and the storage locations. For damaged files, use the disk
+image of the installed version and review Repair. If AIRK does not start
+after an interrupted upgrade, run the same installer again and follow the
+recovery command it prints.
 
 Replacing a managed AIRK 1.9 installation keeps its program folder, leaves
 its old index data, service state, cache and logs in place, and starts AIRK
 with an empty folder list. Approve your source folders and review agent
-access again. If the plan lists an older installation for removal, review what
-it will remove before you approve it. Use --silent for an unattended install
-(--yes also works) and pass --acknowledge-reset if the plan requires it.
+access again. If setup requires separate approval to remove an earlier
+installation, read GUIDE.txt and use the Terminal installer. Review what it will
+remove before you approve it.
 
-Setup asks for the program folder and the parent folders for storage, then
-shows the exact locations in its plan. In these default paths for a new
+The app shows the program folder and the parents for new storage, with the
+final paths in Details. The Terminal installer asks for the program folder and
+the storage parents before showing its plan. In these default paths for a new
 installation, <id> stands for the installation ID.
 
   Program folder  ~/Library/Application Support/AIRK/program
@@ -45,34 +68,51 @@ Resume the same retained setup request after granting approval. Setup returns
 a nonzero exit status while it needs permission. An update keeps the choice
 you made. An update that needs new storage replaces AIRK.app and does not check
 this choice: look at Login Items after it. AIRK Management uses plain HTTP on
-127.0.0.1. No certificate approval is needed. If ~/.local/bin already exists
-and the airk name is free, setup adds a command link and records its ownership.
-The finish text gives you the command path. No shell startup file is edited.
+127.0.0.1. No certificate approval is needed. A new installation can create
+~/.local/bin and add an airk link if the folder and name are safe to use.
+The finish text gives you the command path.
 
-After installation, follow the command path printed by setup. Run airk open
-to add a folder in AIRK Management. When your folder is indexed, go to it
-and run airk open workbench to open Workbench.
-For VS Code, add the AIRK extension. It reuses this installation.
-GUIDE.txt covers an existing extension, repair, upgrades and the portable ZIP.
+On a fresh install, replacement or update from an earlier 1.10 release,
+Setup can make the airk command available in new Terminal windows. The review names the login
+startup file when Setup will edit it. If Terminal is already open, open a new
+window. The Terminal installer accepts --no-terminal-path to leave that file
+alone. See GUIDE.txt if the command is still missing.
+
+After setup, the app's Try AIRK in Terminal section shows the full commands.
+The Terminal installer prints the same guidance. When your folder is indexed,
+go to it and run airk open workbench to open Workbench. For VS Code, add the AIRK
+extension. It reuses this installation. GUIDE.txt covers an existing extension,
+short Terminal commands, repair, updates and the portable ZIP.
 
 To uninstall and remove the indexes, run:
 
   airk service uninstall --yes --purge-indexes
 
 Uninstall removes the install record and pointer (and an HTTPS build's owned
-certificate trust), the placed files and the owned airk link. Eject this disk image after setup.
+certificate trust), the placed files, the owned airk link and the lines Setup
+added to your login startup file. If you edited those lines, uninstall leaves
+them and names the file. Eject this disk image after setup.
 
 The disk image and AIRK.app use Ioka LLC's Developer ID Application signature
-and Apple notarization. This package contains no account credentials.
+and Apple notarization. From AIRK 1.10.4, the Install AIRK app has its own
+signature and notarization. This package contains no account credentials.
+
+Automation and recovery
+-----------------------
 
 A healthy copy of this version is reused, and nothing changes. Scripts can
 check first and then approve what the check offered:
 
-  ./"Install AIRK.command" --review --result "<absolute JSON path>"
-  ./"Install AIRK.command" --silent --approve upgrade --result "<absolute JSON path>"
+  /bin/bash "<image>/Install AIRK.command" --review --result "<absolute JSON path>"
+  /bin/bash "<image>/Install AIRK.command" --silent --approve upgrade --result "<absolute JSON path>"
 
---approve takes install, repair, upgrade or replace. Setup stops when it would
-now do something else. Use --approve repair to place the files again.
+--approve takes install, repair, upgrade, replace or new-settings. Setup
+stops if the action has changed since review. Use repair to place the
+program files again. Use new-settings only after reviewing the offer to
+start with new settings because the database is damaged.
+
+If Setup asks you to restore the settings folders after an interruption,
+run the installer with --restore-settings alone. Then run the review again.
 --result needs a new file name in an existing folder that only you can change.
 Exit status 13 means that setup finished but could not write that file.
 
@@ -82,13 +122,16 @@ request and verified setup image. Preserve it
 and check service status before attempting recovery. Resume with the exact same
 installer payload and original request:
 
-  ./"Install AIRK.command" --resume "<absolute retained operation-request.json>"
+  /bin/bash "<image>/Install AIRK.command" --resume "<absolute retained operation-request.json>"
 
 Add --silent only when the original operation did not request consent. Do not
 supply new locations/options, edit the JSON or replace it with a new request.
 This also resumes an original native uninstall request retained by airk;
 completed native work is reconciled before remaining wrapper work runs.
 Unicode paths are accepted.
+
+For unattended setup, use --acknowledge-reset to approve removals after
+reviewing the list of older installations in Terminal.
 
 Setup starts AIRK once unless you pass --no-start. --login-startup needs an
 interactive installation, because macOS can ask for your consent.

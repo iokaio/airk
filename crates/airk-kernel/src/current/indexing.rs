@@ -1385,7 +1385,11 @@ impl Kernel {
         });
         let analysis_expired = match previous.analysis.as_ref() {
             Some(manifest) => {
-                match airk_ingest::semantic::check_build_inputs(&self.root, manifest) {
+                match airk_ingest::semantic::check_build_inputs(
+                    &self.root,
+                    manifest,
+                    &self.remembered_folders(),
+                ) {
                     airk_ingest::semantic::BuildInputsCheck::Valid => false,
                     airk_ingest::semantic::BuildInputsCheck::InUse(held_inputs) => {
                         for input in held_inputs {

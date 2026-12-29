@@ -23,6 +23,7 @@ fn look(folder: &Indexed, withheld: &[&str], sought: Sought, looks: usize) -> Re
     let asked = Arc::new(AtomicUsize::new(0));
     let found = copies(
         &read,
+        &airk_ingest::remembered_folders::RememberedFolders::none(),
         &member(),
         &without(withheld),
         Sha256Digest::from_bytes(Sha256::digest(CITED).into()),

@@ -8,7 +8,7 @@
       "error": {
         "class": "refused",
         "code": "catalog_revision_changed",
-        "retryable": false
+        "retryable": true
       }
     },
     {
@@ -18,7 +18,7 @@
       "error": {
         "class": "refused",
         "code": "catalog_revision_changed",
-        "retryable": false
+        "retryable": true
       }
     },
     {
@@ -28,7 +28,7 @@
       "error": {
         "class": "refused",
         "code": "catalog_revision_changed",
-        "retryable": false
+        "retryable": true
       }
     },
     {
@@ -38,7 +38,7 @@
       "error": {
         "class": "refused",
         "code": "catalog_revision_changed",
-        "retryable": false
+        "retryable": true
       }
     },
     {
@@ -48,7 +48,7 @@
       "error": {
         "class": "refused",
         "code": "catalog_revision_changed",
-        "retryable": false
+        "retryable": true
       }
     },
     {
@@ -58,7 +58,7 @@
       "error": {
         "class": "refused",
         "code": "catalog_revision_changed",
-        "retryable": false
+        "retryable": true
       }
     },
     {
@@ -68,7 +68,7 @@
       "error": {
         "class": "refused",
         "code": "catalog_revision_changed",
-        "retryable": false
+        "retryable": true
       }
     },
     {
@@ -78,7 +78,7 @@
       "error": {
         "class": "refused",
         "code": "catalog_revision_changed",
-        "retryable": false
+        "retryable": true
       }
     },
     {
@@ -88,7 +88,7 @@
       "error": {
         "class": "refused",
         "code": "catalog_revision_changed",
-        "retryable": false
+        "retryable": true
       }
     },
     {
@@ -98,7 +98,7 @@
       "error": {
         "class": "refused",
         "code": "catalog_revision_changed",
-        "retryable": false
+        "retryable": true
       }
     }
   ]

@@ -17,11 +17,12 @@ route checks the actual listener Host and Origin, `Sec-Fetch-Site`, the header
 value of `Sec-Fetch-Site` other than `same-origin` and `none` is refused, and
 an API call also refuses `none`. `/mcp` and `/api/v1/tools*` require
 `ConnectionPeer::proof()` and answer 403 `peer_refused` when it is absent or
-foreign. The first account observation and its recheck share a 500 ms budget.
-The gateway resolves them before serving HTTP and checks the accepted TCP stream
-for a reset immediately afterward. It drops reset streams before reading a
-request. An unavailable observation or a failed recheck refuses local admission.
-A same-account proof is kept only after its native identity is rechecked.
+foreign. The gateway gives the native account observation and its exact
+recheck 500 ms total, including time queued for a blocking worker. Missing,
+late or changed evidence refuses admission. The gateway checks the accepted
+stream for a reset immediately afterward and drops reset streams before
+reading a request. Each request gets the same immutable decision. Cancellation
+cannot restart a lookup. A new TCP connection requires a new decision.
 Both send `X-Frame-Options: DENY` and
 `Cross-Origin-Resource-Policy: same-origin`.
 
@@ -110,11 +111,24 @@ origin, `/mcp` and `/api/v1` are refused.
   and at each write.
 - If the session ends or the reader loses the folder before the first byte,
   the reply is the complete refusal `scoped_read_unavailable`. After the first
-  byte the reply is cut off, and the page treats that as lost access. A new
-  publication changes nothing: the reply names the one it was read from.
+  byte the reply is cut off. The page discards evidence from the interrupted
+  read and leaves the cause unknown. A new publication changes nothing: the
+  reply names the one it was read from.
+- An owner selection that still resolves can receive `catalog_admission_pending`
+  with the existing retry delay for a proved folder save, or
+  `catalog_revision_changed` when the selection is out of date. The page asks
+  for a fresh read in either case, after reloading the folder list if needed.
 - A native refusal keeps its code, `retryable` and `retry_after_ms`, and the
   complete native error is in `error.native`. Closing the request cancels the
   read.
+
+## Folder refresh in Admin
+
+The page follows the job ID returned by its own `jobs.enqueue` request
+via `jobs.get`, while the session and folder binding match. Changing either
+ends the follow. The page shows **Refresh finished.** after that job succeeds
+and removes the message when it sees a different job for the folder. The
+folder's health and progress continue to come from regular status reads.
 
 ## Agent setup
 
@@ -233,10 +247,11 @@ injected handler do not qualify an operation through a live listener.
   `admin_contract::route` places in the admin plane, before the bearer
   dispatch. `/mcp` and `/api/v1` keep their admission; they only add
   `cookie_on_bearer_plane` after their Host and `Origin` checks.
-- `ConnectionPeer`: the TCP 4-tuple and its cached same-user proof, attached
-  to each request by the gateway's accept loop. Observers (H1): Windows
-  `GetExtendedTcpTable` owning PID + token SID; Linux `/proc/net/tcp` uid;
-  macOS the client socket (local = peer, foreign = listener) found among the
+- `ConnectionPeer` retains the loopback status and final account decision.
+  [IPC](../../../airk-ipc/CONTRACT.md) checks the connection using native
+  evidence (H1). Windows uses the owning PID, token SID and live process
+  handle. Linux uses the UID and nonzero inode from `/proc/net/tcp`.
+  macOS rechecks the client socket (local = peer, foreign = listener) among the
   TCP sockets of the service's effective uid (`proc_listpids(PROC_UID_ONLY)`,
   `proc_pidinfo(PROC_PIDLISTFDS)`, `proc_pidfdinfo(PROC_PIDFDSOCKETINFO)`,
   bounded scan). On macOS a missing match is `Unavailable`, never

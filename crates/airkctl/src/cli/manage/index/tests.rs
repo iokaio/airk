@@ -57,6 +57,160 @@ fn watching(index: &str, enabled: bool) -> Reply {
     })
 }
 
+/// The text of `airk index status` for one folder in each combined state. The
+/// status, the work and the watch state are three reads.
+#[test]
+fn the_watch_note_fits_the_state_of_the_folder() {
+    const LIMIT: &str = "AIRK cannot watch all of this folder because it is over a watch limit.";
+    const NOW: &str = "AIRK cannot watch all of this folder right now.";
+    const NATIVE: &str = "AIRK updates this folder when files change, but it cannot confirm that it saw every change.";
+    let checks = |fact: &str| Some(format!("{fact} AIRK checks it from time to time."));
+    let refresh = || Some(format!("{NATIVE} Refresh this folder to be sure."));
+    let limit = (
+        WatchBackend::Native,
+        Some(WatchFailure::ProjectDirectoryLimit),
+    );
+    let fallback = (
+        WatchBackend::PeriodicFallback,
+        Some(WatchFailure::BackendUnavailable),
+    );
+    let native = (WatchBackend::Native, None);
+    let polled = json!({"state": "unknown", "reason": "polled", "last_reconciled_unix_ms": 5});
+    let damaged = json!({"state": "unknown", "reason": "polled", "failure": "index_damaged"});
+    let failed = json!({"state": "unknown", "reason": "reconciliation_failed"});
+    let current = json!({"state": "current", "reason": "polled"});
+    let unwatched =
+        json!({"state": "unknown", "reason": "unwatched", "last_reconciled_unix_ms": 5});
+    let known = json!({"state": "current"});
+    // The words, the freshness, paused, waiting jobs, the watcher, the note.
+    for (name, freshness, paused, jobs, (enabled, (backend, failure)), note) in [
+        ("watched", &polled, false, 0, (true, native), refresh()),
+        (
+            "over a limit",
+            &polled,
+            false,
+            0,
+            (true, limit),
+            checks(LIMIT),
+        ),
+        ("fallback", &polled, false, 0, (true, fallback), checks(NOW)),
+        ("paused", &polled, true, 0, (true, native), None),
+        (
+            "paused limit",
+            &polled,
+            true,
+            0,
+            (true, limit),
+            Some(LIMIT.into()),
+        ),
+        (
+            "paused fallback",
+            &polled,
+            true,
+            0,
+            (true, fallback),
+            Some(NOW.into()),
+        ),
+        ("damaged", &damaged, false, 0, (true, native), None),
+        (
+            "damaged limit",
+            &damaged,
+            false,
+            0,
+            (true, limit),
+            Some(LIMIT.into()),
+        ),
+        (
+            "last check failed",
+            &failed,
+            false,
+            0,
+            (true, limit),
+            Some(LIMIT.into()),
+        ),
+        ("just refreshed", &current, false, 0, (true, native), None),
+        (
+            "just refreshed limit",
+            &current,
+            false,
+            0,
+            (true, limit),
+            checks(LIMIT),
+        ),
+        (
+            "work waits",
+            &polled,
+            false,
+            1,
+            (true, native),
+            Some(NATIVE.into()),
+        ),
+        (
+            "off since the status",
+            &polled,
+            false,
+            0,
+            (false, native),
+            None,
+        ),
+        (
+            "on since the status",
+            &unwatched,
+            false,
+            0,
+            (true, native),
+            None,
+        ),
+        ("off", &unwatched, false, 0, (false, native), None),
+        (
+            "every change was seen",
+            &known,
+            false,
+            0,
+            (true, native),
+            None,
+        ),
+    ] {
+        let mut document = index_document(3);
+        document["freshness"] =
+            json!({"index_id": DOCS, "describes": "folder", "checked_unix_ms": 120_005});
+        for (key, value) in freshness.as_object().unwrap() {
+            document["freshness"][key] = value.clone();
+        }
+        let mut observation = watch(enabled);
+        (observation.backend, observation.failure) = (backend, failure);
+        let native = Library::new()
+            .script("index_status", [tool(document.clone())])
+            .script("progress", [progress(DOCS, paused, jobs)])
+            .script(
+                "watch",
+                [Ok(ControlResponse::Watch {
+                    project: binding(DOCS),
+                    observation,
+                })],
+            );
+        let library = Catalog::read(&native).unwrap();
+        let docs = library.entry(library.by_id(DOCS.parse().unwrap()).unwrap());
+        let (row, text) = status_row(&native, &docs, &attempt()).unwrap();
+        let said = (text.lines())
+            .map(str::trim)
+            .filter(|line| line.starts_with("AIRK "))
+            .collect::<Vec<_>>();
+        assert_eq!(said, note.iter().collect::<Vec<_>>(), "{name}: {text}");
+        assert_eq!(text.contains("Indexing: paused"), paused, "{name}: {text}");
+        // Only the text says that watching is on now. The document is what the service sent.
+        assert_eq!(row["index_status"], document, "{name}");
+        let dated = match name {
+            "off" => "  Freshness: last checked 2 min ago, watching off\n",
+            "on since the status" => {
+                "  Freshness: last checked 2 min ago, later changes may be missing\n"
+            }
+            _ => "  Freshness: ",
+        };
+        assert!(text.contains(dated), "{name}: {text}");
+    }
+}
+
 /// The status document names at most 16 folders. The text says all of them, and
 /// how the user can choose others.
 #[test]
@@ -231,6 +385,51 @@ fn a_worker_that_did_not_start_tells_the_owner_to_restore_storage_access() {
         let failure = status(&native, &folders, &attempt()).err().unwrap();
         assert_eq!(failure.class, ExitClass::Refused);
         assert_eq!(serde_json::to_value(&failure.error).unwrap(), expected);
+    }
+}
+
+/// A folder that did not start has the approved sentence in every form that the
+/// service can send, with that form's own retry fields.
+#[test]
+fn a_folder_that_did_not_start_has_one_sentence_in_every_reply() {
+    const TEXT: &str = "AIRK could not start reading this folder. On a Mac, check whether macOS is asking for access, then try again.";
+    let code = "project_restart_backoff";
+    let last = json!({"code": code, "retryable": false, "message": TEXT});
+    let passing = json!({"code": code, "retryable": true, "retry_after_ms": 100, "message": TEXT});
+    let failed = || ControlResponse::Failure { code: code.into() };
+    let retry = || {
+        ControlResponse::Retry(airk_core::service::ManagementRetry {
+            code: code.into(),
+            retry_after_ms: std::num::NonZeroU64::new(100).unwrap(),
+        })
+    };
+    let body = |error: Value| ControlResponse::ToolResult {
+        result: json!({"isError": true, "structuredContent": {"error": error}}),
+    };
+    for (reply, expected) in [
+        (failed(), &last),
+        (body(json!({"code": code, "retryable": false})), &last),
+        (retry(), &passing),
+        (
+            body(json!({"code": code, "retryable": true, "retry_after_ms": 100})),
+            &passing,
+        ),
+    ] {
+        let native = Library::new().script("index_status", [Ok(reply)]);
+        let folders = folders_of(&native, "Docs");
+        let failure = status(&native, &folders, &attempt()).err().unwrap();
+        assert_eq!(failure.class, ExitClass::Refused);
+        let mut line = serde_json::to_value(&failure.error).unwrap();
+        line.as_object_mut().unwrap().remove("native");
+        assert_eq!(&line, expected);
+    }
+    // The folder tree prints the service's refusal as it is.
+    for (reply, expected) in [(failed(), &last), (retry(), &passing)] {
+        let mut line = serde_json::to_value(crate::service::refusal(&reply)).unwrap();
+        for envelope in ["airkctl_error", "class", "native"] {
+            assert!(line.as_object_mut().unwrap().remove(envelope).is_some());
+        }
+        assert_eq!(&line, expected);
     }
 }
 
@@ -588,6 +787,60 @@ fn a_rebuild_that_did_not_succeed_is_a_failure() {
         run(PlanOutcome::Succeeded, None).unwrap().text,
         "Rebuilt Docs."
     );
+}
+
+#[test]
+fn a_published_rebuild_reports_pending_cleanup_without_losing_result_data() {
+    let outcome = Some(PlanOutcome::PartialFailure);
+    let Ok(ControlResponse::PlanItems { mut page }) = items(PlanPhase::Finished, outcome, None)
+    else {
+        unreachable!();
+    };
+    let revision = format!("airk-r1:{}:4:{}", "13".repeat(16), "35".repeat(32));
+    page.plan.counts.succeeded = 1;
+    page.plan.counts.cleanup_pending = 1;
+    page.items[0].phase = ItemPhase::Succeeded;
+    page.items[0].cleanup_pending = true;
+    page.items[0].result_revision = Some(revision.parse().unwrap());
+
+    let native = Library::new()
+        .script("plan_create", [planned(PlanPhase::Ready, None)])
+        .script("plan_execute", [planned(PlanPhase::Finished, outcome)])
+        .script("plan_items", [Ok(ControlResponse::PlanItems { page })]);
+    let folder = folders_of(&native, "Docs").remove(0);
+    let answer = rebuild(&native, &folder, Some(None), &mut |_| {}).unwrap();
+    assert_eq!(answer.text, "Rebuilt Docs. Cleanup is still pending.");
+    let document = data(Ok(answer));
+    assert_eq!(document["plan"]["outcome"], "partial_failure");
+    assert_eq!(document["plan"]["counts"]["cleanup_pending"], 1);
+    assert_eq!(document["items"][0]["result_revision"], revision);
+}
+
+#[test]
+fn a_partial_rebuild_requires_a_succeeded_item_and_a_published_revision() {
+    let outcome = Some(PlanOutcome::PartialFailure);
+    for (phase, published) in [(ItemPhase::Failed, true), (ItemPhase::Succeeded, false)] {
+        let Ok(ControlResponse::PlanItems { mut page }) = items(PlanPhase::Finished, outcome, None)
+        else {
+            unreachable!();
+        };
+        page.items[0].phase = phase;
+        page.items[0].cleanup_pending = true;
+        page.items[0].result_revision = published.then(|| {
+            format!("airk-r1:{}:4:{}", "13".repeat(16), "35".repeat(32))
+                .parse()
+                .unwrap()
+        });
+        let native = Library::new()
+            .script("plan_create", [planned(PlanPhase::Ready, None)])
+            .script("plan_execute", [planned(PlanPhase::Finished, outcome)])
+            .script("plan_items", [Ok(ControlResponse::PlanItems { page })]);
+        let folder = folders_of(&native, "Docs").remove(0);
+        let failed = rebuild(&native, &folder, Some(None), &mut |_| {})
+            .err()
+            .unwrap();
+        assert_eq!(failed.error.code, "job_failed");
+    }
 }
 
 fn inspected() -> Value {
@@ -1480,6 +1733,7 @@ fn first_pass_in_progress_never_says_did_not_finish_and_failed_exclusion_names_r
         application_job: None,
         last_error: None,
         size_adjustment_open: false,
+        remembered: Vec::new(),
     };
     let failed_policy_job = JobRecord {
         id: Sha256Digest::from_bytes([63; 32]),
@@ -1618,6 +1872,7 @@ fn cli_status_ruling1_s6_waiting_s7_wording_s10_retry_and_paused_exclusion() {
                 application_job: None,
                 last_error: None,
                 size_adjustment_open: false,
+                remembered: Vec::new(),
             }),
             job: Some(job_rec),
         })
@@ -1969,6 +2224,7 @@ fn b3_policy_status_claim_gap_denies_stale_worker_and_cleanup_retry() {
         application_job: None,
         last_error: None,
         size_adjustment_open: false,
+        remembered: Vec::new(),
     };
     let policy_job = |state: JobState| JobRecord {
         id: Sha256Digest::from_bytes([83; 32]),
@@ -2505,6 +2761,7 @@ fn c3_cli_policy_order_waiting_with_failed_policy_read_and_running_over_existing
         application_job: None,
         last_error: None,
         size_adjustment_open: false,
+        remembered: Vec::new(),
     };
     let running_lib = Library::new()
         .script("index_status", [tool(blocked_existing)])
@@ -2963,6 +3220,15 @@ fn cli_status_and_refresh_wait_report_in_use_files_in_text_and_json() {
         "refresh --wait text must name held files:\n{}",
         answer.text
     );
+    // Issue 29: a refresh that was waited for is told in words, without the
+    // job ID. This job reports no publication, so no number is attributed.
+    assert!(
+        answer.text.starts_with("Docs: refresh finished.\n"),
+        "{}",
+        answer.text
+    );
+    assert!(!answer.text.contains(&"01".repeat(32)), "{}", answer.text);
+    assert_eq!(data["folders"][0]["job"]["id"], "01".repeat(32));
     assert!(
         !answer.text.contains("AIRK will retry automatically."),
         "refresh --wait must not unconditionally promise automatic retry:\n{}",
@@ -3002,6 +3268,90 @@ fn cli_status_and_refresh_wait_report_in_use_files_in_text_and_json() {
             .contains("Could not check for files in use. Run airk index status --in Docs"),
         "refused post-wait status must print fallback line:\n{}",
         refused_answer.text
+    );
+    assert!(
+        refused_answer.text.starts_with("Docs: refresh finished.\n"),
+        "{}",
+        refused_answer.text
+    );
+}
+
+/// A waited refresh attributes a count only to the publication it reported.
+#[test]
+fn a_finished_refresh_gives_the_number_of_files_it_can_attribute() {
+    use airk_core::service::JobOutcome;
+
+    const TOKEN: &str = "airk-r1:408859a68825d59698923d663c50f0ba:4:0000000000000000000000000000000000000000000000000000000000001e87";
+    let format = |revision: Option<&str>, status| {
+        let mut finished = job(1, DOCS, JobState::Succeeded);
+        finished.outcome = Some(JobOutcome::Succeeded {
+            revision: revision.map(|token| token.parse().unwrap()),
+        });
+        let native = Library::new()
+            .script("client_request_prepare", [prepared(1, DOCS)])
+            .script(
+                "client_request_submit",
+                [queued(1, DOCS, JobState::Pending)],
+            )
+            .script("client_request_forget", [forgotten()])
+            .script("job", [Ok(ControlResponse::Job { job: finished })])
+            .script("index_status", [tool(status)]);
+        let mut make_attempt = || Ok(attempt());
+        refresh_with_status(
+            &native,
+            &folders_of(&native, "Docs"),
+            Some(None),
+            Some(&mut make_attempt),
+            &mut |_| {},
+        )
+        .unwrap()
+        .text
+    };
+    let status = |cached, token, files| json!({"cached": cached, "publication": {"token": token}, "files": files});
+    assert_eq!(
+        format(Some(TOKEN), status(false, TOKEN, json!(4))),
+        "Docs: refresh finished. 4 files in the index.\n"
+    );
+    assert_eq!(
+        format(Some(TOKEN), status(false, TOKEN, json!(1))),
+        "Docs: refresh finished. 1 file in the index.\n"
+    );
+    for (revision, reply) in [
+        (Some(TOKEN), status(true, TOKEN, json!(4))),
+        (Some(TOKEN), status(false, "another-publication", json!(4))),
+        (Some(TOKEN), status(false, TOKEN, Value::Null)),
+        (
+            Some(TOKEN),
+            json!({"files": 4, "publication": {"token": TOKEN}}),
+        ),
+        (None, status(false, TOKEN, json!(4))),
+    ] {
+        assert_eq!(format(revision, reply), "Docs: refresh finished.\n");
+    }
+}
+
+/// Issue 29, preserved: a refresh that was not waited for keeps its job ID in
+/// the text, whatever its state, because `airk job wait` takes it.
+#[test]
+fn a_refresh_that_was_not_waited_for_keeps_its_job_id() {
+    let native = Library::new()
+        .script("client_request_prepare", [prepared(1, DOCS)])
+        .script(
+            "client_request_submit",
+            [queued(1, DOCS, JobState::Succeeded)],
+        )
+        .script("client_request_forget", [forgotten()]);
+    let answer = refresh_with_status(
+        &native,
+        &folders_of(&native, "Docs"),
+        None,
+        None,
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(
+        answer.text,
+        format!("Docs: {} succeeded\n", "01".repeat(32))
     );
 }
 

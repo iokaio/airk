@@ -7,8 +7,9 @@ use airk_core::{
     index_freshness::scanned_roots_digest,
     location_selection::Location,
     missing_exclusions::{
-        MAX_MISSING_EXCLUSION_PATHS, MissingExclusions, MissingExclusionsRequest,
+        MAX_MISSING_EXCLUSION_PATHS, MissingExclusions, MissingExclusionsRequest, RenamedExclusions,
     },
+    remembered_folders::RememberedFolder,
     service::{ControlMethod, ControlResponse, ProjectRegistration},
     source_policy::SourcePolicy,
 };
@@ -17,7 +18,10 @@ use airk_process::{
     directory::{EntryKind, OpenedDirectory},
     root_identity::RootIdentity,
 };
-use airk_store::service::registry::{ServiceRegistry, catalog::exclusion_roots_digest};
+use airk_store::service::registry::{
+    ServiceRegistry,
+    catalog::{exclusion_roots_digest, remembered::became},
+};
 use std::{
     collections::BTreeMap,
     ffi::OsStr,
@@ -29,6 +33,7 @@ use std::{
 use tokio::{sync::mpsc, task::JoinSet};
 
 mod group;
+mod renamed;
 pub(super) use group::attach_group;
 
 const FOLDER_WAIT: Duration = Duration::from_millis(500);
@@ -39,25 +44,28 @@ pub(super) async fn read(state: &State, request: MissingExclusionsRequest) -> Co
     let empty = ControlResponse::CatalogMissingExclusions {
         policy_digest: None,
         missing_exclusions: None,
+        renamed: None,
     };
     let context = ReadAttemptContext::new(Instant::now() + FOLDER_WAIT, Default::default());
     let probe_context = context.narrowed(context.deadline() - POLICY_RECHECK_RESERVE);
-    let Some((registration, policy)) = saved_policy(state, request, probe_context.deadline()).await
+    let Some((registration, policy, remembered)) =
+        saved_policy(state, request, probe_context.deadline()).await
     else {
         return empty;
     };
     let Ok(digest) = policy.identity() else {
         return empty;
     };
-    let reply = |report| ControlResponse::CatalogMissingExclusions {
+    let reply = |(missing_exclusions, renamed)| ControlResponse::CatalogMissingExclusions {
         policy_digest: Some(digest),
-        missing_exclusions: report,
+        missing_exclusions,
+        renamed,
     };
     if policy.denies.is_empty() {
-        return reply(None);
+        return reply((None, None));
     }
     let data_root = PathBuf::from(&registration.data_root);
-    let Some(recorded) = state
+    let recorded = state
         .exclusion_probes
         .run(&data_root, &probe_context, {
             let registration = registration.clone();
@@ -68,29 +76,27 @@ pub(super) async fn read(state: &State, request: MissingExclusionsRequest) -> Co
             }
         })
         .await
-        .flatten()
-    else {
-        return reply(None);
-    };
+        .flatten();
     let budget = ControlMethod::CatalogMissingExclusions { request }.response_frame_budget();
-    let room = field_room(budget, &reply(None));
-    let Some(report) = observe_folder(
+    let room = field_room(budget, &reply((None, None)));
+    let report = observe_folder(
         &state.exclusion_probes,
         &probe_context,
         &policy,
+        remembered,
         recorded,
         room,
     )
-    .await
-    else {
-        return reply(None);
-    };
+    .await;
+    if report == (None, None) {
+        return reply(report);
+    }
     if same_saved_policy(
         &registration,
         digest,
         saved_policy(state, request, context.deadline()).await,
     ) {
-        reply(Some(report))
+        reply(report)
     } else {
         empty
     }
@@ -99,18 +105,21 @@ pub(super) async fn read(state: &State, request: MissingExclusionsRequest) -> Co
 fn same_saved_policy(
     registration: &ProjectRegistration,
     digest: Sha256Digest,
-    found: Option<(ProjectRegistration, SourcePolicy)>,
+    found: Option<Saved>,
 ) -> bool {
-    found.is_some_and(|(current, policy)| {
+    found.is_some_and(|(current, policy, _)| {
         &current == registration && policy.identity().ok() == Some(digest)
     })
 }
+
+/// The index, its exclusions, and the folders that they remember.
+type Saved = (ProjectRegistration, SourcePolicy, Vec<RememberedFolder>);
 
 async fn saved_policy(
     state: &State,
     request: MissingExclusionsRequest,
     deadline: Instant,
-) -> Option<(ProjectRegistration, SourcePolicy)> {
+) -> Option<Saved> {
     if Instant::now() >= deadline {
         return None;
     }
@@ -177,12 +186,22 @@ async fn observe_folder(
     probes: &Arc<RootProbes>,
     context: &ReadAttemptContext,
     policy: &SourcePolicy,
-    recorded: Sha256Digest,
+    remembered: Vec<RememberedFolder>,
+    recorded: Option<Sha256Digest>,
     room: usize,
-) -> Option<MissingExclusions> {
+) -> (Option<MissingExclusions>, Option<RenamedExclusions>) {
     if room == 0 {
-        return None;
+        return (None, None);
     }
+    let follows = policy
+        .denies
+        .iter()
+        .any(airk_core::remembered_folders::follows);
+    if recorded.is_none() && !follows {
+        return (None, None);
+    }
+    let shared = Arc::new((policy.clone(), remembered));
+    let (folders, mut told) = mpsc::unbounded_channel();
     let roots = folder_candidates(policy);
     let expected_roots = roots.len();
     let (findings, mut heard) = mpsc::unbounded_channel();
@@ -193,6 +212,8 @@ async fn observe_folder(
         let context = context.clone();
         let findings = findings.clone();
         let identities = identities.clone();
+        let folders = folders.clone();
+        let shared = shared.clone();
         #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
         let index = policy.index_id;
         work.spawn(async move {
@@ -207,6 +228,19 @@ async fn observe_folder(
                         return;
                     };
                     if !waits() || identities.send(identity.canonical_bytes()).is_err() {
+                        return;
+                    }
+                    let (policy, remembered) = &*shared;
+                    for source in &policy.roots {
+                        if Path::new(&source.canonical_path) == path {
+                            let looked = became(policy, source, remembered, waits);
+                            if folders.send((source.id, looked)).is_err() {
+                                return;
+                            }
+                        }
+                    }
+                    // Another folder is here than the last scan read, or none did.
+                    if recorded.is_none() {
                         return;
                     }
                     let mut walker = FolderWalk::new(&root);
@@ -225,16 +259,49 @@ async fn observe_folder(
     }
     drop(findings);
     drop(identities);
+    drop(folders);
     while work.join_next().await.is_some() {}
     let identities: Vec<_> = std::iter::from_fn(|| opened.try_recv().ok()).collect();
-    if identities.len() != expected_roots || scanned_roots_digest(identities) != recorded {
-        return None;
+    let mut complete = 0;
+    let mut found = Vec::new();
+    for (source_root_id, (looked, all)) in std::iter::from_fn(|| told.try_recv().ok()) {
+        complete += usize::from(all);
+        found.extend(looked.into_iter().map(|(path, became)| {
+            let at = Location {
+                index_id: policy.index_id,
+                source_root_id,
+                path,
+            };
+            (at, became)
+        }));
     }
-    collect_findings(
-        policy.denies.len(),
-        room,
-        std::iter::from_fn(|| heard.try_recv().ok()),
-    )
+    let accounted = renamed::accounted(&found);
+    let paused = renamed::paused(&found, room);
+    let missing = (identities.len() == expected_roots
+        && Some(scanned_roots_digest(identities)) == recorded)
+        .then(|| {
+            collect_findings(
+                policy.denies.len(),
+                MAX_MISSING_EXCLUSION_PATHS - paused.entries,
+                room - paused.bytes,
+                std::iter::from_fn(|| heard.try_recv().ok()).map(|(at, finding)| {
+                    let told = finding == Finding::Missing && accounted.contains(&at);
+                    (at, if told { Finding::Present } else { finding })
+                }),
+            )
+        })
+        .flatten();
+    let (entries, used) = missing.as_ref().map_or((0, 0), |missing| {
+        let bytes = serde_json::to_vec(missing).map_or(room, |bytes| bytes.len());
+        (missing.paths.len(), bytes)
+    });
+    let renamed = renamed::report(
+        found,
+        complete == policy.roots.len(),
+        MAX_MISSING_EXCLUSION_PATHS - entries,
+        room.saturating_sub(used),
+    );
+    (missing, renamed)
 }
 
 fn held_root(path: &Path, waits: &dyn Fn() -> bool) -> Option<(OpenedDirectory, RootIdentity)> {
@@ -410,6 +477,7 @@ fn field_room(frame_budget: usize, base: &impl serde::Serialize) -> usize {
 
 fn collect_findings(
     candidates: usize,
+    entries: usize,
     room: usize,
     findings: impl IntoIterator<Item = (Location, Finding)>,
 ) -> Option<MissingExclusions> {
@@ -435,7 +503,7 @@ fn collect_findings(
         paths: Vec::new(),
     };
     let mut room = room.checked_sub(serde_json::to_vec(&report).ok()?.len())?;
-    for at in paths.into_iter().take(MAX_MISSING_EXCLUSION_PATHS) {
+    for at in paths.into_iter().take(entries) {
         let next = serde_json::to_vec(&at).ok()?.len() + usize::from(!report.paths.is_empty());
         let Some(left) = room.checked_sub(next) else {
             break;

@@ -52,10 +52,18 @@ python3 -B scripts/package-local.py --target "$target" --runtime-dir "$lane/runt
 ZIP. AIRK setup in the VS Code package refuses the unsigned image, so this package
 checks contents only.
 
+This run produces an unsigned disk image for packaging checks. Starting with the
+signed AIRK 1.10.4 candidate, open the disk image in Finder and double-click
+**Install AIRK** for the manual test. If macOS cannot verify the installer app,
+close the alert and download a fresh copy of the signed candidate. Stop and
+record the message if it recurs. [Signed Mac installer checklist](../testing/macos-installer.md)
+
+For AIRK 1.10.3 and earlier, use the [Mac Terminal installation steps](../../installers/guide/installation.md#install-the-standalone-package-on-a-mac).
+
 The runtime builder applies its normal ad hoc app seal for native execution.
-The DMG is an unsigned readiness artifact. Run the native client and install
-smokes against the exact runtime, then the platform regressions selected by CI.
-Both smokes stage the original macOS pair and its sealed manifest.
+Run the native client and install smokes against the exact runtime, then the
+platform regressions selected by CI. Both smokes stage the original macOS pair
+and its sealed manifest.
 
 ```sh
 python3 -B scripts/check-service-clients.py --runtime-dir "$lane/runtime" --files 16 --preserve-pair-metadata \

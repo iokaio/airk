@@ -11,6 +11,10 @@ These scripts use the browser pages the way a person does: they press visible co
 | `admin-captures.mjs`, `workbench-captures.mjs` | Pictures of each designed view, wide and narrow, light and dark, from fictional replies |
 | `usage-captures.mjs` | Browser and VS Code Management Usage captures at 1440 × 960 and 390 × 960, using the Payments study |
 
+## Downloads page
+
+Run `node scripts/tests/downloads-site-browser.mjs <built-downloads-directory>` to check the built page with desktop and mobile browser profiles and with scripts disabled. The check opens a local HTTP fixture and verifies that it requests only static assets. Add `--pictures <existing-directory>` for the Windows, Mac and Linux captures. For a build of the page before platform suggestions, use `--baseline <existing-directory>` to capture its common view.
+
 ## The browser journey
 
 The journey adds the folders of a fictional payout investigation in Admin, makes a group, finds and maps evidence, compares a cited passage with its file, joins short pages, opens a workbook cell and compares the results with the command line. It adds and renames source files to check that nothing is claimed before a refresh. It moves one index to other storage. It then works by keyboard at 200 percent and in high contrast, shares a folder with AI agents and withdraws it again, removes a folder, installs two skills in a private profile and removes one, signs out, and ends with a stopped service. At each step it reads what the page says.
@@ -60,3 +64,9 @@ These scripts need `npm run compile` in `packages/vscode` first, and `AIRK_BROWS
 ## Signed portable browser evidence
 
 `portable-evidence.mjs` is used by `check-package-installs.py` for the private-storage and two-copy cases. Supply `--portable-browser-profile` naming a dedicated Chromium profile started with `--remote-debugging-port=0`, `--enable-automation` and its explicit `--user-data-dir`. The test desktop must route the normal `rk open admin` browser entry to that profile. The driver checks the browser command line and the exact copy's local address before using the page. It approves only the private fixture, checks an actual Workbench citation, and compares it after restarting or stopping another copy. The helper never reads or emits the browser entry credential.
+
+Run `node scripts/ui-review/folder-save-captures.mjs <empty directory> before` on the base and with `after` on the candidate. Build Admin and compile the extension for each input. The script uses fixture replies to capture folder-save, stale-selection and interrupted-read messages in the browser and editor. Use `corrections` to capture the changed index cards and Git exclusion Help.
+
+For the G4–G6 review, run `node scripts/ui-review/feedback-1104-captures.mjs <empty directory> before` on the base and run it with `after` on the candidate. Compile the extension first. The script drives the browser and compiled editor pages with fictional replies and writes light and dark PNGs of the preview, freshness, refresh, and Help screens.
+
+Run `node scripts/ui-review/rebuild-captures.mjs <empty directory> before` with the previously built Admin and extension. After building the candidate, run it with `after` to capture the folder status when a rebuild waits for its source or refuses missing storage. Browser and Management use equivalent fixture replies, in light and dark.

@@ -527,10 +527,7 @@ fn shell(roster: &mut Roster) {
                     if result.is_err() || bytes.len() as u64 > airk_host::native_command::MAX_CONFIG
                     {
                         roster.failed(path.display().to_string(),"shell profile exceeds bounded observation; markers/ownership remain unknown",false);
-                    } else if bytes
-                        .windows(b"# AIRK CLI PATH".len())
-                        .any(|part| part == b"# AIRK CLI PATH")
-                    {
+                    } else if has_unproved_shell_marker(&bytes) {
                         roster.add(path.display().to_string(),"unproven_preserved","AIRK shell marker observed; only the original shell receipt/exact block owner can authorize removal",false);
                     }
                 }
@@ -543,6 +540,16 @@ fn shell(roster: &mut Roster) {
             }
         }
     }
+}
+
+#[cfg(unix)]
+fn has_unproved_shell_marker(bytes: &[u8]) -> bool {
+    #[cfg(target_os = "macos")]
+    return super::mac_terminal::has_unproved_marker(bytes);
+    #[cfg(not(target_os = "macos"))]
+    bytes
+        .windows(b"# AIRK CLI PATH".len())
+        .any(|part| part == b"# AIRK CLI PATH")
 }
 
 fn native_os(roster: &mut Roster) {

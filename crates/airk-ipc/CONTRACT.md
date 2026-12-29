@@ -27,11 +27,21 @@ replaces the file whole with the same owner and access. A rotation keeps the
 number and never lowers it. No client, log, diagnostic report or error shows
 it. A writer that meets another writer waits for the lock within its limit.
 
-`tcp_peer` observes either end of the held loopback connection. An opener uses
-it to verify the listener account before sending a credential. Windows holds a
-process handle while repeating the socket lookup. Linux repeats the UID and
-inode observation from `/proc/net/tcp`. macOS repeats the libproc process, file
-descriptor and socket observation. Ambiguous or unavailable evidence fails closed.
+`tcp_peer::verify` makes one ownership check on a held IPv4 loopback
+connection. The socket under observation is the peer end. Windows compares
+the token SID and repeats the owning PID lookup while holding the same live
+process handle. Linux requires one matching row in each bounded read of
+`/proc/net/tcp`, with the effective UID and the same nonzero inode. macOS
+rechecks the same owning user, process, descriptor, endpoints, socket identity
+and generation even when several descriptors name the socket. A failed
+recheck cannot substitute another observation.
+
+The gateway uses one attempt per accepted connection. Only the Admin opener
+and the built-in MCP test use `verify_listener`. Connect can precede accept,
+so they may wait for evidence on the held stream in 10 ms intervals within
+their original deadline. A foreign account stops the wait immediately.
+Cancellation stops the MCP test. Both openers require a successful check
+before the first request byte on each connection.
 
 ## Extracted startup and shortcut observations
 
@@ -386,7 +396,9 @@ existing endpoint privacy check and the no-follow folder handles in
 `airk_process::directory`. Platform user-folder discovery and signature
 policy remain injected by callers; this module starts no process and opens no
 registry/catalog state. Only `Recorded::health` contacts the service. `Verified`, `Discovery`, `read` and `owned_bytes` are
-shared by the CLI and native installed-service entry point.
+shared by the CLI and native installed-service entry point. `read_owned` makes the
+same checks as `owned_bytes` and opens the file once. Its refusal has the same
+text and also keeps the system's error when the file is there and could not be read.
 
 `read_recorded` returns a `Recorded` installation for a command that only asks
 the running service. It makes every pointer and record check that `read` makes,
@@ -520,6 +532,21 @@ report. The usual response frame bound applies. This is a separate lookup
 from `IndexStatus` and `CatalogPolicyStatus`. The first owner membership
 page for a single group can carry the optional report within its existing
 page and frame bounds. See the [service contract](../airk-service/src/service_runtime/CONTRACT.md#missing-exclusions).
+
+Three optional fields of Decision 210 are absent when there is nothing to say, so
+their absence keeps the earlier bytes: `renamed` in `CatalogMissingExclusions`,
+`folder_tracking` beside `draft` in `CatalogSourceMutationDraft`, and
+`untracked_folders` beside `draft` in `CatalogSourceMutationDraft` and
+`CatalogIndexSetupDraft`. `folder_tracking` is `tracked`, `not_there` or
+`no_creation_time`, only for the exclusion of one folder. `untracked_folders` names
+the excluded folders whose look gave `no_creation_time`, in the order of the draft.
+A mutation has it only when it excludes more than one folder, and then as catalog
+locations. A setup has it for any number, as source path and path, because its
+index has no source folder IDs yet. It has at most as many entries as the draft has
+exclusions (128 and 64). None of them is part of the draft, the preview or a
+digest. The reply types refuse
+unknown fields, so a client of an earlier version cannot read a reply that has one
+of them. Service and clients of one installation always have the same version.
 
 ## Final-plan D04 endpoint presentation
 

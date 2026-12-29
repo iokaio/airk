@@ -16,6 +16,7 @@ use crate::{
     },
     install::{Discovery, Verified},
     repair::Review,
+    service::ServiceControl,
 };
 use airk_core::{
     identity::Incarnation,
@@ -169,7 +170,14 @@ pub(in crate::cli) fn run(cx: &mut Context, selection: Selection, command: Servi
                     observe(&selection).and_then(|native| reviewed_settings(&native, request))
                 })
             } else {
-                observe(&selection).and_then(|native| settings(&native, login, keep))
+                observe(&selection).and_then(|native| {
+                    after_restart_if_in_use(
+                        login,
+                        &native,
+                        |native| settings(native, login, keep),
+                        |refused| replaced(&selection, refused),
+                    )
+                })
             };
             finish(cx, "service settings", output, outcome)
         }
@@ -224,26 +232,67 @@ fn start(selection: &Selection, mode: StartMode) -> Outcome {
 /// Stop, and for a restart start again. Only a restart needs the installation
 /// when an explicit control directory names the service.
 fn stop(selection: &Selection, action: LifecycleAction) -> Outcome {
-    let restart = action == LifecycleAction::Restart;
-    let verified = if restart || selection.control.is_none() {
-        Some(installed_exact()?)
-    } else {
-        None
+    if action == LifecycleAction::Restart {
+        let restarted = restart(selection, None)?;
+        return running(&restarted.health, restarted.recreated);
+    }
+    let control = match &selection.control {
+        Some(control) => control.clone(),
+        None => PathBuf::from(&installed_exact()?.record.locations.state),
     };
-    let control = match (&selection.control, &verified) {
-        (Some(control), _) => control.clone(),
-        (None, Some(verified)) => PathBuf::from(&verified.record.locations.state),
-        (None, None) => return Err(super::internal("no control directory")),
-    };
+    let stopped = crate::lifecycle::stop(&control, VERSION, action)
+        .map_err(|line| uncertain(line.into(), CHECK))?;
+    stopped_answer(&stopped.accepted)
+}
+
+/// A finished restart.
+struct Restarted {
+    /// The installation whose program was started.
+    verified: Box<Verified>,
+    /// The instance that runs now.
+    service: ServiceControl,
+    health: ControlResponse,
+    recreated: String,
+}
+
+/// Stop the running service, or only `expected` when it is given, and start
+/// the installed one.
+fn restart(selection: &Selection, expected: Option<Incarnation>) -> Result<Restarted, CliFailure> {
+    let verified = installed_exact()?;
+    let control = selection
+        .control
+        .clone()
+        .unwrap_or_else(|| PathBuf::from(&verified.record.locations.state));
     let check = |line: ErrorLine| uncertain(line.into(), CHECK);
-    let stopped = crate::lifecycle::stop(&control, VERSION, action).map_err(check)?;
-    let Some(verified) = verified.filter(|_| restart) else {
-        return stopped_answer(&stopped.accepted);
-    };
+    let stopped =
+        crate::lifecycle::stop_instance(&control, VERSION, LifecycleAction::Restart, expected)
+            .map_err(check)?;
     let (health, recreated) =
         start_at(&verified, &control, StartMode::Explicit, selection).map_err(check)?;
-    restarted(&health, stopped.instance)?;
-    running(&health, recreated)
+    let instance = restarted(&health, stopped.instance)?;
+    Ok(Restarted {
+        verified,
+        service: ServiceControl::observed(control, instance),
+        health,
+        recreated,
+    })
+}
+
+/// Restart the instance `refused` and select the one that runs now. The
+/// command's own selection stays with the stopped instance. The new one is
+/// compared with the install record like any other, and every later request
+/// names it, so a further replacement is refused.
+fn replaced(selection: &Selection, refused: &ServiceControl) -> Result<ServiceControl, CliFailure> {
+    let restarted = restart(selection, refused.instance())?;
+    if selection.control.is_none() {
+        let ControlResponse::Health { observation } = &restarted.health else {
+            return Err(crate::service::refusal(&restarted.health).into());
+        };
+        crate::install::Recorded::from(*restarted.verified)
+            .bind(observation)
+            .ok_or_else(crate::service::record_mismatch)?;
+    }
+    Ok(restarted.service)
 }
 
 /// The answer of a finished stop. The portable launcher uses it too.
@@ -251,11 +300,12 @@ pub(in crate::cli) fn stopped_answer(accepted: &ControlResponse) -> Outcome {
     Answer::new(value(accepted)?, "The AIRK service has stopped.")
 }
 
-/// A restart succeeded only when another instance answers.
-fn restarted(health: &ControlResponse, stopped: Incarnation) -> Result<(), CliFailure> {
-    if matches!(health, ControlResponse::Health { observation } if observation.instance != stopped)
+/// A restart succeeded only when another instance answers. Its identity.
+fn restarted(health: &ControlResponse, stopped: Incarnation) -> Result<Incarnation, CliFailure> {
+    if let ControlResponse::Health { observation } = health
+        && observation.instance != stopped
     {
-        return Ok(());
+        return Ok(observation.instance);
     }
     Err(CliFailure::new(
         ExitClass::OutcomeUnknown,
@@ -491,6 +541,41 @@ fn startup_failure(response: &ControlResponse) -> CliFailure {
         error.error.message = message.into();
     }
     error
+}
+
+/// Removing the sign-in entry ends the instance that it started, so that
+/// instance refuses. A restart from here puts an instance in its place that
+/// can remove the entry, and the person needs one command. `restart` stops
+/// only the instance that refused and names the one that the retry asks.
+fn after_restart_if_in_use<N>(
+    login: Option<bool>,
+    running: &N,
+    change: impl Fn(&N) -> Outcome,
+    restart: impl FnOnce(&N) -> Result<N, CliFailure>,
+) -> Outcome {
+    match change(running) {
+        Err(refused) if login == Some(false) && refused.error.code == "login_startup_in_use" => {
+            let retried = restart(running).and_then(|started| change(&started));
+            match retried {
+                Ok(mut answer) => {
+                    answer.text = format!(
+                        "AIRK restarted once because it was started at sign-in.\n{}",
+                        answer.text
+                    );
+                    Ok(answer)
+                }
+                Err(mut failure) => {
+                    if failure.error.code == "service_instance_changed" {
+                        failure.error.message =
+                            "AIRK restarted while you were changing this setting. Run the command again."
+                                .into();
+                    }
+                    Err(failure)
+                }
+            }
+        }
+        outcome => outcome,
+    }
 }
 
 fn settings(native: &dyn Native, login: Option<bool>, keep: Option<bool>) -> Outcome {

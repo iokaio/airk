@@ -690,6 +690,16 @@ fn failure_response(error: &anyhow::Error, read_only: bool) -> ControlResponse {
     }) {
         return ControlResponse::Failure { code: code.into() };
     }
+    if error.is::<airk_catalog_control::reviewed_folders::ExcludedFolderChanged>() {
+        return ControlResponse::Failure {
+            code: airk_catalog_control::reviewed_folders::ExcludedFolderChanged::CODE.into(),
+        };
+    }
+    if error.is::<airk_catalog_control::reviewed_folders::ReviewExpired>() {
+        return ControlResponse::Failure {
+            code: airk_catalog_control::reviewed_folders::ReviewExpired::CODE.into(),
+        };
+    }
     if let Some(busy) = error.downcast_ref::<airk_core::catalog_source_change::SourceChangeBusy>() {
         return ControlResponse::SourceChangeBusy {
             code: "source_change_jobs_pending".into(),
@@ -835,6 +845,45 @@ fn refuse_stale_apply(
         .context(airk_catalog_control::catalog_coordinator::CatalogApplyRejectedNoEffects))
 }
 
+/// A new folder with exclusions is refused if they do not name the folders of
+/// its review.
+fn confirm_setup(
+    registry: &mut ServiceRegistry,
+    method: &ControlMethod,
+    catalog: Option<&CatalogRuntime>,
+) -> Result<()> {
+    let ControlMethod::CatalogIndexSetupApply { draft } = method else {
+        return Ok(());
+    };
+    draft.validate()?;
+    airk_catalog_control::reviewed_folders::confirm_setup(
+        registry,
+        catalog.map(|native| native.gate.reviewed_folders()),
+        &draft.request,
+    )
+}
+
+/// Keep which folders the exclusions of a new folder name in its review, and name
+/// those that AIRK cannot follow.
+fn reviewed_setup(
+    gate: Option<&airk_catalog_control::catalog_admission::NativeCatalogAdmission>,
+    mut response: ControlResponse,
+) -> ControlResponse {
+    if let ControlResponse::CatalogIndexSetupDraft {
+        draft,
+        untracked_folders,
+        ..
+    } = &mut response
+        && let Some(gate) = gate
+    {
+        match gate.reviewed_folders().review_setup(&draft.request) {
+            Ok(untracked) => *untracked_folders = untracked,
+            Err(error) => return failure_response(&error, true),
+        }
+    }
+    response
+}
+
 /// The native registry operation shared by all management request transports.
 fn registry_request(
     registry: &mut ServiceRegistry,
@@ -842,12 +891,14 @@ fn registry_request(
     method: ControlMethod,
     catalog: Option<&mut CatalogRuntime>,
 ) -> ControlResponse {
-    let routed =
-        airk_catalog_control::catalog_index_setup_control::execute(registry, root, &method)
-            .and_then(|setup| match setup {
-                Some(response) => Ok(Some(response)),
-                None => catalog_request(registry, root, &method, catalog),
-            });
+    let routed = confirm_setup(registry, &method, catalog.as_deref())
+        .and_then(|()| {
+            airk_catalog_control::catalog_index_setup_control::execute(registry, root, &method)
+        })
+        .and_then(|setup| match setup {
+            Some(response) => Ok(Some(response)),
+            None => catalog_request(registry, root, &method, catalog),
+        });
     let read_only = method.is_registry_observation();
     let operation = retirement_diagnostic_operation(&method);
     let result = match routed {
@@ -863,6 +914,17 @@ fn registry_request(
         }),
     };
     result.unwrap_or_else(|error| registry_error_response(root, operation, &error, read_only))
+}
+
+/// Keep which folder an exclusion names in this review. Its apply needs it.
+fn reviewed_folders(
+    catalog: Option<&CatalogRuntime>,
+    request: &airk_core::catalog_management::CatalogRequest,
+) -> Result<airk_catalog_control::reviewed_folders::FolderReview> {
+    catalog.map_or_else(
+        || Ok(Default::default()),
+        |native| native.gate.reviewed_folders().review(request),
+    )
 }
 
 fn catalog_request(
@@ -915,7 +977,12 @@ fn catalog_request(
                     airk_store::service::registry::REVIEW_AUDIT_SUSPEND_MS,
                 );
             }
-            Ok(Some(ControlResponse::CatalogSourceMutationDraft { draft }))
+            let folders = reviewed_folders(catalog.as_deref(), &draft.request)?;
+            Ok(Some(ControlResponse::CatalogSourceMutationDraft {
+                draft,
+                folder_tracking: folders.tracking,
+                untracked_folders: folders.untracked,
+            }))
         }
         // This decides only whether the index may be measured. The service
         // measures it afterwards, without the registry.
@@ -954,6 +1021,7 @@ fn catalog_request(
             let draft = airk_catalog_control::catalog_source_change_control::review_request(
                 registry, control, request, None,
             )?;
+            reviewed_folders(catalog.as_deref(), &draft.request)?;
             if let airk_core::catalog_management::CatalogOperation::ChangeIndexPolicy { id, .. }
             | airk_core::catalog_management::CatalogOperation::BeginIndexSourceChange {
                 id,
@@ -1646,8 +1714,13 @@ impl maintenance::RegistryOwner {
                                             under_look(registry, look.as_ref(), |registry| {
                                                 if snapshot {
                                                     registry.with_read_snapshot(|registry| {
-                                                        Ok(registry_request(
-                                                            registry, &ctx.root, method, None,
+                                                        Ok(reviewed_setup(
+                                                            catalog
+                                                                .as_ref()
+                                                                .map(|native| &native.gate),
+                                                            registry_request(
+                                                                registry, &ctx.root, method, None,
+                                                            ),
                                                         ))
                                                     })
                                                 } else {

@@ -37,17 +37,17 @@ We'll call the folder containing `trip.txt` **Trip** in AIRK. Make sure none of 
 
 ## Choose one download
 
-Download **1.10.3** from [AIRK downloads](https://airk.ioka.io/#downloads) or the [1.10.3 release](https://github.com/iokaio/airk/releases/tag/v1.10.3). Use the row for your computer. The VS Code
+Use the signed **1.10.4** candidate for your computer, or download 1.10.4 from [AIRK downloads](https://airk.ioka.io/#downloads) once it is published. Use the row for your computer. The VS Code
 package includes the service installer. You need just one file.
 
 | System | VS Code package | Service alone |
 | --- | --- | --- |
-| Windows x64 | `airk-1.10.3-win32-x64.vsix` | `airk-1.10.3-x86_64-pc-windows-msvc-installer.exe` |
-| Mac with Apple silicon | `airk-1.10.3-darwin-arm64.vsix` | `airk-1.10.3-aarch64-apple-darwin-installer.dmg` |
-| Mac with Intel | `airk-1.10.3-darwin-x64.vsix` | `airk-1.10.3-x86_64-apple-darwin-installer.dmg` |
-| Ubuntu x64 | `airk-1.10.3-linux-x64.vsix` | `airk-1.10.3-x86_64-unknown-linux-gnu-installer.tar.gz` |
+| Windows x64 | `airk-1.10.4-win32-x64.vsix` | `airk-1.10.4-x86_64-pc-windows-msvc-installer.exe` |
+| Mac with Apple silicon | `airk-1.10.4-darwin-arm64.vsix` | `airk-1.10.4-aarch64-apple-darwin-installer.dmg` |
+| Mac with Intel | `airk-1.10.4-darwin-x64.vsix` | `airk-1.10.4-x86_64-apple-darwin-installer.dmg` |
+| Ubuntu x64 | `airk-1.10.4-linux-x64.vsix` | `airk-1.10.4-x86_64-unknown-linux-gnu-installer.tar.gz` |
 
-If you already use AIRK, read the [upgrade notes](../releases/release-1.10.3.md#install-or-upgrade) first.
+If you already use AIRK, read the [upgrade notes](../releases/README.md) first.
 Both routes use the same installation for your account.
 
 ### Install in VS Code
@@ -56,7 +56,7 @@ Both routes use the same installation for your account.
    you're unsure about the project, use the three sample files in a new folder instead.
 2. In **Extensions**, choose **… → Install from VSIX…** and select your file. Alternatively, install
    [AIRK: Local Search for Coding Agents](https://marketplace.visualstudio.com/items?itemName=iokaio.airk)
-   from the Marketplace. Check that the extension version is 1.10.3.
+   from the Marketplace. Check that the extension version is 1.10.4.
 3. Open **AIRK Nav** in the Activity Bar and choose **Set up AIRK**. If you dismissed setup, press F1 and run
    **AIRK: Set Up or Repair AIRK**.
 4. Check the version and installation folder. Select **Choose shortcut**, keep `rk` or select
@@ -67,27 +67,26 @@ Both routes use the same installation for your account.
 
 ### Install the service alone
 
-You need a browser and a terminal. Use PowerShell on Windows or bash or zsh on macOS or Ubuntu. Run the
-installer as yourself.
+Use a browser and a terminal for the AIRK 1.10.4 exercises below. Run the installer as yourself.
 
 - **Windows** — Open the `.exe`. Review the program and data folders and shortcut, then finish setup. Leave
   **Open AIRK Management to add your first folder** selected to open Admin. Open a new PowerShell window.
-- **macOS** — Open the `.dmg` and double-click `Install AIRK.command`. Terminal asks for the program folder
-  and four storage folders. Press Enter at each to keep the location shown in brackets. Setup then prints
-  its plan and installs. Eject the disk image when it finishes.
+- **macOS** — Follow the [Mac installer checklist](macos-installer.md) for the signed disk image.
+  Open the image in Finder and double-click **Install AIRK**. Review Setup's plan and eject the image
+  when Setup finishes.
 - **Ubuntu** — Open a terminal in the download folder. Run these commands without `sudo`. Press Enter at
   each folder question to keep the location shown in brackets, then press Enter at `Continue? [Y/n]`.
 
   ```sh
-  tar -xzf airk-1.10.3-x86_64-unknown-linux-gnu-installer.tar.gz
-  cd airk-1.10.3-x86_64-unknown-linux-gnu-installer
+  tar -xzf airk-1.10.4-x86_64-unknown-linux-gnu-installer.tar.gz
+  cd airk-1.10.4-x86_64-unknown-linux-gnu-installer
   ./install.sh
   ```
 
 On Mac or Ubuntu, if setup prints an `export PATH=` line, run that line in the terminal you'll use. It
 applies to that session only.
 
-1. Run `airk service status`. Expect `Installation: complete` and `Service: running` with version 1.10.3. If
+1. Run `airk service status`. Expect `Installation: complete` and `Service: running` with version 1.10.4. If
    stopped, run `airk service start`.
 2. Run `airk open admin` if Admin hasn't opened. A fresh installation offers **Add your first folder**. Go
    to the [service cases](#service-cases).
@@ -223,8 +222,7 @@ manage folders and the service.
 3. Choose **Review folder → Approve and index** if the details are right. Select
    **Follow progress in Folders**. Run `airk index status --in Trip`.
 
-Expect Trip in **Folders** with a file count once indexing finishes. Did the terminal and page agree about
-its progress?
+Expect Trip in **Folders** with a file count once indexing finishes. With watching off, the terminal and Workbench give the age of the last completed check and say that watching is off.
 
 ### 2. Compare two views of your folder
 
@@ -243,8 +241,7 @@ look at first to understand the project?
    private note.
 3. Run `airk read trip.txt --lines 1:1 --in Trip`. Compare it with the preview and the saved file.
 
-The browser should explain why it can't open a local file. The location should identify `trip.txt` and the
-line should say the orchard opens at nine. Did you have enough information to find the passage?
+The browser should explain why it can't open a local file. **Copy location** should confirm the copy in the preview. If the clipboard is refused, the preview should show the selectable location. Check that the location identifies `trip.txt` and the line says the orchard opens at nine.
 
 ### 4. Compare a filter with an expression (Preview)
 
@@ -270,7 +267,7 @@ Expect `trail_pass_fee` and its caller, `pair_pass_fee`, in `fees.rs`. Did both 
 2. Run `airk search lantern --in Trip`. With watching off, the index may still have the earlier text.
 3. Run `airk index refresh --in Trip --wait`. Repeat the search, then try `lantern` in **Find**.
 
-Both searches should now find your new line. Was it clear when the refresh finished?
+The terminal should say `Trip: refresh finished.` and give the file count when it can confirm the publication. Both searches should find your new line. Repeat with **Refresh** in Workbench and **Refresh now** in Admin. Workbench shows **Refresh finished for Trip.** while it reloads the search. Admin shows **Refresh finished.** after that request's job succeeds.
 
 ### 7. Search just the notes
 

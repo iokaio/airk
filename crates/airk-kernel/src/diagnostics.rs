@@ -33,7 +33,21 @@ pub use airk_store::diagnostics::{
     INDEX_MAINTENANCE_ERROR_CODE, with_private_index_maintenance_log,
 };
 
+/// The fixed job code for a linked Git exclusion failure, without control data.
+pub fn git_reference_failure_code(error: &anyhow::Error) -> Option<&'static str> {
+    if let Some(cause) = error.downcast_ref::<airk_ingest::GitReferenceFailure>() {
+        return Some(cause.code());
+    }
+    error
+        .downcast_ref::<airk_ingest::native_name_boundary::NativeNameBoundaryUnavailable>()
+        .filter(|cause| cause.reason() == "ignore_control_git_reference")
+        .map(|_| "ignore_control_git_reference")
+}
+
 pub fn indexing_failure_code(error: &anyhow::Error) -> Option<String> {
+    if let Some(code) = git_reference_failure_code(error) {
+        return Some(code.into());
+    }
     let cause = airk_store::diagnostics::failure_code(error).or_else(|| {
         if error.is::<airk_store::blobs::MissingRetainedObject>() {
             return Some("retained_object_missing".into());
@@ -768,6 +782,49 @@ impl Kernel {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn broken_git_control_exposes_its_reason_without_its_locator() {
+        let error = anyhow::Error::new(
+            airk_ingest::native_name_boundary::NativeNameBoundaryUnavailable::new(
+                "ignore_control_git_reference",
+            ),
+        )
+        .context("private fixture locator")
+        .context(IndexFailureStage("scan_sources"));
+        assert_eq!(
+            indexing_failure_code(&error).as_deref(),
+            Some("ignore_control_git_reference")
+        );
+    }
+
+    #[test]
+    fn linked_git_job_reasons_preserve_the_private_cause() {
+        use airk_ingest::GitReferenceFailure;
+        for (reason, expected) in [
+            (GitReferenceFailure::Broken, "ignore_control_git_reference"),
+            (
+                GitReferenceFailure::Unsupported,
+                "ignore_control_git_layout",
+            ),
+            (
+                GitReferenceFailure::NameEquivalence,
+                "ignore_control_git_name_equivalence",
+            ),
+            (
+                GitReferenceFailure::Unreadable,
+                "ignore_control_git_unreadable",
+            ),
+        ] {
+            let error = anyhow::Error::new(std::io::Error::from_raw_os_error(32))
+                .context("private fixture locator")
+                .context(reason)
+                .context(IndexFailureStage("scan_sources"));
+            assert_eq!(indexing_failure_code(&error).as_deref(), Some(expected));
+            assert!(format!("{error:#}").contains("private fixture locator"));
+            assert!(error.is::<std::io::Error>());
+        }
+    }
 
     #[test]
     fn indexing_failure_codes_preserve_stage_and_safe_cause_only() {

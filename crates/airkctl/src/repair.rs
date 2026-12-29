@@ -82,6 +82,16 @@ impl Package {
         format!("airk-{version}-{target}-installer{}", self.suffix())
     }
 
+    fn by_hand(self, version: &str, target: &str) -> String {
+        let name = self.name(version, target);
+        let steps = match self {
+            Self::Windows => format!("run {name} and choose Repair"),
+            Self::Linux => format!("extract {name} and run ./install.sh in the extracted folder"),
+            Self::Macos => format!("open {name}, double-click Install AIRK and click Repair"),
+        };
+        format!("To repair it, {steps}. Download: {}", release_page(version))
+    }
+
     /// Every run asks for a result. An approved repair asks no questions and
     /// refuses any other action; otherwise the installer shows its own review.
     fn arguments(self, approved: bool, result: &str) -> Vec<String> {
@@ -202,7 +212,7 @@ fn changed_files(program: &Path, inventory: &PayloadInventory) -> Vec<String> {
     found
 }
 
-fn digest(path: &Path) -> anyhow::Result<(Sha256Digest, u64)> {
+pub(crate) fn digest(path: &Path) -> anyhow::Result<(Sha256Digest, u64)> {
     airk_ipc::private_record::require_regular_unlinked(path)?;
     let mut hash = Sha256::new();
     let bytes = std::io::copy(&mut std::fs::File::open(path)?, &mut hash)?;
@@ -237,6 +247,11 @@ pub fn start(
 /// The release page lists each file with its digest.
 pub(crate) fn release_page(version: &str) -> String {
     format!("https://github.com/iokaio/airk/releases/tag/v{version}")
+}
+
+/// How a person repairs the installed release with its own installer.
+pub(crate) fn by_hand(version: &str, target: &str) -> String {
+    Package::current().by_hand(version, target)
 }
 
 /// The review, and where the missing digest is.

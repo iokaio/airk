@@ -72,6 +72,10 @@ export async function relayRead(session: Pick<AirkctlSession, 'control'>, kind: 
             };
         }
     }
+    if (response.status === 'retry' && typeof response.code === 'string' && typeof response.retry_after_ms === 'number') {
+        note(response.code);
+        return { kind: 'refused', code: response.code, message: '', retryable: true, retryAfterMs: response.retry_after_ms };
+    }
     if (response.status === 'failure' && typeof response.code === 'string') { note(response.code); return failure(response.code, '', false); }
     return { kind: 'refused', code: typeof response.status === 'string' ? response.status : 'unreadable_reply', message: '', retryable: false };
 }

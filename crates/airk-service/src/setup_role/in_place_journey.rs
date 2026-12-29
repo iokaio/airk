@@ -24,6 +24,9 @@ use transaction::tests::{Fixture, RetainedFixture, fixture, seed_retained, write
 mod kept;
 mod setup_temporaries;
 
+mod compiled_settings;
+mod settings_review;
+
 const CHILD_ROOT: &str = "AIRK_TEST_IN_PLACE_INTERRUPTED_ROOT";
 const INTERRUPTED: i32 = 91;
 
@@ -42,6 +45,9 @@ struct FixturePlatform {
     reinstall_time: Cell<u64>,
     session_wait: RefCell<Option<SessionWaitProbe>>,
     interrupt_after: Cell<Option<&'static str>>,
+    exit_after_interruption: Cell<bool>,
+    settings_hook: RefCell<Option<(&'static str, SettingsHook)>>,
+    settings_capacity: Cell<Option<u64>>,
     /// The folder that stands in for Local AppData in a default placement.
     account: RefCell<Option<PathBuf>>,
     /// Simulated HKCU Windows uninstall entry and optional path probe override.
@@ -50,6 +56,8 @@ struct FixturePlatform {
         Option<inno::registration::PathProbe>,
     )>,
 }
+
+type SettingsHook = Box<dyn FnOnce() -> Result<()>>;
 
 struct SessionWaitProbe {
     needs_notice: bool,
@@ -72,22 +80,24 @@ impl Drop for FixtureScope {
 }
 
 pub(super) fn scoped_platform(fixture: &Fixture, image: PathBuf) -> FixtureScope {
+    scoped_pointer(
+        &fixture.pointer,
+        fixture.original.record.signing.clone(),
+        image,
+    )
+}
+
+fn scoped_pointer(pointer: &Path, signing: Signing, image: PathBuf) -> FixtureScope {
     PLATFORM.with_borrow_mut(|selected| {
         assert!(selected.is_none());
         *selected = Some(FixturePlatform {
-            pointer: fixture.pointer.clone(),
-            root: fixture
-                .pointer
-                .parent()
-                .unwrap()
-                .parent()
-                .unwrap()
-                .to_path_buf(),
+            pointer: pointer.to_path_buf(),
+            root: pointer.parent().unwrap().parent().unwrap().to_path_buf(),
             image: RefCell::new(image),
             version: Cell::new(VERSION),
             protocol: Cell::new(airk_core::service::PROTOCOL_VERSION),
             host: Cell::new(Host::Windows),
-            signing: fixture.original.record.signing.clone(),
+            signing,
             starts: Cell::new(0),
             refuse_start: Cell::new(false),
             login_registration: RefCell::new(None),
@@ -95,6 +105,9 @@ pub(super) fn scoped_platform(fixture: &Fixture, image: PathBuf) -> FixtureScope
             reinstall_time: Cell::new(clock()),
             session_wait: RefCell::new(None),
             interrupt_after: Cell::new(None),
+            exit_after_interruption: Cell::new(false),
+            settings_hook: RefCell::new(None),
+            settings_capacity: Cell::new(None),
             account: RefCell::new(None),
             uninstall_registration: RefCell::new((None, None)),
         });
@@ -189,6 +202,9 @@ pub(super) fn interrupt_after(boundary: &str) -> Result<()> {
         platform.as_ref().is_some_and(|fixture| {
             if fixture.interrupt_after.get() == Some(boundary) {
                 fixture.interrupt_after.set(None);
+                if fixture.exit_after_interruption.get() {
+                    std::process::exit(INTERRUPTED);
+                }
                 true
             } else {
                 false
@@ -197,6 +213,26 @@ pub(super) fn interrupt_after(boundary: &str) -> Result<()> {
     });
     ensure!(!interrupted, "fixture interrupted after {boundary}");
     Ok(())
+}
+
+pub(super) fn settings_checkpoint(point: &str) -> Result<()> {
+    let hook = PLATFORM.with_borrow(|platform| {
+        let fixture = platform.as_ref()?;
+        let mut hook = fixture.settings_hook.borrow_mut();
+        if hook
+            .as_ref()
+            .is_some_and(|(selected, _)| *selected == point)
+        {
+            hook.take().map(|(_, action)| action)
+        } else {
+            None
+        }
+    });
+    hook.map_or(Ok(()), |action| action())
+}
+
+pub(super) fn settings_capacity() -> Option<u64> {
+    PLATFORM.with_borrow(|platform| platform.as_ref()?.settings_capacity.get())
 }
 
 pub(super) fn own_image() -> Option<PathBuf> {
@@ -723,6 +759,7 @@ impl Journey {
                 mode,
                 wrapper_script: None,
                 wrapper_silent: true,
+                confirm_settings_reset: false,
                 cli_alias: None,
                 cli_alias_search_path: None,
                 managed_placement: None,
@@ -990,6 +1027,7 @@ async fn replace_running_source(source: Source) -> Result<()> {
                 mode,
                 wrapper_script: None,
                 wrapper_silent: true,
+                confirm_settings_reset: false,
                 cli_alias: None,
                 cli_alias_search_path: None,
                 managed_placement: None,
@@ -2383,6 +2421,7 @@ fn managed_fixture_request(operation: PathBuf, mode: SetupMode) -> SetupRequest 
         mode,
         wrapper_script: None,
         wrapper_silent: true,
+        confirm_settings_reset: false,
         cli_alias: None,
         cli_alias_search_path: None,
         managed_placement: None,
@@ -3276,6 +3315,7 @@ impl ReinstallJourney {
                 mode,
                 wrapper_script: None,
                 wrapper_silent: true,
+                confirm_settings_reset: false,
                 cli_alias: None,
                 cli_alias_search_path: None,
                 managed_placement: None,
@@ -4022,6 +4062,7 @@ fn finish_with_fixture_inno(journey: &ReinstallJourney) -> Result<()> {
             mode: SetupMode::FinishInnoRemoval,
             wrapper_script: None,
             wrapper_silent: true,
+            confirm_settings_reset: false,
             cli_alias: None,
             cli_alias_search_path: None,
             managed_placement: None,
@@ -4592,6 +4633,145 @@ async fn inno_purge_reinstall_clears_settled_leftovers_and_refuses_unverified_fi
         files::read_receipt(Path::new(&remove.locations.state), &remove.operation_id)?
             .is_some_and(|receipt| receipt.reached(SetupPhase::DataPurged))
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn g9_matching_inno_request_carries_the_shortcut_through_completion() -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    let mut install = journey.operation(0xb7, OperationKind::Install);
+    install.options.skip_path_alias_check = false;
+    let original = journey
+        .legacy_removal_folder(&install)?
+        .join("operation-request.json");
+    let mut prepare = managed_fixture_request(original.clone(), SetupMode::Prepare);
+    prepare.cli_alias = Some(CliAliasSelection::Named("rkprobe".into()));
+    prepare.cli_alias_search_path = Some(String::new());
+    run_with(prepare, clock).await?;
+    let hash = files::digest_bytes(&canonical(&install));
+    assert_eq!(
+        shortcuts::load_intent(&original, hash)?
+            .unwrap()
+            .alias
+            .as_deref(),
+        Some("rkprobe")
+    );
+
+    let mut preview = install.clone();
+    preview.operation_id = Incarnation::from_bytes([0xb8; 16]);
+    let request = journey.request.with_file_name("operation-preview.json");
+    write(&request, &canonical(&preview))?;
+    run_with(
+        managed_fixture_request(
+            request.clone(),
+            SetupMode::RecoveryField(RecoveryField::MatchingInnoRequest),
+        ),
+        clock,
+    )
+    .await?;
+    let continued = PathBuf::from(fs::read_to_string(
+        request.with_file_name("recovery-matching-inno-request.txt"),
+    )?);
+    assert_ne!(original, continued);
+    assert_eq!(fs::read(&continued)?, fs::read(&original)?);
+    place_fixture_payload(&install, &continued)?;
+    let program = Path::new(&install.locations.program);
+    write(&program.join("unins000.exe"), b"fixture uninstaller")?;
+    write(&program.join("unins000.dat"), b"fixture uninstall log")?;
+    run_with(
+        managed_fixture_request(continued, SetupMode::Complete),
+        clock,
+    )
+    .await?;
+    let target = program.join("bin/airk.exe");
+    assert_eq!(
+        fs::read(program.join("bin/rkprobe.cmd"))?,
+        shortcuts::launcher(&target)?
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn inno_back_and_install_accepts_same_or_changed_shortcut_after_refused_prepare() -> Result<()>
+{
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+
+    for choice_changes in [false, true] {
+        let journey = ReinstallJourney::new()?;
+        journey
+            .install(&journey.operation(35, OperationKind::Install))
+            .await?;
+        let removal = journey.purge(36).await?;
+        journey.remove_tracked_files()?;
+        journey.legacy_removal_folder(&removal)?;
+        let mut incoming = journey.operation(37, OperationKind::Install);
+        incoming.options.skip_path_alias_check = false;
+        let bytes = canonical(&incoming);
+        write(&journey.request, &bytes)?;
+        let locked = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(journey.program().join("bin"))?;
+
+        let prepare = |choice: CliAliasSelection| {
+            let path = matches!(choice, CliAliasSelection::Named(_)).then(String::new);
+            run_with(
+                SetupRequest {
+                    operation: journey.request.clone(),
+                    mode: SetupMode::Prepare,
+                    wrapper_script: None,
+                    wrapper_silent: false,
+                    confirm_settings_reset: false,
+                    cli_alias: Some(choice),
+                    cli_alias_search_path: path,
+                    managed_placement: None,
+                    wait_until: None,
+                },
+                || PLATFORM.with_borrow(|p| p.as_ref().unwrap().reinstall_time.get()),
+            )
+        };
+        let name = CliAliasSelection::Named("rkprobe".into());
+        let error = prepare(name.clone()).await.unwrap_err();
+        assert!(
+            format!("{error:#}").contains("the retired program folder could not be cleared"),
+            "{error:#}"
+        );
+        let digest = files::digest_bytes(&bytes);
+        assert_eq!(
+            shortcuts::load_intent(&journey.request, digest)?
+                .unwrap()
+                .alias
+                .as_deref(),
+            Some("rkprobe")
+        );
+        assert_eq!(fs::read(&journey.request)?, bytes);
+        drop(locked);
+
+        // The same operation reaches admission after the blocking handle closes.
+        let choice = if choice_changes {
+            CliAliasSelection::None
+        } else {
+            name.clone()
+        };
+        prepare(choice).await?;
+        let intent = shortcuts::load_intent(&journey.request, digest)?.unwrap();
+        assert_eq!(
+            intent.alias.as_deref(),
+            (!choice_changes).then_some("rkprobe")
+        );
+        assert_eq!(fs::read(&journey.request)?, bytes);
+        assert!(
+            prepare(name)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("original admitted setup intent")
+        );
+    }
     Ok(())
 }
 
@@ -5782,6 +5962,7 @@ async fn fresh_unix_prepare_requires_the_inherited_wrapper_lease() -> Result<()>
             mode: SetupMode::Prepare,
             wrapper_script: None,
             wrapper_silent: true,
+            confirm_settings_reset: false,
             cli_alias: None,
             cli_alias_search_path: None,
             managed_placement: None,
@@ -5921,6 +6102,7 @@ async fn run_unix_request(operation: PathBuf, mode: SetupMode) -> Result<()> {
             mode,
             wrapper_script: None,
             wrapper_silent: true,
+            confirm_settings_reset: false,
             cli_alias: None,
             cli_alias_search_path: None,
             managed_placement: None,
@@ -6443,6 +6625,7 @@ async fn check_retained_unix_plan(prepared: bool) -> Result<()> {
                 mode: SetupMode::Plan,
                 wrapper_script: None,
                 wrapper_silent: false,
+                confirm_settings_reset: false,
                 cli_alias: None,
                 cli_alias_search_path: None,
                 managed_placement: None,
@@ -6496,6 +6679,7 @@ async fn check_retained_unix_plan(prepared: bool) -> Result<()> {
             mode: SetupMode::Plan,
             wrapper_script: None,
             wrapper_silent: false,
+            confirm_settings_reset: false,
             cli_alias: None,
             cli_alias_search_path: None,
             managed_placement: None,
@@ -6583,7 +6767,7 @@ fn unix_install_plan_explains_how_to_keep_existing_installation() -> Result<()> 
         installed.executables.airkctl.path = executable.into();
         installed.installed_by.installer = installer;
         let refusal = setup
-            .placement_kind(&mut Vec::new(), true)
+            .placement_kind(&mut Vec::new(), true, false)
             .unwrap_err()
             .to_string();
         assert!(refusal.contains("AIRK Service 1.9.1"));
@@ -6610,7 +6794,7 @@ fn unix_install_plan_explains_how_to_keep_existing_installation() -> Result<()> 
         "/home/arya/another-cache".into(),
     );
     let refusal = setup
-        .placement_kind(&mut Vec::new(), true)
+        .placement_kind(&mut Vec::new(), true, false)
         .unwrap_err()
         .to_string();
     assert!(
@@ -6623,7 +6807,7 @@ fn unix_install_plan_explains_how_to_keep_existing_installation() -> Result<()> 
     let installed = &mut setup.existing.as_mut().unwrap().record;
     installed.schema = "airk-install-record/1".into();
     let refusal = setup
-        .placement_kind(&mut Vec::new(), true)
+        .placement_kind(&mut Vec::new(), true, false)
         .unwrap_err()
         .to_string();
     assert!(
@@ -6899,8 +7083,8 @@ async fn setup_starting_state_table() -> Result<()> {
         ),
         (
             "storage damaged",
-            "refuse",
-            "restore the damaged publication",
+            "continue",
+            "prepare and report the unreadable index",
         ),
     ] {
         check_index_starting_state(starting_state, disposition)
@@ -8460,6 +8644,110 @@ async fn check_newer_installer_after_failed_start() -> Result<()> {
     journey.finish().await
 }
 
+#[tokio::test]
+async fn setup_names_a_missing_index_added_with_the_current_defaults_without_queueing_it()
+-> Result<()> {
+    use airk_catalog_control::catalog_index_setup_control::execute;
+    use airk_core::catalog_setup::IndexSetupSelection;
+    use airk_core::service::{ControlMethod, ControlResponse, RequestKey};
+    use airk_store::service::registry::ServiceRegistry;
+
+    let journey = Journey::new(VERSION, OperationKind::Repair, &[], &[])?;
+    let state = Path::new(&journey.operation.locations.state);
+    let base = journey.fixture.pointer.parent().unwrap().parent().unwrap();
+    let data = base.join("current-add-data");
+    let source = base.join("current-add-source");
+    fs::create_dir(&source)?;
+    fs::write(source.join("notes.txt"), b"quartz lighthouse")?;
+
+    let mut registry = if state.join("service-1.4.sqlite3").try_exists()? {
+        let namespace = ServiceRegistry::open_saved(state)?.incarnation()?;
+        ServiceRegistry::open(state, namespace)?
+    } else {
+        airk_host::catalog_test_fixture::authority_one(state, Incarnation::from_bytes([0x7a; 16]))?
+    };
+    let (namespace, epoch) = registry.saved_request_epoch()?;
+    let selection = IndexSetupSelection {
+        key: RequestKey {
+            namespace,
+            epoch,
+            nonce: Incarnation::from_bytes([0x7b; 16]),
+        },
+        expected_catalog_revision: registry
+            .catalog_state()?
+            .context("fixture catalog")?
+            .revision,
+        name: "Notes".into(),
+        primary_root: source.to_string_lossy().into_owned(),
+        data_root: data.to_string_lossy().into_owned(),
+        collection: "current-notes".into(),
+        additional_roots: vec![],
+        setup_watch: false,
+        exclusions: vec![],
+        generated_files: None,
+    };
+    let Some(ControlResponse::CatalogIndexSetupDraft { draft, .. }) = execute(
+        &mut registry,
+        state,
+        &ControlMethod::CatalogIndexSetupDraft { selection },
+    )?
+    else {
+        anyhow::bail!("expected the Add folder review");
+    };
+    let Some(ControlResponse::CatalogIndexSetupApplied { receipt }) = execute(
+        &mut registry,
+        state,
+        &ControlMethod::CatalogIndexSetupApply { draft },
+    )?
+    else {
+        anyhow::bail!("expected the approved Add folder receipt");
+    };
+    let project = receipt.request.registration;
+    let (namespace, epoch) = registry.saved_request_epoch()?;
+    let first = registry.enqueue(
+        project.binding,
+        Incarnation::from_bytes([0x7c; 16]),
+        &RequestKey {
+            namespace,
+            epoch,
+            nonce: Incarnation::from_bytes([0x7d; 16]),
+        },
+        airk_core::service::JobKind::Index,
+    )?;
+    let worker = super::kept::rebuild_tests::start(state, &mut registry)?;
+    super::kept::rebuild_tests::succeeded(&registry, first).await?;
+    drop(worker);
+    let previous = registry
+        .inspection(project.binding)?
+        .context("Add folder publication")?;
+    assert!(previous.snapshot.publication.is_some());
+
+    let collection = data.join("collections-1.4").join(&project.collection);
+    let removed = base.join("stored-index-offline");
+    fs::rename(&collection, &removed)?;
+    let advice = "AIRK cannot rebuild the index of \"Notes\" because its stored index folder is missing. After Setup, open AIRK Management, remove the folder, then add it again with a new name.";
+    journey.run(SetupMode::Plan).await?;
+    let plan = fs::read_to_string(journey.request.with_file_name("plan.txt"))?;
+    assert!(plan.contains(advice), "{plan}");
+    assert!(!plan.contains(super::kept::REBUILD_REQUEST), "{plan}");
+    journey.prepare("repair").await?;
+    journey.place()?;
+    journey.run(SetupMode::Complete).await?;
+    let receipt = journey.receipt()?;
+    assert!(receipt.failure.is_none());
+    assert!(
+        super::kept::repair_rebuild_completed_text(&receipt, "\r\n")
+            .1
+            .contains(advice)
+    );
+    let finish = fs::read_to_string(journey.request.with_file_name("leftovers-summary.txt"))?;
+    assert!(finish.starts_with(advice), "{finish}");
+    assert!(queued_rebuild_jobs(state, project.binding)?.is_empty());
+    assert!(!collection.try_exists()?);
+    assert!(removed.is_dir());
+    Ok(())
+}
+
 async fn check_index_starting_state(starting_state: &str, disposition: &str) -> Result<()> {
     let journey = Journey::new("1.8.216", OperationKind::Upgrade, &[], &[])?;
     let storage = Path::new(&journey.operation.locations.data).join("collections-1.4/munarium");
@@ -8470,18 +8758,19 @@ async fn check_index_starting_state(starting_state: &str, disposition: &str) -> 
     }
     journey.run(SetupMode::Plan).await?;
     check_starting_state_plan(&journey.request, disposition, "munarium")?;
-    let prepared = journey.run(SetupMode::Prepare).await;
+    journey.run(SetupMode::Prepare).await?;
+    let receipt = journey.receipt()?;
     if starting_state == "storage absent" {
-        prepared?;
-        let receipt = journey.receipt()?;
-        assert!(
-            receipt.leftovers.iter().any(|item| item.item == "munarium"
-                && item.reason.contains("index storage is unavailable"))
-        );
+        assert!(receipt.leftovers.iter().any(|item| item.item == "munarium"
+            && item.reason == super::kept::INDEX_STORAGE_CANNOT_REBUILD));
         assert!(storage.with_extension("offline").is_dir());
     } else {
-        let error = prepared.err().context("damaged storage was admitted")?;
-        assert!(format!("{error:#}").contains("munarium"));
+        assert!(receipt.leftovers.iter().any(|item| {
+            item.item == "munarium"
+                && item.reason.starts_with("index at ")
+                && item.reason.ends_with(" is unreadable")
+        }));
+        assert!(!storage.join("active.json").try_exists()?);
         assert_eq!(
             files::read_installation()?
                 .context("installed fixture")?
@@ -8714,6 +9003,7 @@ async fn run_inno_test_request(operation: PathBuf, mode: SetupMode) -> Result<()
             mode,
             wrapper_script: None,
             wrapper_silent: true,
+            confirm_settings_reset: false,
             cli_alias: None,
             cli_alias_search_path: None,
             managed_placement: None,
@@ -9237,8 +9527,44 @@ fn register_real_indexed_folder(
     file_name: &str,
     content: &[u8],
 ) -> Result<(airk_core::service::ProjectRegistration, PathBuf)> {
+    let registration = register_folder(
+        control,
+        data_root,
+        source_root,
+        collection,
+        file_name,
+        content,
+    )?;
+    let canonical_data = data_root.canonicalize()?;
+    let kernel = airk_kernel::Kernel::open_service_collection(
+        &source_root.canonicalize()?,
+        Some(canonical_data.clone()),
+        collection,
+    )?;
+    kernel.index_service_sources()?;
+    drop(kernel);
+    let col_dir = canonical_data.join("collections-1.4").join(collection);
+    let mut db_path = None;
+    for entry in fs::read_dir(col_dir.join("incarnations"))? {
+        let candidate = entry?.path().join(airk_store::index::DATABASE_FILE);
+        if candidate.is_file() {
+            db_path = Some(candidate);
+            break;
+        }
+    }
+    let db_path = db_path.context("indexed database missing")?;
+    Ok((registration, db_path))
+}
+
+fn register_folder(
+    control: &Path,
+    data_root: &Path,
+    source_root: &Path,
+    collection: &str,
+    file_name: &str,
+    content: &[u8],
+) -> Result<airk_core::service::ProjectRegistration> {
     use airk_core::service::ProjectRegistration;
-    use airk_kernel::Kernel;
     use airk_store::service::{
         ServiceLease, data_scope,
         registry::{ServiceRegistry, catalog::genesis::CatalogGenesis},
@@ -9300,25 +9626,59 @@ fn register_real_indexed_folder(
         "INSERT INTO index_sources(id,index_id,canonical_path,owner,enabled) VALUES(?1,?2,?3,1,1)",
         rusqlite::params![&source_id, &index_id, &registration.root],
     )?;
-    drop(db);
-    let kernel = Kernel::open_service_collection(
-        &canonical_source,
-        Some(canonical_data.clone()),
-        collection,
+    Ok(registration)
+}
+
+/// Give the historical fixture the saved inspection produced by a real scan.
+fn record_fixture_index_inspection(
+    control: &Path,
+    registration: &airk_core::service::ProjectRegistration,
+) -> Result<()> {
+    use airk_core::service::{JobKind, JobOutcome, WorkerIdentity};
+    use airk_kernel::{Kernel, service_broker::new_instance_id};
+    use airk_store::service::{ProjectLease, registry::ServiceRegistry};
+
+    let namespace = ServiceRegistry::open_saved(control)?.incarnation()?;
+    let mut registry = ServiceRegistry::open(control, namespace)?;
+    let mut lease = ProjectLease::acquire(control, registration.binding)?;
+    let epoch = registry.admit_worker(&mut lease)?;
+    let inspect = registry.enqueue_internal(
+        registration.binding,
+        namespace,
+        JobKind::Inspect,
+        new_instance_id()?,
     )?;
-    kernel.index_service_sources()?;
-    drop(kernel);
-    let col_dir = canonical_data.join("collections-1.4").join(collection);
-    let mut db_path = None;
-    for entry in fs::read_dir(col_dir.join("incarnations"))? {
-        let candidate = entry?.path().join(airk_store::index::DATABASE_FILE);
-        if candidate.is_file() {
-            db_path = Some(candidate);
-            break;
-        }
-    }
-    let db_path = db_path.context("indexed database missing")?;
-    Ok((registration, db_path))
+    let job = registry
+        .claim_job(&lease)?
+        .context("fixture inspection was not claimed")?;
+    assert_eq!(job.id, inspect.id);
+    let snapshot = Kernel::open_service_collection_for_diagnostics(
+        Path::new(&registration.root),
+        Some(PathBuf::from(&registration.data_root)),
+        &registration.collection,
+    )?
+    .with_expected_source_policy(None)?
+    .inspect_service(registration.binding)?;
+    registry.record_inspection(
+        &lease,
+        WorkerIdentity {
+            project: registration.binding,
+            service: namespace,
+            worker: new_instance_id()?,
+            fencing_generation: epoch,
+        },
+        job.id,
+        clock(),
+        &snapshot,
+    )?;
+    registry.complete_job(
+        &lease,
+        job.id,
+        JobOutcome::Succeeded {
+            revision: snapshot.publication,
+        },
+    )?;
+    Ok(())
 }
 
 fn queued_rebuild_jobs(
@@ -9570,7 +9930,7 @@ async fn orphaned_current_pointer_row5_all_storage_states() -> Result<()> {
         let state = PathBuf::from(&original.record.locations.state);
         let data = PathBuf::from(&original.record.locations.data);
         let source = account.join("src-row5");
-        let (_reg, db_path) = register_real_indexed_folder(
+        let (reg, db_path) = register_real_indexed_folder(
             &state,
             &data,
             &source,
@@ -9579,6 +9939,9 @@ async fn orphaned_current_pointer_row5_all_storage_states() -> Result<()> {
             b"row5 preserved lantern evidence\n",
         )
         .context("row5 register_real_indexed_folder")?;
+        if !keep_data {
+            record_fixture_index_inspection(&state, &reg)?;
+        }
         // Delete program, active-setup.json, setup-history.
         fs::remove_dir_all(&original.record.locations.program)?;
         let _ = fs::remove_file(base.pointer.with_file_name("active-setup.json"));
@@ -9903,6 +10266,7 @@ async fn deleted_data_folder_offers_repair_names_missing_indexes_and_rebuilds_to
         "guide.txt",
         b"row8 deleted data rebuild beacon\n",
     )?;
+    record_fixture_index_inspection(&state, &reg)?;
     // Delete the entire <data> folder.
     fs::remove_dir_all(&data)?;
     assert!(!data.exists());
@@ -9915,6 +10279,7 @@ async fn deleted_data_folder_offers_repair_names_missing_indexes_and_rebuilds_to
                 mode: SetupMode::Plan,
                 wrapper_script: None,
                 wrapper_silent: silent,
+                confirm_settings_reset: false,
                 cli_alias: None,
                 cli_alias_search_path: None,
                 managed_placement: None,
@@ -10014,6 +10379,7 @@ async fn corrupt_index_is_named_and_rebuilt_to_searchable_while_healthy_sibling_
                 mode: SetupMode::Plan,
                 wrapper_script: None,
                 wrapper_silent: silent,
+                confirm_settings_reset: false,
                 cli_alias: None,
                 cli_alias_search_path: None,
                 managed_placement: None,
@@ -10138,6 +10504,7 @@ async fn more_than_twenty_missing_indexes_summarize_in_plan_and_queue_all_and_pe
             "f.txt",
             b"many index content\n",
         )?;
+        record_fixture_index_inspection(&state, &reg)?;
         fs::remove_dir_all(data.join("collections-1.4").join(&reg.collection))?;
         bindings.push((name, reg.binding));
     }
@@ -10799,16 +11166,19 @@ async fn rebuild_sentence_truthful_before_queue_on_refusal_and_on_resume_after_d
         b"rebuild ok\n",
     )?;
     fs::write(&db_ok, b"corrupt sqlite bytes")?;
-    // Seeded "munarium" index lacks canonical source authority, so registry.enqueue refuses it
-    // when its collection folder is removed!
+    // Seeded "munarium" lacks proof of the saved settings when its stored index is missing.
     fs::remove_dir_all(data.join("collections-1.4").join("munarium"))?;
+    kept::failed_first_pass(&journey.original.record.locations, "p5-first")?;
+    let never = "AIRK has not indexed this folder yet: \"p5-first\". Open it in AIRK Management to see why.";
 
     // 1. Plan (review page) may say what Setup is going to do.
     journey.run(SetupMode::Plan).await?;
     let plan_txt = fs::read_to_string(journey.request.with_file_name("plan.txt"))?;
     assert!(
-        plan_txt.contains("p5-ok") && plan_txt.contains("munarium"),
-        "review page must name both indexes: {plan_txt}"
+        plan_txt.contains("Setup will request a rebuild for these indexes. Indexes: \"p5-ok\".")
+            && plan_txt.contains("AIRK cannot rebuild the index of \"munarium\"")
+            && plan_txt.contains(never),
+        "review page must report each folder's own outcome: {plan_txt}"
     );
 
     // 2. Prepare runs through Drain (before queue runs): saved receipt MUST NOT claim a rebuild!
@@ -10830,7 +11200,7 @@ async fn rebuild_sentence_truthful_before_queue_on_refusal_and_on_resume_after_d
     journey.run(SetupMode::Report { failed: false }).await?;
     let final_receipt = journey.receipt()?;
 
-    // For refused "munarium": refusal recorded, ZERO "AIRK queued it for rebuilding" or "will be rebuilt"!
+    // Missing "munarium" is reported without queuing a rebuild.
     let munarium_items: Vec<_> = final_receipt
         .leftovers
         .iter()
@@ -10839,8 +11209,8 @@ async fn rebuild_sentence_truthful_before_queue_on_refusal_and_on_resume_after_d
     assert!(
         munarium_items
             .iter()
-            .any(|item| item.reason.contains("AIRK could not queue the new index")),
-        "refused index must record queue refusal: {munarium_items:?}"
+            .any(|item| item.reason == super::kept::INDEX_STORAGE_CANNOT_REBUILD),
+        "unproved missing index must record the missing-storage outcome: {munarium_items:?}"
     );
     for item in &munarium_items {
         assert!(
@@ -10863,6 +11233,15 @@ async fn rebuild_sentence_truthful_before_queue_on_refusal_and_on_resume_after_d
         "queued index must record rebuild acceptance: {ok_items:?}"
     );
     assert_eq!(queued_rebuild_jobs(&state, reg_ok.binding)?.len(), 1);
+    let first = final_receipt
+        .leftovers
+        .iter()
+        .filter(|item| item.item == "p5-first")
+        .collect::<Vec<_>>();
+    assert!(
+        matches!(first.as_slice(), [item] if item.reason == super::kept::NEVER_INDEXED),
+        "{first:?}"
+    );
 
     // Completed installer-result.json summary truthfully reports both queued and refused
     // and never claims "Your indexes and saved service settings were kept."!
@@ -10875,10 +11254,23 @@ async fn rebuild_sentence_truthful_before_queue_on_refusal_and_on_resume_after_d
             && !summary.contains("Your indexes and saved service settings were kept.")
             && summary.contains("AIRK queued these indexes for rebuilding")
             && summary.contains("p5-ok")
-            && summary.contains("AIRK could not queue a rebuild for these indexes")
-            && summary.contains("munarium"),
+            && summary.contains(never)
+            && summary.contains("AIRK cannot rebuild the index of \"munarium\" because its stored index folder is missing."),
         "installer result summary must report both queued and refused rebuilds truthfully: {summary}"
     );
+    let finish_notice =
+        fs::read_to_string(journey.request.with_file_name("leftovers-summary.txt"))?;
+    let mut finish = finish_notice.lines();
+    assert!(finish.next().is_some_and(|line| line.starts_with(
+        "AIRK cannot rebuild the index of \"munarium\" because its stored index folder is missing."
+    )));
+    assert_eq!(
+        finish.next(),
+        Some(
+            "AIRK queued these indexes for rebuilding. Check their status in AIRK Management. Indexes: \"p5-ok\"."
+        )
+    );
+    assert_eq!(finish.next(), Some(never));
     // RecoveryField::KeepsIndexes must report reindex_refused (not "true") for this repair!
     run_inno_test_request(
         journey.request.clone(),
@@ -11124,8 +11516,530 @@ async fn repair_truthful_completion_text_and_keeps_indexes_for_deleted_db_delete
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn stripped_state_database_guard_refuses_bound_data_and_allows_fresh_uninitialized_install()
--> Result<()> {
+async fn g11_damaged_settings_repair_resumes_after_admission_and_admits_new_indexes() -> Result<()>
+{
+    const CHILD: &str = "AIRK_G11_ADMISSION_CHILD";
+    if let Some(path) = std::env::var_os(CHILD) {
+        let request = PathBuf::from(path).canonicalize()?;
+        let temporary = std::env::temp_dir().canonicalize()?;
+        ensure!(
+            request.starts_with(temporary),
+            "fixture request is outside temporary storage"
+        );
+        let folder = request.parent().context("fixture request folder missing")?;
+        let root = folder.parent().context("fixture root missing")?;
+        ensure!(
+            root.file_name()
+                .is_some_and(|name| name == "private-installation"),
+            "fixture root differs"
+        );
+        let pointer = root.join("install-pointer/current.json");
+        let installed = files::read_installation_at_pointer(&pointer, false)?
+            .context("fixture installation missing")?;
+        let _scope = scoped_pointer(
+            &pointer,
+            installed.record.signing.clone(),
+            folder.join(&installed.record.executables.airk.path),
+        );
+        PLATFORM.with_borrow(|platform| {
+            let platform = platform.as_ref().unwrap();
+            platform.version.set("1.9.202");
+            platform.exit_after_interruption.set(true);
+        });
+        let mut approved = managed_fixture_request(request, SetupMode::Prepare);
+        approved.confirm_settings_reset = true;
+        arm_interruption("admitted");
+        run_with_placement(
+            approved,
+            clock,
+            Some(ManagedPlacement::Initial(ReviewedPlacement {
+                transition: Transition::Retain,
+                prior_digest: Some(installed.pointer.record_sha256),
+                bases: [None, None, None, None],
+                unchosen: [false; 4],
+                operation_digest: None,
+            })),
+            true,
+        )
+        .await?;
+        bail!("the child passed the admission stop");
+    }
+    let mut same = SamePackage::new()?;
+    let state = PathBuf::from(&same.original.record.locations.state);
+    let data = PathBuf::from(&same.original.record.locations.data);
+    let base = same.fixture.pointer.parent().unwrap().parent().unwrap();
+    register_real_indexed_folder(
+        &state,
+        &data,
+        &base.join("earlier-source"),
+        "earlier",
+        "doc.txt",
+        b"keep this index",
+    )?;
+    let old_db = state.join("service-1.4.sqlite3");
+    fs::write(&old_db, b"damaged settings kept for the owner")?;
+    let review = same.review().await?;
+    assert_eq!(review["action"], "new-settings");
+    assert_eq!(review["placement_kind"], "repair");
+    assert_eq!(review["blockers"], json!([]));
+    let initial_summary = review["summary"]
+        .as_str()
+        .context("native review summary missing")?;
+    assert!(
+        initial_summary
+            .contains("Setup keeps the earlier folders under these new names:\r\n  Settings: ")
+    );
+    assert!(initial_summary.contains("\r\n  Indexes: "));
+    assert!(initial_summary.contains(settings_reset::EARLIER_FOLDERS_SPACE));
+    let digest = review["settings_review_sha256"]
+        .as_str()
+        .context("native approval binding missing")?;
+    assert_eq!(digest.len(), 64);
+    fs::write(&old_db, [0; 110])?;
+    let changed_diagnosis = same.review().await?;
+    assert_eq!(changed_diagnosis["action"], "new-settings");
+    assert_ne!(changed_diagnosis["settings_review_sha256"], digest);
+    fs::write(&old_db, b"damaged settings kept for the owner")?;
+    assert_eq!(same.review().await?["settings_review_sha256"], digest);
+    same.operation.kind = OperationKind::Repair;
+    let reviewed = || {
+        ManagedPlacement::Initial(ReviewedPlacement {
+            transition: Transition::Retain,
+            prior_digest: Some(same.original.pointer.record_sha256),
+            bases: [None, None, None, None],
+            unchosen: [false; 4],
+            operation_digest: None,
+        })
+    };
+    let refused = same.run(SetupMode::Prepare, reviewed()).await.unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("state_database_damaged"),
+        "{refused:#}"
+    );
+    assert_eq!(fs::read(&old_db)?, b"damaged settings kept for the owner");
+
+    let request = same.folder.join("operation-request.json");
+    write(&request, &canonical(&same.operation))?;
+    let test_path = module_path!().split_once("::").unwrap().1;
+    let status = Command::new(std::env::current_exe()?)
+        .args(["--exact", &format!("{test_path}::g11_damaged_settings_repair_resumes_after_admission_and_admits_new_indexes")])
+        .env(CHILD, &request)
+        .status()?;
+    assert_eq!(status.code(), Some(INTERRUPTED));
+    let record =
+        settings_reset::Pending::load(&same.fixture.pointer)?.context("reset record missing")?;
+    let saved = record
+        .leftovers()
+        .map(|(path, _)| path.to_path_buf())
+        .collect::<Vec<_>>();
+    assert_eq!(saved.len(), 2);
+    assert_eq!(
+        fs::read(saved[0].join("service-1.4.sqlite3"))?,
+        b"damaged settings kept for the owner"
+    );
+    assert!(saved[1].join("service-data-1.4.owner.json").is_file());
+    assert!(
+        same.fixture
+            .pointer
+            .with_file_name("setup-history")
+            .join(format!(
+                "{}.json",
+                same.original.record.installed_by.operation_id
+            ))
+            .is_file(),
+        "the earlier setup must be archived before its folders move"
+    );
+    assert!(start_gate(&state).is_err());
+
+    for mode in [
+        SetupMode::Prepare,
+        SetupMode::Complete,
+        SetupMode::SealInno,
+        SetupMode::Report { failed: false },
+    ] {
+        if mode == SetupMode::Complete {
+            place_fixture_payload(&same.operation, &request)?;
+        }
+        run_with_placement(
+            managed_fixture_request(request.clone(), mode),
+            clock,
+            None,
+            true,
+        )
+        .await?;
+    }
+    let installed = files::read_installation()?.context("repaired installation missing")?;
+    assert_eq!(
+        installed.record.installed_by.operation_id,
+        same.operation.operation_id
+    );
+    let finish = installer_result(&same.folder)?;
+    let summary = finish["summary"]
+        .as_str()
+        .context("completion summary missing")?;
+    assert!(
+        summary.contains("uses new settings") && summary.contains("add your folders again"),
+        "{summary}"
+    );
+    assert!(summary.contains("Setup kept the earlier folders under these new names:"));
+    assert!(summary.contains(&format!("  Settings: {}", display_path(&saved[0]))));
+    assert!(summary.contains(&format!("  Indexes: {}", display_path(&saved[1]))));
+    for folder in &saved {
+        assert!(summary.contains(&display_path(folder)), "{summary}");
+    }
+    assert!(settings_reset::Pending::load(&same.fixture.pointer)?.is_none());
+    assert_eq!(
+        settings_reset::previous_settings_folders(
+            &same.fixture.pointer,
+            installed.record.install_id
+        )?
+        .len(),
+        2
+    );
+
+    register_real_indexed_folder(
+        &state,
+        &data,
+        &base.join("new-source"),
+        "new-folder",
+        "new.txt",
+        b"new index after settings reset",
+    )?;
+    assert!(data.join("service-data-1.4.owner.json").is_file());
+    assert!(saved[1].join("collections-1.4").is_dir());
+
+    // Remove everything applies only to the current state and indexes.
+    let mut purge = same.operation.clone();
+    purge.operation_id = Incarnation::from_bytes([0xbc; 16]);
+    purge.kind = OperationKind::Uninstall;
+    purge.acknowledgements.index_reset = true;
+    purge.options.delete_indexes = IndexDeletion::Purge;
+    let remove_folder = same.folder.with_file_name("remove package");
+    airk_ipc::endpoint::prepare_root(&remove_folder)?;
+    write(
+        &remove_folder.join(INVENTORY_FILE),
+        &fs::read(same.folder.join(INVENTORY_FILE))?,
+    )?;
+    let removal_request = remove_folder.join("operation.json");
+    write(&removal_request, &canonical(&purge))?;
+    run_inno_test_request(removal_request, SetupMode::Complete).await?;
+    run_inno_test_request(
+        remove_folder.join("operation-request.json"),
+        SetupMode::FinishInnoRemoval,
+    )
+    .await?;
+    let receipt =
+        files::read_receipt(&state, &purge.operation_id)?.context("removal receipt missing")?;
+    for folder in &saved {
+        assert!(receipt.leftovers.iter().any(|notice| {
+            notice.item == display_path(folder) && notice.reason == settings_reset::LEFT_REMOVAL
+        }));
+        assert!(folder.is_dir());
+    }
+    assert_eq!(
+        fs::read(saved[0].join("service-1.4.sqlite3"))?,
+        b"damaged settings kept for the owner"
+    );
+    assert!(saved[1].join("collections-1.4").is_dir());
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn g11_pre_admission_interruptions_restore_both_original_folders() -> Result<()> {
+    const CHILD: &str = "AIRK_G11_INTERRUPT_CHILD";
+    if let Some(pointer) = std::env::var_os(CHILD) {
+        let pointer = PathBuf::from(pointer).canonicalize()?;
+        ensure!(
+            pointer.starts_with(std::env::temp_dir().canonicalize()?),
+            "fixture pointer is outside temporary storage"
+        );
+        let pending =
+            settings_reset::Pending::load(&pointer)?.context("child recovery record missing")?;
+        let at = std::env::var("AIRK_G11_INTERRUPT_AT")?;
+        pending.advance_observing(|checkpoint| {
+            if checkpoint == at {
+                std::process::exit(INTERRUPTED);
+            }
+            Ok(())
+        })?;
+        bail!("fixture did not interrupt at {at}");
+    }
+    let test_path = module_path!().split_once("::").unwrap().1;
+    for point in [
+        "record-written",
+        "first-rename",
+        "second-rename",
+        "new-folders",
+    ] {
+        let mut same = SamePackage::new()?;
+        let state = PathBuf::from(&same.original.record.locations.state);
+        let data = PathBuf::from(&same.original.record.locations.data);
+        let base = same.fixture.pointer.parent().unwrap().parent().unwrap();
+        register_real_indexed_folder(
+            &state,
+            &data,
+            &base.join("source"),
+            "original",
+            "note",
+            b"earlier data",
+        )?;
+        fs::write(state.join("service-1.4.sqlite3"), b"damaged settings")?;
+        let old_owner = fs::read(data.join("service-data-1.4.owner.json"))?;
+        let pointer = same.fixture.pointer.clone();
+        let before = fs::read(&pointer)?;
+        same.operation.kind = OperationKind::Repair;
+        let prior = Installed {
+            pointer: same.original.pointer.clone(),
+            record: same.original.record.clone(),
+        };
+        let review = settings_reset::review(Host::Windows, &same.operation, Some(&prior))?.unwrap();
+        let pending = settings_reset::Pending::write(&pointer, &same.operation, &prior, &review)?
+            .context("fixture reset journal")?;
+        let saved = pending
+            .leftovers()
+            .map(|(path, _)| path.to_path_buf())
+            .collect::<Vec<_>>();
+        drop(pending);
+        let status = Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                &format!(
+                    "{test_path}::g11_pre_admission_interruptions_restore_both_original_folders"
+                ),
+            ])
+            .env(CHILD, &pointer)
+            .env("AIRK_G11_INTERRUPT_AT", point)
+            .status()?;
+        assert_eq!(status.code(), Some(INTERRUPTED), "{point}");
+        if point == "second-rename" {
+            let start = start_gate(&state)
+                .err()
+                .context("AIRK could start during reset")?;
+            let message = format!("{start:#}");
+            assert!(
+                message.contains("Open the same installer to restore the original folders")
+                    && message.contains("settings-reset.json"),
+                "{message}"
+            );
+        }
+        let preview = same.folder.join("operation-preview.json");
+        write(&preview, &canonical(&same.operation))?;
+        let before_restore = same.review().await.unwrap_err();
+        assert!(
+            format!("{before_restore:#}").contains("settings-reset.json"),
+            "{before_restore:#}"
+        );
+        settings_reset::restore(&pointer, &preview, &same.operation, Host::Windows, clock)?;
+        assert_eq!(fs::read(&pointer)?, before, "{point}");
+        assert_eq!(
+            fs::read(state.join("service-1.4.sqlite3"))?,
+            b"damaged settings",
+            "{point}"
+        );
+        assert_eq!(
+            fs::read(data.join("service-data-1.4.owner.json"))?,
+            old_owner,
+            "{point}"
+        );
+        assert!(saved.iter().all(|path| !path.exists()), "{point}");
+        assert!(
+            settings_reset::Pending::load(&pointer)?.is_none(),
+            "{point}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn g11_checks_both_folder_names_and_busy_files_before_moving_either_folder() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    for fault in ["collision", "file in use", "foreign record"] {
+        let mut same = SamePackage::new()?;
+        let state = PathBuf::from(&same.original.record.locations.state);
+        let data = PathBuf::from(&same.original.record.locations.data);
+        let root = same.fixture.pointer.parent().unwrap().parent().unwrap();
+        register_real_indexed_folder(
+            &state,
+            &data,
+            &root.join("chosen source"),
+            "previous",
+            "doc",
+            b"old data",
+        )?;
+        fs::write(state.join("service-1.4.sqlite3"), b"corrupt")?;
+        same.review().await?;
+        same.operation.kind = OperationKind::Repair;
+        let prior = Installed {
+            pointer: same.original.pointer.clone(),
+            record: same.original.record.clone(),
+        };
+        let review = settings_reset::review(Host::Windows, &same.operation, Some(&prior))?.unwrap();
+        let name = review.data.as_ref().unwrap().destination().to_path_buf();
+        let before = fs::read(&same.fixture.pointer)?;
+        let lock = if fault == "file in use" {
+            use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+            Some(
+                fs::OpenOptions::new()
+                    .read(true)
+                    .share_mode(FILE_SHARE_READ)
+                    .open(data.join("service-data-1.4.owner.json"))?,
+            )
+        } else {
+            None
+        };
+        if fault == "collision" {
+            airk_ipc::endpoint::prepare_root(&name)?;
+            fs::write(name.join("belongs-to-user.txt"), b"keep")?;
+        }
+        if fault == "foreign record" {
+            write(
+                &same.fixture.pointer.with_file_name("settings-reset.json"),
+                b"{\"schema\":\"unknown/22\"}",
+            )?;
+        }
+        let request = same.folder.join("operation-request.json");
+        write(&request, &canonical(&same.operation))?;
+        let mut approved = managed_fixture_request(request, SetupMode::Prepare);
+        approved.confirm_settings_reset = true;
+        let error = run_with_placement(
+            approved,
+            clock,
+            Some(ManagedPlacement::Initial(ReviewedPlacement {
+                transition: Transition::Retain,
+                prior_digest: Some(same.original.pointer.record_sha256),
+                bases: [None, None, None, None],
+                unchosen: [false; 4],
+                operation_digest: None,
+            })),
+            true,
+        )
+        .await
+        .unwrap_err();
+        let detail = format!("{error:#}");
+        let expected = match fault {
+            "collision" => "already exists",
+            "file in use" => "Close the program using",
+            _ => "settings-reset.json",
+        };
+        assert!(detail.contains(expected), "{fault}: {detail}");
+        assert_eq!(fs::read(&same.fixture.pointer)?, before, "{fault}");
+        assert_eq!(
+            fs::read(state.join("service-1.4.sqlite3"))?,
+            b"corrupt",
+            "{fault}"
+        );
+        assert!(data.join("collections-1.4").is_dir());
+        assert!(!review.state.as_ref().unwrap().destination().exists());
+        if fault == "collision" {
+            assert_eq!(fs::read(name.join("belongs-to-user.txt"))?, b"keep");
+        }
+        if fault == "foreign record" {
+            assert_eq!(
+                fs::read(same.fixture.pointer.with_file_name("settings-reset.json"))?,
+                b"{\"schema\":\"unknown/22\"}"
+            );
+        }
+        drop(lock);
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deleted_state_does_not_lose_the_original_settlement_guard() -> Result<()> {
+    let same = SamePackage::new()?;
+    let state = PathBuf::from(&same.original.record.locations.state);
+    let program = PathBuf::from(&same.original.record.locations.program);
+    let data = PathBuf::from(&same.original.record.locations.data);
+    let saved_state = state.with_extension("saved");
+    let saved_program = program.with_extension("saved");
+    let saved_data = data.with_extension("saved");
+    let pointer = fs::read(&same.fixture.pointer)?;
+    fs::rename(&state, &saved_state)?;
+    let before_move = same.review().await.unwrap_err();
+    let before_move = format!("{before_move:#}");
+    assert!(
+        before_move.contains("setup_owner_refused")
+            && before_move.contains("Restore the original folder")
+            && before_move.contains(&display_path(&state)),
+        "{before_move}"
+    );
+    fs::rename(&program, &saved_program)?;
+    fs::rename(&data, &saved_data)?;
+    let after_move = same.review().await.unwrap_err();
+    assert_eq!(format!("{after_move:#}"), before_move);
+    assert_eq!(fs::read(&same.fixture.pointer)?, pointer);
+    assert!(!state.exists() && !program.exists() && !data.exists());
+    fs::rename(&saved_state, &state)?;
+    fs::rename(&saved_program, &program)?;
+    fs::rename(&saved_data, &data)?;
+    assert_eq!(same.review().await?["action"], "reuse");
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn private_windows_probe_of_missing_state_after_moving_the_settled_owner() -> Result<()> {
+    let mut same = SamePackage::new()?;
+    let base = same.fixture.pointer.parent().unwrap().parent().unwrap();
+    let account = base.join("new local app data");
+    airk_ipc::endpoint::prepare_root(&account)?;
+    PLATFORM.with_borrow(|p| p.as_ref().unwrap().account.replace(Some(account)));
+    let program = PathBuf::from(&same.original.record.locations.program);
+    set_fixture_uninstall_registration(Some(stock_app_key(&program)), None);
+    for path in [
+        &same.original.record.locations.program,
+        &same.original.record.locations.data,
+        &same.original.record.locations.state,
+    ] {
+        let path = Path::new(path);
+        fs::rename(path, path.with_extension("saved"))?;
+    }
+    let owner = same
+        .fixture
+        .pointer
+        .with_file_name(transaction::ACTIVE_FILE);
+    fs::rename(&owner, owner.with_extension("saved"))?;
+    let reviewed = same.review().await?;
+    eprintln!("Fresh review after moving active-setup.json: {reviewed}");
+    assert_eq!(reviewed["action"], "install");
+    assert_eq!(reviewed["blockers"], json!([]));
+    same.operation.locations = serde_json::from_value(reviewed["locations"].clone())?;
+    same.operation.options.skip_path_alias_check = true;
+    let bases = ["data", "state", "cache", "logs"]
+        .map(|role| fs::read_to_string(same.folder.join(format!("plan-base-{role}.txt"))));
+    let [data, state, cache, logs] = bases;
+    let placement = ManagedPlacement::Initial(ReviewedPlacement {
+        transition: Transition::Fresh,
+        prior_digest: None,
+        bases: [data?, state?, cache?, logs?].map(|path| Some(PathBuf::from(path.trim()))),
+        unchosen: [false; 4],
+        operation_digest: None,
+    });
+    same.run(SetupMode::Prepare, placement).await?;
+    set_fixture_uninstall_registration(None, None);
+    let request = same.folder.join("operation-request.json");
+    place_fixture_payload(&same.operation, &request)?;
+    let new_program = Path::new(&same.operation.locations.program);
+    write(&new_program.join("unins000.exe"), b"fixture uninstaller")?;
+    write(&new_program.join("unins000.dat"), b"fixture uninstall log")?;
+    run_inno_test_request(request.clone(), SetupMode::Complete).await?;
+    run_inno_test_request(request, SetupMode::SealInno).await?;
+    let installed = files::read_installation()?.context("new installation missing")?;
+    assert_ne!(installed.record.install_id, same.original.record.install_id);
+    assert!(owner.with_extension("saved").is_file());
+    register_real_indexed_folder(
+        Path::new(&installed.record.locations.state),
+        Path::new(&installed.record.locations.data),
+        &base.join("fresh source"),
+        "new-source",
+        "new.txt",
+        b"new index after losing the state folder",
+    )?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn missing_settings_offer_repair_and_uninitialized_install_still_offers_reuse() -> Result<()>
+{
     // Part A: Fresh installation that never opened a database (no service-data-1.4.owner.json
     // and no service-1.4.sqlite3) must continue to offer Reuse with zero blockers.
     {
@@ -11185,57 +12099,37 @@ async fn stripped_state_database_guard_refuses_bound_data_and_allows_fresh_unini
         let pointer_before = fs::read(&same.fixture.pointer)?;
         let reviewed = same.review().await?;
         assert_eq!(reviewed["action"], "repair");
+        assert_eq!(reviewed["blockers"], json!([]));
         assert_eq!(
-            fs::read_to_string(same.folder.join("plan-has-blockers.txt"))?.trim(),
-            "true"
+            fs::read_to_string(same.folder.join("plan-needs-state-reset-confirmation.txt"))?.trim(),
+            "false"
         );
-        let plan_txt = fs::read_to_string(same.folder.join("plan.txt"))?;
-        assert!(!plan_txt.contains("found no damage"), "{plan_txt}");
+        let plan = reviewed["summary"].as_str().unwrap();
         assert!(
-            plan_txt.contains("in_place_state_incompatible: cannot read the AIRK settings database")
-                && plan_txt.contains(&display_path(&state.join("service-1.4.sqlite3")))
-                && plan_txt.contains(&display_path(&state))
-                && plan_txt.contains("Nothing was changed.")
-                && plan_txt.contains(&display_path(&state.join("setup")))
-                && plan_txt.contains(&format!(
-                    "move {} to another folder, and run Setup again. You will then have to add your folders again. Cause: ",
-                    display_path(&data)
-                ))
-                && plan_txt.contains("-wal")
-                && plan_txt.contains("-shm")
-                && plan_txt.contains("service-1.4.owner.json")
-                && plan_txt.contains("index-catalog-genesis.json")
-                && !plan_txt.contains("uninstall AIRK")
-                && plan_txt.contains(
-                    "Cause: the settings database is missing while the data folder is bound to an earlier registry"
-                ),
-            "stripped state with bound data must block with exact in-place message and cause: {plan_txt}"
+            plan.contains("The AIRK settings database is missing."),
+            "{plan}"
         );
-
-        same.operation.kind = OperationKind::Repair;
-        let prepare_err = same
-            .run(
-                SetupMode::Prepare,
-                ManagedPlacement::Initial(ReviewedPlacement {
-                    transition: Transition::Retain,
-                    prior_digest: Some(same.original.pointer.record_sha256),
-                    bases: [None, None, None, None],
-                    unchosen: [false; 4],
-                    operation_digest: None,
-                }),
-            )
-            .await
-            .expect_err("Prepare must refuse stripped state before any change");
-        let prepare_msg = format!("{prepare_err:#}");
         assert!(
-            prepare_msg.contains("in_place_state_incompatible:")
-                && !prepare_msg.contains("Nothing was changed.")
-                && prepare_msg.contains(
-                    "Cause: the settings database is missing while the data folder is bound to an earlier registry"
-                ),
-            "active Prepare refusal must omit 'Nothing was changed.' and preserve cause: {prepare_msg}"
+            plan.contains("add your folders again") && plan.contains("uses disk space")
+                || plan.contains("use disk space"),
+            "{plan}"
         );
+        assert!(!plan.contains("keeps its indexes"));
         assert_eq!(fs::read(&same.fixture.pointer)?, pointer_before);
+        same.operation.kind = OperationKind::Repair;
+        same.run(
+            SetupMode::Prepare,
+            ManagedPlacement::Initial(ReviewedPlacement {
+                transition: Transition::Retain,
+                prior_digest: Some(same.original.pointer.record_sha256),
+                bases: [None, None, None, None],
+                unchosen: [false; 4],
+                operation_digest: None,
+            }),
+        )
+        .await?;
+        assert!(!data.join("service-data-1.4.owner.json").exists());
+        assert!(data.is_dir() && state.is_dir());
     }
     Ok(())
 }
@@ -11275,20 +12169,12 @@ async fn in_place_settings_database_refusal_actions_reach_working_installation()
         );
         let locked_plan = fs::read_to_string(same.folder.join("plan.txt"))?;
         assert!(
-            locked_plan
-                .contains("in_place_state_incompatible: cannot read the AIRK settings database")
+            locked_plan.contains("state_database_unreadable:")
                 && locked_plan.contains(&display_path(&db))
-                && locked_plan.contains(&display_path(&state))
                 && locked_plan.contains("Nothing was changed.")
-                && locked_plan.contains("Close any program using it"),
-            "locked DB refusal must name file, folder, and close action: {locked_plan}"
-        );
-        let (_, cause_tail) = locked_plan
-            .split_once("Cause: ")
-            .context("locked refusal must end with Cause:")?;
-        assert!(
-            cause_tail.contains("os error 32"),
-            "lock refusal must keep sharing cause at end, not look like damage: {locked_plan}"
+                && locked_plan.contains("Close programs using it")
+                && locked_plan.contains("os error 32"),
+            "{locked_plan}"
         );
         // Follow action ("Close any program using it"): release handle -> Reuse succeeds.
         drop(held);
@@ -11296,30 +12182,14 @@ async fn in_place_settings_database_refusal_actions_reach_working_installation()
         assert_eq!(after_unlock["action"], "reuse");
         assert_eq!(after_unlock["blockers"], json!([]));
 
-        // Action 2: Corrupt DB -> refusal names file, folder, restore action, and SQLite cause at end.
+        // Damaged settings require a dedicated approval. Restoring a backup
+        // instead keeps the original healthy installation.
         fs::write(&db, b"corrupt settings database bytes")?;
-        let _ = same.review().await?;
-        assert_eq!(
-            fs::read_to_string(same.folder.join("plan-has-blockers.txt"))?.trim(),
-            "true"
-        );
-        let corrupt_plan = fs::read_to_string(same.folder.join("plan.txt"))?;
-        assert!(
-            corrupt_plan
-                .contains("in_place_state_incompatible: cannot read the AIRK settings database")
-                && corrupt_plan.contains(&display_path(&db))
-                && corrupt_plan.contains(&display_path(&state))
-                && corrupt_plan.contains(&format!("restore {} from a backup", display_path(&db))),
-            "corrupt DB refusal must name file, folder, and restore action: {corrupt_plan}"
-        );
-        let (_, corrupt_cause) = corrupt_plan
-            .split_once("Cause: ")
-            .context("corrupt refusal must end with Cause:")?;
-        assert!(
-            corrupt_cause.contains("not a database") || corrupt_cause.contains("malformed"),
-            "corrupt DB refusal must keep SQLite cause at end: {corrupt_plan}"
-        );
-        // Follow action ("restore from a backup and run Setup again") -> healthy reuse & repair!
+        let review = same.review().await?;
+        assert_eq!(review["action"], "new-settings");
+        assert_eq!(review["placement_kind"], "repair");
+        assert_eq!(review["blockers"], json!([]));
+        assert_eq!(fs::read(&db)?, b"corrupt settings database bytes");
         fs::write(&db, &backup_db)?;
         let after_restore = same.review().await?;
         assert_eq!(after_restore["action"], "reuse");
@@ -11421,28 +12291,12 @@ async fn in_place_settings_database_refusal_actions_reach_working_installation()
             true,
         )
         .await?;
+        let reviewed = installer_result(&pkg)?;
+        assert_eq!(reviewed["action"], "new-settings");
+        assert_eq!(reviewed["blockers"], json!([]));
         assert_eq!(
-            fs::read_to_string(pkg.join("plan-has-blockers.txt"))?.trim(),
-            "true"
-        );
-        let plan_txt = fs::read_to_string(pkg.join("plan.txt"))?;
-        assert!(
-            plan_txt
-                .contains("in_place_state_incompatible: cannot read the AIRK settings database")
-                && plan_txt.contains(&display_path(&state.join("service-1.4.sqlite3")))
-                && plan_txt.contains(&display_path(&state))
-                && plan_txt.contains("Nothing was changed.")
-                && plan_txt.contains(&display_path(&state.join("setup")))
-                && plan_txt.contains(&format!(
-                    "move {} to another folder, and run Setup again. You will then have to add your folders again. Cause: ",
-                    display_path(&data)
-                ))
-                && plan_txt.contains("-wal")
-                && plan_txt.contains("-shm")
-                && plan_txt.contains("service-1.4.owner.json")
-                && plan_txt.contains("index-catalog-genesis.json")
-                && !plan_txt.contains("uninstall AIRK"),
-            "program_deleted={program_deleted}: in-place refusal must name exact no-uninstall steps: {plan_txt}"
+            fs::read(state.join("service-1.4.sqlite3"))?,
+            b"corrupt wal db bytes"
         );
 
         // Follow the exact instructed steps (NO uninstall):

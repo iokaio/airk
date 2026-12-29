@@ -120,6 +120,15 @@ filtered to a group can carry its own report. The Groups view asks for up to
 two group reports at a time. The comparison and bounds are in the
 [service contract](../../../airk-service/src/service_runtime/CONTRACT.md#missing-exclusions).
 
+The folder reply may also have `renamed` (`RenamedExclusions`), and the reply of
+`catalog.source_draft` may have `folder_tracking` (`FolderTracking`) beside the
+draft (Decision 210). `catalog.source_draft` and `catalog.index_setup_draft` may
+have `untracked_folders` beside the draft: the excluded folders that AIRK cannot
+follow, as `Location` and as `UntrackedSetupFolder`. Admin shows the warning with
+each of them before Apply and asks for nothing more. The types are generated. The
+group reply never has any of these fields. The fields and their limits are in the
+[owner pipe contract](../../../airk-ipc/CONTRACT.md#missing-exclusions).
+
 ## Local trust
 
 - Accept the actual loopback listener only. For a listener port other than

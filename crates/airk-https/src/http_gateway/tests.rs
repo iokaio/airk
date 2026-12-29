@@ -242,6 +242,7 @@ fn fixture_connecting(
         &endpoint,
         validate,
         NativeAdmission {
+            peer_refused: Arc::new(|code, ms| eprintln!("TCP peer refused {code} in {ms} ms")),
             delivery_guard_factory: Arc::new(|_| Ok(Arc::new(PassDelivery))),
             closed: Arc::new(move || fence.load(Ordering::SeqCst)),
             gate: native_gate,
@@ -498,9 +499,13 @@ async fn accepted_peer_refuses_a_reset_before_http_starts() -> anyhow::Result<()
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
     let client = TcpStream::connect(listener.local_addr()?).await?;
     let (socket, peer) = listener.accept().await?;
-    let (socket, _) = prepare_http_socket(socket, peer)
+    let (socket, proof) = prepare_http_socket(socket, peer, |_, _| {})
         .await
         .expect("an idle live peer is ready for HTTP");
+    assert_eq!(
+        proof.proof(),
+        airk_endpoint::admin_contract::PeerProof::SameUser
+    );
 
     client.set_zero_linger()?;
     drop(client);
@@ -508,7 +513,7 @@ async fn accepted_peer_refuses_a_reset_before_http_starts() -> anyhow::Result<()
     // without reading it or taking its pending error before the check.
     tokio::time::timeout(Duration::from_secs(2), socket.readable()).await??;
     assert!(socket.local_addr().is_ok());
-    assert!(prepare_http_socket(socket, peer).await.is_none());
+    assert!(prepare_http_socket(socket, peer, |_, _| {}).await.is_none());
     Ok(())
 }
 
@@ -1124,6 +1129,47 @@ fn close_native(gate: &NativeCatalogAdmission, namespace: Incarnation) -> anyhow
     })?;
     Ok(())
 }
+#[tokio::test]
+async fn a_save_advisory_cannot_write_under_a_retired_session_or_old_issue() -> anyhow::Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    for retired in [true, false] {
+        let fixture = fixture(57421)?;
+        let namespace = fixture.gateway.0.namespace;
+        let gate = fixture.gateway.0.native_gate.clone();
+        let delivery = ConnectionFence::new(gate.clone());
+        delivery
+            .bind_request(ReadAttemptContext::for_transport(CancellationToken::new()))
+            .await?;
+        let cell = ReadDeliveryCell::default();
+        delivery.bind_read_context(cell.clone())?;
+        let previous = delivery
+            .gate
+            .capture_current_issue(namespace, CatalogRevision::INITIAL)?;
+        close_native(&gate, namespace)?;
+        let pending = gate
+            .save_advisory_ticket(namespace)?
+            .context("pending save ticket")?;
+        delivery.admit_save_advisory(if retired { pending } else { previous })?;
+        if retired {
+            cell.lock().unwrap().closed = true;
+        }
+
+        let (socket, mut peer) = tokio::io::duplex(64);
+        let mut fenced = FencedIo::new(socket, delivery);
+        let failure = fenced
+            .write_all(b"fixture save advisory")
+            .await
+            .expect_err("a stale save advisory may not put any byte on the socket");
+        assert_eq!(failure.kind(), std::io::ErrorKind::PermissionDenied);
+        drop(fenced);
+        let mut bytes = Vec::new();
+        peer.read_to_end(&mut bytes).await?;
+        assert!(bytes.is_empty(), "{bytes:?}");
+    }
+    Ok(())
+}
+
 struct PendingSocket<S> {
     inner: S,
     pending: Arc<tokio::sync::Notify>,
@@ -1262,10 +1308,167 @@ async fn async_scope_validation_cannot_cross_the_captured_delivery_fence() -> an
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     let body: serde_json::Value =
         serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
-    assert_eq!(body["error"]["code"], "native_delivery_fenced");
+    assert_eq!(body["error"]["code"], "catalog_admission_pending");
+    assert_eq!(body["error"]["retryable"], true);
     assert!(f.gateway.0.client.lock().unwrap().is_none());
     f.gateway.close().await;
     Ok(())
+}
+
+#[tokio::test]
+async fn pending_save_has_one_mcp_response_and_authority_loss_retires_the_session()
+-> anyhow::Result<()> {
+    use serde_json::{Value, json};
+
+    let held = BoundEndpoint::bind(None)?;
+    let port = held.port()?;
+    let mut f = fixture(port)?;
+    let revoked = Arc::new(AtomicBool::new(false));
+    let validation = revoked.clone();
+    let state = Arc::get_mut(&mut f.gateway.0).context("fixture gateway already shared")?;
+    state.sse_keep_alive_off = true;
+    state.validate = Arc::new(move |_| {
+        let validation = validation.clone();
+        Box::pin(async move {
+            anyhow::ensure!(!validation.load(Ordering::SeqCst), "catalog access ended");
+            Ok(Arc::new(|| Ok(Arc::new(Echo) as Arc<dyn RemoteTools>))
+                as AuthenticatedBackendFactory)
+        })
+    });
+    let stop = CancellationToken::new();
+    let shutdown = stop.clone();
+    let gateway = f.gateway.clone();
+    let server = tokio::spawn(async move { gateway.run(held, shutdown).await });
+    let checked = tokio::time::timeout(Duration::from_secs(10), async {
+        let socket = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+        let (mut sender, connection) =
+            hyper::client::conn::http1::handshake(TokioIo::new(socket)).await?;
+        let connection = tokio::spawn(connection);
+        let post = |body: Value, scope: &str, session: Option<&http::HeaderValue>| {
+            let mut request = Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header("host", &f.gateway.0.authority)
+                .header("content-type", "application/json")
+                .header("accept", "application/json, text/event-stream")
+                .header("x-airk-scope", scope);
+            if let Some(session) = session {
+                request = request.header("mcp-session-id", session);
+            }
+            request.body(Full::new(Bytes::from(body.to_string())))
+        };
+        let initialized = sender
+            .send_request(post(
+                json!({
+                    "jsonrpc":"2.0","id":1,"method":"initialize",
+                    "params":{"protocolVersion":"2025-11-25","capabilities":{},
+                    "clientInfo":{"name":"catalog-save-fixture","version":"1"}}
+                }),
+                "allowed",
+                None,
+            )?)
+            .await?;
+        assert_eq!(initialized.status(), StatusCode::OK);
+        let session = initialized.headers()["mcp-session-id"].clone();
+        initialized.into_body().collect().await?;
+        let ready = sender
+            .send_request(post(
+                json!({
+                    "jsonrpc":"2.0","method":"notifications/initialized"
+                }),
+                "allowed",
+                Some(&session),
+            )?)
+            .await?;
+        assert!(ready.status().is_success());
+        ready.into_body().collect().await?;
+        let cell = f
+            .gateway
+            .0
+            .client
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .read_delivery
+            .clone();
+        close_native(&f.gateway.0.native_gate, f.gateway.0.namespace)?;
+        let read = |scope| {
+            post(
+                json!({
+                    "jsonrpc":"2.0","id":2,"method":"tools/call",
+                    "params":{"name":"search","arguments":{"query":"fixture"}}
+                }),
+                scope,
+                Some(&session),
+            )
+        };
+        let mut bodies = Vec::new();
+        for scope in ["allowed", "hidden", "missing"] {
+            sender
+                .ready()
+                .await
+                .with_context(|| format!("HTTP ready for {scope}"))?;
+            let answer = sender
+                .send_request(read(scope)?)
+                .await
+                .with_context(|| format!("save advisory for {scope}"))?;
+            assert_eq!(answer.status(), StatusCode::SERVICE_UNAVAILABLE);
+            bodies.push(answer.into_body().collect().await?.to_bytes());
+        }
+        assert_eq!(bodies[0], bodies[1]);
+        assert_eq!(bodies[0], bodies[2]);
+        let reply: Value = serde_json::from_slice(&bodies[0])?;
+        assert_eq!(reply["id"], 2);
+        assert_eq!(
+            reply["error"]["message"],
+            "AIRK is saving a change to your folders or access. Try again in a few seconds."
+        );
+        assert_eq!(reply["error"]["data"]["code"], "catalog_admission_pending");
+        assert_eq!(reply["error"]["data"]["retryable"], true);
+        assert_eq!(reply["error"]["data"]["query_submitted"], false);
+        assert!(Arc::ptr_eq(
+            &cell,
+            &f.gateway
+                .0
+                .client
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .read_delivery
+        ));
+
+        // Real authority loss still wins while the save ticket exists.
+        revoked.store(true, Ordering::SeqCst);
+        let new_socket =
+            tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+        let (mut fresh, new_connection) =
+            hyper::client::conn::http1::handshake(TokioIo::new(new_socket)).await?;
+        let new_connection = tokio::spawn(new_connection);
+        fresh
+            .ready()
+            .await
+            .context("new connection ready after revocation")?;
+        let lost = fresh
+            .send_request(read("allowed")?)
+            .await
+            .context("revoked response")?;
+        assert_eq!(lost.status(), StatusCode::FORBIDDEN);
+        let reply: Value = serde_json::from_slice(&lost.into_body().collect().await?.to_bytes())?;
+        assert_eq!(reply["error"]["code"], "native_grant_refused");
+        assert!(f.gateway.0.client.lock().unwrap().is_none());
+        assert!(cell.lock().unwrap().check().is_err());
+        drop(fresh);
+        drop(sender);
+        new_connection.await??;
+        connection.await??;
+        Ok::<_, anyhow::Error>(())
+    })
+    .await;
+    stop.cancel();
+    tokio::time::timeout(Duration::from_secs(5), server).await???;
+    checked?
 }
 
 #[tokio::test]

@@ -56,6 +56,19 @@ for (const [name, reply] of LOST) {
   });
 }
 
+test('a folder that did not start is a failed page, and the evidence on the page stays', async () => {
+  for (const more of [{}, { retryable: true, retryAfterMs: 100 }]) {
+    const page = await warm(), rows = page.c.state.panes.find.rows;
+    page.c.closeDialog();
+    page.c.more();
+    await page.last('search').answer(refused('project_restart_backoff', more));
+    const { panes, access, scopes } = page.c.state;
+    assert.deepEqual([panes.find.rows, access, scopes.problem], [rows, 'open', null]);
+    assert.match(JSON.stringify(panes.find), /AIRK could not start reading this folder/);
+    assert.match(JSON.stringify(page.c.state), /private file/);
+  }
+});
+
 test('a hidden page keeps everything in memory, and one fresh read brings all of it back', async () => {
   const page = await asked();
   await page.last('overview').answer(overview());

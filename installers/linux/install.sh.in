@@ -43,7 +43,10 @@ Usage: ./install.sh [options]
   --silent            unattended: no prompts; take the options and defaults
   --review            show what setup would do, change nothing and exit
   --approve ACTION    continue only when setup still offers this reviewed action:
-                      install, repair, upgrade or replace
+                      install, repair, upgrade, replace or new-settings
+  --expect-settings-review-sha256 DIGEST|none
+                      optionally match the settings offer from a previous review
+  --restore-settings  restore folders after an interrupted settings change and exit
   --result FILE       write the setup result (JSON) to this new file (absolute path)
   --cli-alias NAME    choose an unoccupied CLI alias instead of automatic rk/rk1/...
   --no-cli-alias      install no shortcut; keep canonical airk
@@ -69,7 +72,8 @@ initial_handoff=false
 review_operation_digest='' review_transition='' review_prior='' wait_until=''
 review_data_base='' review_state_base='' review_cache_base='' review_logs_base=''
 alias_option=false alias_mode=auto alias_name=''
-review_only=false approved_action='' result_path=''
+review_only=false approved_action='' result_path='' confirmed_settings_reset=false
+restore_settings_only=false expected_settings_review=''
 acknowledged=false unattended=false login=false start=true
 while [ $# -gt 0 ]; do
     case $1 in
@@ -90,13 +94,26 @@ while [ $# -gt 0 ]; do
             esac
             shift 2; continue ;;
         --review) overrides=true; review_only=true; unattended=true; shift; continue ;;
+        --restore-settings)
+            [ "$restore_settings_only" = false ] || fail 'choose --restore-settings only once.'
+            restore_settings_only=true; unattended=true; shift; continue ;;
+        --confirmed-settings-reset-handoff) confirmed_settings_reset=true; shift; continue ;;
         --approve)
             overrides=true
             [ -z "$approved_action" ] || fail 'approve one setup action.'
             case ${2:-} in
-                install|repair|upgrade|replace) approved_action=$2; shift 2; continue ;;
-                *) fail '--approve needs install, repair, upgrade or replace.' ;;
+                install|repair|upgrade|replace|new-settings) approved_action=$2; shift 2; continue ;;
+                *) fail '--approve needs install, repair, upgrade, replace or new-settings.' ;;
             esac ;;
+        --expect-settings-review-sha256)
+            overrides=true
+            [ -z "$expected_settings_review" ] || fail 'choose one expected settings review.'
+            case ${2:-} in
+                none) ;;
+                *[!0-9a-f]*|'') fail '--expect-settings-review-sha256 needs a native review digest or none.' ;;
+                *) [ "${#2}" -eq 64 ] || fail '--expect-settings-review-sha256 needs a native review digest or none.' ;;
+            esac
+            expected_settings_review=$2; shift 2; continue ;;
         --result)
             [ -z "$result_path" ] || fail 'choose one result file.'
             case ${2:-} in /?*) result_path=$2; shift 2; continue ;; *) fail '--result needs an absolute file path.' ;; esac ;;
@@ -135,6 +152,13 @@ while [ $# -gt 0 ]; do
 done
 
 [ "$review_only" = false ] || [ -z "$approved_action" ] || fail 'choose --review or --approve.'
+[ -z "$expected_settings_review" ] || [ -n "$approved_action" ] \
+    || fail '--expect-settings-review-sha256 requires --approve.'
+if [ "$restore_settings_only" = true ]; then
+    [ "$overrides" = false ] && [ -z "$resume$result_path" ] \
+        || fail '--restore-settings runs on its own, without placement options or a result file.'
+fi
+[ "${confirmed_settings_reset:-false}" = false ] || [ "$initial_handoff" = true ] || fail 'settings approval requires a native initial lease handoff.'
 if [ "$initial_handoff" = true ]; then
     # The shell that started this one writes the caller's result file.
     [ -z "$result_path" ] && [ -n "$resume" ] && [ -n "$review_operation_digest" ] && [ -n "$review_prior" ] && [ -n "$wait_until" ] \
@@ -276,6 +300,7 @@ lease_wrapper() {
                 esac
             fi
             [ "$unattended" = false ] || set -- "$@" --wrapper-silent
+            [ "${confirmed_settings_reset:-false}" = false ] || set -- "$@" --confirm-damaged-state-reset
             hand_over "$@" ;;
         *) fail 'invalid native wrapper lease observation.' ;;
     esac
@@ -464,6 +489,7 @@ if [ -n "$resume" ]; then
     fi
 else
 write_operation install false false false preview
+restore_interrupted_settings
 run_placement_review || { setup_failure; fail 'setup could not review this installation.'; }
 tr -d '\r' < "$folder/plan.txt"
 read_placement_review

@@ -171,18 +171,21 @@ fn refusal(context: &ReadAttemptContext, form: &Form) -> Option<ControlResponse>
             Form::Other => None,
         };
     }
-    if !matches!(
-        context.poll_source_delivery(&mut || Poll::Ready(Ok(0))),
-        Poll::Ready(Err(_))
-    ) {
-        return None;
-    }
+    let code = context.source_delivery_refusal()?;
+    let error = || super::evidence_read::service_code(code);
     Some(match form {
-        Form::Evidence => typed(EvidenceRefused::ScopedReadUnavailable),
-        Form::AgentTool => agent(EvidenceRefused::ScopedReadUnavailable),
-        _ => ControlResponse::Failure {
-            code: super::scope_grant::SCOPE_UNAVAILABLE.into(),
+        Form::Evidence => ControlResponse::EvidenceReadFailed { error: error() },
+        Form::AgentTool => ControlResponse::ToolResult {
+            result: super::evidence_read::agent::refused(*error()),
         },
+        Form::Other => {
+            use airk_core::service::ManagementRetry;
+            if let Some(hint) = ManagementRetry::for_catalog_read(code) {
+                ControlResponse::Retry(hint)
+            } else {
+                ControlResponse::Failure { code: code.into() }
+            }
+        }
     })
 }
 

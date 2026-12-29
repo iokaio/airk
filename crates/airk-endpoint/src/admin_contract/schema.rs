@@ -51,6 +51,9 @@ pub fn document() -> serde_json::Value {
     root::<super::local::IndexStatusRequest>(&mut generator, &mut roots);
     root::<airk_core::missing_exclusions::MissingExclusionsRequest>(&mut generator, &mut roots);
     root::<airk_core::missing_exclusions::MissingExclusions>(&mut generator, &mut roots);
+    root::<airk_core::missing_exclusions::RenamedExclusions>(&mut generator, &mut roots);
+    root::<airk_core::catalog_source_draft::FolderTracking>(&mut generator, &mut roots);
+    root::<airk_core::catalog_setup::UntrackedSetupFolder>(&mut generator, &mut roots);
     root::<OperationRow>(&mut generator, &mut roots);
     root::<airk_core::service_logs::LogKind>(&mut generator, &mut roots);
     root::<airk_core::service_logs::PreviousServiceExit>(&mut generator, &mut roots);

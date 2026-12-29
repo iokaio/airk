@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Actual matcher-input ledger. Only a completed scanner may seal it; JSON
 //! baseline bytes become trusted only through an authenticated Current resource.
+use crate::remembered_folders::RememberedFolders;
 use airk_core::{
     identity::Sha256Digest,
     source_control::{
@@ -58,19 +59,23 @@ pub struct ControlSnapshot {
     captures: crate::control_capture::Owner,
 }
 impl ControlSnapshot {
-    pub fn capture() -> Self {
+    /// `remembered` are the folders that the scan of the same index leaves out.
+    pub fn capture(remembered: &RememberedFolders) -> Self {
         Self {
             state: Mutex::new(State::default()),
             expected: None,
-            captures: Default::default(),
+            captures: crate::control_capture::Owner::new(remembered.clone()),
         }
     }
-    pub fn revalidate(expected: SourceControlBaseline) -> Result<Self> {
+    pub fn revalidate(
+        expected: SourceControlBaseline,
+        remembered: &RememberedFolders,
+    ) -> Result<Self> {
         expected.validate()?;
         Ok(Self {
             state: Mutex::new(State::default()),
             expected: Some(expected),
-            captures: Default::default(),
+            captures: crate::control_capture::Owner::new(remembered.clone()),
         })
     }
     /// Re-read exactly the authenticated dependency set before selected work
@@ -409,8 +414,14 @@ mod tests {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join(".airkignore");
         std::fs::write(&path, b"first\n")?;
-        let captured = crate::source_read::read(directory.path(), &path, 65536, 65537)?;
-        let snapshot = ControlSnapshot::capture();
+        let captured = crate::source_read::read(
+            directory.path(),
+            &path,
+            65536,
+            65537,
+            &RememberedFolders::none(),
+        )?;
+        let snapshot = ControlSnapshot::capture(&RememberedFolders::none());
         snapshot.context("root", Sha256Digest::from_bytes([1; 32]))?;
         snapshot.file(&path, &captured)?;
         let baseline = snapshot.seal_complete(
@@ -418,15 +429,21 @@ mod tests {
             Sha256Digest::from_bytes([3; 32]),
         )?;
         std::fs::write(&path, b"second\n")?;
-        let changed = crate::source_read::read(directory.path(), &path, 65536, 65537)?;
-        let recheck = ControlSnapshot::revalidate(baseline)?;
+        let changed = crate::source_read::read(
+            directory.path(),
+            &path,
+            65536,
+            65537,
+            &RememberedFolders::none(),
+        )?;
+        let recheck = ControlSnapshot::revalidate(baseline, &RememberedFolders::none())?;
         assert!(recheck.file(&path, &changed).is_err());
         std::fs::write(&path, b"first\n")?;
         assert!(
             recheck.file(&path, &captured).is_err(),
             "failure must remain latched after restoration"
         );
-        let fresh = ControlSnapshot::capture();
+        let fresh = ControlSnapshot::capture(&RememberedFolders::none());
         fresh.context("root", Sha256Digest::from_bytes([1; 32]))?;
         fresh.file(&path, &captured)?;
         assert!(
@@ -443,7 +460,7 @@ mod tests {
     fn complete_revalidation_requires_absence_context_and_every_control() -> Result<()> {
         let directory = tempfile::tempdir()?;
         let absent = directory.path().join("absent");
-        let original = ControlSnapshot::capture();
+        let original = ControlSnapshot::capture(&RememberedFolders::none());
         original.context("root", Sha256Digest::from_bytes([1; 32]))?;
         original.file(Path::new("present"), b"rules")?;
         original.absent_qualified(&absent)?;
@@ -451,7 +468,7 @@ mod tests {
             Sha256Digest::from_bytes([2; 32]),
             Sha256Digest::from_bytes([3; 32]),
         )?;
-        let current = ControlSnapshot::revalidate(baseline.clone())?;
+        let current = ControlSnapshot::revalidate(baseline.clone(), &RememberedFolders::none())?;
         current.context("root", Sha256Digest::from_bytes([1; 32]))?;
         current.file(Path::new("present"), b"rules")?;
         assert!(
@@ -481,21 +498,22 @@ mod tests {
         let root = directory.path().canonicalize()?;
         let path = root.join(".airkignore");
         std::fs::write(&path, b"one\n")?;
-        let bytes = crate::source_read::read(&root, &path, 65536, 65537)?;
-        let original = ControlSnapshot::capture();
+        let bytes =
+            crate::source_read::read(&root, &path, 65536, 65537, &RememberedFolders::none())?;
+        let original = ControlSnapshot::capture(&RememberedFolders::none());
         original.context(root.to_str().unwrap(), Sha256Digest::from_bytes([1; 32]))?;
         original.file(&path, &bytes)?;
         let baseline = original.seal_complete(
             Sha256Digest::from_bytes([2; 32]),
             Sha256Digest::from_bytes([3; 32]),
         )?;
-        let inputs = ControlSnapshot::revalidate(baseline.clone())?;
+        let inputs = ControlSnapshot::revalidate(baseline.clone(), &RememberedFolders::none())?;
         let error = inputs.file(&path, b"different\n").unwrap_err();
         assert_eq!(
             error.downcast_ref::<ControlDrift>().map(|drift| drift.kind),
             Some(ControlDriftKind::Inputs)
         );
-        let context = ControlSnapshot::revalidate(baseline)?;
+        let context = ControlSnapshot::revalidate(baseline, &RememberedFolders::none())?;
         let error = context
             .context(root.to_str().unwrap(), Sha256Digest::from_bytes([4; 32]))
             .unwrap_err();

@@ -1,0 +1,18 @@
+{
+  "schema": "airk-installer-result/1",
+  "state": "reviewed",
+  "package_version": "1.10.4",
+  "action": "install",
+  "locations": {
+    "program": "/Users/Example/AIRK",
+    "data": "/Users/Example/AIRK/trim/00112233445566778899aabbccddeeff/state-3/data/indexes",
+    "state": "/Users/Example/AIRK/trim/00112233445566778899aabbccddeeff/state-3/state/service",
+    "cache": "/Users/Example/Cache/trim/00112233445566778899aabbccddeeff/state-3/cache/service",
+    "logs": "/Users/Example/Logs/trim/00112233445566778899aabbccddeeff/state-3/logs/service"
+  },
+  "installed": null,
+  "damage": null,
+  "blockers": [],
+  "needs_acknowledgement": false,
+  "summary": "No earlier AIRK installation was found."
+}

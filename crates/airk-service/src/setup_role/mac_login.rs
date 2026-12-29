@@ -3,13 +3,14 @@
 use super::*;
 use airk_installer::service_manager::MacLoginState;
 
-fn checked(install_id: Incarnation) -> Result<(Installed, PathBuf)> {
+/// The current installation, when this process runs from its exact service
+/// path. It reads the install record only, so a slow or busy Mac answers it in
+/// time. The native bridge then compares the running app and its sign-in entry.
+fn placed(install_id: Incarnation) -> Result<(Installed, PathBuf)> {
     ensure!(
         cfg!(target_os = "macos"),
         "login_startup_unsupported: this adapter requires macOS"
     );
-    let pointer = files::pointer_path()?;
-    verify_existing(&pointer)?;
     let installed =
         files::read_installation()?.context("login_startup_not_installed: no current I4")?;
     ensure!(
@@ -18,12 +19,23 @@ fn checked(install_id: Incarnation) -> Result<(Installed, PathBuf)> {
     );
     let service = Path::new(&installed.record.locations.program)
         .join(&installed.record.executables.airk.path);
-    let own = own_image()?;
     ensure!(
-        own.0 == canonical_or_same(&service) && own.1 == installed.record.executables.airk.sha256,
+        own_path()? == canonical_or_same(&service),
         "login_startup_identity_mismatch: helper must execute from exact placed app"
     );
     let bundle = bundle_for_service(&service)?;
+    Ok((installed, bundle))
+}
+
+/// What a change needs: also the signatures and every byte of the programs,
+/// and the seal of the whole app.
+fn checked(install_id: Incarnation) -> Result<(Installed, PathBuf)> {
+    verify_existing(&files::pointer_path()?)?;
+    let (installed, bundle) = placed(install_id)?;
+    ensure!(
+        own_image()?.1 == installed.record.executables.airk.sha256,
+        "login_startup_identity_mismatch: helper must execute from exact placed app"
+    );
     #[cfg(target_os = "macos")]
     {
         let text = bundle.to_str().context("non-UTF-8 Mac bundle")?;
@@ -118,6 +130,27 @@ pub(super) fn resume_step(operation: &Path) -> Result<String> {
     Ok(format!(
         "From the folder containing Install AIRK.command in the current signed AIRK disk image, run:\n'./Install AIRK.command' --resume {request}"
     ))
+}
+
+/// The state of the sign-in entry, to show it or to decide that nothing needs
+/// a change. It authorizes nothing: every change goes through [`checked`].
+pub(super) fn status(install_id: Incarnation) -> Result<MacLoginState> {
+    let (installed, bundle) = placed(install_id)?;
+    #[cfg(all(test, target_os = "macos"))]
+    if let Some(observed) =
+        super::unix_removal_journey::launchd_login_status(&bundle, &installed.record.channel)
+    {
+        return observed;
+    }
+    airk_installer::service_manager::macos_i4_login(&bundle, &installed.record.channel, "status")
+}
+
+/// AIRK 1.10.4 changed the sign-in entry in the app. macOS keeps a checksum of
+/// the entry it registered, so an update across that version registers it again.
+pub(super) fn entry_changed(prior: &str, candidate: &str) -> bool {
+    use airk_installer::runtime_install::state_contract::release_version;
+    let current = |version| release_version(version).is_ok_and(|version| version >= (1, 10, 4));
+    current(prior) != current(candidate)
 }
 
 pub(super) fn direct(install_id: Incarnation, action: &str) -> Result<MacLoginState> {
@@ -235,4 +268,72 @@ pub fn control(install_id: Incarnation, action: &str, operation_path: &Path) -> 
         }
     );
     Ok(())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use transaction::tests::{fixture, write};
+
+    /// Reading the sign-in setting must stay fast on a slow Mac, so it does not
+    /// read the 200 MB program. A change still refuses an altered program.
+    #[test]
+    fn a_status_read_skips_the_program_bytes_that_a_change_checks() -> Result<()> {
+        let mut fixture = fixture(true)?;
+        let installed = &mut fixture.original;
+        let program = PathBuf::from(&installed.record.locations.program);
+        let relative = airk_core::install_record::standalone_executables("macos")
+            .context("native Mac executable paths")?;
+        installed.record.installed_by.installer = Installer::Dmg;
+        installed.record.contracts.state = state_contract_for(Installer::Dmg).into();
+        installed.record.target = format!("{}-apple-darwin", std::env::consts::ARCH);
+        installed.record.signing = airk_core::install_record::Signing::Macos {
+            team_id: airk_process::signature::identity()
+                .map_err(|error| anyhow::anyhow!("{error}"))?
+                .macos_team_id
+                .clone(),
+        };
+        for (entry, path) in [
+            (&mut installed.record.executables.airk, relative.0),
+            (&mut installed.record.executables.airkctl, relative.1),
+        ] {
+            let image = program.join(path);
+            airk_ipc::endpoint::prepare_root(image.parent().context("program folder")?)?;
+            write(&image, path.as_bytes())?;
+            entry.path = path.into();
+            (entry.sha256, entry.bytes) = files::digest_file(&image)?;
+        }
+        installed.pointer.record_sha256 = files::digest_bytes(&canonical(&installed.record));
+        write(&program.join(RECORD_FILE), &canonical(&installed.record))?;
+        write(&fixture.pointer, &canonical(&installed.pointer))?;
+        let service = program.join(relative.0).canonicalize()?;
+        write(&service, b"altered program")?;
+        // The sign-in job of this account's own AIRK has no part in this test.
+        write(
+            &fixture.pointer.with_file_name("fixture-launchd-removal"),
+            b"absent",
+        )?;
+        let id = installed.record.install_id;
+
+        unix_removal_journey::with_pointer(&fixture.pointer, || {
+            mac_settings_journey::with_own_image(&service, || {
+                let (read, bundle) = placed(id)?;
+                assert_eq!(read.record.install_id, id);
+                assert!(service.starts_with(bundle.canonicalize()?));
+                // The test program is not the app, so the bridge ends the read.
+                let refused = status(id).unwrap_err().to_string();
+                assert!(
+                    refused.contains("exact signed bundle/plist required"),
+                    "{refused}"
+                );
+                assert!(checked(id).is_err());
+                for action in ["register", "unregister"] {
+                    let refused = direct(id, action).unwrap_err().to_string();
+                    assert!(!refused.contains("bundle/plist"), "{action}: {refused}");
+                }
+                assert!(placed(Incarnation::from_bytes([0x99; 16])).is_err());
+                Ok(())
+            })
+        })
+    }
 }

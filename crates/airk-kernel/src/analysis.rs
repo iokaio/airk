@@ -33,12 +33,20 @@ impl Kernel {
             reservation.charge(160 * 1024 * 1024)?;
             if retained_analysis.is_none() {
                 retained_analysis = Some(match adapter {
-                    "lsp" => {
-                        airk_ingest::providers::run_lsp(&self.root, &snapshot, &source, request)?
-                    }
-                    _ => {
-                        airk_ingest::providers::run_ctags(&self.root, &snapshot, &source, request)?
-                    }
+                    "lsp" => airk_ingest::providers::run_lsp(
+                        &self.root,
+                        &snapshot,
+                        &source,
+                        request,
+                        &self.remembered_folders(),
+                    )?,
+                    _ => airk_ingest::providers::run_ctags(
+                        &self.root,
+                        &snapshot,
+                        &source,
+                        request,
+                        &self.remembered_folders(),
+                    )?,
                 });
             }
             let analysis = retained_analysis
@@ -50,7 +58,12 @@ impl Kernel {
                     == airk_ingest::semantic::source_inventory(&snapshot),
                 "source inventory changed while provider ran; previous generation retained"
             );
-            airk_ingest::providers::apply(&mut snapshot, analysis, &source)?;
+            airk_ingest::providers::apply(
+                &mut snapshot,
+                analysis,
+                &source,
+                &self.remembered_folders(),
+            )?;
             snapshot.generation = snapshot
                 .generation
                 .checked_add(1)

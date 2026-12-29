@@ -371,6 +371,7 @@ pub struct ResidentStart {
     instance: Incarnation,
     previous_exit: Option<PreviousServiceExit>,
     failures: u64,
+    code: Option<&'static str>,
 }
 impl ResidentStart {
     pub fn prepare(root: PathBuf, instance: Incarnation) -> Self {
@@ -390,7 +391,14 @@ impl ResidentStart {
             instance,
             previous_exit,
             failures,
+            code: None,
         }
+    }
+
+    /// How this service was started, as the code of its start record.
+    #[must_use]
+    pub fn with_code(self, code: Option<&'static str>) -> Self {
+        Self { code, ..self }
     }
 
     pub fn start(self) -> (Log, Guard) {
@@ -398,6 +406,7 @@ impl ResidentStart {
         let start = Sink::open(&self.root).and_then(|mut sink| {
             sink.append(&LogRecord {
                 process: Some(process),
+                code: self.code.map(str::to_owned),
                 ..make_record(self.instance, LogKind::ServiceStarted, None, None, 1)
             })
         });

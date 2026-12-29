@@ -5,6 +5,7 @@ pub mod audit_witness;
 pub(crate) mod clock;
 pub mod collection;
 mod database;
+pub(crate) use database::OWNER_FILE;
 pub(crate) use database::discover_scope as discover_owned_scope_for_disposal;
 pub mod discovery;
 pub mod file_checks;

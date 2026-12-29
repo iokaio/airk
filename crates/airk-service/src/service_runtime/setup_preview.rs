@@ -13,7 +13,11 @@ use airk_core::{
     service_configuration::ProjectConfiguration,
     source_policy::SourcePolicy,
 };
-use airk_kernel::setup_preview::{likely_omissions, size_check, size_check_with};
+use airk_kernel::{
+    remembered_folders::{self, RememberedFolders},
+    setup_preview::{likely_omissions, size_check, size_check_with},
+};
+use airk_store::service::registry::ServiceRegistry;
 use std::{
     sync::{
         Arc,
@@ -118,6 +122,7 @@ pub(super) fn reviewed_policy(request: &CatalogRequest) -> Option<(SourcePolicy,
 pub(super) async fn measure_policy<F>(
     mut response: ControlResponse,
     policy: Option<(SourcePolicy, CatalogRevision)>,
+    control: std::path::PathBuf,
     ask: impl FnOnce(ControlMethod) -> F,
 ) -> ControlResponse
 where
@@ -145,7 +150,14 @@ where
         && let Some(CatalogItem::Index(index)) = detail.item
     {
         let look = move |abandoned: &AtomicBool| {
-            size_check_with(&index.backing, &policy, MEASURE, &|| {
+            // Without them the folders count as unknown, and nothing is measured.
+            let saved = ServiceRegistry::open_saved(&control)
+                .and_then(|registry| registry.remembered_folders(index.backing.binding));
+            let remembered = match saved {
+                Ok(saved) => remembered_folders::known(Some(&policy), &saved),
+                Err(_) => RememberedFolders::unknown(),
+            };
+            size_check_with(&index.backing, &policy, remembered, MEASURE, &|| {
                 abandoned.load(Ordering::Acquire)
             })
         };

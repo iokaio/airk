@@ -27,6 +27,7 @@ This folder holds proposals and follow-up lists. None of them is a commitment, a
 
 | File | Contents |
 | --- | --- |
+| [codemode.md](codemode.md) | A Code Mode experiment for cited searches, with JavaScript examples, a sequence diagram and a design for running scripts locally in a WebAssembly sandbox. |
 | [more-cli.md](more-cli.md) | Seven small additions to the `airk` command line that make indexing and managing indexes easier, with questions for the owner |
 | [architecture.md](architecture.md) | A staged reorganization of the code (generated lists, test seams, narrower crate boundaries) that keeps every behavior and makes change safer |
 | [vscode-agents-window.md](vscode-agents-window.md) | Running the AIRK extension in the VS Code Agents window through its editor panels |

@@ -62,6 +62,7 @@ fn the_planner_never_lists_a_withheld_branch_and_still_watches_later_siblings() 
         epoch: 1,
         configuration_observed: true,
         additional_roots: vec![],
+        remembered: airk_ingest::remembered_folders::RememberedFolders::none(),
     })?);
 
     let deadline = Instant::now() + Duration::from_secs(60);

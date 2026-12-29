@@ -396,6 +396,10 @@ fn matching_inno_request(
         }
     }
     let path = folder.join(name);
+    #[cfg(windows)]
+    if !removing {
+        inno::retain_recovery_shortcut(&pointer, original, &custody, active.operation_sha256)?;
+    }
     if removing
         && !confirm_existing_choice
         && incoming.options.delete_indexes != original.options.delete_indexes
@@ -544,6 +548,7 @@ pub(super) fn emit(request: &SetupRequest, field: RecoveryField, clock: Clock) -
         RecoveryField::Cache => setup.operation.locations.cache.clone(),
         RecoveryField::Logs => setup.operation.locations.logs.clone(),
         RecoveryField::LoginStartup => setup.operation.options.login_startup.to_string(),
+        RecoveryField::KeepsIndexes if settings_reset::was_reset(&setup.receipt) => "false".into(),
         RecoveryField::KeepsIndexes => {
             use airk_core::install_record::setup_recovery::active::Target;
             let owner = setup

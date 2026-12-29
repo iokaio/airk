@@ -32,7 +32,7 @@ Index freshness says whether one indexed folder accounts for its saved files. It
 | `files_in_use` | One or more files in the folder were held in use by another program at the last scan. |
 | `evidence_unavailable` | The evidence could not be read, or this caller may not see it. |
 
-`failure` says why the newest attempt failed. It appears only in the whole folder's status, never in an evidence reply, and is one of `source_unavailable`, `source_changed`, `source_limit_exceeded`, `source_file_in_use`, `protected_source_boundary`, `storage_full`, `storage_quota_reached`, `index_old_format`, `index_damaged`, `index_busy`, `work_stalled`, `work_interrupted` and `refresh_failed`. Any other job failure code becomes `refresh_failed`.
+`failure` says why the newest attempt failed. It appears only in the whole folder's status, never in an evidence reply, and is one of `source_unavailable`, `source_changed`, `source_limit_exceeded`, `source_file_in_use`, `ignore_control_git_reference`, `ignore_control_git_layout`, `ignore_control_git_unreadable`, `protected_source_boundary`, `storage_full`, `storage_quota_reached`, `index_old_format`, `index_damaged`, `index_busy`, `work_stalled`, `work_interrupted` and `refresh_failed`. A Git name-equivalence restriction maps to `ignore_control_git_layout`. These three Git reasons carry no path or control-file content. Any other unrecognized job failure code becomes `refresh_failed`.
 
 `index_id` is the catalog identity of the folder's index. It is absent only where the read carries no catalog identity.
 
@@ -118,7 +118,19 @@ From 1.5.5, native directory planning uses indexing's ignore policy, so an unrea
 
 Each project retains one source-outcome summary, at most 2 KiB of outcome payload, within the registry's existing 32 MiB ceiling. Terminal transitions update it in the same transaction as the job receipt, including pending cancellation and interrupted-start settlement. Job-receipt rotation cannot erase the latest source failure. On open, existing retained terminal jobs seed missing summaries using bounded aggregation over the registry's maximum 1,024 jobs. A job ID is separate from the exact index revision token.
 
-The supervisor sends a content-free sample through the existing private work-status control, normally once per second. It reads the watcher's report before the registry, so a notice that moves from one to the other is counted at least once. The worker accepts the sample only for its exact project/worker/fencing identity and registered source/data/collection binding. Its kernel clones share one cache; retrieval calls read that cache without registry or local-queue I/O. Samples are bounded to 4 KiB.
+A newly activated project worker tries to seed its freshness cache before
+admitting reads. It reads the in-memory watcher report and queries its existing
+registry connection without waiting for SQLite locks. It skips the initial
+sample whenever source work is waiting.
+The worker admits reads while it waits for a regular poll to supply that evidence.
+
+The supervisor sends later content-free samples through the existing private
+work-status control, normally once per second. Both samplers read the watcher's
+report before the registry, so a notice that moves from one to the other is
+counted at least once. The worker accepts a sample only for its exact
+project/worker/fencing identity and registered source/data/collection binding.
+Its kernel clones share one cache. Retrieval calls read that cache without
+registry or local-queue I/O. Samples are bounded to 4 KiB.
 
 Five seconds after the last valid sample, the cache no longer vouches for watching or for a running job. Recorded changes and the last attempt remain facts. Expiry uses a monotonic clock and never releases work capacity, ownership or evidence leases. The interval is a cache policy, not a real-time scheduling guarantee.
 

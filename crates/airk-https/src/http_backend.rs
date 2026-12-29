@@ -24,9 +24,8 @@ fn live(context: &ReadAttemptContext) -> Result<()> {
     Ok(())
 }
 
-/// The local agent session (U110) needs only a ready catalog of its
-/// namespace with no catalog fence pending; every read then resolves and leases
-/// its own scope in the service.
+/// Validate the installed local agent endpoint and its catalog namespace.
+/// The gateway handles pending admission separately from actual authority loss.
 pub async fn validate_open(
     control: &Path,
     namespace: Incarnation,
@@ -37,9 +36,12 @@ pub async fn validate_open(
         airk_host::install_layout::validate_control_root(&control)?;
         ServiceRegistry::with_saved_before(&control, Some(deadline), Some(flag), |registry| {
             let state = registry.catalog_state()?.ok_or(ScopeReadRefused)?;
-            ensure!(state.namespace == namespace, ScopeReadRefused);
             ensure!(
-                registry.catalog_pending_fence()?.is_none(),
+                state.namespace == namespace
+                    && state.activated
+                    && state.authority_contract == 1
+                    && state.policy_contract
+                        <= airk_store::service::registry::catalog::SUPPORTED_POLICY_CONTRACT,
                 ScopeReadRefused
             );
             Ok(())

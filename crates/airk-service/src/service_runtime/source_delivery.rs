@@ -40,6 +40,10 @@ impl ReadSourceDeliveryGuard for SourceDelivery {
             )
         })
     }
+    fn authority_lost(&self) -> bool {
+        self.gate
+            .source_authority_lost(self.issue, self.selection.as_ref())
+    }
     fn poll(
         &self,
         effect: &mut dyn FnMut() -> Poll<std::io::Result<usize>>,
@@ -63,21 +67,14 @@ impl ReadSourceDeliveryGuard for SourceDelivery {
 pub(super) fn retain_selection(
     state: &Arc<State>,
     context: &ReadAttemptContext,
+    namespace: airk_core::identity::Incarnation,
     selection: SelectionScopeRef,
 ) -> Result<()> {
     let gate = state
         .catalog_gate
         .as_ref()
         .context("native source admission unavailable")?;
-    let clock = gate
-        .catalog_clock()
-        .context("native source clock unavailable")?;
-    ensure!(
-        selection.service_instance == state.instance,
-        "foreign native source selection service"
-    );
-    let issue = gate.capture_current_issue(clock.namespace, selection.catalog_revision)?;
-    gate.with_live_selection(issue, &selection, || ())?;
+    let issue = gate.begin_selection_issue(namespace, &selection)?;
     let identity = framed_digest(
         b"airk.native-read-delivery-selection/1",
         &[&serde_json::to_vec(&selection)?],

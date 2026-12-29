@@ -32,8 +32,10 @@ export type Reply<T> = { ok: true; value: T } | { ok: false; failure: Failure };
 export const NOT_ANSWERING = 'AIRK did not answer.';
 /** Reasons that a person can act on. The error catalog explains every other code. */
 const REASONS: Record<string, string> = {
-  catalog_revision_changed: 'Folders or groups changed in another window, so nothing was saved. Review the change again.',
+  catalog_revision_changed: 'The folder list changed. Reload it, then try again.',
   admin_review_unknown: 'This review is too old, so nothing was changed. Review the change again.',
+  change_review_expired: 'This review is too old, so nothing was changed. Review the change again.',
+  excluded_folder_changed: 'This folder changed after you opened the review. Nothing changed in AIRK. Choose the folder again.',
   admin_confirmation_mismatch: 'The name you typed is not the current name, so nothing was changed.',
   index_name_conflict: 'Another folder already uses this name. Choose a different name.',
   index_setup_already_registered: 'This storage folder already belongs to an indexed folder. Choose a different one.',

@@ -104,6 +104,10 @@ pub struct PolicySnapshot {
     /// service and not part of the policy digest.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub size_adjustment_open: bool,
+    /// The folders that the exclusions mean, wherever they lie now. It is private
+    /// to the service, not part of the policy digest and in no reply.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remembered: Vec<crate::remembered_folders::RememberedFolder>,
 }
 
 impl PolicySnapshot {
@@ -128,6 +132,7 @@ impl PolicySnapshot {
                 .is_none_or(|error| error.len() <= 1024),
             "policy failure exceeds byte budget"
         );
+        crate::remembered_folders::validate(&self.remembered, &self.policy)?;
         Ok(())
     }
 }

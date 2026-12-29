@@ -66,7 +66,7 @@ test('#11 stale catalog on Save locations reloads catalog without auto-saving, k
 
   // First save hits catalog_revision_changed: must show failure, NOT auto-save, keep draft, and refresh catalog.
   await page.press('Save locations');
-  await page.see('Folders or groups changed in another window, so nothing was saved.');
+  await page.see('The folder list changed. Reload it, then try again.');
   await page.see('A location of this group changed on the disk, so AIRK does not search the group.');
   assert.equal(applies, 1, 'must never auto-save after catalog_revision_changed');
   // Draft is preserved: still shows "The whole folder", not reverted to "sub".
@@ -108,7 +108,7 @@ test('#11 stale catalog when another window changed scopeRevision surfaces overt
   page.state.revision++;
 
   await page.press('Save locations');
-  await page.see('Folders or groups changed in another window, so nothing was saved.');
+  await page.see('The folder list changed. Reload it, then try again.');
   await page.see('The saved locations of this group changed after you began. If you save, yours replace them.');
   await page.see('Use the saved locations');
   assert.equal(applies, 1, 'must not silently overwrite another window change');
@@ -176,7 +176,7 @@ test('A4 group rename stops and names both saved and typed names when another wi
   visits.definitionRevision = 11;
   page.state.revision++;
   await page.press('Rename');
-  await page.see('Folders or groups changed in another window, so nothing was saved.');
+  await page.see('The folder list changed. Reload it, then try again.');
   await page.see('This group was renamed to Outings in another window. Your draft name is Trips.');
   const staleText = await page.read();
   assert.ok(staleText.includes('Outings') && staleText.includes('Trips'), `expected both Outings and Trips: ${staleText}`);
@@ -199,7 +199,7 @@ test('A4 group rename stops and names both saved and typed names when another wi
   other.definitionRevision = 5;
   page.state.revision++;
   await page.press('Rename');
-  await page.see('Folders or groups changed in another window, so nothing was saved.');
+  await page.see('The folder list changed. Reload it, then try again.');
   await page.see('OtherRenamed');
   assert.doesNotMatch(await page.read(), /was renamed to .* in another window/);
   assert.equal(applies, 3);

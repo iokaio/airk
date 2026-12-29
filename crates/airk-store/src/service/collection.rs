@@ -36,6 +36,14 @@ pub(crate) use purge::held::reached as removal_step;
 mod settings_capture;
 pub use settings_capture::CapturedCollectionSettings;
 
+mod incarnation_retirement;
+pub use incarnation_retirement::PreservedRetirementCopy;
+#[cfg(test)]
+mod retirement_tests;
+mod selection_repair;
+pub(in crate::service) use selection_repair::empty_settings_digest;
+pub use selection_repair::{RecoveryPreferences, SelectionSettingsUnverified};
+
 #[derive(Clone, Copy, Debug)]
 pub struct SelectionContention;
 impl SelectionContention {
@@ -275,6 +283,14 @@ fn retirement_inventory(directory: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>)
 /// whether it is a directory.
 fn retirement_inventory_of(
     directory: &Path,
+    seen: impl FnMut(&Path, bool) -> Result<()>,
+) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+    retirement_inventory_inner(directory, false, seen)
+}
+
+fn retirement_inventory_inner(
+    directory: &Path,
+    complete: bool,
     mut seen: impl FnMut(&Path, bool) -> Result<()>,
 ) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
     let mut pending = vec![(directory.to_path_buf(), 0usize)];
@@ -347,8 +363,10 @@ fn retirement_inventory_of(
                 pending.push((path, depth + 1));
             } else {
                 seen(&path, false)?;
-                files.push(path);
-                if files.len() > 4096 {
+                if files.len() <= 4096 {
+                    files.push(path);
+                }
+                if !complete && files.len() > 4096 {
                     // The retired receipt and exclusion already prove this
                     // incarnation is unused. Validate one bounded batch rather
                     // than refusing cleanup when old objects exceed the census
@@ -388,6 +406,40 @@ fn plain(path: &Path) -> Result<fs::Metadata> {
     }
     Ok(metadata)
 }
+/// Narrow damage classes that can be considered for selection recovery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionDamage {
+    ManifestMissing,
+    ManifestMalformed,
+    SelectedSlotMissing,
+}
+
+impl std::fmt::Display for SelectionDamage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::ManifestMissing => "service selection manifest active.json is missing while incarnation directories remain",
+            Self::ManifestMalformed => "service selection manifest active.json is empty, truncated or invalid JSON",
+            Self::SelectedSlotMissing => "selected service incarnation missing",
+        })
+    }
+}
+impl std::error::Error for SelectionDamage {}
+
+impl SelectionDamage {
+    fn proved_by(self, cause: impl Into<anyhow::Error>) -> anyhow::Error {
+        crate::index::CorruptIndex::proved_by(
+            "damaged service incarnation selection",
+            cause.into().context(self),
+        )
+    }
+}
+
+fn missing_path(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// Read the index's `active.json` manifest. Empty, truncated, or invalid JSON
 /// bytes prove on-disk damage (`CorruptIndex`) and allow rebuild; valid JSON
 /// that this build does not understand returns an ordinary refusal error.
@@ -408,10 +460,7 @@ fn read_manifest_file(path: &Path) -> Result<Manifest> {
     if let Err(error) = serde_json::from_slice::<serde_json::Value>(&bytes)
         && (error.is_syntax() || error.is_eof())
     {
-        return Err(crate::index::CorruptIndex::proved_by(
-            "service selection manifest active.json is empty, truncated or invalid JSON",
-            error,
-        ));
+        return Err(SelectionDamage::ManifestMalformed.proved_by(error));
     }
     let value: Manifest = serde_json::from_slice(&bytes)
         .context("service selection manifest active.json is not understood by this AIRK version")?;
@@ -612,98 +661,31 @@ impl Collection {
         }
         Ok(())
     }
-    /// Never hold the selection lock while walking/removing old derived files.
-    /// A live old request defers retirement, including after its timer expires.
-    pub fn retire(&self) -> Result<RetirementReport> {
-        let _lease = acquire_file(&self.directory, "replacement.lock")?;
-        self.retire_locked()
-    }
-    fn retire_locked(&self) -> Result<RetirementReport> {
-        let snapshot = {
-            let _lock = shared_manifest_lock(&self.directory)?;
-            self.manifest()?
-        };
-        let disposable = self.disposable_retired_slots(&snapshot)?;
-        let mut report = RetirementReport {
-            pending: disposable.len(),
-            ..Default::default()
-        };
-        for retired in disposable.into_iter().take(1) {
-            let directory = self.slot(retired.slot);
-            // Recreate only a receipt-bound empty slot when a crash separated
-            // deletion from allowance retirement; never initialize a database.
-            let store = self.context_store(directory.clone())?;
-            let writer = store.lock()?;
-            if directory.try_exists()? {
-                if directory.join("current-owner.json").try_exists()? {
-                    let scope = store
-                        .current_scope(&self.owner.root, &self.owner.collection)?
-                        .context("retirement ownership missing")?;
-                    ensure!(
-                        Some(scope.incarnation) == retired.incarnation,
-                        "retirement ownership differs from receipt"
-                    );
-                }
-                let _gate = match Gate::exclusive(&store, &writer) {
-                    Ok(gate) => gate,
-                    Err(error)
-                        if error
-                            .downcast_ref::<crate::current::CurrentGateContention>()
-                            .is_some() =>
-                    {
-                        return Ok(report);
-                    }
-                    Err(error) => return Err(error),
-                };
-                let quota = Quota::for_store(&store)?;
-                let incarnation = retired.incarnation.unwrap_or(retired.slot);
-                let (files, mut directories) = retirement_inventory(&directory)?;
-                for file in files
-                    .iter()
-                    .filter(|file| {
-                        file.file_name()
-                            .is_none_or(|name| name != "current-owner.json")
-                    })
-                    .take(4096)
-                {
-                    fs::remove_file(file)?;
-                    report.removed_files += 1;
-                }
-                if files.len() > 4096 {
-                    return Ok(report);
-                }
-                for grant in quota.current_grants(&writer)? {
-                    if grant.scope().incarnation == incarnation {
-                        grant.release(&writer)?;
-                    }
-                }
-                if directory.join("current-owner.json").try_exists()? {
-                    fs::remove_file(directory.join("current-owner.json"))?;
-                    report.removed_files += 1;
-                }
-                directories.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
-                for directory in directories {
-                    fs::remove_dir(directory)?;
-                }
-            }
-            // The receipt remains until removal is proven, so interrupted cleanup
-            // resumes without adopting an arbitrary surviving directory.
-            let _lock = manifest_lock(&self.directory)?;
-            let mut manifest = self.manifest()?;
-            ensure!(manifest.active != retired.slot, "active retirement target");
-            manifest.retired.retain(|entry| entry.slot != retired.slot);
-            write(self, "active.json", &manifest)?;
-            report.removed_directories += 1;
-            report.pending = self.disposable_retired_slots(&manifest)?.len();
-        }
-        Ok(report)
-    }
     /// Explicit worker activation creates only owned metadata and an empty slot.
     pub fn initialize(
         data_root: &Path,
         root: &str,
         collection: &str,
         initial: Incarnation,
+    ) -> Result<Self> {
+        Self::initialize_slot(data_root, root, collection, initial, false)
+    }
+
+    pub(in crate::service) fn initialize_missing_rebuild(
+        data_root: &Path,
+        root: &str,
+        collection: &str,
+        initial: Incarnation,
+    ) -> Result<Self> {
+        Self::initialize_slot(data_root, root, collection, initial, true)
+    }
+
+    fn initialize_slot(
+        data_root: &Path,
+        root: &str,
+        collection: &str,
+        initial: Incarnation,
+        check_empty: bool,
     ) -> Result<Self> {
         crate::validate_collection(collection)?;
         let data_root = data_root.canonicalize()?;
@@ -730,6 +712,12 @@ impl Collection {
             owner,
         };
         let _lock = manifest_lock(&selected.directory)?;
+        if check_empty {
+            ensure!(
+                Self::missing_storage_scaffolding(&selected.directory)?,
+                "index storage changed while preparing the rebuild"
+            );
+        }
         let owner_path = selected.directory.join("service-owner.json");
         if owner_path.try_exists()? {
             let existing: Owner = json(&owner_path)?;
@@ -743,12 +731,14 @@ impl Collection {
             selected.binding = owner_digest(&existing)?;
             selected.owner = existing;
         } else {
-            for entry in fs::read_dir(&selected.directory)? {
-                let entry = entry?;
-                ensure!(
-                    entry.file_name() == "manifest.lock",
-                    "unowned service collection state; preserve it and select fresh service storage"
-                );
+            if !check_empty {
+                for entry in fs::read_dir(&selected.directory)? {
+                    let entry = entry?;
+                    ensure!(
+                        entry.file_name() == "manifest.lock",
+                        "unowned service collection state; preserve it and select fresh service storage"
+                    );
+                }
             }
             write(&selected, "service-owner.json", &selected.owner)?;
         }
@@ -765,6 +755,9 @@ impl Collection {
                 );
                 receipt.slot
             } else {
+                if selected.has_retained_slot()? {
+                    return Ok(selected);
+                }
                 write(
                     &selected,
                     "initial-slot.json",
@@ -809,6 +802,61 @@ impl Collection {
         }
         Ok(selected)
     }
+    /// Missing indexes can leave an empty directory and bookkeeping behind.
+    /// Any slot or unrecognized entry still requires the ordinary ownership proof.
+    pub(in crate::service) fn missing_rebuild_storage(
+        registration: &airk_core::service::ProjectRegistration,
+    ) -> Result<bool> {
+        crate::validate_collection(&registration.collection)?;
+        let data = Path::new(&registration.data_root);
+        let directory = data.join("collections-1.4").join(&registration.collection);
+        if !crate::store_fs::exists(&directory)? {
+            return Ok(true);
+        }
+        crate::managed_collection::validate_ancestors(&directory)?;
+        let owner = crate::store_fs::exists(&directory.join("service-owner.json"))?;
+        let manifest_lock_exists = crate::store_fs::exists(&directory.join("manifest.lock"))?;
+        if owner && manifest_lock_exists {
+            return Ok(false);
+        }
+        let _lock = manifest_lock_exists
+            .then(|| {
+                retry_manifest_lock(|| {
+                    crate::store_fs::acquire_existing_shared_file(&directory, "manifest.lock")
+                })
+            })
+            .transpose()?;
+        if owner {
+            Self::existing(data, &registration.root, &registration.collection)?;
+        }
+        Self::missing_storage_scaffolding(&directory)
+    }
+
+    fn missing_storage_scaffolding(directory: &Path) -> Result<bool> {
+        ensure!(
+            plain(directory)?.is_dir(),
+            "invalid service collection directory"
+        );
+        for item in fs::read_dir(directory)? {
+            let item = item?;
+            let metadata = plain(&item.path())?;
+            let harmless = match item.file_name().to_str() {
+                Some("service-owner.json") => metadata.is_file(),
+                Some("manifest.lock" | "replacement.lock") => {
+                    metadata.is_file() && metadata.len() == 0
+                }
+                Some("incarnations" | ".current-gates") => {
+                    metadata.is_dir() && fs::read_dir(item.path())?.next().is_none()
+                }
+                _ => false,
+            };
+            if !harmless {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     pub fn existing(data_root: &Path, root: &str, collection: &str) -> Result<Self> {
         crate::validate_collection(collection)?;
         let data_root = data_root.canonicalize()?;
@@ -853,8 +901,46 @@ impl Collection {
     fn slot(&self, slot: Incarnation) -> PathBuf {
         self.directory.join("incarnations").join(slot.to_string())
     }
-    fn manifest(&self) -> Result<Manifest> {
-        let manifest = read_manifest_file(&self.directory.join("active.json"))?;
+    fn has_retained_slot(&self) -> Result<bool> {
+        let directory = self.directory.join("incarnations");
+        match plain(&directory) {
+            Ok(metadata) => ensure!(metadata.is_dir(), "invalid incarnation root"),
+            Err(error) if missing_path(&error) => return Ok(false),
+            Err(error) => return Err(error),
+        }
+        for entry in fs::read_dir(directory)? {
+            let entry = entry?;
+            if entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.parse::<Incarnation>().is_ok())
+            {
+                ensure!(
+                    plain(&entry.path())?.is_dir(),
+                    "invalid retained incarnation"
+                );
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Read the manifest record without assuming that its selected slot exists.
+    /// Callers retain a shared or exclusive manifest lock.
+    fn manifest_record(&self) -> Result<Manifest> {
+        let manifest = match read_manifest_file(&self.directory.join("active.json")) {
+            Ok(manifest) => manifest,
+            Err(error) if missing_path(&error) => {
+                match plain(&self.directory.join("initial-slot.json")) {
+                    Err(initial) if missing_path(&initial) && self.has_retained_slot()? => {
+                        return Err(SelectionDamage::ManifestMissing.proved_by(error));
+                    }
+                    Err(initial) if !missing_path(&initial) => return Err(initial),
+                    _ => return Err(error),
+                }
+            }
+            Err(error) => return Err(error),
+        };
         ensure!(
             manifest.version == 140
                 && manifest.owner == self.binding
@@ -869,21 +955,25 @@ impl Collection {
                 .all(|retired| retired.slot != manifest.active),
             "active incarnation listed for retirement"
         );
-        let slot_path = self.slot(manifest.active);
-        match fs::symlink_metadata(&slot_path) {
-            Ok(meta) if !meta.file_type().is_symlink() && meta.is_dir() => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Err(crate::index::CorruptIndex::proved_by(
-                    "selected service incarnation missing",
-                    error,
-                ));
-            }
-            Ok(meta) if meta.file_type().is_symlink() => {
-                anyhow::bail!("linked service collection metadata");
+        Ok(manifest)
+    }
+
+    fn require_slot(&self, slot: Incarnation) -> Result<()> {
+        let check = |path: &Path| match plain(path) {
+            Ok(meta) if meta.is_dir() => Ok(()),
+            Err(error) if missing_path(&error) => {
+                Err(SelectionDamage::SelectedSlotMissing.proved_by(error))
             }
             Ok(_) => anyhow::bail!("selected service incarnation is not a directory"),
-            Err(error) => return Err(error.into()),
-        }
+            Err(error) => Err(error),
+        };
+        check(&self.directory.join("incarnations"))?;
+        check(&self.slot(slot))
+    }
+
+    fn manifest(&self) -> Result<Manifest> {
+        let manifest = self.manifest_record()?;
+        self.require_slot(manifest.active)?;
         Ok(manifest)
     }
     fn corrupt_manifest_digest(&self) -> Result<Sha256Digest> {
@@ -903,6 +993,119 @@ impl Collection {
         );
         Ok(framed_digest(b"airk/corrupt-active-manifest/1", &[&bytes]))
     }
+    /// Bounded selection evidence for a human's explicit Rebuild preview.
+    /// It uses the existing advisory and opens no index or object gate.
+    pub(in crate::service) fn selection_damage_witness(
+        &self,
+        resumed: Option<Incarnation>,
+    ) -> Result<Option<(&'static str, Sha256Digest)>> {
+        let _lock = retry_manifest_lock(|| {
+            crate::store_fs::acquire_existing_shared_file(&self.directory, "manifest.lock")
+        })?;
+        let manifest = self.manifest_record();
+        let error = match manifest {
+            Ok(manifest) => match self.require_slot(manifest.active) {
+                Ok(()) => return Ok(None),
+                Err(error) if error.is::<SelectionDamage>() => {
+                    return Ok(Some(("slot_missing", digest(&manifest)?)));
+                }
+                Err(error) => return Err(error),
+            },
+            Err(error) => error,
+        };
+        match error.downcast_ref::<SelectionDamage>() {
+            Some(SelectionDamage::ManifestMalformed) => {
+                return Ok(Some(("manifest_damaged", self.corrupt_manifest_digest()?)));
+            }
+            Some(SelectionDamage::ManifestMissing) => {
+                return Ok(Some(("manifest_missing", self.binding)));
+            }
+            _ => (),
+        }
+        if missing_path(&error)
+            && let Some(resumed) = resumed
+            && self.recovery_initial_slot()? == Some(resumed)
+        {
+            return Ok(Some(("manifest_missing", self.binding)));
+        }
+        Err(error)
+    }
+
+    /// Recognize a stop in settings-free initialization, before active.json.
+    /// An ordinary damaged selection with retained slots is handled separately.
+    pub(in crate::service) fn incomplete_empty_initialization(
+        &self,
+        job_slot: Option<Incarnation>,
+    ) -> Result<bool> {
+        let _lock = retry_manifest_lock(|| {
+            crate::store_fs::acquire_existing_shared_file(&self.directory, "manifest.lock")
+        })?;
+        if crate::store_fs::exists(&self.directory.join("active.json"))?
+            || crate::store_fs::exists(&self.directory.join("replacement.json"))?
+        {
+            return Ok(false);
+        }
+        let receipt = self.recovery_initial_slot()?;
+        let retained = self.has_retained_slot()?;
+        if !retained {
+            return Ok(receipt.is_none_or(|slot| Some(slot) == job_slot));
+        }
+        if receipt.is_none() || receipt != job_slot {
+            return Ok(false);
+        }
+        let allowed = self.slot(receipt.context("initial slot")?);
+        for entry in fs::read_dir(self.directory.join("incarnations"))? {
+            let entry = entry?;
+            if entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.parse::<Incarnation>().is_ok())
+            {
+                let path = entry.path();
+                if path != allowed
+                    || !plain(&path)?.is_dir()
+                    || fs::read_dir(&path)?.next().is_some()
+                {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    fn recovery_initial_slot(&self) -> Result<Option<Incarnation>> {
+        let path = self.directory.join("initial-slot.json");
+        if !crate::store_fs::exists(&path)? {
+            return Ok(None);
+        }
+        let receipt: Initial = json(&path)?;
+        ensure!(
+            receipt.version == 140 && receipt.owner == self.binding,
+            "foreign initial slot receipt"
+        );
+        Ok(Some(receipt.slot))
+    }
+
+    /// A resumed approved turn recognizes only the empty slot assigned to its
+    /// own job. A healthy selection from a different turn never matches.
+    pub(in crate::service) fn recovered_selection_matches(
+        &self,
+        slot: Incarnation,
+        expected_settings: Sha256Digest,
+    ) -> Result<bool> {
+        let _lock = retry_manifest_lock(|| {
+            crate::store_fs::acquire_existing_shared_file(&self.directory, "manifest.lock")
+        })?;
+        let manifest = self.manifest()?;
+        if manifest.active != slot || manifest.last_rebuild.is_some() {
+            return Ok(false);
+        }
+        let store = self.context_store(self.slot(slot))?;
+        let scope = store.current_scope(&self.owner.root, &self.owner.collection)?;
+        Ok(scope.is_none_or(|scope| scope.incarnation == slot)
+            && read_settings_digest(&store, &self.owner.root)? == expected_settings)
+    }
+
     /// The OS object lease is acquired while manifest replacement is excluded.
     /// Keep it through the whole request, not in an idle kernel/session cache.
     pub fn select(&self) -> Result<Selection> {
@@ -1070,24 +1273,24 @@ impl Collection {
     }
     pub fn begin_replacement(&self, slot: Incarnation, job: Sha256Digest) -> Result<Replacement> {
         let lease = acquire_file(&self.directory, "replacement.lock")?;
-        let _lock = manifest_lock(&self.directory)?;
+        let mut selection = manifest_lock(&self.directory)?;
         ensure!(
             !self.directory.join("replacement.json").try_exists()?,
             "interrupted replacement requires owned recovery"
         );
-        let expected = match self.manifest() {
-            Ok(manifest) => {
-                ensure!(
-                    manifest.retired.len() < MAX_RETIRED,
-                    "retired incarnation capacity; finish reader drain and cleanup before rebuilding"
-                );
-                digest(&manifest)?
-            }
-            Err(error) if crate::index::is_corrupt_index_error(&error) => {
-                self.corrupt_manifest_digest()?
-            }
-            Err(error) => return Err(error),
-        };
+        let mut manifest = self.manifest()?;
+        if manifest.retired.len() == MAX_RETIRED {
+            drop(selection);
+            self.make_retirement_room()?;
+            selection = manifest_lock(&self.directory)?;
+            manifest = self.manifest()?;
+        }
+        let _selection = selection;
+        ensure!(
+            manifest.retired.len() < MAX_RETIRED,
+            "retired incarnation capacity; finish reader drain and cleanup before rebuilding"
+        );
+        let expected = digest(&manifest)?;
         let intent = Intent {
             version: 140,
             owner: self.binding,
@@ -1123,17 +1326,18 @@ impl Collection {
     /// Selection remains usable even when classification/cleanup needs a retry.
     pub fn pending_retirements(&self) -> Result<usize> {
         let _lock = shared_manifest_lock(&self.directory)?;
-        Ok(self.disposable_retired_slots(&self.manifest()?)?.len())
+        Ok(self.disposable_retired_slots(&self.manifest()?).len())
     }
 
-    fn disposable_retired_slots<'a>(&self, manifest: &'a Manifest) -> Result<Vec<&'a Retired>> {
-        let mut slots = Vec::with_capacity(manifest.retired.len());
-        for retired in &manifest.retired {
-            if crate::reset::retired_vector_assets(&self.slot(retired.slot))?.is_empty() {
-                slots.push(retired);
-            }
-        }
-        Ok(slots)
+    fn disposable_retired_slots<'a>(&self, manifest: &'a Manifest) -> Vec<&'a Retired> {
+        manifest
+            .retired
+            .iter()
+            .filter(|retired| {
+                crate::reset::retired_vector_assets(&self.slot(retired.slot))
+                    .map_or(true, |assets| assets.is_empty())
+            })
+            .collect()
     }
 
     pub fn retained_retired_vector_assets(&self) -> Result<Vec<&'static str>> {
@@ -1230,95 +1434,44 @@ impl Replacement {
     ) -> Result<CurrentToken> {
         let store = self.store();
         let _writer = store.lock()?;
-        let (mut manifest, old_scope, recovering_corrupt_manifest) =
-            match self.collection.manifest() {
-                Ok(manifest) => {
-                    ensure!(
-                        digest(&manifest)? == self.intent.expected,
-                        "replacement selection plan expired"
-                    );
-                    let old = self
-                        .collection
-                        .context_store(self.collection.slot(manifest.active))?;
-                    let old_scope = match old.current_scope(
-                        &self.collection.owner.root,
-                        &self.collection.owner.collection,
-                    ) {
-                        Ok(scope) => scope,
-                        Err(error)
-                            if expected_head.is_none()
-                                && (error.is::<crate::index::IncompatibleIndex>()
-                                    || crate::index::is_corrupt_index_error(&error)) =>
-                        {
-                            None
-                        }
-                        Err(error) => return Err(error),
-                    };
-                    if let Some(expected) = expected_head {
-                        let scope = old_scope.as_ref().context("replacement base disappeared")?;
-                        let base = selected.unwrap_or(&old);
-                        ensure!(
-                            base.directory() == old.directory(),
-                            "replacement selection differs from reviewed base"
-                        );
-                        let token = base.current_read(scope)?.token()?;
-                        ensure!(token == expected, "replacement publication base changed");
-                    }
-                    ensure!(
-                        settings_id(&settings(&old, &self.collection.owner.root)?)
-                            == expected_settings
-                            && settings_id(&settings(&store, &self.collection.owner.root)?)
-                                == expected_settings,
-                        "replacement configuration changed before handoff"
-                    );
-                    (manifest, old_scope, false)
-                }
-                Err(error)
-                    if expected_head.is_none()
-                        && selected.is_none()
-                        && crate::index::is_corrupt_index_error(&error) =>
-                {
-                    ensure!(
-                        self.collection.corrupt_manifest_digest()? == self.intent.expected,
-                        "replacement selection plan expired"
-                    );
-                    ensure!(
-                        settings_id(&settings(&store, &self.collection.owner.root)?)
-                            == expected_settings,
-                        "replacement configuration changed before handoff"
-                    );
-                    let mut retired = Vec::new();
-                    let incarnations = self.collection.directory.join("incarnations");
-                    if incarnations.try_exists()? {
-                        for entry in fs::read_dir(&incarnations)? {
-                            let entry = entry?;
-                            if let Some(name) = entry.file_name().to_str()
-                                && let Ok(slot) = name.parse::<Incarnation>()
-                                && slot != self.intent.slot
-                                && retired.len() < MAX_RETIRED
-                            {
-                                retired.push(Retired {
-                                    slot,
-                                    incarnation: Some(slot),
-                                });
-                            }
-                        }
-                    }
-                    (
-                        Manifest {
-                            version: 140,
-                            owner: self.collection.binding,
-                            epoch: 0,
-                            active: self.intent.slot,
-                            retired,
-                            last_rebuild: None,
-                        },
-                        None,
-                        true,
-                    )
-                }
-                Err(error) => return Err(error),
-            };
+        let mut manifest = self.collection.manifest()?;
+        ensure!(
+            digest(&manifest)? == self.intent.expected,
+            "replacement selection plan expired"
+        );
+        let old = self
+            .collection
+            .context_store(self.collection.slot(manifest.active))?;
+        let old_scope = match old.current_scope(
+            &self.collection.owner.root,
+            &self.collection.owner.collection,
+        ) {
+            Ok(scope) => scope,
+            Err(error)
+                if expected_head.is_none()
+                    && (error.is::<crate::index::IncompatibleIndex>()
+                        || crate::index::is_corrupt_index_error(&error)) =>
+            {
+                None
+            }
+            Err(error) => return Err(error),
+        };
+        if let Some(expected) = expected_head {
+            let scope = old_scope.as_ref().context("replacement base disappeared")?;
+            let base = selected.unwrap_or(&old);
+            ensure!(
+                base.directory() == old.directory(),
+                "replacement selection differs from reviewed base"
+            );
+            let token = base.current_read(scope)?.token()?;
+            ensure!(token == expected, "replacement publication base changed");
+        }
+        ensure!(
+            settings_id(&settings(&old, &self.collection.owner.root)?) == expected_settings
+                && settings_id(&settings(&store, &self.collection.owner.root)?)
+                    == expected_settings,
+            "replacement configuration changed before handoff"
+        );
         let scope = store
             .current_scope(
                 &self.collection.owner.root,
@@ -1345,12 +1498,10 @@ impl Replacement {
         // replacement database stand in for the map traversal.
         crate::index::IndexWriter::open(store.directory())?.verify()?;
         let token = read.token()?;
-        if !recovering_corrupt_manifest {
-            manifest.retired.push(Retired {
-                slot: manifest.active,
-                incarnation: Some(old_scope.map_or(manifest.active, |scope| scope.incarnation)),
-            });
-        }
+        manifest.retired.push(Retired {
+            slot: manifest.active,
+            incarnation: Some(old_scope.map_or(manifest.active, |scope| scope.incarnation)),
+        });
         manifest.active = self.intent.slot;
         manifest.epoch = manifest
             .epoch
@@ -1365,11 +1516,7 @@ impl Replacement {
         let prepared = prepare(&self.collection, &manifest)?;
         observer(HandoffStage::BeforeSwitch)?;
         let _lock = manifest_lock(&self.collection.directory)?;
-        let current_expected = if recovering_corrupt_manifest {
-            self.collection.corrupt_manifest_digest()?
-        } else {
-            digest(&self.collection.manifest()?)?
-        };
+        let current_expected = digest(&self.collection.manifest()?)?;
         ensure!(
             current_expected == self.intent.expected,
             "replacement selection changed before handoff"

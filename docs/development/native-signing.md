@@ -79,6 +79,14 @@ python3 scripts/package-native.py --target aarch64-apple-darwin \
   --output artifacts/native/mac-arm64-signed-candidate
 ```
 
+For a standalone Mac candidate, use the tested lane from the Mac build guide. Once signing is released, run this from the clean, frozen checkout in Terminal on the target Mac or over SSH with a terminal allocated.
+
+```sh
+caffeinate -i /bin/sh scripts/sign-macos-installer-candidate.sh 1.10.4 "$lane"
+```
+
+Pass the reviewed release version and the lane holding its tested pair. The script verifies the pair's source, copies `$lane/runtime` into a fresh directory under `artifacts/`, and checks the app before unlocking the signing keychain. It displays the keychain's lock settings and requires at least one hour before auto-lock, or no timeout. It leaves the lock settings in place. `caffeinate -i` keeps the Mac awake during the waits for Apple, because sleep can lock the keychain. The completed candidate and SHA-256 checksums go under `artifacts/airk-<version>-signed-candidate-<target>/dmg/publish`. Use a native Intel host for the Intel candidate and its start check. [Mac build guide](macos-build.md#build-and-check-the-airk-110-runtime-on-mac-neo) · [Apple keychain command](https://github.com/apple-oss-distributions/Security/blob/main/SecurityTool/macOS/security.1)
+
 Use `x86_64-apple-darwin` on the Intel native runner. The signer enables hardened runtime and a trusted timestamp, verifies the Developer ID certificate/team, and uploads only when `--notarize` is supplied. It waits for Apple's explicit `Accepted` result and records the submission ID. Modern runtime signing staples and validates the app ticket; a historical standalone CLI cannot carry a stapled app ticket. Neither outcome alone establishes offline extracted Gatekeeper acceptance. See [Apple's notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
 
 Signing replaces any linker-generated ad-hoc signature on the fresh artifact copy, then verifies the Developer ID signature, team, hardened runtime and timestamp. The tested source executable remains unchanged; the receipt records both source and signed hashes.
@@ -114,7 +122,9 @@ The workflow exposes secrets only to [the CI signing helper](../../scripts/ci-ma
 
 Both hosted Mac signing callers use the post-sign gate in `ci-macos-sign.py`. For the current split pair it runs the signed service runtime self-test and the nested CLI's `--version` within the sealed app. The earlier standalone runtime uses the private `check-service-install.py` lifecycle check. The helper restores the keychain search list, deletes the temporary keychain and removes signing credentials before the probe. Failure blocks promotion.
 
-The structured `post-sign-validation.json` sits beside `signing.json` and records the observed gate. GUI approval, agent trust and installed qualification have separate evidence.
+The structured `post-sign-validation.json` sits beside `signing.json` and records the observed runtime gate. For AIRK 1.10.4 and later, standalone Mac release images include **Install AIRK**. It gets its own hardened Developer ID signature and stapled Apple ticket before packaging. The finished disk image has a separate signature and ticket. The job remounts the final image read-only after keychain cleanup and checks that the exact signed installer refuses the snapshot option. The installer manifest records both accepted tickets and the mounted checks.
+
+After signing an AIRK 1.10.4 or later candidate, open its disk image in Finder and double-click **Install AIRK**. If macOS cannot verify the app, close the alert and obtain a fresh signed candidate. If the alert returns, stop and record the message. The Finder test and the installed service checks have their own evidence. [Signed Mac installer checklist](../testing/macos-installer.md)
 
 CI intentionally creates a different temporary keychain file on each runner.
 The reproducible check is the certificate and matching private-key identity,

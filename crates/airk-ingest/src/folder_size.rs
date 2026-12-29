@@ -101,8 +101,9 @@ pub fn measure(
     request: &SizeRequest<'_>,
     checkpoint: &dyn Fn(u64) -> Result<()>,
 ) -> Result<FolderSizes> {
+    let remembered = request.source_rules.remembered();
     measure_with(request, checkpoint, &|root, path| {
-        source_read::starts_as_text(root, path, START_BYTES)
+        source_read::starts_as_text(root, path, START_BYTES, &remembered)
     })
 }
 
@@ -229,6 +230,7 @@ fn names(
         &data_dir,
         None,
         request.source_rules.policy.cloned(),
+        &request.source_rules.remembered(),
         None,
         Some(discovery::Examiner::branches(&root.path)),
     ) {

@@ -22,6 +22,7 @@ use airk_core::{
 use airk_ingest::{
     folder_size::{Measured, SizeRequest, SizeRoot, measure},
     generated_files::SourceRules,
+    remembered_folders::RememberedFolders,
     repository_discovery::{PreviewLimits, UNDECIDED_BYTES, preview_exact},
 };
 use airk_store::service::collection::Collection;
@@ -62,10 +63,12 @@ pub fn size_check(
 }
 
 /// The same for the index of `registration` with the exclusions of `policy`,
-/// which nobody approved yet, and with the limits that this index has.
+/// which nobody approved yet, the folders that they remember, and with the limits
+/// that this index has.
 pub fn size_check_with(
     registration: &ProjectRegistration,
     policy: &SourcePolicy,
+    remembered: RememberedFolders,
     duration: Duration,
     abandoned: &dyn Fn() -> bool,
 ) -> Looked {
@@ -83,6 +86,7 @@ pub fn size_check_with(
         let rules = SourceRules {
             policy: Some(policy),
             generated_files: airk_store::generated_files::load(directory)?,
+            remembered: remembered.clone(),
         };
         anyhow::Ok((limits, rules))
     };
@@ -188,6 +192,8 @@ fn first_scan(policy: Option<&SourcePolicy>) -> SourceRules<'_> {
     SourceRules {
         policy,
         generated_files: Some(GeneratedFilesDefault::ON),
+        // No exclusion of a new index has met its folder yet.
+        remembered: RememberedFolders::none(),
     }
 }
 
@@ -215,7 +221,7 @@ fn check_within(
         &SizeRequest {
             roots: &roots,
             data_dir,
-            source_rules,
+            source_rules: source_rules.clone(),
             file_bytes: limits.file_bytes as u64,
             allowed,
             entries: limits.discovery_entries,

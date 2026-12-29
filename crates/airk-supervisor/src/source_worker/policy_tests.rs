@@ -28,7 +28,7 @@ fn unavailable_policy_discards_binding_and_recovers_at_same_epoch() -> Result<()
     assert!(install_policy_observation(
         &mut watcher,
         pending(registration.clone(), 1),
-        Ok(None)
+        Ok((None, Vec::new()))
     )?);
     assert_eq!(watcher.counts().1, 1);
     let unavailable = Err(std::io::Error::new(
@@ -54,7 +54,7 @@ fn unavailable_policy_discards_binding_and_recovers_at_same_epoch() -> Result<()
     assert!(install_policy_observation(
         &mut watcher,
         pending(registration, 1),
-        Ok(None)
+        Ok((None, Vec::new()))
     )?);
     assert_eq!(watcher.counts().1, 1);
     assert_eq!(

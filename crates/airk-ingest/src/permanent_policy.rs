@@ -3,16 +3,10 @@
 //! A predicate is not authority: the native owner must bind its policy revision.
 use airk_core::{index_catalog::PathScope, source_policy::SourcePolicy};
 
-use crate::native_name_boundary::NativeNameBoundaryUnavailable;
+use crate::native_name_boundary::{
+    NativeNameBoundaryUnavailable, components_start_with, native_components, same,
+};
 use anyhow::Result;
-
-fn same(left: &str, right: &str) -> bool {
-    left == right
-        || cfg!(any(windows, target_os = "macos"))
-            && left.is_ascii()
-            && right.is_ascii()
-            && left.eq_ignore_ascii_case(right)
-}
 
 /// Unknown Unicode collation is never proof of disjoint physical names.
 fn deny_same(left: &str, right: &str) -> Result<bool> {
@@ -158,31 +152,6 @@ pub fn beneath(path: &str, parent: &str) -> bool {
         || path
             .match_indices('/')
             .any(|(at, _)| same(&path[..at], parent))
-}
-
-fn native_components(value: &str) -> Vec<String> {
-    #[cfg(windows)]
-    let value = value
-        .strip_prefix(r"\\?\UNC\")
-        .map(|tail| format!(r"\\{tail}"))
-        .unwrap_or_else(|| value.strip_prefix(r"\\?\").unwrap_or(value).to_owned());
-    #[cfg(not(windows))]
-    let value = value.to_owned();
-    #[cfg(windows)]
-    let value = value.replace('\\', "/");
-    value
-        .split('/')
-        .filter(|part| !part.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
-fn components_start_with(candidate: &[String], prefix: &[String]) -> bool {
-    candidate.len() >= prefix.len()
-        && candidate
-            .iter()
-            .zip(prefix)
-            .all(|(left, right)| same(left, right))
 }
 
 /// Explicit administrative inputs outside source roots remain separately

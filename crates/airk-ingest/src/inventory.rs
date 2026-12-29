@@ -155,6 +155,7 @@ pub fn scan_roots_with_source_policy(
     };
     let setting = options.source_rules.setting();
     let source_policy = options.source_rules.policy;
+    let remembered = options.source_rules.remembered();
     let mut read_bytes = 0usize;
     let mut candidates = 0usize;
     let sources = std::iter::once((String::new(), root.clone())).chain(
@@ -177,6 +178,7 @@ pub fn scan_roots_with_source_policy(
             &data_dir,
             None,
             source_policy.cloned(),
+            &remembered,
             None,
             Some(examiner.clone()),
         ) {
@@ -272,8 +274,12 @@ pub fn scan_roots_with_source_policy(
             // A failed read may already have consumed bytes. Reserve the maximum
             // before starting and reclaim unused allowance only on success.
             read_bytes += allowance;
-            let bytes = match super::read_source_with_budget(&source_root, entry.path(), allowance)
-            {
+            let bytes = match super::read_source_with_budget(
+                &source_root,
+                entry.path(),
+                allowance,
+                &remembered,
+            ) {
                 Ok(bytes) => bytes,
                 Err(error) if super::source_read::is_source_file_in_use(&error) => {
                     read_bytes -= allowance;

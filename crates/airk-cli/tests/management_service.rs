@@ -991,3 +991,415 @@ fn management_service_keeps_native_reads_and_original_retry_receipt() -> Result<
     );
     Ok(())
 }
+
+#[test]
+fn a_damaged_index_rebuilds_through_cli_browser_and_editor_reviews_after_truncation() -> Result<()>
+{
+    rebuild_damaged_form("truncated")
+}
+
+#[test]
+fn a_damaged_index_rebuilds_through_cli_browser_and_editor_reviews_after_an_empty_manifest()
+-> Result<()> {
+    rebuild_damaged_form("empty")
+}
+
+#[test]
+fn a_damaged_index_rebuilds_through_cli_browser_and_editor_reviews_without_a_manifest() -> Result<()>
+{
+    rebuild_damaged_form("missing manifest")
+}
+
+#[test]
+fn a_damaged_index_rebuilds_through_cli_browser_and_editor_reviews_without_the_slot() -> Result<()>
+{
+    rebuild_damaged_form("missing slot")
+}
+
+fn rebuild_damaged_form(form: &str) -> Result<()> {
+    let owner = airk_host::test_support::tempdir()?;
+    let root = owner.path().join("source");
+    let data = owner.path().join("data");
+    fs::create_dir(&root)?;
+    fs::create_dir(&data)?;
+    fs::write(root.join("notes.txt"), "quartz lighthouse\n")?;
+    let service = common::Service::reviewed(&root, &data, "selection-rebuild");
+    service.index()?;
+    let folder = service.folder();
+    let collection = Path::new(&service.project.data_root)
+        .join("collections-1.4")
+        .join(&service.project.collection);
+    let active = collection.join("active.json");
+    let slots = collection.join("incarnations");
+
+    let damage = |form: &str| -> Result<(Option<Vec<u8>>, usize)> {
+        service.with_stopped_owner(|project| {
+            let engine = airk_host::runtime_pair::engine_identity()?;
+            let namespace = ServiceRegistry::open_saved(&service.control)?.incarnation()?;
+            let mut registry = ServiceRegistry::open(&service.control, namespace)?;
+            for _ in 0..3 {
+                registry.recovery_failed(
+                    &project.binding.to_string(),
+                    engine,
+                    u64::try_from(
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)?
+                            .as_millis(),
+                    )?,
+                )?;
+            }
+            match form {
+                "truncated" => fs::write(&active, b"{\"version\":140,")?,
+                "empty" => fs::write(&active, b"")?,
+                "missing manifest" => fs::remove_file(&active)?,
+                "missing slot" => {
+                    let manifest: Value = serde_json::from_slice(&fs::read(&active)?)?;
+                    fs::remove_dir_all(
+                        slots.join(manifest["active"].as_str().context("active slot")?),
+                    )?;
+                }
+                _ => unreachable!(),
+            }
+            Ok((fs::read(&active).ok(), fs::read_dir(&slots)?.count()))
+        })
+    };
+    let search = || -> Result<()> {
+        let result = service.ask(&["search", "quartz", "--in", &folder])?;
+        assert_eq!(result["results"][0]["path"], "notes.txt", "{result}");
+        Ok(())
+    };
+
+    {
+        let before = damage(form)?;
+        let text = service
+            .cli()
+            .args(["index", "rebuild", "--preview", "--in", &folder])
+            .output()?;
+        assert!(
+            text.status.success(),
+            "{}: {}",
+            form,
+            String::from_utf8_lossy(&text.stderr)
+        );
+        let preview = String::from_utf8(text.stdout)?;
+        assert!(
+            preview.contains("Disk space for the new index: not known"),
+            "{preview}"
+        );
+        assert!(
+            preview.contains("Searches of this folder are unavailable until the rebuild finishes."),
+            "{preview}"
+        );
+        assert_eq!(
+            (fs::read(&active).ok(), fs::read_dir(&slots)?.count()),
+            before
+        );
+        let rebuilt = service.run(&["index", "rebuild", "--in", &folder, "--wait"])?;
+        assert_eq!(
+            rebuilt["items"][0]["phase"], "succeeded",
+            "{form}: {rebuilt}"
+        );
+        assert!(
+            rebuilt["items"][0]["result_revision"].is_string(),
+            "{rebuilt}"
+        );
+        search()?;
+
+        let before = damage(form)?;
+        let Response::HttpEndpoint {
+            endpoint: Some(endpoint),
+        } = service.request(Method::HttpEndpoint)
+        else {
+            anyhow::bail!("fixture Admin endpoint unavailable")
+        };
+        let browser = Browser {
+            port: endpoint.url.port(),
+            bearer: format!(
+                "Bearer {}",
+                airk_ipc::http_access::load(&service.control, &endpoint)?
+            ),
+        };
+        let mut editor = Editor::open(&service.control)?;
+        let binding = service.project.binding;
+        let (status, prepared) = browser.call(
+            "recovery.plan_create",
+            &json!({"plan_create":{"request":{"selection":{"selected":[binding]},"operation":"rebuild"}}}),
+            true,
+        )?;
+        let prepared = prepared.context("Admin preparation was missing")?;
+        assert_eq!(status, 200, "{prepared}");
+        let handle = prepared["result"]["preparation"]
+            .as_str()
+            .context("Admin plan preparation")?;
+        let (status, created) =
+            browser.call("recovery.plan_create", &json!({"prepared":handle}), true)?;
+        let created = created.context("Admin creation was missing")?;
+        assert_eq!(status, 200, "{created}");
+        let id = created["result"]["plan"]["id"]
+            .as_str()
+            .context("Admin plan id")?;
+        let get = json!({"plan":{"id":id}});
+        let until = Instant::now() + DEADLINE;
+        let preview = loop {
+            let (status, observed) = editor.call("recovery.plan", &get)?;
+            assert_eq!(status, 200, "{observed}");
+            if observed["result"]["plan"]["phase"] == "ready" {
+                break observed["result"]["plan"]["preview_digest"]
+                    .as_str()
+                    .context("Admin preview digest")?
+                    .to_owned();
+            }
+            ensure!(
+                Instant::now() < until,
+                "Admin preview did not finish: {observed}"
+            );
+            thread::yield_now();
+        };
+        assert_eq!(
+            (fs::read(&active).ok(), fs::read_dir(&slots)?.count()),
+            before
+        );
+        let (status, executed) = browser.call(
+            "recovery.plan_execute",
+            &json!({"method":{"plan_execute":{"id":id,"preview":preview,"allow_fallback":false}},
+                "confirm_text":&id[..12]}),
+            true,
+        )?;
+        assert_eq!(status, 200, "{executed:?}");
+        let until = Instant::now() + DEADLINE;
+        loop {
+            let (status, observed) = browser.call("recovery.plan", &get, true)?;
+            let observed = observed.context("Admin [running] plan was missing")?;
+            assert_eq!(status, 200, "{observed}");
+            if observed["result"]["plan"]["phase"] == "finished" {
+                let registry = ServiceRegistry::open_saved(&service.control)?;
+                let page = registry.maintenance_plan_page(id.parse()?, None, 1)?;
+                assert_eq!(page.plan.counts.succeeded, 1, "{form}: {page:?}");
+                assert_eq!(page.plan.counts.failed, 0, "{page:?}");
+                assert!(page.items[0].result_revision.is_some(), "{page:?}");
+                break;
+            }
+            ensure!(
+                Instant::now() < until,
+                "Admin rebuild did not finish: {observed}"
+            );
+            thread::yield_now();
+        }
+        search()?;
+    }
+    if form != "missing slot" {
+        return service.shutdown_reviewed();
+    }
+
+    // The existing status and search transports speak for the empty
+    // selection while the saved rebuild waits for its original source.
+    let offline = root.with_file_name("source-offline");
+    service.with_stopped_owner(|_| {
+        fs::remove_file(&active)?;
+        fs::rename(&root, &offline)?;
+        Ok(())
+    })?;
+    let accepted = service.run(&["index", "rebuild", "--in", &folder])?;
+    let plan_id: Sha256Digest = accepted["plan"]["id"]
+        .as_str()
+        .context("offline plan id")?
+        .parse()?;
+    let until = Instant::now() + DEADLINE;
+    let job = loop {
+        let registry = ServiceRegistry::open_saved(&service.control)?;
+        let page = registry.maintenance_plan_page(plan_id, None, 1)?;
+        if let Some(job) = page.items[0].action_job
+            && registry.rebuild_status_reason(service.project.binding)?
+                == Some(("source_unavailable".into(), true))
+        {
+            break job;
+        }
+        ensure!(
+            Instant::now() < until,
+            "offline rebuild did not report a source wait"
+        );
+        thread::yield_now();
+    };
+    let status = service.ask(&["index", "status", "--in", &folder])?;
+    let status_text = serde_json::to_string(&status)?;
+    assert!(
+        status_text.contains("AIRK is waiting for it to return."),
+        "{status}"
+    );
+    let offline_search = service.ask(&["search", "quartz", "--in", &folder])?;
+    let response = serde_json::to_string(&offline_search)?;
+    assert!(response.contains("not_indexed"), "{offline_search}");
+
+    let Response::HttpEndpoint {
+        endpoint: Some(endpoint),
+    } = service.request(Method::HttpEndpoint)
+    else {
+        anyhow::bail!("fixture Admin endpoint unavailable during source wait")
+    };
+    let browser = Browser {
+        port: endpoint.url.port(),
+        bearer: format!(
+            "Bearer {}",
+            airk_ipc::http_access::load(&service.control, &endpoint)?
+        ),
+    };
+    let mut editor = Editor::open(&service.control)?;
+    let request = json!({"index_id":folder});
+    let (http_status, browser_result) = browser.call("indexes.status", &request, true)?;
+    let (editor_status, edited) = editor.call("indexes.status", &request)?;
+    assert_eq!((http_status, editor_status), (200, 200));
+    for result in [
+        browser_result.context("browser wait status missing")?,
+        edited,
+    ] {
+        let text = serde_json::to_string(&result)?;
+        assert!(
+            text.contains("AIRK is waiting for it to return."),
+            "{result}"
+        );
+        assert!(text.contains("source_unavailable"), "{result}");
+    }
+    drop(editor);
+
+    service.with_stopped_owner(|_| {
+        fs::rename(&offline, &root)?;
+        let namespace = ServiceRegistry::open_saved(&service.control)?.incarnation()?;
+        let mut registry = ServiceRegistry::open(&service.control, namespace)?;
+        registry.check_recovery(
+            job,
+            true,
+            u64::try_from(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)?
+                    .as_millis(),
+            )?,
+        )?;
+        Ok(())
+    })?;
+    let finished = service.wait_outcome_until(job, Instant::now() + DEADLINE);
+    assert_eq!(
+        finished.state,
+        airk_core::service::JobState::Succeeded,
+        "{finished:?}"
+    );
+    search()?;
+    service.shutdown_reviewed()?;
+    Ok(())
+}
+
+#[test]
+fn a_live_worker_restarts_once_for_each_damaged_selection_rebuild() -> Result<()> {
+    fn files(directory: &Path) -> Result<std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>> {
+        let mut result = std::collections::BTreeMap::new();
+        for entry in fs::read_dir(directory)? {
+            let entry = entry?;
+            let path = entry.path();
+            if entry.file_type()?.is_dir() {
+                result.extend(files(&path)?);
+            } else {
+                result.insert(path.clone(), fs::read(path)?);
+            }
+        }
+        Ok(result)
+    }
+
+    let owner = airk_host::test_support::tempdir()?;
+    let source = owner.path().join("source");
+    let healthy_source = owner.path().join("healthy");
+    let data = owner.path().join("data");
+    for directory in [&source, &healthy_source, &data] {
+        fs::create_dir(directory)?;
+    }
+    fs::write(source.join("notes.txt"), "quartz lighthouse\n")?;
+    fs::write(healthy_source.join("healthy.txt"), "cedar harbor\n")?;
+    let service = common::Service::reviewed(&source, &data, "live-rebuild");
+    service.index()?;
+    let sibling = service.additional_project(&healthy_source, &data, "healthy-notes")?;
+    let sibling_id = ServiceRegistry::open_saved(&service.control)?
+        .catalog_index_for_binding(sibling.binding)?
+        .context("sibling catalog folder missing")?
+        .id
+        .to_string();
+    // Independent periodic audits can update the sibling even without a
+    // rebuild. Suspend them before its first publication and warm its reader.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    let namespace = ServiceRegistry::open_saved(&service.control)?.incarnation()?;
+    ServiceRegistry::open(&service.control, namespace)?.suspend_automatic_audit(
+        sibling.binding,
+        u64::try_from(now.as_millis())?,
+        120_000,
+    )?;
+    service.run(&["index", "refresh", "--in", &sibling_id, "--wait"])?;
+    service.run(&["index", "pause", "--in", &sibling_id])?;
+    let healthy = service.ask(&["search", "cedar", "--in", &sibling_id])?;
+    assert_eq!(healthy["results"][0]["path"], "healthy.txt", "{healthy}");
+    let sibling_path = Path::new(&sibling.data_root)
+        .join("collections-1.4")
+        .join(&sibling.collection);
+    let healthy_bytes = files(&sibling_path)?;
+
+    let folder = service.folder();
+    let project = service.project.binding;
+    let active = Path::new(&service.project.data_root)
+        .join("collections-1.4")
+        .join(&service.project.collection)
+        .join("active.json");
+    for missing in [false, true] {
+        let result = service.ask(&["search", "quartz", "--in", &folder])?;
+        assert_eq!(result["results"][0]["path"], "notes.txt", "{result}");
+        let before = ServiceRegistry::open_saved(&service.control)?
+            .inspection(project)?
+            .context("live inspection missing")?;
+        if missing {
+            fs::remove_file(&active)?;
+        } else {
+            fs::write(&active, b"{\"version\":140,")?;
+        }
+        let rebuilt = thread::scope(|scope| -> Result<Value> {
+            let healthy = scope.spawn(|| service.ask(&["search", "cedar", "--in", &sibling_id]));
+            let rebuilt = service.run(&["index", "rebuild", "--in", &folder, "--wait"]);
+            let healthy = healthy.join().expect("sibling reader panicked")?;
+            assert_eq!(healthy["results"][0]["path"], "healthy.txt", "{healthy}");
+            rebuilt
+        })?;
+        assert_eq!(rebuilt["items"][0]["phase"], "succeeded", "{rebuilt}");
+        let saved = ServiceRegistry::open_saved(&service.control)?;
+        let after = saved
+            .inspection(project)?
+            .context("rebuilt inspection missing")?;
+        assert_eq!(
+            after.worker.fencing_generation,
+            before.current_fencing_generation + 1
+        );
+        assert_eq!(
+            after.snapshot.settings_digest,
+            before.snapshot.settings_digest
+        );
+        let record = saved.job(
+            rebuilt["items"][0]["action_job"]
+                .as_str()
+                .context("rebuild action job")?
+                .parse()?,
+        )?;
+        assert_eq!(record.attempts, 2, "{record:?}");
+        let engine = airk_host::runtime_pair::engine_identity()?;
+        assert_eq!(
+            saved
+                .recovery_budget(&project.to_string(), engine)?
+                .failures,
+            0
+        );
+        let current_bytes = files(&sibling_path)?;
+        let changed: Vec<_> = current_bytes
+            .keys()
+            .chain(healthy_bytes.keys())
+            .filter(|path| current_bytes.get(*path) != healthy_bytes.get(*path))
+            .filter_map(|path| path.strip_prefix(&sibling_path).ok())
+            .collect();
+        ensure!(
+            changed.is_empty(),
+            "the healthy sibling changed: {changed:?}"
+        );
+    }
+    service.shutdown_reviewed()
+}

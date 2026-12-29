@@ -178,18 +178,28 @@ async fn leased(
     context: &ReadAttemptContext,
 ) -> Result<Held, Stopped> {
     let unavailable = || stop(EvidenceRefused::ScopedReadUnavailable);
-    let listing = listing_for_custody(state, context).await?;
+    let listing = listing_for_custody(state, context, ReadAudience::Agent).await?;
     let availability = availability(state, context).await?;
-    let base = match &selection.scope {
-        // A configured scope is used or refused. The default never replaces it.
-        Some(name) => configured(&listing, &availability, name),
-        None => {
-            let defaults = open_reads::load_workspace_defaults(state, listing.namespace)
-                .await
-                .map_err(|error| failed(&error))?;
-            saved(&listing, &availability, &defaults, &selection.workspaces)
-        }
-    }
+    let revision = listing.revision.ok_or_else(unavailable)?;
+    let gate = state.catalog_gate.as_ref().ok_or_else(unavailable)?;
+    let check_clock = || {
+        gate.begin_issue(listing.namespace, revision)
+            .map(|_| ())
+            .map_err(|error| from_selection(tools_call::setup_refusal(error)))
+    };
+    let base = lookup_under_catalog(check_clock, async {
+        Ok(match &selection.scope {
+            // A configured scope is used or refused. The default never replaces it.
+            Some(name) => configured(&listing, &availability, name),
+            None => {
+                let defaults = open_reads::load_workspace_defaults(state, listing.namespace)
+                    .await
+                    .map_err(|error| failed(&error))?;
+                saved(&listing, &availability, &defaults, &selection.workspaces)
+            }
+        })
+    })
+    .await?
     .ok_or_else(unavailable)?;
     let named = NamedScope {
         index_ids: base.folders.clone(),
@@ -197,12 +207,27 @@ async fn leased(
     };
     let grant = open_reads::lease(state, &listing, &named).map_err(|refused| match refused {
         agent_plane::LeaseRefused::Capacity => selection_busy(),
-        agent_plane::LeaseRefused::Stale | agent_plane::LeaseRefused::Unavailable => unavailable(),
+        agent_plane::LeaseRefused::Stale => {
+            service_code(airk_core::catalog_management::CatalogRevisionChanged::CODE)
+        }
+        agent_plane::LeaseRefused::Unavailable => unavailable(),
     })?;
-    source_delivery::retain_selection(state, context, grant)
+    source_delivery::retain_selection(state, context, listing.namespace, grant)
         .map_err(|error| from_selection(tools_call::setup_refusal(error)))?;
     context.retain_delivery().map_err(|_| unavailable())?;
     Ok(Held::new(base, None, grant))
+}
+
+/// A change can begin while a lookup is in flight. Both checks precede any
+/// observation that would tell whether the requested scope resolved.
+async fn lookup_under_catalog<T>(
+    check: impl Fn() -> Result<(), Stopped>,
+    lookup: impl std::future::Future<Output = Result<T, Stopped>>,
+) -> Result<T, Stopped> {
+    check()?;
+    let found = lookup.await;
+    check()?;
+    found
 }
 
 /// The configured folder or group, found only among those that an agent may

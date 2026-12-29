@@ -206,6 +206,42 @@ class CurrentMacInstallTests(unittest.TestCase):
             with patch.object(DRIVER,'module',side_effect=[mac,package,signer]),self.assertRaisesRegex(ValueError,'notarized'):
                 DRIVER.candidate(args,'',Mock(),current=True)
 
+    def test_current_mount_rejects_an_app_that_fails_verification(self):
+        for refusal in ("receipt", "build", "signature", None):
+            with self.subTest(refusal=refusal), tempfile.TemporaryDirectory() as temporary:
+                out = Path(temporary)
+                mount = out / "mount-1.10.4"
+                commands = Mock()
+                commands.report = {"mounts": []}
+
+                def attach(_):
+                    (mount / "payload.sha256").write_bytes(b"roster")
+
+                commands.run.side_effect = attach
+                checks = SimpleNamespace(
+                    requires_installer_app=lambda _: True, TEAM="fixture",
+                    split_installer_files=lambda *_: {},
+                    verify_installer_app_receipt=Mock(), verify_installer_app_build=Mock(),
+                    verify_signed_mounted_app=Mock())
+                expected_calls = {"receipt": checks.verify_installer_app_receipt,
+                                  "build": checks.verify_installer_app_build, "signature": checks.verify_signed_mounted_app}
+                if refusal:
+                    expected_calls[refusal].side_effect = ValueError(f"app {refusal} refused")
+                value = {"version": "1.10.4", "target": "aarch64-apple-darwin", "image": out / "image.dmg",
+                         "manifest": {"signing": {"identity": "fixture"}, "payload": {},
+                                      "payload_inventory_sha256": "b" * 64},
+                         "package": SimpleNamespace(inventory=Mock(side_effect=[{}, {
+                             DRIVER.IMAGE: "a" * 64, "payload-inventory.json": "b" * 64}])),
+                         "files": {DRIVER.IMAGE: "a" * 64}, "mac": checks}
+                if refusal:
+                    with self.assertRaisesRegex(ValueError, f"app {refusal} refused"):
+                        DRIVER.mount_candidate(value, out, commands)
+                    self.assertNotIn("mount", value)
+                else:
+                    self.assertEqual(DRIVER.mount_candidate(value, out, commands)["mount"], mount)
+                    for check in expected_calls.values():
+                        check.assert_called_once()
+
     def test_mount_roster_drift_is_retained_before_wrapper_execution(self):
         with tempfile.TemporaryDirectory() as temporary:
             out=Path(temporary);commands=Mock();commands.report={'mounts':[]}

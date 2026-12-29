@@ -780,3 +780,100 @@ fn an_index_over_a_limit_turns_the_rule_for_generated_files_on() -> Result<()> {
     }
     Ok(())
 }
+
+/// With several folders, the review names the ones that AIRK cannot follow: each
+/// in its own source folder, in the order of the change. With one folder it says
+/// that in `tracking`, whatever files are beside it.
+#[test]
+fn a_replacement_names_the_folders_that_airk_cannot_follow() -> Result<()> {
+    use crate::reviewed_folders::{FolderReview, ReviewedFolders};
+    use airk_core::{catalog_source_draft::FolderTracking, location_selection::Location};
+    let mut fixture = Fixture::new()?;
+    let job = fixture.scan(41, too_large())?;
+    let measured = fixture.measured(job, &[(0, "data"), (1, "data")])?;
+    let draft = fixture.review(&measured, 42)?;
+    fixture.apply(&draft)?;
+    fixture.scan(43, done())?;
+    let sources = fixture.sources.clone();
+    let on = |source: usize| Path::new(&sources[source].canonical_path);
+    std::fs::create_dir(on(1).join("images"))?;
+    std::fs::create_dir(on(0).join("data/raw"))?;
+    std::fs::write(on(0).join("notes"), "notes")?;
+    let atom = |source: usize, kind, path: &str| ScopeAtom {
+        source_root_id: sources[source].id,
+        kind,
+        path: path.into(),
+    };
+    let policy = fixture
+        .registry
+        .catalog_source_policy(fixture.index.id)?
+        .context("policy")?;
+    // `data` of the other source folder stays left out for its size.
+    let own = |rule: &&airk_core::source_policy::DenyRule| rule.source_root_id == sources[0].id;
+    let removed = vec![policy.denies.iter().find(own).context("a rule")?.rule_id];
+    let mut replace = |nonce, added: Vec<ScopeAtom>| {
+        let removed = removed.clone();
+        fixture.select(
+            nonce,
+            SourceMutationSelection::ReplaceSizeExclusions { removed, added },
+        )
+    };
+    let many = replace(
+        44,
+        vec![
+            atom(1, PathScope::Subtree, "images"),
+            atom(0, PathScope::Subtree, "later"),
+            atom(0, PathScope::Exact, "notes"),
+            atom(0, PathScope::Subtree, "images"),
+            atom(0, PathScope::Subtree, "data/raw"),
+        ],
+    )?;
+    let few = replace(
+        45,
+        vec![
+            atom(0, PathScope::Exact, "notes"),
+            atom(0, PathScope::Subtree, "images"),
+        ],
+    )?;
+    let at = |source: usize, path: &str| Location {
+        index_id: many
+            .request
+            .operation
+            .followed_folders()
+            .unwrap()
+            .0
+            .index_id,
+        source_root_id: sources[source].id,
+        path: path.into(),
+    };
+    for (elsewhere, untracked, tracking) in [
+        (vec![], vec![], FolderTracking::Tracked),
+        (
+            vec![(1, "images"), (0, "later"), (0, "notes"), (1, "data")],
+            vec![at(1, "images")],
+            FolderTracking::Tracked,
+        ),
+        (
+            vec![(0, "images"), (1, "images")],
+            vec![at(1, "images"), at(0, "images")],
+            FolderTracking::NoCreationTime,
+        ),
+    ] {
+        let reviews = ReviewedFolders::default();
+        for (source, path) in elsewhere {
+            reviews.put_elsewhere(&sources[source].canonical_path, path);
+        }
+        let expected = FolderReview {
+            tracking: None,
+            untracked,
+        };
+        assert_eq!(reviews.review(&many.request)?, expected);
+        assert_eq!(reviews.review(&many.request)?, expected);
+        let expected = FolderReview {
+            tracking: Some(tracking),
+            untracked: vec![],
+        };
+        assert_eq!(reviews.review(&few.request)?, expected);
+    }
+    Ok(())
+}

@@ -111,8 +111,8 @@ class WindowsInstallerContracts(unittest.TestCase):
         self.assertRegex(
             failure,
             r"if Pos\('removal_not_started:', Failure\) = 1 then begin\s+"
-            r"RemovalMayNeedResume := False;\s+RaiseException\([^\n]+\);\s+end;\s+"
-            r"RaiseException\([^\n]+\);\s+end;\s*$",
+            r"RemovalMayNeedResume := False;\s+NativeCalled := False;\s+RaiseException\([^\n]+\);\s+end;\s+"
+            r"RaiseException\([^\n]+\);\s+end;\s+ReleasePrivateFolderHold;\s*$",
         )
         self.assertLess(hooks, uninstall.index("RemoveOwnedUserPath;"))
         self.assertIn("Abort;", uninstall[uninstall.index("except"):])
@@ -200,7 +200,7 @@ class WindowsInstallerContracts(unittest.TestCase):
         self.assertLess(resume, actions[0])
 
         failure = confirmed[confirmed.index("if Cancelled then begin"):confirmed.index("if CurUninstallStep = usDone")]
-        self.assertRegex(failure, r"if Cancelled then begin\s+DiscardCancelledUninstallFolder;\s+Abort;\s+end;")
+        self.assertRegex(failure, r"if Cancelled then begin\s+Failure := DiscardCancelledUninstallFolder;\s+if Failure <> '' then Log\(Failure\);\s+Abort;\s+end;")
         self.assertLess(failure.index("MsgBox(RecoveryDialogText(Failure)"), failure.rindex("Abort;"))
 
     def test_path_dedup_does_not_expand_untyped_registry_values(self):

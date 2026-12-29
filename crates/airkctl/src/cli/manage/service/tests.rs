@@ -243,7 +243,7 @@ fn settings_shows_and_changes_the_sign_in_startup() {
 
 #[test]
 fn settings_reports_sign_in_refusal_guidance_in_text_and_json() {
-    const MESSAGE: &str = "AIRK was started at sign-in. Run airk service stop, then airk service start, then airk service settings --login off.";
+    const MESSAGE: &str = "AIRK was started at sign-in. To turn this off, run `airk service settings --login off`. AIRK then restarts once.";
     for json in [false, true] {
         let wire =
             serde_json::from_value(json!({"status": "failure", "code": "login_startup_in_use"}))
@@ -272,6 +272,72 @@ fn settings_reports_sign_in_refusal_guidance_in_text_and_json() {
             native.changes.borrow()[0],
             json!({"login_startup": {"action": "uninstall"}})
         );
+    }
+}
+
+/// The instance that the sign-in entry started refuses to remove the entry.
+/// One command restarts AIRK and removes it. Nothing else causes a restart.
+#[test]
+fn turning_sign_in_off_restarts_airk_only_when_the_entry_started_it() {
+    use std::cell::RefCell;
+    let in_use = || {
+        Ok(ControlResponse::Failure {
+            code: "login_startup_in_use".into(),
+        })
+    };
+    let failed = || {
+        Ok(ControlResponse::Failure {
+            code: "login_startup_failed".into(),
+        })
+    };
+    let calls = RefCell::new(Vec::new());
+    let run = |wanted: Option<bool>, replies: Vec<Reply>, restart: Result<(), CliFailure>| {
+        calls.borrow_mut().clear();
+        let native = Library::new()
+            .script("login_startup", replies)
+            .script("keep_running", [running(true, &[])]);
+        after_restart_if_in_use(
+            wanted,
+            &"first",
+            |running| {
+                calls.borrow_mut().push(*running);
+                settings(&native, wanted, None)
+            },
+            |refused| {
+                assert_eq!(*refused, "first");
+                calls.borrow_mut().push("restart");
+                restart.map(|()| "second")
+            },
+        )
+    };
+
+    let off = run(Some(false), vec![in_use(), login(true, false)], Ok(())).unwrap();
+    assert_eq!(*calls.borrow(), ["first", "restart", "second"]);
+    assert_eq!(
+        off.text,
+        "AIRK restarted once because it was started at sign-in.\nStart when you sign in: off\nKeep running while nothing uses AIRK: on"
+    );
+    assert_eq!(data(Ok(off))["login"]["registered"], false);
+
+    // Still refused after the restart: the refusal is the answer, without a loop.
+    let again = run(Some(false), vec![in_use(), in_use()], Ok(()));
+    assert_eq!(again.err().unwrap().error.code, "login_startup_in_use");
+    assert_eq!(*calls.borrow(), ["first", "restart", "second"]);
+
+    // A restart that fails is reported, and the setting is not tried again.
+    let stuck = refused("restart_failed", "AIRK did not stop.");
+    let unfinished = run(Some(false), vec![in_use()], Err(stuck));
+    assert_eq!(unfinished.err().unwrap().error.code, "restart_failed");
+    assert_eq!(*calls.borrow(), ["first", "restart"]);
+
+    for (wanted, replies) in [
+        (Some(false), vec![login(true, false)]),
+        (Some(false), vec![failed()]),
+        (Some(true), vec![login(true, true)]),
+        (None, vec![login(true, true)]),
+    ] {
+        let _ = run(wanted, replies, Ok(()));
+        assert_eq!(*calls.borrow(), ["first"], "{wanted:?}");
     }
 }
 

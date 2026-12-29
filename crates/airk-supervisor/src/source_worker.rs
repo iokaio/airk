@@ -10,6 +10,7 @@ use airk_store::service::registry::{ServiceRegistry, source_scope_retryable};
 use anyhow::{Context, Result, ensure};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
     sync::{
         Arc, LazyLock,
         atomic::{AtomicBool, Ordering},
@@ -112,23 +113,40 @@ fn source_policy(
     }
 }
 
+/// The folders that the exclusions of these indexes remember, as they are saved.
+fn read_remembered(runtime: PathBuf) -> airk_kernel::source_watch::ReadRemembered {
+    Box::new(move |projects| {
+        let deadline = Instant::now() + Duration::from_millis(100);
+        ServiceRegistry::with_saved_before(&runtime, Some(deadline), None, |registry| {
+            projects
+                .iter()
+                .map(|project| registry.remembered_folders(*project))
+                .collect()
+        })
+    })
+}
+
 fn install_policy_observation(
     watcher: &mut SourceWatcher,
     pending: Pending,
-    policy: Result<Option<airk_core::source_policy::SourcePolicy>>,
+    policy: Result<(
+        Option<airk_core::source_policy::SourcePolicy>,
+        Vec<airk_core::remembered_folders::RememberedFolder>,
+    )>,
 ) -> Result<bool> {
     // Unknown policy is not a successful legacy/no-policy observation. The
     // Kernel's unobserved-binding boundary removes traversal and publishes an
     // explicit MetadataUnavailable observation without opening source inputs.
-    let (configuration_observed, source_policy) = match policy {
+    let (configuration_observed, (source_policy, saved)) = match policy {
         Ok(policy) => (pending.observed, policy),
-        Err(_) => (false, None),
+        Err(_) => (false, (None, Vec::new())),
     };
     watcher.install(Binding {
         registration: pending.registration,
         epoch: pending.epoch,
         configuration_observed,
         additional_roots: pending.roots,
+        remembered: airk_kernel::remembered_folders::known(source_policy.as_ref(), &saved),
         source_policy,
     })
 }
@@ -418,6 +436,7 @@ pub(crate) fn serve(
     );
     // No source traversal or native directory registration precedes activation.
     let mut watcher = SourceWatcher::new();
+    watcher.read_remembered_with(read_remembered(init.runtime.clone()));
     #[cfg(all(windows, debug_assertions, feature = "test-support"))]
     let mut test_hold = test_notice_hold::Hold::connect(&mut watcher)?;
     // Declared after the watcher, so that every return ends the watcher's
@@ -703,7 +722,10 @@ pub(crate) fn serve(
                             &init.runtime,
                             init.service,
                         )?;
-                        source_policy(&registry, project)
+                        Ok((
+                            source_policy(&registry, project)?,
+                            registry.remembered_folders(project)?,
+                        ))
                     })();
                     let installed = install_policy_observation(&mut watcher, pending, policy)?;
                     epochs.insert(project, (configuration_epoch, Some(digest), installed));

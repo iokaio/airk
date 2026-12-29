@@ -46,6 +46,10 @@ pub trait ReadSourceDeliveryGuard: Send + Sync {
     fn kind(&self) -> ReadSourceGuardKind;
     fn identity(&self) -> airk_core::identity::Sha256Digest;
     fn check(&self) -> std::io::Result<()>;
+    /// Proof that the source authority itself was withdrawn, beyond an ended issue.
+    fn authority_lost(&self) -> bool {
+        false
+    }
     fn poll(
         &self,
         effect: &mut dyn FnMut() -> std::task::Poll<std::io::Result<usize>>,
@@ -98,6 +102,7 @@ pub struct ReadAttemptContext {
     delivery_custody: Arc<DeliveryCustody>,
     delivery_factory: Option<ReadDeliveryGuardFactory>,
     source_custody: Arc<SourceCustody>,
+    source_scope_lost: Arc<AtomicBool>,
     worker_reap_observer: Option<WorkerReapObserver>,
     worker_settlement_requester: Option<WorkerSettlementRequester>,
     report_worker_exchange_loss: bool,
@@ -142,6 +147,7 @@ impl ReadAttemptContext {
             delivery_custody: Arc::new(DeliveryCustody::default()),
             delivery_factory: None,
             source_custody: Arc::new(SourceCustody::default()),
+            source_scope_lost: Arc::new(AtomicBool::new(false)),
             worker_reap_observer: None,
             worker_settlement_requester: None,
             report_worker_exchange_loss: false,
@@ -479,6 +485,42 @@ impl ReadAttemptContext {
             .lock()
             .map_or(true, |guards| !guards.is_empty())
     }
+    /// Record an actual loss found by the source owner's availability recheck.
+    pub fn mark_source_scope_lost(&self) {
+        self.source_scope_lost.store(true, Ordering::Release);
+    }
+
+    /// A failed delivery check reveals no part of its old answer. Only proof
+    /// that the scope was withdrawn permits the final scope refusal.
+    pub fn source_delivery_refusal(&self) -> Option<&'static str> {
+        use airk_core::{
+            catalog_management::READ_INTERRUPTED_CODE, evidence_read::EvidenceRefused,
+        };
+        use std::task::Poll;
+
+        if self.source_scope_lost.load(Ordering::Acquire) {
+            return Some(EvidenceRefused::ScopedReadUnavailable.code());
+        }
+        if !matches!(
+            self.poll_source_delivery(&mut || Poll::Ready(Ok(0))),
+            Poll::Ready(Err(_))
+        ) {
+            return None;
+        }
+        let guards = self
+            .source_custody
+            .0
+            .lock()
+            .ok()
+            .map(|guards| guards.clone());
+        let lost = guards.is_some_and(|guards| guards.iter().any(|guard| guard.authority_lost()));
+        Some(if lost {
+            EvidenceRefused::ScopedReadUnavailable.code()
+        } else {
+            READ_INTERRUPTED_CODE
+        })
+    }
+
     pub fn poll_source_delivery(
         &self,
         effect: &mut dyn FnMut() -> std::task::Poll<std::io::Result<usize>>,

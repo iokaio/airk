@@ -17,6 +17,7 @@ use super::{
 };
 use airk_core::{
     evidence_read::{EvidenceReadError, EvidenceRefused},
+    evidence_report::UnavailableCause,
     identity::{Incarnation, Sha256Digest},
     location_tree::{
         LocationTreeMember, LocationTreeMemberReply, LocationTreeRequest, TREE_OPERATION,
@@ -39,7 +40,6 @@ use serde_json::Value;
 use std::{
     future::Future,
     sync::Arc,
-    task::Poll,
     time::{Duration, Instant},
 };
 
@@ -136,11 +136,8 @@ pub(super) async fn response(
     let answer = Box::pin(read(state, &request, &context)).await;
     // Nothing that was resolved may describe a folder that is no longer
     // readable, so this comes before every other outcome.
-    if matches!(
-        context.poll_source_delivery(&mut || Poll::Ready(Ok(0))),
-        Poll::Ready(Err(_))
-    ) {
-        return *refused(SCOPE_UNAVAILABLE);
+    if let Some(code) = context.source_delivery_refusal() {
+        return *from_evidence(&evidence_read::service_code(code));
     }
     if let Err(error) = tools_call::require_live(&context) {
         return tools_call::failed(&error);
@@ -160,7 +157,7 @@ async fn read(
         .settle()
         .map_err(|code| refused(code.code()))?;
     let listing = within(context, async {
-        evidence_read::listing_for_custody(state, context)
+        evidence_read::listing_for_custody(state, context, ReadAudience::Owner)
             .await
             .map_err(|error| from_evidence(&error))
     })
@@ -228,6 +225,9 @@ async fn read(
     )
     .await
     .map_err(|error| from_evidence(&error))?;
+    let unstarted = evaluated
+        .undecided_start()
+        .map(|error| from_evidence(&error));
     let outcome = match proved {
         Ok(proved) => {
             let page = page(
@@ -248,6 +248,13 @@ async fn read(
                     || missing.code == EvidenceRefused::ScopedReadUnavailable) =>
         {
             Err(refused(WORKER_START_EXHAUSTED))
+        }
+        Err(Unresolved::Selection(missing) | Unresolved::Location(missing))
+            if unstarted.is_some()
+                && (request.continuation.is_some()
+                    || missing.code == EvidenceRefused::ScopedReadUnavailable) =>
+        {
+            Err(unstarted.unwrap_or_else(|| refused(SCOPE_UNAVAILABLE)))
         }
         // What is missing may be in a folder that did not answer.
         Err(_) if evaluated.silent() && request.continuation.is_some() => {
@@ -275,6 +282,7 @@ async fn read(
     evidence_read::delivery_gate::hold(evidence_read::delivery_gate::Step::Tree, context)
         .await
         .map_err(|error| from_evidence(&error))?;
+    evidence_read::notice_withdrawn_base(state, context, &listing, &base).await;
     outcome
 }
 
@@ -360,17 +368,32 @@ async fn page(
         let now = Instant::now();
         let time = context.deadline().saturating_duration_since(now)
             / u32::try_from(reads.len() - done).unwrap_or(u32::MAX);
-        let answer = part(
-            state,
-            (worker.reader, worker.namespace, scope),
-            read,
-            member,
-            context,
-            now + time,
-        )
-        .await?;
+        let answer = match evaluated.not_started(read.index.id) {
+            Some(silence) => Ok(Err(silence.into())),
+            None => {
+                part(
+                    state,
+                    (worker.reader, worker.namespace, scope),
+                    read,
+                    member,
+                    context,
+                    now + time,
+                )
+                .await
+            }
+        };
+        let mut unavailable = None;
         let reply = match answer {
-            Ok(reply) => {
+            Err(refusal)
+                if matches!(&*refusal, ControlResponse::Retry(retry)
+                if retry.code == airk_core::catalog_management::POLICY_APPLYING_READ_CODE) =>
+            {
+                evaluated.add(read.index.id, Err(Silence::PolicyApplying));
+                unavailable = Some(UnavailableCause::PolicyApplying);
+                None
+            }
+            Err(refusal) => return Err(refusal),
+            Ok(Ok(reply)) => {
                 let published = match &reply {
                     LocationTreeMemberReply::Page(page) => {
                         cursor.take(page);
@@ -382,9 +405,10 @@ async fn page(
                 evaluated.add(read.index.id, Ok(published));
                 Some(reply)
             }
-            Err(error) => {
-                let silence = match error.downcast_ref() {
-                    Some(ConnectionSetupPending::RestartExhausted) => Silence::Exhausted,
+            Ok(Err(error)) => {
+                let silence = match (error.downcast_ref(), error.downcast_ref()) {
+                    (Some(ConnectionSetupPending::RestartExhausted), _) => Silence::Exhausted,
+                    (_, Some(silence @ Silence::NotStarted(_))) => *silence,
                     _ => Silence::Lost,
                 };
                 evaluated.add(read.index.id, Err(silence));
@@ -396,16 +420,34 @@ async fn page(
             index_id: read.index.id,
             name: read.index.name.clone(),
             reply,
+            unavailable,
         });
     }
     // A fault of every folder is this read's fault, never an empty tree.
+    if answers.iter().all(|answer| answer.reply.is_none())
+        && answers
+            .iter()
+            .any(|answer| answer.unavailable == Some(UnavailableCause::PolicyApplying))
+    {
+        return Err(Box::new(ControlResponse::Retry(ManagementRetry {
+            code: airk_core::catalog_management::POLICY_APPLYING_READ_CODE.into(),
+            retry_after_ms: airk_core::service::REGISTRY_BUSY_RETRY_MS,
+        })));
+    }
     if answers.iter().all(|answer| answer.reply.is_none())
         && let Some(error) = lost
     {
         if evaluated.exhausted() {
             return Err(refused(WORKER_START_EXHAUSTED));
         }
-        return Err(failed(error));
+        if let Some(refused) = evaluated.lone_start() {
+            return Err(from_evidence(&refused));
+        }
+        // Folders that did not start leave their gaps, also when no other
+        // folder answered.
+        if evaluated.undecided_start().is_none() {
+            return Err(failed(error));
+        }
     }
     tree.undecided = evaluated.silent();
     tree.mixed = evaluated.mixed;
@@ -475,6 +517,9 @@ async fn part(
 /// A refusal of the shared executor on this method's own reply: a busy
 /// service or publication keeps its retry, and anything else is its code.
 fn from_evidence(error: &EvidenceReadError) -> Stopped {
+    if let Some(read) = ManagementRetry::for_catalog_read(&error.code) {
+        return Box::new(ControlResponse::Retry(read));
+    }
     match error.retry_after_ms.and_then(std::num::NonZeroU64::new) {
         Some(retry_after_ms) if error.retryable => {
             Box::new(ControlResponse::Retry(ManagementRetry {
@@ -504,6 +549,7 @@ fn member_reply(value: Value) -> Result<Result<LocationTreeMemberReply>, Stopped
     }
     match evidence_read::envelope(&value) {
         Envelope::Exhausted => Ok(Err(ConnectionSetupPending::RestartExhausted.into())),
+        Envelope::NotStarted(wait) => Ok(Err(Silence::NotStarted(wait).into())),
         Envelope::Retry(busy, _) => Err(Box::new(ControlResponse::Retry(busy))),
         Envelope::Unavailable => Err(refused(SCOPE_UNAVAILABLE)),
     }

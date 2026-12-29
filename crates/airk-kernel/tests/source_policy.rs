@@ -275,8 +275,12 @@ fn permanent_trim_rejects_redirected_ignore_control_before_discovery_or_coverage
     let error = kernel.coverage(true).unwrap_err();
     assert!(format!("{error:#}").contains("ignore_control"), "{error:#}");
     assert!(
-        airk_ingest::source_scope::DirectoryIgnore::with_source_policy(&source, Some(&denied))
-            .is_err()
+        airk_ingest::source_scope::DirectoryIgnore::with_source_policy(
+            &source,
+            Some(&denied),
+            &airk_ingest::remembered_folders::RememberedFolders::none(),
+        )
+        .is_err()
     );
     let evidence = serde_json::to_value(
         kernel.file_info_conditional("public.md", &EvidenceReadOptions::default())?,
@@ -452,7 +456,8 @@ fn excluded_ignore_control_cannot_be_read_by_discovery_or_saved_source_verificat
             &root,
             kernel.data_dir(),
             "public.md",
-            Some(&denied)
+            Some(&denied),
+            &airk_ingest::remembered_folders::RememberedFolders::none(),
         )
         .is_err()
     );
@@ -628,7 +633,8 @@ fn positive_partition_build_coverage_and_verification_use_controls_without_index
                 &source,
                 bound.data_dir(),
                 "outside.md",
-                Some(&selected)
+                Some(&selected),
+                &airk_ingest::remembered_folders::RememberedFolders::none(),
             )
             .is_err()
         );
@@ -1458,5 +1464,230 @@ fn a_finished_scan_names_its_exclusions_until_they_change() -> Result<()> {
     let bound = kernel.with_expected_source_policy(Some(second.clone()))?;
     bound.apply_source_policy(&second, Incarnation::from_bytes([52; 16]))?;
     assert_eq!(named(&bound)?, None, "changed after the scan");
+    Ok(())
+}
+
+/// How the system refuses a part of `nested`, which no exclusion names.
+#[derive(Clone, Copy, Debug)]
+enum Refused {
+    /// The folder cannot be listed.
+    Listing,
+    /// The folder can be listed, but nothing in it can be examined.
+    #[cfg(unix)]
+    Entries,
+    /// The folder and its files can be read, but its Git control cannot.
+    GitControl,
+}
+
+/// Refuses access until it is dropped. It changes only the owned fixture.
+struct Refusal {
+    #[cfg(unix)]
+    restore: (std::path::PathBuf, fs::Permissions),
+    #[cfg(windows)]
+    restore: Vec<std::path::PathBuf>,
+    #[cfg(windows)]
+    marker: Option<std::path::PathBuf>,
+}
+
+#[cfg(windows)]
+fn icacls(path: &Path, arguments: &[&str]) -> Result<()> {
+    use std::os::windows::process::CommandExt;
+    let system = std::env::var_os("SystemRoot").context("SystemRoot")?;
+    let status = std::process::Command::new(Path::new(&system).join("System32/icacls.exe"))
+        .arg(path)
+        .args(arguments)
+        .creation_flags(0x0800_0000)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()?;
+    ensure!(
+        status.success(),
+        "the fixture could not change its own access"
+    );
+    Ok(())
+}
+
+impl Refusal {
+    #[cfg(unix)]
+    fn begin(nested: &Path, refused: Refused) -> Result<Self> {
+        use std::os::unix::fs::PermissionsExt;
+        let (path, mode, probe) = match refused {
+            Refused::Listing => (nested.to_path_buf(), 0o000, nested.join("memo.md")),
+            Refused::Entries => (nested.to_path_buf(), 0o400, nested.join("memo.md")),
+            Refused::GitControl => (nested.join(".git"), 0o000, nested.join(".git/commondir")),
+        };
+        let before = fs::metadata(&path)?.permissions();
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode))?;
+        let refusal = Self {
+            restore: (path, before),
+        };
+        ensure!(
+            fs::symlink_metadata(probe)
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied),
+            "the permission fixture needs a user other than root"
+        );
+        Ok(refusal)
+    }
+
+    /// Windows lets an owner look up a name in a folder that it cannot list, so
+    /// the refused control has to exist.
+    #[cfg(windows)]
+    fn begin(nested: &Path, refused: Refused) -> Result<Self> {
+        let mut refusal = Self {
+            restore: vec![],
+            marker: None,
+        };
+        let listed = match refused {
+            Refused::Listing => nested.to_path_buf(),
+            Refused::GitControl => {
+                let control = nested.join(".git/commondir");
+                fs::write(&control, "unread\n")?;
+                refusal.marker = Some(control.clone());
+                refusal.restore.push(control.clone());
+                icacls(&control, &["/deny", "*S-1-1-0:(RA)"])?;
+                nested.join(".git")
+            }
+        };
+        refusal.restore.push(listed.clone());
+        icacls(&listed, &["/deny", "*S-1-1-0:(RD)"])?;
+        let error = match refused {
+            Refused::Listing => fs::read_dir(&listed).err(),
+            Refused::GitControl => fs::symlink_metadata(listed.join("commondir")).err(),
+        };
+        ensure!(
+            error.is_some_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied),
+            "the fixture access was not refused"
+        );
+        Ok(refusal)
+    }
+}
+
+impl Drop for Refusal {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        let _ = fs::set_permissions(&self.restore.0, self.restore.1.clone());
+        #[cfg(windows)]
+        {
+            for path in self.restore.iter().rev() {
+                let _ = icacls(path, &["/remove:d", "*S-1-1-0"]);
+            }
+            if let Some(marker) = &self.marker {
+                let _ = fs::remove_file(marker);
+            }
+        }
+    }
+}
+
+/// A part of the folder that the system refuses is neither gone nor left out by
+/// a rule. The refresh fails, and the previous index keeps answering. A file
+/// that was deleted, and a nested checkout that supplies its own rules, still
+/// leave the index.
+#[test]
+fn refused_access_beside_an_exclusion_never_publishes_deletions() -> Result<()> {
+    let owned = owner()?;
+    let root = owned.path().join("source");
+    let nested = root.join("nested");
+    fs::create_dir_all(root.join("private"))?;
+    fs::create_dir_all(nested.join(".git"))?;
+    fs::write(root.join("private/secret.md"), "Excluded cobalt memo.\n")?;
+    fs::write(root.join("open.md"), "Open tin memo.\n")?;
+    fs::write(nested.join(".git/HEAD"), "ref: refs/heads/main\n")?;
+    fs::write(nested.join("memo.md"), "Nested copper memo.\n")?;
+    fs::write(nested.join("later.md"), "Nested nickel memo.\n")?;
+    let kernel = Kernel::open_service_collection(
+        &canonical(&root)?,
+        Some(owned.path().join("data")),
+        "refused",
+    )?;
+    kernel.configure_vectors(false)?;
+    kernel.index()?;
+    let denied = policy(&kernel, "private", PathScope::Subtree)?;
+    let kernel = kernel.with_expected_source_policy(Some(denied.clone()))?;
+    kernel.apply_source_policy(&denied, Incarnation::from_bytes([81; 16]))?;
+    kernel.index()?;
+
+    let found = |text: &str| -> Result<Vec<String>> {
+        let query = SearchQuery {
+            text: text.into(),
+            path_prefix: None,
+            limit: 5,
+            max_bytes: 4096,
+        };
+        let hits = kernel.search(&query)?.hits;
+        Ok(hits.into_iter().map(|hit| hit.citation.path).collect())
+    };
+    let token = || -> Result<_> {
+        let publication = kernel.status()?.publication.context("a publication")?;
+        Ok(publication.token)
+    };
+    let everything = ["nested/later.md", "nested/memo.md", "open.md"];
+    assert_eq!(kernel.list_files("", 100, 65536)?.paths, everything);
+    let before = token()?;
+
+    for refused in [
+        Refused::Listing,
+        #[cfg(unix)]
+        Refused::Entries,
+        Refused::GitControl,
+    ] {
+        let refusal = Refusal::begin(&nested, refused)?;
+        for explicit in [false, true] {
+            let result = kernel.refresh_service_sources(RefreshRequest {
+                explicit,
+                ..Default::default()
+            });
+            assert_eq!(
+                kernel.list_files("", 100, 65536)?.paths,
+                everything,
+                "{refused:?}: entries were dropped, and the refresh said {:?}",
+                result.as_ref().map(|(report, _)| report.removed)
+            );
+            let error = result.err().context("the refresh must fail")?;
+            assert_eq!(token()?, before, "{refused:?}: {error:#}");
+            assert_eq!(found("copper")?, ["nested/memo.md"], "{refused:?}");
+            assert_eq!(found("cobalt")?, [""; 0], "{refused:?}");
+            if matches!(refused, Refused::GitControl) {
+                assert_eq!(
+                    airk_kernel::diagnostics::git_reference_failure_code(&error),
+                    Some("ignore_control_git_unreadable"),
+                    "{error:#}"
+                );
+            }
+        }
+        if matches!(refused, Refused::GitControl) {
+            // Coverage and watching do not take the branch for one left out either.
+            let error = kernel.coverage(true).expect_err("coverage must refuse");
+            assert!(
+                format!("{error:#}").contains("ignore_control_metadata"),
+                "{error:#}"
+            );
+            let mut watch = airk_ingest::source_scope::DirectoryIgnore::with_source_policy(
+                &root.canonicalize()?,
+                Some(&denied),
+                &airk_ingest::remembered_folders::RememberedFolders::none(),
+            )?;
+            assert!(watch.ignored(&nested.canonicalize()?).is_err());
+        }
+        drop(refusal);
+        assert_eq!(
+            fs::read_to_string(nested.join("memo.md"))?,
+            "Nested copper memo.\n"
+        );
+    }
+
+    // Access is back, and what is really gone leaves the index.
+    fs::remove_file(nested.join("later.md"))?;
+    kernel.refresh_service_sources(RefreshRequest::default())?;
+    assert_eq!(
+        kernel.list_files("", 100, 65536)?.paths,
+        ["nested/memo.md", "open.md"]
+    );
+
+    // A checkout whose rules AIRK does not follow is left out on purpose.
+    fs::remove_dir_all(nested.join(".git"))?;
+    fs::write(nested.join(".git"), "gitdir: ../../elsewhere\n")?;
+    kernel.refresh_service_sources(RefreshRequest::default())?;
+    assert_eq!(kernel.list_files("", 100, 65536)?.paths, ["open.md"]);
+    assert_eq!(found("copper")?, [""; 0]);
     Ok(())
 }

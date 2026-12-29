@@ -160,6 +160,7 @@ packages/vscode/src/test/fixtures/**
 !fixtures/split/i4/i4_cases.json
 !fixtures/split/i4/inno_handoff.json
 !installers/macos/bundle-files.txt
+!installers/unix-finish.sh.in
 !fixtures/split/i4/interruptions.json
 !fixtures/split/i4/portable_cases.json
 !fixtures/split/i4/role_admission.json
@@ -264,6 +265,7 @@ packages/vscode/src/test/fixtures/**
 !packages/admin/src/workbenchKept.ts
 !packages/ui/src/evidence/boundary.ts
 !packages/admin/src/kept.ts
+!packages/contracts-gen/evidence-member-cases.json
 !packages/contracts-gen/evidence.schema.json
 !packages/contracts-gen/evidence.ts
 !packages/admin/src/main.tsx

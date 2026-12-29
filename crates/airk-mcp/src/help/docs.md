@@ -30,23 +30,31 @@ Next: `airk help indexing`, `airk help searching`, `airk help map-change`.
 action: Install AIRK
 words: install, setup, set up, download, installer, vsix, extension, zip, linux, macos, windows, silent, unattended, without prompts, offline, which package, shortcut, rk
 
-AIRK comes in three forms for each platform. Each one works offline and needs nothing else from AIRK.
+Choose an offline package for your platform.
 
-- **VS Code package (.vsix):** the extension with AIRK setup inside it.
-- **Standalone installer:** the AIRK service, the `airk` command and the browser pages. VS Code is not needed.
-- **Portable ZIP:** extract it and run it. It installs nothing: `airk help portable`.
+- **VS Code package (.vsix):** the extension with AIRK setup.
+- **Standalone installer:** the service, `airk` and browser pages.
+- **Portable ZIP:** run from an extracted folder. See `airk help portable`.
 
-The VS Code package and the standalone installer share one AIRK installation. Use either first. The second one finds the installation and reuses it. If you already have the extension, see `airk help existing-vsix`.
+The VS Code package and standalone installer share one AIRK installation. See `airk help existing-vsix` if the extension came first.
 
 ### Standalone installer
 
-Run the installer for your platform and review the program folder, the data folder and the short command name. Setup can add `rk` as a short name for `airk`. If another program already uses that name, setup offers a different one or none.
+On a Mac, open the AIRK disk image. For AIRK 1.10.4 or later, double-click **Install AIRK**. Review the folders, select **Install**, then choose **Open AIRK Management** to add your first folder. Setup can make the `airk` command available in new Terminal windows by updating your login startup file. The review names the file when Setup will edit it.
 
-On Linux and macOS, use `--login-startup` during a fresh installation to start AIRK at sign-in. On macOS, someone must be there to answer the installer. Compatible upgrades keep the existing sign-in choice.
+If macOS says it cannot verify **Install AIRK**, close the alert and download a fresh disk image for your Mac from https://airk.ioka.io/#downloads. If the alert returns, stop and report the message.
+
+For AIRK 1.10.3 or earlier on a Mac, or if you use Terminal or automation, use the command on the mounted image. Use a disk image from the AIRK release and replace `<image>` with its mounted folder, such as `/Volumes/AIRK 1.10.3`.
+
+```
+/bin/bash "<image>/Install AIRK.command"
+```
+
+On Windows and Linux, review the folders and shortcut in the installer. The Mac Terminal installer can offer `rk`. For a fresh Linux or Mac Terminal installation, `--login-startup` starts AIRK at sign-in. On Mac it needs someone present. Compatible updates keep the sign-in choice.
 
 ### Check the result
 
-Run `airk doctor` for the versions and service status, or `airk doctor --json` for the exact installed paths under `data.location`. Installing AIRK indexes nothing. Approve each folder yourself: `airk help indexing`. If a program file is missing or changed: `airk help repair`.
+Run `airk doctor` for versions and service status. With `airk doctor --json`, find paths under `data.location`. Choose what to index with `airk help indexing`. For damaged program files, see `airk help repair`.
 
 ## existing-vsix
 action: If you already installed the VS Code extension
@@ -101,15 +109,15 @@ The launcher also accepts `doctor`, `.\rk.cmd service stop` (`./rk service stop`
 action: Upgrade to a new version
 words: upgrade, update, new version, newer, version, roll back, rollback, downgrade, cancelled upgrade, failed upgrade, interrupted, move from 1.9, 1.9
 
-These steps cover upgrades from AIRK 1.10 and later. See **Moving from AIRK 1.9** below for released 1.9 versions.
+For AIRK 1.9, see **Moving from AIRK 1.9** below.
 
 1. **Check first.** Open **Diagnostics** in Admin or run `airk doctor --json` and look under `data.location` for the installed paths. For a portable copy use its own launcher. Note the version, the program folder and the data folder. Let indexing finish. Keep the old package.
 2. **Upgrade with the steps for your package.** Updating the extension never replaces the AIRK service by itself.
 3. **Check again.** Compare the service and command versions, the folders and groups, the exclusions, the shortcut and the MCP choices. Open a citation that you know in Workbench. Delete nothing until this works.
 
-A compatible upgrade preserves your sign-in choice and a saved Stop.
+After updating, run Refresh now and wait for it to finish before moving or renaming an excluded folder. If you already moved or renamed it, exclude its new path too.
 
-The steps for each package:
+A compatible upgrade preserves your sign-in choice and a saved Stop.
 
 - The VS Code package came first: `airk help upgrade-vsix`
 - The standalone installer came first: `airk help upgrade-installer`
@@ -135,7 +143,7 @@ If Setup names a second file, back it up the same way. Keep the extracted folder
 action: Upgrade with the standalone installer
 words: upgrade installer, newer installer, run setup again, upgrade at the recorded location, linux upgrade, mac upgrade, windows upgrade
 
-Run the newer installer for the same platform. It offers **Upgrade** at the recorded location. If you also use the extension, open **Admin** in VS Code and check compatibility. When both packages are new, the second one finds the finished upgrade and reuses it.
+Run the newer installer for the same platform. For Mac steps by version, see `airk help installation`. Review the recorded folders and approve the update. If you also use the extension, open **Admin** in VS Code and check compatibility. When both packages are new, the second one finds the finished upgrade and reuses it.
 
 If another tab, such as Chat, disappears when you select AIRK, right-click the tab row and select that tab in the list. VS Code hides an unticked tab while another tab is open.
 
@@ -187,7 +195,11 @@ Before and after the upgrade, follow the checks in `airk help upgrades`.
 action: Repair an installation
 words: repair, damaged installation, missing program file, changed program file, broken install, reinstall, checksum, sha256, deleted by hand, leftover uninstall entry
 
-Run `airk service repair` to see what is wrong. It names each missing or changed program file and the installer that you need. Then run the installer for the installed version again, or add `--installer` and the path of that file to the command. On Linux also add `--sha256` and the SHA-256 value from the SHA256SUMS file on the release page. If the installer finds damage it offers **Repair**, which places the program files again and keeps your indexes, settings and shortcut. If a program file was changed, setup names the file and stops. Move that file away and run the installer again.
+Run `airk service repair` to see what is wrong. It names each missing or changed program file and the installer that you need. Then run the installer for the installed version again, or add `--installer` and the path of that file to the command. On Linux also add `--sha256` and the SHA-256 value from the SHA256SUMS file on the release page. If the installer finds damage it offers **Repair**, which places the program files again and keeps your indexes, settings and shortcut. If Setup reports a changed program file, move it to another folder before trying again. On a Mac, if a file inside AIRK.app is missing or changed, move the whole AIRK.app to another folder before the repair.
+
+If the settings database is missing or damaged, use the standalone installer. It shows where it keeps the old folders and asks before resetting damaged settings. Add your folders again afterward.
+
+AIRK cannot be removed while a program file is missing or changed. The removal stops before it changes anything and names the file. Repair AIRK first, then remove it.
 
 If installed AIRK files were deleted by hand on Windows, running Setup again replaces the leftover AIRK **Installed apps** entry, sign-in startup task, user `PATH` entry and Start menu shortcut once Setup confirms the deleted folder and uninstaller are gone on a connected, readable drive. If that drive is disconnected or no longer exists, a folder cannot be read, or the uninstall entry was modified, Setup stops and names the exact step that unblocks it. On Linux and macOS, Setup replaces a dangling `~/.local/bin/airk` link, orphaned CLI shortcut and leftover `airk-service-*` sign-in unit pointing to a deleted AIRK folder while leaving unrelated commands untouched.
 
@@ -250,10 +262,10 @@ Munarium's extraction and provenance work and VCP's coding-agent retrieval exper
 action: Index a folder
 words: index, index a folder, add folder, folder add, approve, first index, index my code, storage, what gets indexed, file types, skipped files, pdf, languages, progress, indexing status, refresh, rebuild, keep current
 
-An index is a private, searchable copy of the text in one folder. AIRK creates it only after you approve the folder.
+An index is a private, searchable copy of approved text.
 
 1. Open **Admin**, then **Folders**, and select **Add folder**.
-2. Choose the folder. Check its location, what to leave out, where the index is stored and whether AIRK watches it.
+2. Choose the folder. Review its exclusions, storage and watching. AIRK looks for another storage location if its suggestion is in use.
 3. Select **Review folder**, read it, then select **Approve and index**. The review notes overlapping folders and generated files (`airk help generated-files`). Too large? See `airk help folder-size`.
 
 In a terminal, `airk folder add` shows the same review and asks first. Add `--exclude docs/old/` to leave paths out:
@@ -271,17 +283,19 @@ To see your folders, use `airk folder list`. `airk folder show Exporter` gives t
 - Text and Markdown
 - Word, Excel and PowerPoint files
 
-PDF files are not indexed. Diagnostics and search results say when a folder holds formats that AIRK does not read, so a missing PDF does not look like an empty result. Scans and pictures have no searchable text.
+PDF files are not indexed. Diagnostics and search results name unreadable formats. Scans and pictures have no searchable text.
 
 To leave something out, see `airk help index-exclude`.
 
 ### Keep it current
 
-Watching is on for a new folder unless you turn it off. You can always update a folder yourself. A refresh reads only what changed. The earlier index stays in use until the new one is ready.
+New folders start with watching on. A refresh checks for saved changes. The earlier index stays available until the refresh finishes.
 
 ```
 airk index refresh --in Exporter --wait
 ```
+
+A waited refresh reports completion and gives the file count if it confirms the publication. In **Folders**, **Refresh now** shows **Refresh finished.** when the job succeeds.
 
 Use `airk index rebuild --in Exporter` only when AIRK says so. It reads every file again. To see first how much disk space the new index needs, without changing anything:
 
@@ -293,7 +307,7 @@ airk index rebuild --in Exporter --preview --json
 action: Leave files out of an index permanently
 words: exclude, exclusion, permanent, ignore, skip, leave out, do not index, never index, node_modules, target, build output, drafts, secret files, exclude folder, exclude markdown files
 
-An exclusion belongs to a folder that you added. AIRK does not index what it names, now or later. To hide something for one search only, use `airk help search-hide-files`.
+To hide files for one search, see `airk help search-hide-files`.
 
 **When you add a folder,** open **Exclusions** and choose a subfolder or a file. In a terminal repeat `--exclude`:
 
@@ -307,14 +321,16 @@ airk folder add ./exporter --name Exporter --exclude target/ --exclude docs/draf
 airk folder edit Exporter --exclude docs/drafts/
 ```
 
-- Give a path inside the folder and use `/` between its parts. A slash at the end names a subfolder with everything in it.
-- An exclusion follows the path you selected. If you rename or move a folder or file, exclude its new path to keep it out. It does not accept wildcards such as `*.pdf`. For patterns, use an ignore file: `airk help ignore-files`.
-- Indexed text of an excluded path leaves the index. Your files stay as they are.
-- An exclusion always wins over an ignore file.
+- Use `/` between path parts. End a subfolder path with `/` to exclude everything in it.
+- AIRK can track a folder you excluded individually through moves and renames within the same source. Copies are new folders. File, size and group rules follow paths.
+- After updating, run Refresh now and wait for it to finish before moving or renaming an excluded folder. If you already moved or renamed it, exclude its new path too.
+- AIRK removes the excluded text from the index. Your files stay where they are.
+- An exclusion always wins over an ignore file. Exclusions do not accept wildcards. For patterns such as `*.pdf`, see `airk help ignore-files`.
+- With an exclusion, AIRK leaves out nested Git worktrees and submodules. Add each one as its own folder.
 - AIRK adds some when a folder is too large: `airk help folder-size`.
-- For logs and the like, see `airk help generated-files`.
+- For logs: `airk help generated-files`.
 
-When AIRK can confirm that an excluded path is gone, **Folders**, **Exclusions**, and `airk index status` show a note. Admin checks after the page appears. The CLI checks for up to one second after index status succeeds. If the path was renamed or moved, its files may now be indexed. Open **Exclusions** to exclude the new path or remove the old exclusion. If the original path returns, the saved exclusion applies again.
+**Folders**, **Exclusions** and `airk index status` show missing paths and tracked moves. The original path stays excluded. If AIRK says it can’t track a folder, exclude its new path after a move or rename.
 
 To keep a subfolder searchable for yourself but closed to agents, use an exception instead: `airk help sharing`.
 
@@ -408,7 +424,7 @@ airk index watch off --in Exporter
 airk index watch on --in Exporter
 ```
 
-With watching off, the index is a snapshot. Results show when it was last indexed. Update it yourself when you need to:
+With watching off, results show when AIRK last checked the folder. On a Mac, saved changes prompt scans, but AIRK cannot confirm that it saw every change. If the folder is over a watch limit, AIRK checks it from time to time. A plain search shows the age of the last completed check when the watcher cannot account for every later change. Update a folder when you need to:
 
 ```
 airk index refresh --in Exporter --wait
@@ -422,7 +438,8 @@ airk search "settlement date" --in Exporter --refresh
 - **Index current.** At the time shown, the index accounted for every saved file in the folder.
 - **Changes detected.** AIRK knows of saved changes that are not in the index yet.
 - **Refreshing.** An update is running. The earlier results stay available.
-- **Freshness unknown.** AIRK cannot say what changed since the last check. Refresh the folder.
+- **Last checked.** The date is for a completed check. **Watching off** or **Later changes may be missing** explains the limit. **Oldest check** gives the earliest of several different check times.
+- **Freshness unknown.** AIRK could not establish freshness. Details give the reason and, for a whole folder with a completed check, its age if available.
 
 Unsaved text in an editor is never part of an index.
 
@@ -458,7 +475,7 @@ words: remove folder, delete index, delete usage counts, folder remove, purge, f
 
 Removing a folder and deleting its index are two steps. Neither touches your source files.
 
-**1. Remove the folder.** In **Admin**, then **Folders**, choose the folder, open **Storage and removal** and select **Review removal**. Type the folder's name to confirm. Searches, groups and agents no longer use it. Its index stays on disk.
+**1. Remove the folder.** In **Admin**, then **Folders**, choose the folder, open **Storage and removal** and select **Review removal**. Type the folder's name to confirm. Searches, groups and agents no longer use it. Its index stays on disk, and until you delete it you cannot use the same storage for a new folder.
 
 **2. Delete the stored index.** The folder is now under **Removed folders**. Open it and select **Review and delete**. The review names each storage folder and its size. AIRK then deletes the index and this folder's usage counts. The total of each agent stays. Type the name again to confirm. This cannot be undone, but AIRK can build a new index from your files at any time.
 
@@ -960,6 +977,8 @@ It shows the versions, service and service state folder. Use `--json` for the ex
 - Your agent shows no AIRK tools: `airk help ts-agent-no-tools`
 - The program files are damaged: `airk help repair`
 
+If AIRK is saving a change to your folders or access, try again in a few seconds. If AIRK is applying a change to one folder, try again when its job has finished. If the folder list changed, reload it, then try again. If the read was interrupted, run a new read.
+
 On a computer that can keep only a few folders in memory, AIRK can give a waiting search, overview or status check the place of an idle folder. If all places are busy, try again when another read or indexing job has finished.
 
 If the problem persists, see Report a problem with `airk help report-a-problem`.
@@ -994,14 +1013,14 @@ Results come from the last finished index. Two different things can be old.
 
 **One citation changed.** The preview says **Source changed since indexing** when the saved file no longer matches. The rest of the index can still be current. Refresh the folder to read the new text.
 
-**The index is behind.** The status above the results says **Changes detected** or **Freshness unknown**. A new file can be missing even when every citation on the page is verified.
+**The index may be behind.** The status above the results may say **Changes detected**, **Freshness unknown**, or **Last checked** with a limit on later changes. A new file can be missing even when every citation on the page is verified.
 
 ```
 airk index status --in Exporter
 airk index refresh --in Exporter --wait
 ```
 
-In **Workbench** select **Refresh** beside the status. The search runs again when the update is ready.
+In **Workbench** select **Refresh** beside the status. `Refresh finished for Exporter.` confirms the update. The search result may still be reloading.
 
 If it happens often:
 
@@ -1044,6 +1063,8 @@ Check these in order.
 
 If all of these are right, try fewer words or `--match exact` with one identifier.
 
+If AIRK could not start reading a folder on a Mac, check whether macOS is asking for access, then try again. A group search can still show results from the folders that answered. Opening one document can still time out. If you deny access, AIRK keeps any existing index. To update it, allow access in macOS settings, then refresh.
+
 ## ts-agent-no-tools
 action: My agent shows no AIRK tools
 words: tools missing, no tools, agent does not see airk, mcp not connected, tool not found, reload, restart client, trust prompt, connection, agent reads refused, scoped_read_unavailable, disconnected drive, network folder
@@ -1081,8 +1102,9 @@ airk service logs --limit 20
 ```
 
 - `airk open` and a search start the service when it is needed. After `airk service stop` it stays stopped until you start it.
-- Sign-in startup is off for a new installation. On Windows or macOS use `airk service settings --login on` or `--login off`. If sign-in started AIRK on macOS, run `airk service stop` and `airk service start` before setting `--login off`. On Linux use the fresh installer's `--login-startup` option. An upgrade keeps your choice.
+- Sign-in startup is off for a new installation. On Windows or macOS use `airk service settings --login on` or `--login off`. If sign-in started AIRK, `--login off` restarts it once. On Linux use the fresh installer's `--login-startup` option. An upgrade keeps your choice.
 - AIRK stays on when idle by default. Use `airk service settings --keep-running off` to let it exit after three idle minutes. An open connection, an active request or a watched folder keeps it running. `airk service settings` names what needs it now.
+- macOS may ask for permission before AIRK can read a folder in Documents, Desktop, Downloads, iCloud Drive or other cloud storage, or on an external or network drive. It normally asks once for each place, for AIRK. If the question names the app that started AIRK, macOS may ask again when a different app starts AIRK. To change your answer, open System Settings > Privacy & Security > Files & Folders.
 - If Windows keeps AIRK in a job that can stop it when the program that started it closes, AIRK warns when it starts. This can happen even with Keep running on.
 - **Admin**, then **Diagnostics**, shows the versions, the locations and their sizes. There you can restart or stop the service and clear the cache or old logs.
 

@@ -167,7 +167,6 @@ impl ServiceControl {
             .ok()
     }
 
-    #[cfg(all(test, windows))]
     pub(crate) fn instance(&self) -> Option<Incarnation> {
         self.instance
     }
@@ -182,7 +181,7 @@ impl From<BoundService> for ServiceControl {
     }
 }
 
-fn instance_changed() -> ErrorLine {
+pub(crate) fn instance_changed() -> ErrorLine {
     refusal(&ControlResponse::Failure {
         code: "service_instance_changed".into(),
     })
@@ -294,7 +293,10 @@ pub fn refusal(response: &ControlResponse) -> ErrorLine {
             "Unexpected private native response was refused.",
         );
     }
-    use airk_core::catalog_management::CatalogRevisionChanged;
+    use airk_core::{
+        catalog_management::CatalogRevisionChanged,
+        service_resources::{PROJECT_RESTART_BACKOFF, PROJECT_RESTART_BACKOFF_MESSAGE},
+    };
     let mut line = match response {
         ControlResponse::Retry(airk_core::service::ManagementRetry {
             code,
@@ -302,8 +304,13 @@ pub fn refusal(response: &ControlResponse) -> ErrorLine {
         }) => {
             let message = match code.as_str() {
                 "registry_busy" => REGISTRY_BUSY_GUIDANCE,
-                "selection_busy" | "publication_busy" => "The service is busy. Try again soon.",
-                _ => code.as_str(),
+                "selection_busy" | "publication_busy" | "catalog_clock_pending" => {
+                    "The service is busy. Try again soon."
+                }
+                PROJECT_RESTART_BACKOFF => PROJECT_RESTART_BACKOFF_MESSAGE,
+                _ => {
+                    airk_core::catalog_management::catalog_read_retry_message(code).unwrap_or(code)
+                }
             };
             let mut line = ErrorLine::new(ExitClass::Refused, code, true, message);
             line.retry_after_ms = Some(retry_after_ms.get());
@@ -321,14 +328,30 @@ pub fn refusal(response: &ControlResponse) -> ErrorLine {
             false,
             "The registry did not confirm the request outcome.",
         ),
+        ControlResponse::Failure { code }
+            if code == "catalog_admission_pending" || code == "catalog_clock_pending" =>
+        {
+            let message = if code == "catalog_admission_pending" {
+                airk_core::catalog_management::CATALOG_SAVE_READ_MESSAGE
+            } else {
+                "The service is busy. Try again soon."
+            };
+            ErrorLine::new(ExitClass::Refused, code, true, message)
+        }
         ControlResponse::Failure { code } if code == CatalogRevisionChanged::CODE => {
             ErrorLine::new(
                 ExitClass::Refused,
                 code,
-                false,
+                true,
                 CatalogRevisionChanged::REFRESH_MESSAGE,
             )
         }
+        ControlResponse::Failure { code } if code == PROJECT_RESTART_BACKOFF => ErrorLine::new(
+            ExitClass::Refused,
+            code,
+            false,
+            PROJECT_RESTART_BACKOFF_MESSAGE,
+        ),
         ControlResponse::Failure { code } if code == "not_yet_served" => ErrorLine::new(
             ExitClass::UnsupportedCapability,
             code,

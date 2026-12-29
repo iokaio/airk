@@ -103,11 +103,103 @@ complete mode from it with the same operation.
 |---|---|---|---|---|
 | `installers/windows/airk-service.iss` | `inno` | pinned `airk.exe` digest | `bin\airk.exe`, `service\airk.exe`, `notices\` | user `PATH` entry, `user-path-owner.txt` |
 | `installers/linux/install.sh.in` | `install-sh` | pinned roster, inventory and `airk` digests; no links, hard links or special files | `bin/airk`, `service/airk`, `notices/`; signing `{platform: linux, signed: false, integrity: record-sha256}` | `~/.local/bin/airk` link when that folder exists, `airkctl-link-owner.txt` |
-| `installers/macos/Install AIRK.command.in` | `dmg` | the same digests and the `AIRK.app` Developer ID signature | `AIRK.app/Contents/MacOS/{airk,airk}`, `notices/` beside the bundle (the signed runtime seals `AIRK.app` before packaging), signing `{platform: macos, team_id}` | same as Linux |
+| `installers/macos/Install AIRK.command.in` | `dmg` | the same digests and the `AIRK.app` Developer ID signature | `AIRK.app/Contents/MacOS/{airk,airk}`, `notices/` beside the bundle (the signed runtime seals `AIRK.app` before packaging), signing `{platform: macos, team_id}` | same as Linux, and a new Mac installation can create missing link folders in the account's home |
 
 The link receipt `airkctl-link-owner.txt` is three lines:
 `airk-airkctl-link/1`, the absolute `…/.local/bin/airk` link path, and its
-target (this installation's `airk`). No wrapper edits a shell startup file.
+target (this installation's `airk`). On macOS, the verified Setup role can also
+add a marked block to the account's login profile. Linux and Windows wrappers do
+not edit shell startup files.
+
+For a fresh macOS installation, a replacement, or an update of a verified
+installation older than 1.10.4, Setup may add the block. A repair or update of
+1.10.4 or newer leaves an absent block absent. Setup uses the native account's
+login shell and runs a bounded, noninteractive login probe in a private process
+session with null input. A failed or noisy probe yields the full command. Setup
+does no profile work when HOME is not the native account's home, so a private
+HOME never reaches the account's own startup file.
+
+Setup looks at the name before it offers anything. If the login shell finds
+another `airk`, or `~/.local/bin/airk` runs another program, Setup says so in
+every shell and mode and suggests no PATH line. Review reports the proposed
+profile without an edit and says what Setup will leave. A completed run says
+what it left. Reusing an installation edits nothing and reports only a definite
+result, checked against the installed client. zsh uses .zprofile at the observed
+ZDOTDIR or home. Bash uses its existing .bash_profile, .bash_login or .profile
+in precedence order, or creates .profile if all are absent. An unsafe earlier
+file never causes Setup to create a file that hides a later one.
+
+The wrapper passes the profile observation for the applying run through its
+inherited environment. Setup repeats the check before writing, including the
+directory and file identities, bytes and metadata. It writes a complete sibling
+with the original mode, owner and extended attributes, and exchanges it with the
+startup file as described below. Setup skips unsafe, changed or unavailable files and a PATH that already
+contains the directory. The exact managed block distinguishes existing files,
+a separator inserted after a missing newline, and files Setup created. The
+block uses the file's last line ending. The separator is always a single LF,
+because a login shell would read a carriage return there as part of the person's
+last setting. No
+additional ownership receipt or installer result fields are used. The original
+installation in the admitted publication determines migration on continuation.
+An opt-out applies to the wrapper and its re-exec. When resuming with a new
+shell, repeat `--no-terminal-path` if you used it earlier. The printed command
+for finishing a replacement already carries the choice.
+
+A direct native continuation observes the startup file before it changes the
+installation and runs the Terminal step after placement, against the placed
+client. It creates a missing link and `airkctl-link-owner.txt` first. The program
+folder may be listed by others but not changed by them. The receipt stays private
+to the account (0600). If the continuation settles an earlier result, standard
+output holds only the JSON result and the Terminal notice goes to standard error.
+The review observation is a line for the wrapper and the app. Neither shows it.
+
+An exact finished macOS removal can take back the exact block during cleanup.
+The last cleanup pass, outside the wrapper's lease, does this once. It names a
+file only if the file still holds AIRK command lines that Setup cannot remove.
+An unedited block is removed from the active profile and the home login
+profiles. If a file created by Setup contains only that block, Setup removes the
+file. A modified block is kept and named. A former custom ZDOTDIR that is no
+longer discoverable needs manual cleanup. Profile work is best-effort and does
+not change the installation or removal result.
+
+### A save during the edit of a startup file
+
+Setup never replaces a startup file. It writes its text to one sibling,
+`<file>.airk-new`, created only if that name is free, and exchanges the two names
+in one native step (`RENAME_SWAP`). A volume that cannot do this keeps its file
+and Setup shows the manual line. A new startup file is moved to its name only if
+the name is free (`RENAME_EXCL`). A file that Setup created and that holds only
+its block is moved to the second name in the same way before it is deleted.
+
+After each step Setup looks at both names, not at the reported result:
+
+| Startup file | `<file>.airk-new` | Setup |
+|---|---|---|
+| Setup's text | exact original | the edit stands |
+| Setup's text | anything else | exchanges back once, reports the change |
+| a newer save | exact original | keeps the newer save |
+| a newer save | anything else | touches neither and names both |
+| missing | anything | restores nothing and names the second file |
+
+The exact original is the same file (device and inode) with the same owner,
+group, mode, size, modification time and bytes, still not writable by another
+account. The change time is left out because an exchange may set it. Setup never
+exchanges a third time. It deletes only its own file and the exact original, each
+checked immediately before. The login check runs only after the displaced file
+is proved, and never reads the second name. Setup looks at both names once more
+after that check, or after the last startup file during a removal, and only then
+deletes the original.
+
+A `<file>.airk-new` that Setup finds can hold the only copy of somebody's work,
+also after an interruption. Setup does not claim it, does not edit the startup
+file beside it and never deletes it. A completed run, a removal, a reused
+installation and a review that would otherwise offer the edit name it.
+
+These limits remain. macOS cannot delete an open file by its descriptor, so an
+editor that holds the original open and writes after the second look loses that
+write. The same is true of a program that exchanges files between a look and the
+deletion after it. A change of extended attributes alone is not noticed. An
+editor with an older copy can later save over Setup's block.
 
 Admin asset digests (I4 `admin_assets`) frame every embedded asset in name
 order with `airk_core::identity::framed_digest`: `inventory_sha256` over
@@ -390,6 +482,8 @@ folder and leaves it in place. The displaced app stays in the private
 placement folder until the new service is healthy. An explicit
 no-start choice retains it and reports its path. A failed start keeps the
 published pair and retained files, so the original request can retry startup.
+The stage of a no-start setup stays until the installation is removed. See
+[Finished macOS stages](#finished-macos-stages).
 
 Setup verifies the placed inventory before publishing the record and pointer.
 The original install ID and five roots stay bound. Login startup, existing
@@ -482,6 +576,41 @@ link, special entry, unreadable tree or directory at a new file destination
 blocks placement. Empty directories outside the new payload may stay.
 This exception does not admit a partial payload as a fresh installation.
 
+#### Finished macOS stages
+
+A fresh installation refuses a program folder that holds any file. An admitted
+macOS removal therefore retires the stages that earlier setups retained, both
+for Keep and for a purge. The folder name alone is no proof. Each stage needs
+all of the following:
+
+- A settled history record of exactly its operation. The record names the same
+  install ID, locations, setup authority and program folder as the removal. If
+  the receipt still exists, it must confirm the settlement. A receipt that
+  cannot be read is not absent and keeps the stage.
+- The same canonical request and approved inventory, in an owner-private folder
+  on the program volume.
+- The complete signed payload with its exact bytes. The payload can be absent
+  only if the placement folder is absent too and the receipt shows a healthy
+  setup with something to report. A direct recovery leaves that form.
+- An empty or absent placement folder, or one complete signed app. The app is
+  from this package or from the approved package that it replaced.
+- No other entry except the reports that a direct recovery wrote. Their text
+  must equal what Setup writes for the settled receipt and the original stage
+  path. `stays-stopped.txt` counts only if that receipt records the choice.
+  An `error.txt` or a report without its receipt keeps the stage.
+
+One entry that is unknown, changed, linked or open to other accounts keeps the
+whole stage. The removal then reports it and changes nothing in it. Active,
+superseded and unsettled setups keep their stages.
+
+After the proof, setup renames the stage to its `.partial` name. It then deletes
+each proved file by its digest and each folder when it is empty. The inventory
+and request go last. Staging uses the `.partial` name too, so the name does not
+prove an interrupted deletion. A resumed removal accepts missing payload and
+app files only if they are exactly the first ones in the deletion order. Every
+remaining entry still needs its proof. Linux setup retires its stage without a
+service start and is unchanged.
+
 The private Windows I4 fixture uses native program cleanup for its portable
 test carrier. Its installer class grants no Inno, PATH, login or trust
 integration ownership. The retained external recovery runtime includes the
@@ -497,7 +626,9 @@ The installer or uninstaller finishes all platform steps and gives its result to
 
 The sweep opens only exact recovery folder names in the account's local app data on Windows or its home folder on Linux and macOS. A link, foreign owner, file with more than one name or item outside the known layouts keeps the folder. The check covers every entry before any is deleted. Windows may find the proved request in an operation folder or in the projection folder. Other admitted requests must be settled. Two older Windows forms also qualify. A headless relay log must name the relay in that exact folder and end with the successful close lines. A resumed-install folder with only the image and the exact complete marker is eligible if no unsettled owner matches its hash. Unix uses the native receipt as proof for older folders too.
 
-Setup deletes the image first and keeps its proof until the other files are gone. It then moves the remaining proof into the sibling name ending in `.removing`. The next finished run can clear that name if it is empty or holds only valid pieces of the same proof. It verifies the exact marker and canonical request, checks their hashes when both remain and keeps either if it identifies an unfinished setup. An empty folder with an ordinary recovery name stays. Other recovery readers continue to recognize only ordinary names.
+Setup keeps its proof until the other files are gone. It removes the image first when the request or relay log supplies the proof. For a requestless Windows continuation proved by its image and complete marker, Setup moves both to the sibling name ending in `.removing` before deleting the image. The next finished run verifies that pair and removes the image first. The checkpoint can subsequently be empty or retain valid pieces of the same proof. It verifies the exact marker and canonical request, checks their hashes when both remain and keeps either if it identifies an unfinished setup. An empty folder or lone marker with an ordinary recovery name stays. Other recovery readers continue to recognize only ordinary names.
+
+A private staging file beside a Windows completion marker is included only when its name matches the private-record writer and its complete bytes name the same canonical Inno continuation as the closed native receipt. A partial file, a different request or an absent receipt leaves the staging file and folder in place.
 
 A failed deletion keeps the proof needed to retry, and the report names the path, size and reason. Purposefully kept objects and unclear recovery folders are reported without keeping another setup folder just for the report. On Windows, Inno starts the verified cleanup copy from a new restricted folder beside the recovery folders and uses that same working folder. Inno holds the copy in use until the helper exits, then retires the copy and its folder. Later Windows sweeps can remove exact `airk-setup-cleanup-<id>` folders if the folder is private and empty or holds only the verified regular `airk-setup.exe` entry. A copy that is in use is skipped silently. If staging fails, Inno reports the retained recovery files and keeps the completed result. Windows writes the report and summary as new files in Inno's private `airk-cleanup-notice` directory, separately from the cleanup program. Native setup opens that directory without following links and rejects a directory that overlaps an installation location or lies inside recovery or cleanup staging. **Open full report** uses the lasting report when one was written.
 
@@ -905,11 +1036,14 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
     reuses the same recoverable inspection so one damaged or missing kept index
     rebuilds automatically while healthy siblings stay untouched (future index
     schemas and damaged service registries still refuse with
-    `kept_data_format_unsupported`). When `index.sqlite3` is deleted while
-    `active.json` stays (with or without leftover `-wal`/`-shm`),
-    `capture_publication` classifies a finished index (`!project_setup_pending`)
-    as `UnavailableStorage` while an unbuilt index (`project_setup_pending`)
-    stays `Empty`. Only typed `CorruptIndex` errors raised directly while reading
+    `kept_data_format_unsupported`). When `index.sqlite3` is absent,
+    `capture_publication` preserves a pending first scan and reports proven
+    missing storage for an index that was built. A failed first source-index
+    receipt, an existing collection folder, and the absence of a completed
+    source scan and an index owner record in every slot establish that a
+    publication was never indexed. A missing data or collection folder remains
+    missing. Setup reports a never-indexed folder without asking for a rebuild.
+    A queued or running job or a due automatic retry suppresses the notice. Only typed `CorruptIndex` errors raised directly while reading
     an index's own files (`index.sqlite3` corruption/empty file, deleted active
     `incarnations/<slot>` directory, interrupted FTS5
     rebuild marker, or empty/truncated/invalid-JSON `active.json`) classify an
@@ -919,6 +1053,12 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
     drives, and foreign ownership continue to refuse without queueing rebuilds.
     Missing/unreadable/older indexes are named in `plan.txt` (up to `MAX_NAMED = 20`
     plus `"and N more"`), while healthy sibling indexes keep their exact bytes.
+    Setup uses the same read-only saved-settings proof as explicit Rebuild for a
+    missing index folder. An unproved index is named in the review, receipt and
+    completion summaries with the instruction to add the folder with a new
+    name. Setup completes without queuing a rebuild for it. The Windows finish
+    page also names the accepted rebuilds when both outcomes occur. Each list
+    shows at most 20 names and gives the number omitted.
     Before `VerifyPlacement` queues `JobKind::Rebuild` (deterministic key
     `airk/setup-kept-reindex/1`), saved receipts say only that the index is
     missing or unreadable. The receipt records queue acceptance after the job
@@ -1276,7 +1416,9 @@ so they never interleave with a setup or removal) and call the same
 `ServiceManager::for_installation` identity. Both converge
 (`already_registered`, `absent`). `login_uninstall` refuses
 (`login_startup_in_use`) while the registration's own instance runs, because
-removing it ends that instance, which is the serving service.
+removing it ends that instance, which is the serving service. The refusal comes
+before the full check. `airk service settings --login off` then restarts the
+service once and asks again.
 
 ## T0
 
@@ -1319,8 +1461,20 @@ status|register|unregister [--operation <absolute-original-request>]` runs only
 from the exact placed I4 AIRK.app. A setup request must match the durable active
 owner and original receipt/roots; ordinary service mutations acquire install.lock
 and refuse any unsettled owner. Status cannot authorize mutation. The same
-SMAppService Objective-C bridge validates the exact split plist dictionary;
-legacy managed plists keep their original branch. RequiresApproval is reported
+SMAppService Objective-C bridge validates the exact split plist dictionary for
+the app's own version; its `ProcessType` is `Interactive` from 1.10.4 and
+`Background` before (Decision 209). Legacy managed plists keep their original
+branch. Showing the setting reads the record, the executing path and the bridge;
+every change also verifies signatures, bytes and the app seal. An in-place
+update across the plist change registers an enabled entry again before it
+closes; it may read and register, never unregister. It does not do so when a
+step failed or the requested start did not become healthy. A setup without a
+start (`--no-start`, or a saved Stop) renews too. The receipt step
+`login_registered`/`renewed` keeps a resumed setup from registering twice, and
+`login_failed` keeps the cause of a refusal, while the report names only the
+remedy. A later setup in place renews also when the receipt of the setup that
+placed the present app shows that it did not finish and has no
+`login_registered` step. RequiresApproval is reported
 as consent-required. Setup accepts the Service Management `Submitted` observation
 only for the expected channel, bundle identifier, executable identifier and role
 arguments, with either the current user's running process at the exact installed
@@ -1476,6 +1630,14 @@ owned directory or missing custody fails cleanup before the wrapper reports
 completion. The original operation, native settlement receipt and cleanup
 diagnostics remain available for retry.
 
+A finished Windows setup continuation can retire its earlier failed recovery
+folder. The cleanup sweep requires the later producer's completed wrapper
+marker, the byte-identical saved request and a matching closed, successful
+native receipt. It records the same completion hash in an earlier private
+folder with a failed or absent marker before retiring it. Existing ownership,
+no-link, bounded-roster and held-file checks still apply. A folder it cannot
+verify or remove stays and is reported.
+
 Outer producer exclusion uses an actual kernel lease, not an expiry or env
 boolean. Unix --wrapper-lease-script execs /bin/bash with only the original
 --resume request (+--silent when --wrapper-silent); the exclusive private
@@ -1615,7 +1777,9 @@ private receipt and updated/removed only from exact original bytes; unowned or
 modified notes are preserved. Installers display it and conditional manual PATH
 guidance. They do not infer original PATH from the resumed wrapper's restricted
 tool PATH, claim bare commands work when the directory is absent from PATH,
-or edit shell profiles. Shell aliases/functions may still shadow executables.
+or edit shell profiles for optional aliases. The macOS installer can add the
+canonical airk directory as described under Platform wrappers. Shell
+aliases/functions may still shadow executables.
 
 ### Obsolete VS Code command on Windows
 
@@ -1865,6 +2029,75 @@ exempts that current record from portable retirement at the admitted control
 root. Startup still checks active journal custody and takes the installation
 lock. The runtime-only selector and signed portable Setup selector have
 separate admission paths.
+
+### Starting with new settings (Decision 205)
+
+Managed in-place repair and update can start fresh when an existing settings
+database is missing or conclusively damaged. Setup only moves data that has an
+AIRK data owner record or contains entries in the collections folder. It names
+each earlier folder in the review and receipt. A read-only review uses action
+`new-settings` for damage and projects the original repair or upgrade kind. The
+wrapper passes the typed approval or a dedicated interactive confirmation. A
+missing database keeps the ordinary repair or upgrade approval. The native
+lease and Prepare rebuild the settings review and compare it to the same
+owner-private review receipt, including the old and new names and identities.
+Every settings reset offer supplies `settings_review_sha256`, including
+a repair or update with a missing database. A review with no reset projects
+`none` in its scalar. This binds
+the native diagnosis and saved folder identities to the exact installed
+record, five placement folders and repair or update action. The wrapper
+refuses a mismatched approval before Prepare. Within the applying run the
+native review receipt remains the authority under the lease. It is compared
+in both directions, so a newly missing or newly healthy database requires a
+fresh review. In the Windows wizard, Back brings up the new plan on the final
+Ready page.
+On Unix, the explicit restore-only wrapper mode invokes
+`--restore-settings-folders` under the installation lock. It never runs a
+plan or places files. After admission, only the original admitted operation
+continues the change.
+Unreadable, locked, foreign and unsupported state refuse replacement.
+
+The native setup role owns `settings-reset.json` (format
+`airk-settings-reset/1`) in the same authority directory that holds the active
+setup. It records the verified installation, original operation hash, prior
+inventory digest and the native identities of the original directories,
+their parents and the prepared empty directories. Setup archives the earlier settled owner and checks the record's size limit
+before staging the empty replacement folders. It writes and syncs the
+record under the setup lock before the first rename. Settlement opens each
+selected and earlier path again and checks its identity. The Unix path
+observation shares matching ancestor handles between that pair of
+snapshots so repeated paths fit the normal Mac descriptor limit.
+Each backup is a no-replace sibling. No backup is copied or merged. Cleanup removes only an
+empty directory with the recorded identity. If staging stopped before the
+record was written, the same operation may reuse its exact private empty
+staging names. Unknown, foreign or damaged records are named and retained.
+
+| Last durable position | Interactive rerun | Remove | Silent rerun |
+| --- | --- | --- | --- |
+| Empty private folders staged before publication | Reuse the matching empty names when retrying the same operation | Ordinary removal applies because the original folders are intact | Reuse the matching empty names when retrying the same operation |
+| Record written, one or both originals moved, or empty replacement roots placed before admission | Restore both old names using only the recorded identities, then show a fresh review | Restore both names after authenticating the installed removal image, then apply the removal request | Stops and names the pending setup |
+| Exact operation admitted | Continue that operation through ordinary Setup recovery | Stops while Setup owns placement | Continue that exact operation, without granting a new settings approval |
+| Successful completion, including a stop before archive or clearing | A read-only review leaves the record alone. Before applying, verify the settled owner and its receipt, then finish archiving under the setup lock | Finish the same archive under the lock before removal, then name the preserved folders and keep them | Applying the change finishes the same archive first |
+
+A settings-offer mismatch uses the `settings_offer_changed` detail under
+`setup_review_changed` or `setup_action_changed`. The Windows wizard refreshes
+the offer when Back returns to Ready. The next Install uses the newly reviewed
+request or stays disabled if review cannot continue. Ordinary action refusals
+keep the existing same-window retry.
+
+Setup examines the pending transaction at startup. Ordinary launch must wait
+for a consistent installation. The candidate can start only through the
+existing active setup startup gate. If either an operation or its rollback
+fails, Setup returns the operation's failure and any rollback failure
+together. The archived records name the saved folders in removal reports.
+Recovery keeps the pending record if writing the archive fails. When the disk
+is full, Setup asks for more space before applying another change. When Setup
+reads archived history for the removal report, an unusable history directory
+or entry only omits the saved-folder hint. Removal leaves the saved folders
+alone. A pending reset still requires its verified recovery and archive.
+**Remove everything** applies to the current installation. Its approval
+does not cover the saved folders, which the report names and leaves for
+the user.
 
 ### Signed portable journey
 

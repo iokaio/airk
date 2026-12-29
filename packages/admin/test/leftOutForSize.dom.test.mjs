@@ -51,6 +51,7 @@ test('the folder says what AIRK left out, how large it was and which limit it is
 
 test('a person leaves out one file and a deeper folder instead, after a review that says whether the rest fits', options, async t => {
   const state = library(own => [auto(own, 'testdata', 6 * GIB, 9000), { rule_id: 'rule_' + hex('41', 32), source_root_id: own.root, kind: 'exact', path: 'secret.txt', reason: 'trim' }], { sharing: { revision: 3, enabled: true, exclusions: [] } });
+  state.tracking = 'tracked';
   const [testdata] = state.folders[0].denies, gate = held(), page = await open(t, state, gate.ask());
   await page.press('Choose what to leave out');
   await page.see('Excluded by you');
@@ -71,6 +72,8 @@ test('a person leaves out one file and a deeper folder instead, after a review t
   await page.press('Add');
   await page.press('Review');
   await page.see('Measuring this folder…');
+  // What a rename means for the only folder is said beside a file too.
+  await page.see('If you rename this folder or move it inside Ledger, it stays excluded.');
   // Nothing waits for the measurement, and nothing is saved by it.
   assert.equal(page.sent('catalog.apply').length, 0);
   gate.release(measured(fits));

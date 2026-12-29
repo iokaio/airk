@@ -10,7 +10,7 @@ Part of the [agent entry set](README.md). Use this page to decide how much weigh
 | [AGENTS.md](../../AGENTS.md), [CONTRIBUTING.md](../../CONTRIBUTING.md) | Current policy | Binding on contributors |
 | [docs/releases/known-issues.md](../releases/known-issues.md) | Current | The owner of open issues. Quote it, not an issue list in a campaign folder |
 | [docs/campaigns/trim/](../campaigns/trim/ledger.md) | 1.10 delivery record | Evidence of what was built, run and observed for 1.10.0 to 1.10.2. Authority comes from the current assignment, not from a ledger |
-| [docs/campaigns/workbench-v2/](../campaigns/workbench-v2/implementation-plan.md) | 1.9 delivery record | Historical, except the [decision record](../campaigns/workbench-v2/decisions.md): decisions 176 to 193 govern 1.10. Its issue list covers 1.9.0 only |
+| [docs/campaigns/workbench-v2/](../campaigns/workbench-v2/implementation-plan.md) | 1.9 delivery record | Historical, except the [decision record](../campaigns/workbench-v2/decisions.md): decisions 176 to 210 govern 1.10. Its issue list covers 1.9.0 only |
 | [docs/campaigns/agent-current-work.md](../campaigns/agent-current-work.md) | Active | Check the scope and authority before acting. [Earlier assignments through 1.9.15](../history/campaigns/agent-assignments-through-1.9.15.md) are archived. |
 | [docs/cli-reference.md](../cli-reference.md) | Current, generated | Exact commands of the source build |
 | [docs/product/](../product/), [docs/architecture/](../architecture/airk-architecture.md), [docs/development/](../development/) | Current, with marked passages about earlier versions | Text below a dated or versioned notice describes that version. Confirm a behavior against its contract before you quote it |
@@ -60,5 +60,5 @@ Older documents use earlier names, and an automated rename left some passages am
 1. When two documents disagree, the order of authority is: the owning `CONTRACT.md` and the code, then the numbered decisions with a later one over an earlier one, then product and architecture pages, then everything dated.
 2. A date in a page's opening lines is a warning. Text below a "historical" or "dated" notice describes that date.
 3. "Implemented", "candidate" and "built" do not mean published. Section 3 of the [history](../HISTORY.md#3-release-records) states what each release record claims.
-4. The root [README.md](../../README.md) describes AIRK 1.10.3. The [release index](../releases/README.md) and the [history](../HISTORY.md) record earlier versions.
+4. The root [README.md](../../README.md) describes AIRK 1.10.4. The [release index](../releases/README.md) and the [history](../HISTORY.md) record earlier versions.
 5. Older documents used 1.9.0 for development checkpoints. The release notes identify the release source, gate and publication status. [1.9.0 release notes](../releases/release-1.9.0.md)

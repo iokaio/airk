@@ -357,7 +357,7 @@ impl Service {
             .ask(ControlMethod::CatalogSourceMutationDraft { selection })
             .await?
         {
-            ControlResponse::CatalogSourceMutationDraft { draft } => Ok(draft),
+            ControlResponse::CatalogSourceMutationDraft { draft, .. } => Ok(draft),
             _ => anyhow::bail!("no draft"),
         }
     }
@@ -779,6 +779,68 @@ async fn a_replacement_refreshes_by_itself_and_what_it_took_back_stays_in() -> R
     service.refresh().await?;
     service.indexed(Some(second.id)).await?;
     assert_eq!(service.rules()?, [("runs/a.txt".into(), DenyReason::Trim)]);
+    Ok(())
+}
+
+/// The user leaves out several folders instead. The reply of the review names the
+/// one that AIRK cannot follow, outside of what the user approves, and the change
+/// is applied as it was reviewed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_replacement_by_several_folders_names_what_airk_cannot_follow() -> Result<()> {
+    let files = [("keep/a.txt", 100), ("old/a.txt", 300), ("runs/a.txt", 350)];
+    let service = start(&files, at_most(500), false)?;
+    let first = service.indexed(None).await?;
+    let rule = service.policy()?.context("policy")?.policy.denies[0].rule_id;
+    let source_root_id = service.source_root()?;
+    let folder = |path: &str| ScopeAtom {
+        source_root_id,
+        kind: PathScope::Subtree,
+        path: path.into(),
+    };
+    let source = service.folder.to_str().context("path")?;
+    let reviews = service.gate.reviewed_folders();
+    reviews.put_elsewhere(source, "runs");
+    let revision = (service.saved()?.catalog_state()?.context("catalog")?).revision;
+    let selection = SourceMutationDraftSelection {
+        key: service.key()?,
+        expected_catalog_revision: revision,
+        index_id: service.index,
+        change: SourceMutationSelection::ReplaceSizeExclusions {
+            removed: vec![rule],
+            added: vec![folder("runs"), folder("later")],
+        },
+    };
+    let review = ControlMethod::CatalogSourceMutationDraft { selection };
+    let reply = serde_json::to_value(service.ask(review.clone()).await?)?;
+    assert_eq!(serde_json::to_value(service.ask(review).await?)?, reply);
+    assert_eq!(
+        reply["untracked_folders"],
+        serde_json::json!([{"index_id": service.index, "source_root_id": source_root_id, "path": "runs"}]),
+        "{reply}"
+    );
+    assert!(reply.get("folder_tracking").is_none(), "{reply}");
+    let draft = reply["draft"].to_string();
+    assert!(!draft.contains("untracked"), "{draft}");
+    let draft: SourceMutationDraft = serde_json::from_str(&draft)?;
+    draft.validate()?;
+    service
+        .ask(ControlMethod::CatalogApply {
+            request: draft.request,
+            preview_digest: draft.preview_digest,
+        })
+        .await?;
+    // Nobody asks for a refresh.
+    service.indexed(Some(first.id)).await?;
+    let mut rules = service.rules()?;
+    rules.sort_by(|a, b| a.0.cmp(&b.0));
+    let trimmed = ["later", "runs"].map(|path| (path.to_owned(), DenyReason::Trim));
+    assert_eq!(rules, trimmed);
+    assert_eq!(service.files()?, ["keep/a.txt", "old/a.txt"]);
+    let status = ControlMethod::CatalogPolicyStatus {
+        index_id: service.index,
+    };
+    let status = serde_json::to_string(&service.ask(status).await?)?;
+    assert!(!status.contains("untracked"), "{status}");
     Ok(())
 }
 

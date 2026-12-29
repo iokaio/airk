@@ -162,9 +162,9 @@ impl ServiceRegistry {
         Ok(())
     }
     /// Record the running service instance and clear stale automatic-check
-    /// suspensions across healthy projects. Returns any damaged audit schedule
-    /// rows `(project, reason)` that were isolated without rewriting them so
-    /// the caller can diagnose them without blocking startup (R7).
+    /// suspensions across healthy projects. Reports unreadable audit schedules
+    /// and source waits for startup diagnostics. Unreadable source
+    /// waits get a fresh failure observation.
     pub fn record_service_instance_with_audit_diagnostics(
         &mut self,
         lease: &crate::service::ServiceLease,
@@ -183,11 +183,17 @@ impl ServiceRegistry {
             "UPDATE service_lifecycle_state SET instance=?1 WHERE id=1",
             [instance.to_string()],
         )?;
-        let mut damaged = super::background::audit::automatic::clear_all_suspensions(
-            &self.connection,
-            super::maintenance::clock_ms()?,
-        )?;
-        damaged.extend(super::recovery::damaged_source_backoffs(&self.connection)?);
+        let now_ms = super::maintenance::clock_ms()?;
+        let mut damaged =
+            super::background::audit::automatic::clear_all_suspensions(&self.connection, now_ms)?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        damaged.extend(super::recovery::repair_source_backoffs(
+            &transaction,
+            now_ms,
+        )?);
+        transaction.commit()?;
         Ok(damaged)
     }
     pub fn recorded_service_instance(&self) -> Result<Option<airk_core::identity::Incarnation>> {

@@ -30,6 +30,8 @@ export type Preview = {
   pages: ReadOutput[]; status: ReadStatus | null; continuation: string | null; problem: Problem | null;
   /** Why the original did not open. */
   original: string | null;
+  /** Whether the last "Copy location" reached the clipboard. Null before the first one, and after "Open original". */
+  copied: boolean | null;
 };
 export type Pane = {
   phase: 'idle' | 'loading' | 'ready' | 'more';

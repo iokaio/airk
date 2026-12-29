@@ -35,6 +35,24 @@ revision, `index_setup_storage_occupied` means occupied storage,
 removed folder, and `index_setup_already_registered` means an existing identity or registration for
 the requested binding. Draft retains its path and alias refusal codes.
 
+Draft and Apply ask the same two questions about storage, in this order: does
+it hold a retained index (`index_setup_storage_retained`), and does an index or
+registration already have this binding (`index_setup_already_registered`)? The
+reservation asks both again in its write transaction. A move keeps its index
+and has its own check instead of the second question. So one source can have
+several indexes, each with storage or a collection of its own.
+
+When AIRK chose the storage, Add Folder may answer
+`index_setup_already_registered` and `index_setup_storage_occupied` with a
+different automatic location in a new read-only Draft at the same catalog
+revision, up to eight Drafts in total. Admin changes both the storage folder
+and the collection. The CLI changes the collection inside its default data root
+and its text names the changed one. `index_setup_storage_retained` always ends
+the search, for the first location and for a later one: the person decides
+whether to purge that index. An explicit storage path is reviewed once. Apply
+checks only the exact reviewed location and leaves an existing receipt tied to
+its original request.
+
 A source policy names the canonical source folders of its index and stays after
 its last exclusion or choice about generated files is taken back. Adding or removing a source folder of such an
 index is refused with `source_folders_fixed_by_exclusion`, and nothing changes.
@@ -106,6 +124,40 @@ Tests: `airk_store::generated_files::tests`,
 `a_stopped_setup_ends_with_the_setting_for_generated_files` and, in the installer,
 `a_rebuilt_index_has_the_setting_for_generated_files_of_the_old_one`.
 
+### Folders that exclusions remember (Decision 210)
+
+`PolicySnapshot.remembered` holds the folders of the exclusions with the reason
+`trim` and the kind `subtree` (`airk_core::remembered_folders::follows`). It is
+private, like `size_adjustment_open`: it is outside the policy digest,
+`CatalogPolicyStatus` leaves it out, and a record without it keeps its bytes.
+
+- **Saved with the exclusion.** The review's look (`see_new_folders`) is stored in
+  the transaction that stores the policy, so there is never an exclusion without the
+  identity that its review promised.
+- **Setup.** The policy of a new index is stored only in the last step. Until then the
+  saved setup holds the look (`setup::saved::SavedSetup`), from the transaction that
+  reserves the storage. It is a private member beside the receipt, at most 24 KiB. Its
+  rule IDs must be those of the followed exclusions of the request, in their order,
+  and a path without a folder is an entry of its own. A setup without such exclusions,
+  a finished one and one that moves an index keep the bytes of their receipt alone.
+  `index_setup_reviewed` says whether an unfinished setup has the look. Without it,
+  the setup must not go on.
+- **Limits.** At most 4 folders for each exclusion and 128 KiB for the list. A fifth
+  folder replaces one with the place `gone`, never one that may exist. If a place
+  does not fit, only the place is left out.
+- **Scans.** The worker looks at every path before a scan (`remembered::look`), and
+  a complete scan saves where it met the folders. Both are saved only if the policy
+  digest and the list are the ones that the look was made for. No file system call
+  is made inside a transaction.
+- **Another source folder.** If the source folder is not the one of the entry, the
+  folders at their path are remembered anew. A missing one ends the job with
+  `excluded_folder_unplaced`, unless a complete scan had already not found it.
+- **Changes.** The entries go with their exclusion. An index that moves takes them
+  along by source folder and path.
+
+Tests: `catalog::policy::tests::folders`, `catalog::setup::saved::tests` and
+`a_move_takes_the_exclusions_along_and_waits_for_a_change_that_is_not_applied`.
+
 ### Folders that AIRK leaves out for their size (Decision 194)
 
 An exclusion that AIRK made has the reason `size` and the object `size`
@@ -116,9 +168,9 @@ the policy digest. A policy without such an exclusion keeps its bytes and digest
 
 `PolicyChange` has two operations for them, and a third one below. Both store the policy, its removal job
 and the refresh of the index in one transaction. The refresh waits for the
-removal, and the wait time and retry count of the failed scan end, the stored
-`source_backoff:` row included. Every other change of the exclusions queues no
-refresh. It ends only the wait (`recovery::end_source_wait`), so that the next
+removal and clears the failed scan's wait time and retry count, including a
+supported `source_backoff:` row. Every other change of the exclusions queues no
+refresh. It ends only a supported wait (`recovery::end_source_wait`), so that the next
 automatic scan is due once the change is applied. The step of the wait goes back
 to 0, so that what this scan finds has its own first interval: 15 seconds for a
 file in use, 10 seconds for a failure that is not about size. A retry that the
@@ -156,6 +208,12 @@ change by a user. It is private to the service, is not part of the policy digest
 and is absent when it is false. A failed, canceled or path-scoped scan does not
 clear it.
 
+At service startup, an unreadable source wait gets a fresh first-step
+failure observation. The service reports the damaged row through its existing
+startup diagnostics. Repair records the new deadline in one transaction. The
+discarded bytes supply no part of the deadline or step. A paused folder, disabled
+watch or canceled retry retains its eligibility rules.
+
 If the service stops between the commit of a scan and the receipt of its job,
 recovery settles the job and clears the marker in the same transaction, under the
 same rule. The digest of the exclusions that the scan used comes from
@@ -167,6 +225,13 @@ publication. A proof that does not tell the exclusions, and a rebuild receipt
 without a proof, settle the job and clear nothing. The marker then stays until
 the next complete scan or a change by a user. It goes along when the index moves to
 other storage. The transaction that switches the storage reads it.
+
+For a rebuild, the finished scan that names the switched publication and the
+same source job and attempt also settles the saved source revision. When that
+scan recorded held files, its completion time gives the first in-use retry its
+15-second delay. This update happens once with the job outcome, including when
+the folder was already caught up and no new change arrived. A receipt without
+that matching scan still settles the rebuild and leaves the source wait alone.
 
 Tests: `catalog::policy::tests::size` (the wait:
 `an_exclusion_by_the_user_ends_the_wait_after_a_failure_for_size`),
@@ -251,6 +316,50 @@ Tests: `a_complete_build_decides_about_the_old_storage_before_its_receipt_can_go
 `a_move_takes_the_exclusions_along_and_waits_for_a_change_that_is_not_applied`,
 `the_storage_of_an_index_changes_only_with_its_registration_and_a_new_source_revision`
 and `an_index_moves_to_other_storage_after_a_review_and_only_once`.
+
+## Explicit Rebuild of a damaged selection
+
+A native project owner may prepare an empty selection for a registered folder
+when its queue contains an explicit Rebuild, including a reviewed Repair plan
+whose sole selected folder and requested operation are Rebuild. It must prove
+selection damage and match the saved inspection's settings checksum. The worker
+then claims the normal queue order. A pending change to this folder prevents
+repair. A finished exclusion must match the catalog and the collection's saved
+policy and application. Detailed refusals are outcomes of the exact rebuild job.
+Contention on the manifest advisory and physical disk exhaustion during
+selection repair use the existing uncharged start retry.
+
+The single-folder Rebuild plan can capture a preview from damaged selection
+metadata and the saved inspection. This preview opens no index and supplies no
+disk-space estimate. The preview digest covers the damage witness and saved
+settings evidence, including catalog roots and policy. Only execution can
+prepare the selection. An approved action checks the witness again. Its
+successful action refreshes the folder's cached inspection while preserving
+the reviewed preview. On its first attempt, an eligible rebuild that proves
+selection damage while the worker is running returns to the same queue and
+lets that worker exit without charging a failed start. The claimed attempt
+stays counted. The next worker repairs under the ordinary startup gate.
+
+A resumed action may recognize its own prepared slot by its exact incarnation
+and settings. If the source is unavailable before that exact job can scan it, the
+worker returns its attempt and records the existing source wait. The same job
+resumes from the saved wait after the source returns. A cancelled job or removed
+folder cannot resume.
+
+An explicit Rebuild clears that folder's failed-worker-start budget. For a
+single-folder Rebuild plan the budget is cleared when the request is accepted
+so the plan's inspection can obtain a worker. This does not start an index
+during preview.
+
+If the stored index directory is missing, the ordinary initialization path
+is retained for an index with a proved empty settings set and no additional
+source or exclusion. The same proof is required after a stop before initial
+selection. If AIRK cannot prove what initialization would preserve, the
+rebuild reports the missing storage and leaves it uninitialized. Setup uses the
+same read-only settings proof before offering or queuing that rebuild. A missing
+owner or manifest lock also counts as missing storage when only empty bootstrap
+bookkeeping remains. Retained copies, unknown files and foreign ownership keep
+the normal refusal.
 
 ## Removed folders and their stored index
 
@@ -399,6 +508,11 @@ deadline and the outer flag. The callback rechecks both after its bounded
 backoff before allowing another attempt. A read with a deadline therefore
 waits for a writer until that deadline. Each later statement uses the same
 absolute deadline, and a read without one keeps the two-second per-wait cap.
+At project worker activation, one optional source-freshness observation uses
+the same read transaction and a busy-handler deadline of now. A contended
+statement returns immediately. The temporary wait policy ends with that sample
+and leaves the connection's ordinary policy in force for later work.
+
 A saved open scopes validation only. Multi-statement readers use
 `with_saved_before` so the scope extends through status stamps and project
 lookup, HTTP catalog readiness and pending fences, and grant catalog details.
@@ -407,7 +521,11 @@ commit. In-place setup uses the same bounded, pinned publication readers to
 check the activated catalog and retained index formats. The check reads
 metadata without capturing history, provisioning storage, or opening source
 files. A registered binding or a backing with a live catalog index must pass
-the publication check. A refusal names the index, or the collection for a
+the publication check. Setup's recoverable observation reports a never-indexed
+folder separately when storage is absent, its first source index job failed,
+and it has no completed source pass or current index gates. The observation
+omits that notice while ordinary initial indexing is pending. This Setup
+observation does not change checkpoint receipt states or worker admission. A refusal names the index, or the collection for a
 registration without a catalog index. A lock refusal carries the name and the
 native contention cause so Setup can retry inside the original deadline.
 An inactive binding with no live index
@@ -966,6 +1084,24 @@ reviewed folder changes (`ChangeIndexPolicy`, `BeginIndexSourceChange`, and
   (`recover_committed_jobs` resets interrupted exclusions to `pending` up to 3
   attempts, then `failed` with `configuration_outcome_unknown_reinspect`),
   watchdog drain, and folder removal (`RetireIndex`) remain unaffected.
+  A retained reader that blocks the native publication gate defers the same
+  exclusion job using its existing three-attempt budget. The accepted deny and
+  operation identity stay in force while the worker waits for another attempt.
+- **Settings diagnosis (Decision 205).** Setup may inspect an existing private
+  control directory without creating ownership files or opening the source
+  database for write. Match all existing service and worker locks and the
+  SQLite main-file lock before classifying damaged bytes. A missing main file
+  with an owned write-ahead log is damage, and other surviving settings files
+  are reported with a missing result. The WAL is read on a bounded private
+  copy so the original shared-memory read marks stay intact. Setup
+  canonicalizes the scratch directory before SQLite opens the copy. SQLite
+  still refuses linked paths. A stopped
+  database that passes the usual registry checks without either WAL sidecar
+  is healthy. A missing WAL with its old shared index still present, or a
+  stable WAL whose bytes fail the native damage checks, is reported as
+  damaged after the existing locks are verified. Ambiguous I/O, ownership
+  and unsupported journal formats are refusals. The diagnosis grants no
+  permission to move or recreate a folder.
 - **Blocking work.** User-started checks (`manual = 1`), indexing, rebuilds,
   configuration changes, and other accepted work still refuse folder changes
   with `SourceChangeBusy`, carrying bounded optional `jobs` (up to 16),

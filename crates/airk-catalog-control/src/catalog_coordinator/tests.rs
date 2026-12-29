@@ -13,6 +13,7 @@ use rusqlite::{Connection, params};
 mod availability_looks;
 mod busy_registry;
 mod cached_clock_test;
+mod reviewed_folders;
 mod unprepared_reconciliation_tests;
 mod worker_confirmations;
 

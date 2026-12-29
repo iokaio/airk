@@ -249,6 +249,7 @@ impl ServiceRegistry {
             root: saved.root.clone(),
             connection,
             look: None,
+            new_folders: Vec::new(),
         };
         ensure!(
             registry.incarnation()? == namespace

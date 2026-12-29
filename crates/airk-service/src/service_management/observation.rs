@@ -4,7 +4,7 @@
 use super::{
     CatalogRuntime, ControlMethod, ControlResponse, Envelope, ServiceRegistry, effect_refusal,
     logs_response, mailbox::Queued, registry_error_response, registry_failure_code,
-    registry_request, retirement_diagnostic_operation, under_look,
+    registry_request, retirement_diagnostic_operation, reviewed_setup, under_look,
 };
 use airk_catalog_control::catalog_admission::NativeCatalogAdmission;
 use airk_core::identity::Incarnation;
@@ -59,7 +59,10 @@ impl SavedObservations {
                 code: "service_instance_changed".into(),
             }));
         }
-        let response = registry_request(registry, root, method.clone(), None);
+        let response = reviewed_setup(
+            self.gate.as_ref(),
+            registry_request(registry, root, method.clone(), None),
+        );
         if let ControlMethod::CatalogReceipt { caller, key } = method
             && matches!(
                 response,

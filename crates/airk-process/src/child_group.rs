@@ -86,6 +86,21 @@ fn pipe_file(handle: impl IntoRawFd) -> File {
     unsafe { File::from_raw_fd(handle.into_raw_fd()) }
 }
 
+/// Start the child in a new session (`setsid` before exec), as the service's
+/// on-demand start does on Unix.
+pub fn new_session(command: &mut Command) {
+    // SAFETY: setsid has no pointer arguments and runs before exec in the child.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        });
+    }
+}
+
 pub struct GroupChild {
     child: Option<Child>,
     remote: Option<Box<dyn GroupOwner>>,
@@ -131,6 +146,16 @@ impl GroupChild {
         }
     }
     pub fn spawn(command: &mut Command) -> io::Result<Self> {
+        Self::spawn_with_session(command, false)
+    }
+
+    /// Start a private session without a controlling terminal.
+    #[cfg(target_os = "macos")]
+    pub fn spawn_without_terminal(command: &mut Command) -> io::Result<Self> {
+        Self::spawn_with_session(command, true)
+    }
+
+    fn spawn_with_session(command: &mut Command, detached: bool) -> io::Result<Self> {
         diagnostic("spawn: checking child wait ownership");
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         return Err(io::Error::new(
@@ -148,7 +173,11 @@ impl GroupChild {
             }
             drop(unsafe { OwnedFd::from_raw_fd(fd as i32) });
         }
-        command.process_group(0);
+        if detached {
+            new_session(command);
+        } else {
+            command.process_group(0);
+        }
         diagnostic("spawn: starting owned process group");
         let mut child = command.spawn()?;
         diagnostic("spawn: owned process group started");

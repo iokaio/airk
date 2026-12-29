@@ -435,7 +435,7 @@ fn place_app(
                 )
             })
         },
-        |root, stage| swap_entries(root, c"AIRK.app", stage, c"AIRK.app"),
+        |root, stage| swap_apps(root, c"AIRK.app", stage, c"AIRK.app"),
     )
 }
 
@@ -574,7 +574,7 @@ fn check_swap_volume(program: &Path, stage: &str) -> Result<()> {
     private_directory(&root, OsStr::new(&first))?;
     let result = (|| -> Result<()> {
         private_directory(&root, OsStr::new(&second))?;
-        let exchange = swap_entries(
+        let exchange = swap_apps(
             &root,
             &CString::new(first.as_str())?,
             &root,
@@ -734,12 +734,24 @@ fn place_app_handles_missing_app_resume_changed_app_and_concurrent_appearance() 
 }
 
 #[cfg(target_os = "macos")]
-fn swap_entries(
+fn swap_apps(
     left: &OpenedDirectory,
     left_name: &std::ffi::CStr,
     right: &OpenedDirectory,
     right_name: &std::ffi::CStr,
 ) -> Result<()> {
+    swap_entries(left, left_name, right, right_name)
+        .context("could not swap AIRK.app on this volume")
+}
+
+/// Exchange two existing names in one step. Neither is ever replaced.
+#[cfg(target_os = "macos")]
+pub(in crate::setup_role) fn swap_entries(
+    left: &OpenedDirectory,
+    left_name: &std::ffi::CStr,
+    right: &OpenedDirectory,
+    right_name: &std::ffi::CStr,
+) -> io::Result<()> {
     use std::os::fd::AsRawFd;
     // SAFETY: both directory descriptors and the terminated names are held through rename.
     let result = unsafe {
@@ -752,13 +764,13 @@ fn swap_entries(
         )
     };
     if result != 0 {
-        return Err(io::Error::last_os_error()).context("could not swap AIRK.app on this volume");
+        return Err(io::Error::last_os_error());
     }
     Ok(())
 }
 
 #[cfg(not(target_os = "macos"))]
-fn swap_entries(
+fn swap_apps(
     _left: &OpenedDirectory,
     _left_name: &std::ffi::CStr,
     _right: &OpenedDirectory,

@@ -1348,6 +1348,7 @@ mod tests {
                 application_job: None,
                 last_error: last_error.map(Into::into),
                 size_adjustment_open: false,
+                remembered: Vec::new(),
             };
             match policy_applied(&snapshot, &f.index, &reference) {
                 Ok(()) => "applied",
@@ -1387,6 +1388,7 @@ mod tests {
             application_job: None,
             last_error: None,
             size_adjustment_open: false,
+            remembered: Vec::new(),
         };
         let refused = policy_applied(&snapshot, &other, &reference).unwrap_err();
         assert!(refused.is::<ScopeReadRefused>() && !refused.is::<PolicyApplying>());

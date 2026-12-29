@@ -8,6 +8,8 @@ use airk_core::{
     service::{ProjectRegistration, RequestKey},
 };
 
+mod interrupted;
+
 /// A junction on Windows and a symbolic link elsewhere. Neither needs a
 /// privilege.
 pub(crate) fn link_directory(link: &Path, target: &Path) -> Result<()> {
@@ -453,18 +455,133 @@ fn setup_apply_refusals_at_the_native_boundary() -> Result<()> {
         Some(ControlResponse::CatalogIndexSetupApplied { receipt: replay }) if replay == receipt
     ));
 
-    let duplicate = control_setup_draft(&mut registry, &control, 15)?;
+    assert_apply_refusal(&mut registry, &control, stale, "catalog_revision_changed")?;
+    Ok(())
+}
+
+/// One folder may have several indexes, each with storage of its own. The same
+/// storage is refused where the person can still choose, at the review. An
+/// approval that no review of today would give is refused as well.
+#[test]
+fn the_same_folder_gets_a_second_index_only_in_storage_of_its_own() -> Result<()> {
+    use crate::catalog_index_setup_control::{IndexSetupRefused, execute};
+    use airk_core::{
+        catalog_setup::{IndexSetupDraft, IndexSetupSelection},
+        service::{ControlMethod, ControlResponse},
+    };
+
+    let (_temp, control, mut registry) = control_setup_fixture()?;
+    let base = control.parent().unwrap().to_path_buf();
+    fs::create_dir(base.join("other"))?;
+    let drafted =
+        |registry: &mut ServiceRegistry, nonce, name: &str, root, data, collection: &str| {
+            let (namespace, epoch) = registry.request_epoch()?;
+            let selection = IndexSetupSelection {
+                key: RequestKey {
+                    namespace,
+                    epoch,
+                    nonce: Incarnation::from_bytes([nonce; 16]),
+                },
+                expected_catalog_revision: registry
+                    .catalog_state()?
+                    .context("no catalog")?
+                    .revision,
+                name: name.into(),
+                primary_root: base.join(root).to_str().unwrap().into(),
+                data_root: base.join(data).to_str().unwrap().into(),
+                collection: collection.into(),
+                additional_roots: vec![],
+                setup_watch: false,
+                exclusions: vec![],
+                generated_files: None,
+            };
+            match execute(
+                registry,
+                &control,
+                &ControlMethod::CatalogIndexSetupDraft { selection },
+            ) {
+                Ok(Some(ControlResponse::CatalogIndexSetupDraft { draft, .. })) => Ok(Ok(draft)),
+                Err(error) => match error.downcast_ref::<IndexSetupRefused>() {
+                    Some(IndexSetupRefused(code)) => Ok(Err(*code)),
+                    None => Err(error),
+                },
+                _ => anyhow::bail!("expected a setup draft"),
+            }
+        };
+    let applied = |registry: &mut ServiceRegistry, draft: IndexSetupDraft| -> Result<_> {
+        match execute(
+            registry,
+            &control,
+            &ControlMethod::CatalogIndexSetupApply { draft },
+        )? {
+            Some(ControlResponse::CatalogIndexSetupApplied { receipt }) => Ok(receipt),
+            _ => anyhow::bail!("the setup did not succeed"),
+        }
+    };
+
+    let first = drafted(&mut registry, 31, "Trip", "source", "data", "trip")?.unwrap();
+    let earlier = drafted(&mut registry, 32, "trip!", "source", "data", "trip")?.unwrap();
+    let kept = applied(&mut registry, first.clone())?;
+    let revision = registry.catalog_state()?.context("no catalog")?.revision;
+
+    // The CLI has one data root for its default storage, Admin has one for
+    // each folder. Neither review accepts the pair that is in use.
     assert_eq!(
-        duplicate.storage_action,
-        SetupStorageAction::ReuseOwnedStorage
+        drafted(&mut registry, 33, "trip!", "source", "data", "trip")?.unwrap_err(),
+        "index_setup_already_registered"
     );
+    // Another folder cannot have the collection either.
+    assert_eq!(
+        drafted(&mut registry, 34, "Other", "other", "data", "trip")?.unwrap_err(),
+        "index_setup_storage_occupied"
+    );
+    // The refused reviews reserved nothing.
+    assert_eq!(
+        registry.catalog_state()?.context("no catalog")?.revision,
+        revision
+    );
+
+    // An approval of a review from before the first index was added.
     assert_apply_refusal(
         &mut registry,
         &control,
-        duplicate,
+        earlier.clone(),
+        "catalog_revision_changed",
+    )?;
+    // The same approval for the revision of now.
+    let mut request = earlier.request;
+    request.expected_catalog_revision = revision;
+    let forged = IndexSetupDraft::new(
+        request,
+        SetupStorageAction::ReuseOwnedStorage,
+        earlier.review_digest,
+    )?;
+    assert_apply_refusal(
+        &mut registry,
+        &control,
+        forged,
         "index_setup_already_registered",
     )?;
-    assert_apply_refusal(&mut registry, &control, stale, "catalog_revision_changed")?;
+    // The reservation repeats the check for a caller that skipped the review.
+    let mut request = first.request.clone();
+    request.key.nonce = Incarnation::from_bytes([35; 16]);
+    request.name = "trip!".into();
+    request.expected_catalog_revision = revision;
+    let refused = registry.reserve_index_setup(&request).unwrap_err();
+    assert_eq!(
+        crate::catalog_index_setup_control::setup_refusal(&refused),
+        Some("index_setup_already_registered"),
+        "{refused:#}"
+    );
+    // A replay of the first approval still answers with its own receipt.
+    assert_eq!(applied(&mut registry, first)?, kept);
+
+    let second = drafted(&mut registry, 36, "trip!", "source", "data", "trip-2")?.unwrap();
+    let second = applied(&mut registry, second)?;
+    assert_ne!(second.index_id, kept.index_id);
+    assert_eq!(second.request.registration.collection, "trip-2");
+    let separate = drafted(&mut registry, 37, "Trip 3", "source", "data-3", "trip")?.unwrap();
+    assert_ne!(applied(&mut registry, separate)?.index_id, kept.index_id);
     Ok(())
 }
 
@@ -1034,6 +1151,7 @@ fn save_applied_policy(
         application_job: Some(digest),
         last_error: None,
         size_adjustment_open: by_airk,
+        remembered: Vec::new(),
     };
     let registry = rusqlite::Connection::open(control.join("service-1.4.sqlite3"))?;
     let index = receipt.index_id.to_string();
@@ -1605,5 +1723,133 @@ fn only_a_current_review_of_the_caller_is_measured_and_nothing_is_reserved() -> 
             .is_none()
     );
     assert!(!Path::new(&request.registration.data_root).exists());
+    Ok(())
+}
+
+/// A folder that is added with exclusions is held to its review in the same way.
+#[test]
+fn a_new_folder_keeps_to_the_excluded_folders_of_its_review() -> Result<()> {
+    use crate::reviewed_folders::{ExcludedFolderChanged, ReviewExpired, ReviewedFolders};
+    use airk_core::{catalog_setup::SetupExclusion, index_catalog::PathScope};
+    let (_temp, _control, plain) = fixture()?;
+    let source = PathBuf::from(&plain.sources[0].canonical_path);
+    let excluding = |path: &str, nonce: u8| {
+        let mut request = plain.clone();
+        request.key.nonce = Incarnation::from_bytes([nonce; 16]);
+        request.exclusions = vec![SetupExclusion {
+            source: plain.sources[0].canonical_path.clone(),
+            kind: PathScope::Subtree,
+            path: path.into(),
+            size: None,
+        }];
+        request
+    };
+    let reviews = ReviewedFolders::default();
+    // Without exclusions there is nothing to review.
+    assert!(reviews.confirm_setup(&plain)?.is_empty());
+
+    fs::create_dir(source.join("secret"))?;
+    let request = excluding("secret", 10);
+    assert!(
+        reviews
+            .confirm_setup(&request)
+            .unwrap_err()
+            .is::<ReviewExpired>()
+    );
+    reviews.review_setup(&request)?;
+    assert_eq!(reviews.confirm_setup(&request)?.len(), 1);
+
+    // Another folder took the path. Neither the first approval nor a second
+    // review under the same request accepts it.
+    fs::rename(source.join("secret"), source.join("renamed"))?;
+    let changed = |result: Result<()>| result.unwrap_err().is::<ExcludedFolderChanged>();
+    assert!(changed(reviews.confirm_setup(&request).map(drop)));
+    fs::create_dir(source.join("secret"))?;
+    assert!(changed(reviews.review_setup(&request).map(drop)));
+    assert!(changed(reviews.confirm_setup(&request).map(drop)));
+
+    // A path that the review saw empty stays apart from a missing review.
+    let empty = excluding("later", 11);
+    reviews.review_setup(&empty)?;
+    assert_eq!(reviews.confirm_setup(&empty)?.len(), 1);
+    fs::create_dir(source.join("later"))?;
+    assert!(changed(reviews.confirm_setup(&empty).map(drop)));
+
+    let fresh = excluding("secret", 12);
+    reviews.review_setup(&fresh)?;
+    reviews.confirm_setup(&fresh)?;
+    reviews.forget_all();
+    assert!(
+        reviews
+            .confirm_setup(&fresh)
+            .unwrap_err()
+            .is::<ReviewExpired>()
+    );
+    Ok(())
+}
+
+/// The review names the folders that AIRK cannot follow, each in its own source
+/// and in the order of the request, from the look that it keeps. A file, a path
+/// without a folder and a folder that AIRK can follow are not among them.
+#[test]
+fn the_review_of_a_new_folder_names_what_airk_cannot_follow() -> Result<()> {
+    use crate::reviewed_folders::ReviewedFolders;
+    use airk_core::{
+        catalog_setup::{SetupExclusion, UntrackedSetupFolder, canonical_setup_exclusions},
+        index_catalog::PathScope::{Exact, Subtree},
+    };
+    let (_temp, _control, plain) = fixture()?;
+    let [source, support] = [0, 1].map(|at: usize| plain.sources[at].canonical_path.clone());
+    for (root, folder) in [
+        (&source, "secret"),
+        (&source, "tracked"),
+        (&support, "secret"),
+        (&support, "notes"),
+    ] {
+        fs::create_dir(Path::new(root).join(folder))?;
+    }
+    let excluding =
+        |nonce: u8, exclusions: &[(&String, airk_core::index_catalog::PathScope, &str)]| {
+            let mut request = plain.clone();
+            request.key.nonce = Incarnation::from_bytes([nonce; 16]);
+            let exclusions = exclusions.iter().map(|(root, kind, path)| SetupExclusion {
+                source: (*root).clone(),
+                kind: *kind,
+                path: (*path).into(),
+                size: None,
+            });
+            request.exclusions = canonical_setup_exclusions(exclusions.collect());
+            request
+        };
+    let folder = |root: &String, path: &str| UntrackedSetupFolder {
+        source: root.clone(),
+        path: path.into(),
+    };
+    let all = [
+        (&support, Subtree, "secret"),
+        (&support, Subtree, "notes"),
+        (&source, Subtree, "tracked"),
+        (&source, Subtree, "later"),
+        (&source, Exact, "original.txt"),
+        (&source, Subtree, "secret"),
+    ];
+
+    let reviews = ReviewedFolders::default();
+    assert_eq!(reviews.review_setup(&excluding(20, &all))?, []);
+    reviews.put_elsewhere(&source, "secret");
+    reviews.put_elsewhere(&source, "later");
+    reviews.put_elsewhere(&source, "original.txt");
+    reviews.put_elsewhere(&support, "notes");
+    let request = excluding(21, &all);
+    let named = [folder(&source, "secret"), folder(&support, "notes")];
+    assert_eq!(reviews.review_setup(&request)?, named);
+    assert_eq!(reviews.review_setup(&request)?, named);
+    assert_eq!(reviews.confirm_setup(&request)?.len(), 5);
+    // One folder is listed too: the reply of a setup has no other place for it.
+    let one = excluding(22, &all[5..]);
+    assert_eq!(reviews.review_setup(&one)?, named[..1]);
+    let other = excluding(23, &all[..1]);
+    assert_eq!(reviews.review_setup(&other)?, []);
+    assert_eq!(reviews.review_setup(&plain)?, []);
     Ok(())
 }

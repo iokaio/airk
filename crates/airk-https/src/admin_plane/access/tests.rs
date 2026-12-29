@@ -864,6 +864,69 @@ async fn proof(access: &BrowserAccess, body: serde_json::Value) -> Result<String
     Ok(serde_json::from_slice::<LaunchReply>(&body).unwrap().proof)
 }
 
+/// The browser's own entry request, each with a fresh link. Only a proven
+/// same-account peer at this address gets the redirect and the cookie.
+#[tokio::test]
+async fn an_entry_needs_this_address_and_a_proven_same_account_peer() -> anyhow::Result<()> {
+    let plane = AdminPlane::new(
+        Arc::new(|_| Box::pin(async { panic!("an entry never dispatches") })),
+        airk_core::identity::Incarnation::from_bytes([1; 16]),
+    );
+    let elsewhere = Some("http://elsewhere.invalid");
+    for (host, origin, peer, refused) in [
+        (HOST, None, PeerProof::SameUser, None),
+        (
+            HOST,
+            None,
+            PeerProof::Unavailable,
+            Some("admin_peer_refused"),
+        ),
+        (HOST, None, PeerProof::OtherUser, Some("admin_peer_refused")),
+        (
+            "elsewhere.invalid",
+            None,
+            PeerProof::SameUser,
+            Some("admin_host_refused"),
+        ),
+        (
+            HOST,
+            elsewhere,
+            PeerProof::SameUser,
+            Some("admin_origin_refused"),
+        ),
+    ] {
+        let link = proof(&plane.browser_access, json!({"target": FOLDERS}))
+            .await
+            .map_err(|status| anyhow::anyhow!("launch {status}"))?;
+        let mut request =
+            Request::get(format!("{}?l={link}", http_access::ENTER_PATH)).header("host", host);
+        if let Some(origin) = origin {
+            request = request.header("origin", origin);
+        }
+        let entered = plane
+            .handle(
+                request.body(Full::new(Bytes::new()))?,
+                Some(ConnectionPeer::proven(peer)),
+                PORT,
+                false,
+            )
+            .await;
+        let (parts, body) = entered.into_parts();
+        let body = body.collect().await?.to_bytes();
+        if let Some(code) = refused {
+            assert_eq!(parts.status, 403, "{code}");
+            assert!(!parts.headers.contains_key(header::SET_COOKIE), "{code}");
+            let body: serde_json::Value = serde_json::from_slice(&body)?;
+            assert_eq!(body["error"]["code"], code);
+        } else {
+            assert_eq!(parts.status, 303);
+            assert_eq!(parts.headers[header::LOCATION], FOLDERS);
+            assert!(parts.headers.contains_key(header::SET_COOKIE));
+        }
+    }
+    Ok(())
+}
+
 /// A launch names a page of this build and nothing else. Only the Workbench
 /// takes a search.
 #[tokio::test]

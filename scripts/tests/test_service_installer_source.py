@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Static checks of installers/windows/airk-service.iss that ISCC would otherwise
 report only during a full local build."""
+import contextlib
+import ctypes
 import hashlib
 import importlib.util
 import json
@@ -11,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 import uuid
@@ -150,11 +153,14 @@ class ServiceInstallerSource(unittest.TestCase):
     def test_plan_title_and_consent_stay_tied_to_the_native_plan(self):
         text = SCRIPT.read_text(encoding="utf-8")
         wizard = text[text.index("function NextButtonClick"):text.index("function SetupSucceeded")]
-        self.assertLess(wizard.index("Result := LoadPlan(Text);"), wizard.index("if NeedsAcknowledgement then begin"))
-        self.assertIn("DisclosurePage.Caption := 'Earlier AIRK installations';", wizard)
-        self.assertIn("DisclosurePage.Caption := 'Review the installation plan';", wizard)
-        self.assertIn("Setup has not changed anything yet. Read what it will do, then click Next.", wizard)
-        self.assertIn("AcknowledgeBox.Visible := NeedsAcknowledgement;", wizard)
+        self.assertLess(wizard.index("Result := LoadPlan(Text);"), wizard.index("SetDisclosure(Text);"))
+        disclosure = text[text.index("procedure SetDisclosure"):text.index("function NextButtonClick")]
+        self.assertIn("if NeedsSettingsConfirmation then begin", disclosure)
+        self.assertIn("else if NeedsAcknowledgement then begin", disclosure)
+        self.assertIn("DisclosurePage.Caption := 'Earlier AIRK installations';", disclosure)
+        self.assertIn("DisclosurePage.Caption := 'Review the installation plan';", disclosure)
+        self.assertIn("Setup has not changed anything yet. Read what it will do, then click Next.", disclosure)
+        self.assertIn("AcknowledgeBox.Visible := NeedsAcknowledgement or NeedsSettingsConfirmation;", disclosure)
 
     def test_new_storage_finish_guides_the_first_folder(self):
         text = SCRIPT.read_text(encoding="utf-8")
@@ -199,6 +205,18 @@ class ServiceInstallerSource(unittest.TestCase):
         prepare = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
         self.assertIn("(PlanScalar('storage') <> ReviewedStorage) or", prepare)
         self.assertEqual(prepare.count("QuoteArgument(ReviewedLogsBase) + ReviewedUnchosen"), 2)
+
+    def test_finish_reads_only_the_three_native_index_outcomes(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        read = text[text.index("function ReadMissingIndexAdvice"):text.index("procedure GetNoticeBounds")]
+        self.assertIn("if Pos('AIRK cannot rebuild the index', Summary) <> 1 then Exit;", read)
+        self.assertIn("for I := 1 to 3 do begin", read)
+        for prefix in ("AIRK queued these indexes for rebuilding.",
+                       "AIRK has not indexed this folder yet:", "AIRK has not indexed these folders yet:"):
+            self.assertIn(f"(Pos('{prefix}', Line) <> 1)", read)
+        self.assertLess(read.index("then Exit;", read.index("if I > 1 then begin")),
+                        read.index("Result := Result + Line;"))
+        self.assertIn("MissingIndexAdvice := ReadMissingIndexAdvice(Backup);", text)
 
     def test_finish_only_claims_service_start_and_path_when_confirmed(self):
         text = SCRIPT.read_text(encoding="utf-8")
@@ -289,7 +307,12 @@ class ServiceInstallerSource(unittest.TestCase):
     def test_cli_inno_admission_finishes_before_pair_custody(self):
         cli = (ROOT / "crates/airkctl/src/uninstall.rs").read_text(encoding="utf-8")
         fresh = cli[cli.index("pub fn launch("):cli.index("\nfn uses_inno")]
-        self.assertLess(fresh.index("admit_removal("), fresh.index("custody::inno("))
+        # The first check opens the pair and closes it in the same statement.
+        check, custody = (match.start() for match in re.finditer(r"custody::inno\(", fresh))
+        self.assertRegex(fresh[:check], r"if runs_inno \{\s+$")
+        self.assertLess(check, fresh.index("OwnFolder::create("))
+        self.assertLess(fresh.index("admit(own, "), custody)
+        self.assertRegex(fresh[:custody], r"let inno = $")
         self.assertIn("spawn_detached_releasing", cli)
         self.assertNotIn("drop(inno); // Inno opens", cli)
 
@@ -332,17 +355,41 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("DiscardCancelledUninstallFolder;", cancellation)
         self.assertIn("Abort;", cancellation)
         self.assertNotIn("ExistingOperationRequest", cancellation)
-        disposal = text[text.index("procedure DiscardCancelledUninstallFolder"):text.index("procedure CurUninstallStepChanged")]
+        disposal = text[text.index("function DiscardCancelledUninstallFolder"):text.index("procedure CurUninstallStepChanged")]
         self.assertIn("if PrivateFolder = '' then Exit;", disposal)
+        self.assertIn("if PrivateFolderHold <> 0 then", disposal)
+        # What stands in the folder proves nothing. Only the recorded entries go.
+        for by_name in ("FindFirst(", "DeleteFile(", "DelTree(", "RemoveDir("):
+            self.assertNotIn(by_name, disposal)
+        self.assertNotIn("You can delete it", text)
         self.assertNotIn("SetupPrivateFolder", disposal)
         self.assertNotIn("RetainedUninstallInventory", disposal)
+
+    def test_refused_new_uninstall_discards_its_folder_unless_native_removal_was_called(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        uninstall = text[text.index("procedure CurUninstallStepChanged"):]
+        called = uninstall.index("NativeCalled := True;")
+        self.assertLess(called, uninstall.index("RunSetup(Image, Operation, '')"))
+        self.assertLess(uninstall.index("CheckOwnedUserPathRemoval;"), called)
+        # Only native setup's own statement takes that back.
+        self.assertEqual(uninstall.count("NativeCalled := False;"), 2)
+        self.assertRegex(uninstall, r"if Pos\('removal_not_started:', Failure\) = 1 then begin\s+"
+                                    r"RemovalMayNeedResume := False;\s+NativeCalled := False;")
+        refused = uninstall[uninstall.index("Failure := GetExceptionMessage;", uninstall.index("if Cancelled then")):]
+        self.assertRegex(refused, r"^Failure := GetExceptionMessage;\s+"
+                                  r"if not \(Handoff or DiscoverRemoval or NativeCalled\) then begin")
+        discard = refused[:refused.index("Abort;")]
+        self.assertIn("DiscardRefusedUninstall(Failure)", discard)
+        self.assertNotIn("SetupPrivateFolder", discard)
+        # A person continues a saved removal with the copy that native setup made here.
+        self.assertIn("if FileExists(ProbeFolder + '\\operation-request.json') then Handoff := True;", uninstall)
 
     def test_same_package_setup_discovers_original_operation_before_placement(self):
         text = SCRIPT.read_text(encoding="utf-8")
         plan = text[text.index("function LoadPlan"):text.index("function UserPathEntry")]
         self.assertLess(plan.index("--recovery-field matching-inno-request"),
                         plan.index("RecoveryOperation := ReadText"))
-        self.assertIn("Setup will continue the previous AIRK operation using ", plan)
+        self.assertIn("AIRK had already begun this setup. It continues with the folders you chose the first time.", plan)
         start = text.index("function PrepareToInstall")
         prepare = text[start:text.index("\nend;", start)]
         self.assertLess(prepare.index("Usable := LoadPlan(Text);"),
@@ -418,9 +465,11 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("NeedsAcknowledgement := PlanFlag('needs-predecessor-acknowledgement');", plan)
         wizard = text[text.index("function NextButtonClick"):text.index("procedure CurPageChanged")]
         self.assertIn("Result := LoadPlan(Text);", wizard)
-        self.assertIn("AcknowledgeBox.Checked := False;", wizard)
-        self.assertIn("AcknowledgeBox.Visible := NeedsAcknowledgement;", wizard)
-        self.assertIn("WizardForm.NextButton.Enabled := (not NeedsAcknowledgement) or AcknowledgeBox.Checked;", text)
+        self.assertIn("SetDisclosure(Text);", wizard)
+        disclosure = text[text.index("procedure SetDisclosure"):text.index("function NextButtonClick")]
+        self.assertIn("AcknowledgeBox.Checked := False;", disclosure)
+        self.assertIn("AcknowledgeBox.Visible := NeedsAcknowledgement or NeedsSettingsConfirmation;", disclosure)
+        self.assertIn("WizardForm.NextButton.Enabled := (not (NeedsAcknowledgement or NeedsSettingsConfirmation)) or AcknowledgeBox.Checked;", text)
         acknowledgement = text[text.index("function Acknowledged"):text.index("function PrepareToInstall")]
         self.assertIn("ExpandConstant('{param:ACKNOWLEDGE-RESET|0}') = '1'", acknowledgement)
         self.assertIn("Result := (not NeedsAcknowledgement) or AcknowledgeBox.Checked;", acknowledgement)
@@ -448,7 +497,12 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("Flags := '--plan --managed-placement-review --review-program-explicit';", plan)
         self.assertRegex(plan, r"Operation, Flags\) <> 0 then\s+RaiseException\(SetupFailure\(Operation\)\);")
         gui = text[text.index("function NextButtonClick"):text.index("procedure CurPageChanged")]
-        self.assertLess(gui.index("Result := LoadPlan(Text);"), gui.index("DisclosureMemo.Text := Text;"))
+        loaded = gui.index("Result := LoadPlan(Text);")
+        refusal = gui.index("if not Result then begin", loaded)
+        self.assertLess(loaded, refusal)
+        self.assertLess(refusal, gui.index("SetDisclosure(Text);", refusal))
+        disclosure = text[text.index("procedure SetDisclosure"):text.index("function NextButtonClick")]
+        self.assertIn("DisclosureMemo.Text := Text;", disclosure)
         self.assertRegex(gui, r"except\s+MsgBox\(GetExceptionMessage, mbError, MB_OK\);\s+Result := False;")
         silent = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
         self.assertLess(silent.index("Usable := LoadPlan(Text);"), silent.index("if NeedsAcknowledgement and not Acknowledged"))
@@ -499,7 +553,7 @@ class ServiceInstallerSource(unittest.TestCase):
         choices = text[text.index("procedure LoadUnattendedChoices"):text.index("procedure DeinitializeSetup")]
         for refusal in ("Use /AIRKREVIEW and /AIRKAPPROVE with --silent.",
                         "Choose /AIRKREVIEW=1 or /AIRKAPPROVE.",
-                        "/AIRKAPPROVE needs install, repair, upgrade, replace or resume.",
+                        "/AIRKAPPROVE needs install, repair, upgrade, replace, resume or new-settings.",
                         "/AIRKRESULT needs an absolute path in an existing folder that is not a link.",
                         "/AIRKRESULT needs a new file name. That name is already in use."):
             self.assertIn("RaiseException('" + refusal + "')", choices)
@@ -751,6 +805,7 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("Memo.ReadOnly := True;", dialog)
         self.assertIn("Memo.ScrollBars := ssVertical;", dialog)
         self.assertIn("Memo.Text := Copy(Notice, 1, SetupNoticeTextLimit);", dialog)
+        self.assertIn("if Reviewing then Memo.Text := Notice else", dialog)
         self.assertIn("OKButton.Anchors := [akRight, akBottom];", dialog)
         self.assertIn("OKButton.ModalResult := mrOk;", dialog)
         self.assertIn("ReportButton.Anchors := [akLeft, akBottom];", dialog)
@@ -1066,6 +1121,7 @@ end;
             root = Path(directory)
             script = root / "recovery-probe.iss"
             report = root / "result.txt"
+            refusals = root / "refusals.txt"
             program = root / "program"
             program.mkdir()
             uninstaller = program / "unins000.exe"
@@ -1080,6 +1136,7 @@ end;
             service.write_bytes(b"verified image bytes")
             inventory.write_bytes(b"verified inventory bytes")
             scan = scan.replace("ExpandConstant('{localappdata}')", "FixtureRoot")
+            scan = scan.replace("{#AirkVersion}", "1.2.3")
             for placeholder, path in (("{#AirkBinarySHA}", service), ("{#AirkInventorySHA}", inventory)):
                 scan = scan.replace(placeholder, hashlib.sha256(path.read_bytes()).hexdigest())
             script.write_text(f"""
@@ -1121,16 +1178,51 @@ end;
 {scan}
 {registration}
 
-function SourceRefused: Boolean;
+function SourceRefusal: String;
 var
   Source: String;
 begin
-  Result := False;
+  Result := '';
   try
     Source := UninstallSourceImage;
   except
-    Result := True;
+    Result := GetExceptionMessage;
   end;
+end;
+
+function SourceRefused: Boolean;
+begin
+  Result := SourceRefusal <> '';
+end;
+
+{{ The installed image is there, and another program has it open. }}
+function InUseAsksToTryAgain: Boolean;
+var
+  Held: TFileStream;
+  Text, First, Last: String;
+begin
+  First := 'AIRK was not removed and nothing was changed. AIRK could not read this program file: {installed_image} (';
+  Last := '). Close any program using the file and check that you can read it. Then try removing AIRK again.';
+  Held := TFileStream.Create('{installed_image}', fmOpenRead or fmShareExclusive);
+  try
+    Text := SourceRefusal;
+  finally
+    Held.Free;
+  end;
+  SaveStringToFile('{refusals}', Utf8Encode(Text + #10), True);
+  Result := (Copy(Text, 1, Length(First)) = First) and (Length(Text) > Length(First) + Length(Last)) and
+    (Copy(Text, Length(Text) - Length(Last) + 1, Length(Last)) = Last);
+end;
+
+function DamageAsksToRepair: Boolean;
+var
+  Text: String;
+begin
+  Text := SourceRefusal;
+  SaveStringToFile('{refusals}', Utf8Encode(Text + #10), True);
+  Result := Text = 'AIRK was not removed and nothing was changed. This program file is missing or changed: {installed_image}' +
+    '. Repair AIRK first, then uninstall it again. To repair it, run the AIRK 1.2.3 installer and choose Repair. ' +
+    'If the file is still there, move it to another folder before the repair.';
 end;
 
 function InitializeSetup: Boolean;
@@ -1142,7 +1234,10 @@ begin
   if UninstallSourceImage <> '{service}' then Exit;
   OperationParameter := '';
   if UninstallSourceImage <> '{installed_image}' then Exit;
+  if not InUseAsksToTryAgain then Exit;
   if not SaveStringToFile('{installed_image}', 'changed', False) then Exit;
+  if not InUseAsksToTryAgain then Exit;
+  if not DamageAsksToRepair then Exit;
   OperationParameter := 'saved-request';
   ImageParameter := '';
   if not SourceRefused then Exit;
@@ -1153,6 +1248,7 @@ begin
   if RetainedUninstallInventory <> '{inventory}' then Exit;
   if not SaveStringToFile('{service}', 'changed', False) then Exit;
   if FindRetainedUninstallSource <> '' then Exit;
+  if not DamageAsksToRepair then Exit;
   OperationParameter := 'saved-request';
   ImageParameter := '{service}';
   if not SourceRefused then Exit;
@@ -1176,7 +1272,8 @@ end;
             command = self.harness.fixture_command(root, image, [])
             result = self.harness.run_on_desktop(command, desktop, root, 20, environment)
             self.assertNotEqual(result.returncode, 0, "probe should stop before setup")
-            self.assertTrue(report.is_file(), "compiled recovery or registration check failed")
+            self.assertTrue(report.is_file(), "compiled recovery or registration check failed: "
+                            + (refusals.read_text(encoding="utf-8") if refusals.is_file() else "no refusal"))
             self.assertEqual(report.read_text(encoding="utf-8"), "passed")
 
     @unittest.skipUnless(sys.platform == "win32" and os.environ.get("AIRK_TEST_ISCC"),
@@ -1186,20 +1283,29 @@ end;
         self.harness.inno_setup.compiler_identity(iscc)
         text = SCRIPT.read_text(encoding="utf-8")
         helpers = text[text.index("function PowerShellLiteral"):text.index("procedure CurUninstallStepChanged")]
-        attributes = text[text.index("function GetFileAttributesW"):text.index("function ", text.index("function GetFileAttributesW") + 1)]
-        match_folder = text[text.index("function IsRecoveryFolder"):text.index("function MatchesUninstallDigest")]
+        types = text[text.index("  TRelayTokenUser = record"):text.index("procedure GetSystemTimeAsFileTime")]
+        handles = text[text.index("function CloseHandle"):text.index("function MoveFileW")]
+        copy = text[text.index("function CopyFileW"):text.index("procedure ExitProcess")]
+        relay = text[text.index("function RelayCurrentProcess"):text.index("function RelayIdentity")]
+        relay += text[text.index("function SameRelayObject"):text.index("procedure RetireHeadlessRelay")]
+        hold = "PrivateFolderHold := CreateFileW(PrivateFolder, $00020081, 3, 0, 3, $02200000, 0);"
+        self.assertIn(hold, text)
         with tempfile.TemporaryDirectory() as directory, self.harness.private_desktop() as desktop:
             root = Path(directory)
-            scratch = root / ("airk-setup-recovery-" + "1" * 32)
-            original = root / ("airk-setup-recovery-" + "2" * 32)
-            operation = scratch / ("airk-setup-" + "3" * 32)
-            projection = scratch / "recovery-projection"
-            operation.mkdir(parents=True)
-            projection.mkdir()
+            original = root / ("airk-setup-recovery-" + "0" * 32)
             original.mkdir()
-            for path in [scratch / "airk-setup.exe", operation / "operation.json",
-                         projection / "operation-request.json", original / "airk-setup.exe"]:
-                path.write_bytes(b"fixture")
+            for name in ("airk-setup.exe", "operation.json", "payload-inventory.json"):
+                (original / name).write_bytes(b"fixture")
+            cases = ("intact", "partial", "unknown", "linked", "replaced", "same bytes", "changed",
+                     "junction", "new folder", "stream", "changed stream", "folder stream", "own folder stream",
+                     "unproven", "another folder", "long path")
+            folders = {case: root / f"airk-setup-recovery-{index:032x}" for index, case in enumerate(cases, 1)}
+            # Windows limits a folder's path to 247 characters and a file's to 259.
+            deep = root
+            while len(str(deep)) < 140:
+                deep /= "d" * 6
+            deep.mkdir(parents=True, exist_ok=True)
+            folders["long path"] = deep / ("airk-setup-recovery-" + "f" * 32)
             report = root / "result.txt"
             script = root / "cancel-probe.iss"
             script.write_text(f"""
@@ -1213,43 +1319,208 @@ PrivilegesRequired=lowest
 OutputDir={root}
 OutputBaseFilename=cancel-probe
 [Code]
+type
+{types}
 var
   PrivateFolder: String;
-{attributes}
-{match_folder}
+  PrivateFolderMade: Boolean;
+  PrivateFolderHold: THandle;
+  OwnEntries: array of TOwnEntry;
+{handles}
+{copy}
+function CreateHardLinkW(Link, Existing: String; Security: THandle): Boolean;
+  external 'CreateHardLinkW@kernel32.dll stdcall';
+{relay}
 procedure ReleaseWrapperLease;
 begin
 end;
 {helpers}
+function Child: String;
+begin
+  Result := PrivateFolder + '\\airk-setup-' + StringOfChar('8', 32);
+end;
+procedure Make(const Path: String; Directory: Boolean);
+begin
+  if Directory then begin
+    if not CreateDir(Path) then RaiseException('folder ' + Path);
+  end else if not CopyFileW('{original}\\operation.json', LongPath(Path), True) then
+    RaiseException('file ' + Path);
+  RecordOwnEntry(Path, Directory);
+end;
+procedure Start(const Folder: String);
+begin
+  PrivateFolder := Folder;
+  if not CreateDir(PrivateFolder) then RaiseException('folder ' + PrivateFolder);
+  PrivateFolderMade := True;
+  {hold}
+  if RenameFile(PrivateFolder, PrivateFolder + '-moved') then RaiseException('the folder was not held');
+  Make(PrivateFolder + '\\airk-setup.exe', False);
+  Make(Child, True);
+end;
+procedure Complete;
+begin
+  Make(Child + '\\operation.json', False);
+  Make(Child + '\\payload-inventory.json', False);
+  Make(PrivateFolder + '\\recovery-projection', True);
+  Make(PrivateFolder + '\\recovery-projection\\operation-request.json', False);
+end;
+procedure Foreign(const Path: String);
+begin
+  if not SaveStringToFile(Path, 'not from AIRK', False) then RaiseException('foreign ' + Path);
+end;
+procedure Finish(const Name: String);
+var
+  Refusal: String;
+begin
+  Refusal := DiscardRefusedUninstall('Close VS Code first.');
+  StringChangeEx(Refusal, PrivateFolder, '<folder>', True);
+  SaveStringToFile('{report}', Utf8Encode(Name + '|' + Refusal + #13#10), True);
+end;
 function InitializeSetup: Boolean;
 var
-  Command: String;
+  Code: Integer;
 begin
   Result := False;
-  PrivateFolder := '{scratch}';
-  DiscardCancelledUninstallFolder;
-  if DirExists('{scratch}') or not FileExists('{original / "airk-setup.exe"}') then Exit;
-  Command := UninstallRecoveryCommand('C:\\room' + #39 + 's\\unins000.exe',
+  Start('{folders["intact"]}'); Complete; Finish('intact');
+  Start('{folders["partial"]}'); Finish('partial');
+
+  Start('{folders["unknown"]}'); Complete;
+  Foreign(PrivateFolder + '\\notes.txt');
+  Foreign(Child + '\\recovery-kind.txt');
+  if not CreateDir(PrivateFolder + '\\mine') then Exit;
+  Finish('unknown');
+
+  Start('{folders["linked"]}'); Complete;
+  if not CreateHardLinkW(PrivateFolder + '\\second', Child + '\\operation.json', 0) then Exit;
+  if not DeleteFile(Child + '\\payload-inventory.json') then Exit;
+  if not CreateHardLinkW(Child + '\\payload-inventory.json', '{original}\\payload-inventory.json', 0) then Exit;
+  Finish('linked');
+
+  Start('{folders["replaced"]}'); Complete;
+  if not DeleteFile(Child + '\\operation.json') then Exit;
+  Foreign(Child + '\\operation.json');
+  Finish('replaced');
+
+  Start('{folders["same bytes"]}'); Complete;
+  if not RenameFile(Child + '\\operation.json', '{root}\\first') then Exit;
+  if not CopyFileW('{original}\\operation.json', Child + '\\operation.json', True) then Exit;
+  Finish('same bytes');
+
+  Start('{folders["changed"]}'); Complete;
+  if not SaveStringToFile(Child + '\\operation.json', 'altered', False) then Exit;
+  Finish('changed');
+
+  Start('{folders["junction"]}'); Complete;
+  if not RenameFile(Child, '{root}\\moved') then Exit;
+  if not Exec(ExpandConstant('{{cmd}}'), '/d /c mklink /J "' + Child + '" "{original}"', '', SW_HIDE,
+    ewWaitUntilTerminated, Code) or (Code <> 0) then Exit;
+  Finish('junction');
+
+  Start('{folders["new folder"]}');
+  if not RenameFile(Child, '{root}\\emptied') or not CreateDir(Child) then Exit;
+  Finish('new folder');
+
+  Start('{folders["stream"]}'); Complete;
+  Foreign(Child + '\\operation.json:note');
+  Finish('stream');
+
+  Start('{folders["changed stream"]}'); Complete;
+  Foreign(Child + '\\operation.json:note');
+  RecordOwnEntry(Child + '\\operation.json', False);
+  if not SaveStringToFile(Child + '\\operation.json:note', 'NOT FROM AIRK', False) then Exit;
+  Finish('changed stream');
+
+  Start('{folders["folder stream"]}'); Complete;
+  Foreign(Child + ':note');
+  Finish('folder stream');
+
+  Start('{folders["own folder stream"]}'); Complete;
+  Foreign(PrivateFolder + ':note');
+  // Without an answer, and when the streams do not fit, nothing is clean.
+  if HasNoOtherStream(0, True) or HasNoOtherStream(0, False) then Exit;
+  Foreign(LongPath(PrivateFolder + ':' + StringOfChar('a', 200)));
+  Foreign(LongPath(PrivateFolder + ':' + StringOfChar('b', 200)));
+  if HasNoOtherStream(PrivateFolderHold, True) then Exit;
+  Finish('own folder stream');
+
+  Start('{folders["unproven"]}'); Complete;
+  ReleasePrivateFolderHold;
+  Finish('unproven');
+
+  Start('{folders["another folder"]}-made'); Complete;
+  PrivateFolder := '{folders["another folder"]}';
+  if not CreateDir(PrivateFolder) then Exit;
+  Foreign(PrivateFolder + '\\airk-setup.exe');
+  Finish('another folder');
+
+  Start('{folders["long path"]}');
+  Make(Child + '\\installed-location-program.txt', False);
+  Finish('long path');
+
+  Start('{root}\\named');
+  Foreign(PrivateFolder + '\\notes.txt');
+  if Pos('AIRK was not removed and nothing was changed. AIRK could not prepare the removal. AIRK could not identify',
+    DiscardRefusedUninstall('See ' + PrivateFolder + '\\error.txt.')) <> 1 then Exit;
+  SaveStringToFile('{report}', Utf8Encode(UninstallRecoveryCommand('C:\\room' + #39 + 's\\unins000.exe',
     'C:\\left' + #8216 + #8217 + 'hand\\operation.json',
-    'C:\\image' + #8218 + #8219 + 'path\\airk-setup.exe');
-  SaveStringToFile('{report}', Utf8Encode(Command), False);
+    'C:\\image' + #8218 + #8219 + 'path\\airk-setup.exe')), True);
 end;
 """, encoding="utf-8-sig")
             compiled = subprocess.run([iscc, "/Qp", script], capture_output=True, timeout=60)
             self.assertEqual(compiled.returncode, 0, (compiled.stdout + compiled.stderr).decode(errors="replace"))
             image = root / "cancel-probe.exe"
-            command = self.harness.fixture_command(root, image, [])
+            log = root / "probe.log"
+            command = self.harness.fixture_command(root, image, [f"/LOG={log}"])
             environment = {**os.environ, "TEMP": str(root), "TMP": str(root)}
             result = self.harness.run_on_desktop(command, desktop, root, 20, environment)
             self.assertNotEqual(result.returncode, 0, "probe should stop before setup")
+            *lines, recovery = report.read_text(encoding="utf-8").splitlines()
             self.assertEqual(
-                report.read_text(encoding="utf-8"),
+                recovery,
                 r"& 'C:\room''s\unins000.exe' /VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
                 r" '/AIRKOPERATION=C:\left‘‘’’hand\operation.json'"
                 r" '/AIRKRECOVERYIMAGE=C:\image‚‚‛‛path\airk-setup.exe'",
             )
-            self.assertFalse(scratch.exists())
-            self.assertEqual((original / "airk-setup.exe").read_bytes(), b"fixture")
+            kept = ("Close VS Code first. AIRK could not identify or delete everything in its temporary folder "
+                    "<folder>, so it kept the folder. Check what is in it before you delete it.")
+            unproven = ("Close VS Code first. AIRK could not confirm that the folder <folder> is its own temporary "
+                        "folder, so it did not delete it. Do not delete it unless you know what is in it.")
+            gone = "Close VS Code first."
+            self.assertEqual(dict(line.split("|") for line in lines), {
+                "intact": gone, "partial": gone, "long path": gone,
+                "unproven": unproven, "another folder": unproven,
+                **{case: kept for case in ("unknown", "linked", "replaced", "same bytes", "changed", "junction",
+                                         "new folder", "stream", "changed stream", "folder stream",
+                                         "own folder stream")},
+            })
+
+            def remaining(folder):
+                return {path.relative_to(folder).as_posix(): path.read_bytes()
+                        for path in folder.rglob("*") if path.is_file()}
+
+            child, own, foreign = "airk-setup-" + "8" * 32, b"fixture", b"not from AIRK"
+            for case in ("intact", "partial", "long path"):
+                self.assertFalse(folders[case].exists(), case)
+            self.assertEqual({case: remaining(folders[case]) for case in cases[2:7]}, {
+                "unknown": {"notes.txt": foreign, f"{child}/recovery-kind.txt": foreign},
+                "linked": {"second": own, f"{child}/operation.json": own, f"{child}/payload-inventory.json": own},
+                "replaced": {f"{child}/operation.json": foreign},
+                "same bytes": {f"{child}/operation.json": own},
+                "changed": {f"{child}/operation.json": b"altered"},
+            })
+            self.assertTrue((folders["unknown"] / "mine").is_dir())
+            self.assertTrue((folders["new folder"] / child).is_dir())
+            self.assertEqual(len(remaining(original)), 3, "a deletion followed the junction")
+            self.assertEqual(remaining(root / "moved"), {"operation.json": own, "payload-inventory.json": own})
+            self.assertEqual({case: Path(f"{folders[case] / owner}:note").read_bytes() for case, owner in (
+                ("stream", f"{child}/operation.json"), ("changed stream", f"{child}/operation.json"),
+                ("folder stream", child), ("own folder stream", ""))},
+                {"stream": foreign, "changed stream": foreign.upper(), "folder stream": foreign,
+                 "own folder stream": foreign})
+            self.assertEqual([path.name for path in folders["folder stream"].iterdir()], [child])
+            self.assertEqual(list(folders["own folder stream"].iterdir()), [])
+            self.assertEqual(len(remaining(folders["unproven"])), 4)
+            self.assertEqual(remaining(folders["another folder"]), {"airk-setup.exe": foreign})
 
     @unittest.skipUnless(sys.platform == "win32" and os.environ.get("AIRK_TEST_ISCC"),
                          "requires the pinned Windows fixture compiler")
@@ -1473,6 +1744,207 @@ end;
             self.assertIn("if CurStep = ssInstall then CheckHookRemovalReports;", source)
             self.assertIn("if HookRemovalComplete(1, Output) then", source)
             self.assertIn("Unrelated hook output accepted", source)
+
+    def load_script(self, name):
+        with mock.patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            spec = importlib.util.spec_from_file_location("_fixture_" + Path(name).stem.replace("-", "_"),
+                                                          ROOT / "scripts" / name)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+        return module
+
+    @staticmethod
+    def page_line(page, form=501):
+        """A page event as Setup logs it. License is page 2, Ready 9, Preparing 10, the review 101."""
+        numbers = [page, 100, form, form + 1, form + 2, form + 3, form + 4, 2, 10, 9, 101, form + 5, form + 6, form + 7]
+        return "2026-12-28 10:00:00.000   fixture wizard page: " + " ".join(map(str, numbers)) + "\n"
+
+    @contextlib.contextmanager
+    def wizard_driver(self, *, case="", windows=(501,), observe=None):
+        """Run the real driver against a stand-in for the Windows calls. Handles 5xx are children of 501."""
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / "private").mkdir()
+            (work / "private/fixture-retry-case").write_text(case)
+            attempts = work / "attempts.jsonl"
+            attempts.touch()
+            screen = SimpleNamespace(work=work, windows=set(windows), shown=set(), disabled=set(), clicks=[])
+
+            def log(text):
+                with (work / "setup.log").open("a", encoding="utf-8") as output:
+                    output.write(text)
+
+            def press(button, *_):
+                screen.clicks.append(button)
+                return True
+
+            user = mock.MagicMock()
+            user.EnumDesktopWindows.side_effect = lambda _, visit, __: [visit(item, 0) for item in screen.windows]
+            user.IsChild.side_effect = lambda form, item: item // 100 == form // 100
+            user.IsWindowVisible.side_effect = lambda item: item in screen.windows | screen.shown
+            user.IsWindowEnabled.side_effect = lambda item: item not in screen.disabled
+            user.PostMessageW.side_effect = press
+            screen.log = log
+            with mock.patch.object(ctypes, "WinDLL", create=True, return_value=user), \
+                    mock.patch.object(ctypes, "WINFUNCTYPE", lambda *_: lambda visit: visit, create=True), \
+                    self.harness.drive_retry_wizard(work, "private", attempts, observe_page=observe) as (drive, _):
+                screen.drive = drive
+                yield screen
+
+    def test_wizard_driver_follows_setup_from_welcome_to_license(self):
+        with self.wizard_driver() as screen:
+            screen.drive()  # Setup has no log yet.
+            screen.log(self.page_line(1))
+            screen.drive()
+            self.assertEqual(screen.clicks, [], "Welcome is reported but never shown")
+            screen.shown, screen.disabled = {502, 504}, {502}
+            license_page = self.page_line(2)
+            screen.log(license_page[:-3])
+            screen.drive()
+            self.assertEqual(screen.clicks, [], "an unfinished event caused a click")
+            screen.log(license_page[-3:])
+            screen.drive()
+            screen.drive()
+            self.assertEqual(screen.clicks, [504], "the license must be accepted once")
+            screen.disabled = set()
+            screen.drive()
+            screen.drive()
+            self.assertEqual(screen.clicks, [504, 502])
+            self.assertEqual((screen.work / "wizard-steps.txt").read_text().splitlines(), [
+                "page=2 count=0 action='accept' checkpoint=''", "page=2 count=0 action='next' checkpoint=''",
+            ])
+
+    def test_wizard_driver_does_not_replace_a_damaged_event_with_an_older_page(self):
+        prefix = "2026-12-28 10:00:01.000   fixture wizard page: "
+        whole = self.page_line(9)
+        for newest in ("", prefix + "9 100 501\n", whole.replace(" 502 ", " x "), whole[:-1] + " 1\n", prefix + "\n"):
+            with self.subTest(newest=newest), self.wizard_driver() as screen:
+                screen.shown = {502}
+                screen.log(whole + newest)
+                screen.drive()
+                self.assertEqual(screen.clicks, [] if newest else [502])
+
+    def test_wizard_driver_hands_over_matching_controls_and_drops_a_page_setup_left(self):
+        seen = []
+
+        def observe(event):
+            seen.append(event)
+            if event.page == 9:
+                screen.log(self.page_line(10, form=701))
+
+        with self.wizard_driver(windows=(501, 701), observe=observe) as screen:
+            screen.shown = {502, 703}
+            screen.log(self.page_line(9))
+            screen.drive()
+            self.assertEqual(screen.clicks, [], "a page that Setup had left caused a click")
+            screen.log("2026-12-28 10:00:02.000   PrepareToInstall failed: fixture\n")
+            screen.drive()
+            self.assertEqual(screen.clicks, [703])
+        self.assertEqual([(event.form, event.ready, event.disclosure, event.ready_memo, event.disclosure_memo,
+                           event.acknowledgement) for event in seen],
+                         [(501, 9, 101, 506, 507, 508), (701, 9, 101, 706, 707, 708)])
+
+    def test_wizard_driver_answers_each_consent_dialog_once_from_its_own_event(self):
+        first = "2026-12-28 10:00:03.000   fixture consent dialog: 601 602 603\n"
+        with self.wizard_driver(case="setup-retry-expired", windows=(501, 601)) as screen:
+            screen.shown, screen.disabled = {602, 603}, {501}
+            screen.log(self.page_line(10) + first[:-2])
+            screen.drive()
+            self.assertEqual(screen.clicks, [], "an unfinished consent event caused a click")
+            screen.log(first[-2:])
+            screen.drive()
+            screen.drive()
+            self.assertEqual(screen.clicks, [603], "the first review is cancelled once")
+            screen.windows, screen.shown = {501, 701}, {702, 703}
+            screen.drive()
+            self.assertEqual(screen.clicks, [603], "the first dialog's event answered the second")
+            screen.log("2026-12-28 10:00:04.000   fixture consent dialog: 701 702 703\n")
+            screen.drive()
+            self.assertEqual(screen.clicks, [603, 702])
+            self.assertEqual((screen.work / "retry-decisions.txt").read_text().splitlines(), ["cancel", "install"])
+
+    def test_compiled_fixture_reports_page_controls_and_consent_in_the_setup_log(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        event = self.harness.track_retry_wizard(source).partition("procedure CurPageChanged")[2].partition("\nend;\n")[0]
+        self.assertNotIn("SaveStringToFile", event)
+        label, reported = event.rpartition("  Log('fixture wizard page:'")[1:]
+        self.assertTrue(label and reported.endswith(");"), "the page event must be the last statement")
+        self.assertEqual(dict(zip(self.harness.WizardPage._fields, re.findall(r"IntToStr\(([\w.\[\]]+)\)", reported),
+                                  strict=True)), {
+            "page": "CurPageID", "form": "WizardForm.Handle", "next_button": "WizardForm.NextButton.Handle",
+            "back": "WizardForm.BackButton.Handle", "accept": "WizardForm.LicenseAcceptedRadio.Handle",
+            "data_page": "DataPage.ID", "data_edit": "DataPage.Edits[0].Handle", "license_page": "wpLicense",
+            "preparing": "wpPreparing", "ready": "wpReady", "ready_memo": "WizardForm.ReadyMemo.Handle",
+            "disclosure": "DisclosurePage.ID", "disclosure_memo": "DisclosureMemo.Handle",
+            "acknowledgement": "AcknowledgeBox.Handle",
+        })
+        consent = self.harness.track_retry_consent(source).partition("    if Reviewing then Log('fixture consent dialog:'")[2]
+        reported, shown, _ = consent.partition("\n    if Reviewing then Result := Form.ShowModal = mrOk")
+        self.assertTrue(shown and reported.endswith(");"))
+        self.assertEqual(re.findall(r"IntToStr\(([\w.]+)\)", reported),
+                         ["Form.Handle", "OKButton.Handle", "CancelButton.Handle"])
+
+    def test_settings_preview_captures_only_the_review_page(self):
+        preview = self.load_script("check-windows-settings-preview.py")
+
+        def scenario(output, case, native_exit, path_failure, compiler, source, *, compile_only):
+            self.assertEqual(source.read_text(encoding="utf-8").count("fixture wizard page:"), 1)
+            (output / case).mkdir()
+
+        def run_installer(*_, observe_page, **__):
+            observe_page(self.harness.wizard_page(self.page_line(9)))
+            screenshot.assert_not_called()
+            observe_page(self.harness.wizard_page(self.page_line(101)))
+
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.dict(preview.WRAPPER, scenario=scenario, run_installer=run_installer), \
+                mock.patch.object(preview, "screenshot") as screenshot:
+            output = Path(directory)
+            preview.capture(output, Path("ISCC.exe"), "missing", *preview.CASES["missing"])
+            screenshot.assert_called_once_with(501, output / "missing.png")
+
+    def test_settings_recovery_reads_each_review_from_the_controls_of_its_event(self):
+        recovery = self.load_script("check-windows-settings-recovery.py")
+        event = lambda *numbers: self.harness.wizard_page(self.page_line(*numbers))
+        healthy = "Setup keeps its indexes, state, cache and logs."
+        missing = ("The AIRK settings database is missing.\n"
+                   "Setup keeps the earlier folders under these new names:")
+        reviews = {(501, 507): healthy}
+
+        def run_installer(work, image, *_, retry_wizard=None, observe_page=None):
+            result = {"state": "complete", "action": "install"}
+            if observe_page is not None:
+                log = work / "setup.log"
+                log.write_text(self.page_line(9), encoding="utf-8")
+                self.assertIsNone(observe_page(event(101)))
+                self.assertIsNone(observe_page(event(9)))
+                log.write_text("PrepareToInstall failed: fixture\n" + self.page_line(9, 701), encoding="utf-8")
+                reviews[501, 506] = missing
+                self.assertIs(observe_page(event(9, 701)), False, "the old window answered for the new one")
+                reviews[701, 706] = missing
+                self.assertIsNone(observe_page(event(9, 701)))
+                (work / "wizard-steps.txt").write_text(
+                    "page=9 count=0 action='next'\npage=10 count=0 action='back'\npage=9 count=1 action='next'\n",
+                    encoding="utf-8")
+                result = {"state": "complete", "action": "repair",
+                          "summary": "Setup kept the earlier folders under these new names:"}
+            label = "fresh" if observe_page is None else "setup"
+            (work / f"{label}.json").write_text(json.dumps(result), encoding="utf-8")
+            return SimpleNamespace(returncode=0)
+
+        wrapper = SimpleNamespace(
+            STUB="", isolate_source=None, scenario=mock.Mock(), run_installer=run_installer,
+            visible_wizard_control=lambda form, control: reviews.get((form, control)),
+            wizard_page=self.harness.wizard_page,
+        )
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(recovery, "native") as native:
+            output = Path(directory)
+            notices = output / "window/uninstall-discover/program/notices"
+            notices.mkdir(parents=True)
+            (notices / "LICENSE").write_text("fixture", encoding="utf-8")
+            recovery.run_case(wrapper, "interactive-missing", output, Path("ISCC.exe"), Path("test.exe"), output)
+        self.assertEqual([call.kwargs["AIRK_TEST_COMPILED_SETTINGS_STEP"] for call in native.call_args_list],
+                         ["first-index", "missing", "second-index"])
 
     @unittest.skipUnless(sys.platform == "win32", "requires a Windows desktop")
     def test_noninstaller_child_inherits_the_private_desktop(self):

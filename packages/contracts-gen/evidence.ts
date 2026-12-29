@@ -461,7 +461,7 @@ export type EvidenceResult = {
  * Why the newest attempt failed. The list is closed: a code that names an
  * error number, a path or anything else maps to `refresh_failed`.
  */
-export type FailureCode = "source_unavailable" | "source_changed" | "source_limit_exceeded" | "source_file_in_use" | "protected_source_boundary" | "storage_full" | "storage_quota_reached" | "index_old_format" | "index_damaged" | "index_busy" | "work_stalled" | "work_interrupted" | "refresh_failed";
+export type FailureCode = "source_unavailable" | "source_changed" | "source_limit_exceeded" | "source_file_in_use" | "ignore_control_git_reference" | "ignore_control_git_layout" | "ignore_control_git_unreadable" | "protected_source_boundary" | "storage_full" | "storage_quota_reached" | "index_old_format" | "index_damaged" | "index_busy" | "work_stalled" | "work_interrupted" | "refresh_failed";
 
 /**
  * What the filters left out of the bounded sequence. `roles` lists the roles
@@ -1373,7 +1373,7 @@ export type Support = "definition" | "assignment" | "call" | "read" | "import" |
  * Why a folder gave no evidence. It describes the moment the folder answered,
  * so a first index that is published later does not make the reply wrong.
  */
-export type UnavailableCause = "not_indexed";
+export type UnavailableCause = "not_indexed" | "policy_applying";
 
 export type UnavailableContent = {
     /**

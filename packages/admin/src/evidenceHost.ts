@@ -218,8 +218,10 @@ export function createBrowserEvidenceHost(ports: BrowserHostPorts): EvidenceHost
   function groupFailure(result: Exclude<ApiResult, { kind: 'ok' }>, name: string): HostFailure {
     const failure = failureOf(result);
     if (failure.kind !== 'refused') return failure;
-    return { ...failure, message: failure.code === 'catalog_revision_changed' ? 'Folders or groups changed at the same time. Try again.'
-      : `AIRK did not save the group ${name}. Check that every location is still available, then try again.` };
+    if (failure.code === 'catalog_revision_changed') {
+      return { ...failure, message: 'The folder list changed. Try again.', retryable: true };
+    }
+    return { ...failure, message: `AIRK did not save the group ${name}. Check that every location is still available, then try again.` };
   }
 
   /**

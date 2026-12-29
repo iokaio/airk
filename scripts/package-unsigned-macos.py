@@ -81,19 +81,17 @@ def dmg_candidate(runtime, receipt, output, native, source):
     dmg = load(source, "package-standalone-macos")
     version, target = receipt["version"], receipt["target"]
     contents = output / "contents"
-    _, wrappers = dmg.stage_service(runtime, contents, receipt["payload"], version, target,
-                                    receipt["admin_assets"])
-    wrappers["UNSIGNED.txt"] = WARNING.encode("utf-8")
-    (contents / "UNSIGNED.txt").write_bytes(wrappers["UNSIGNED.txt"])
+    dmg.stage_service(runtime, contents, receipt["payload"], version, target, receipt["admin_assets"])
+    dmg.stage_installer_app(contents, version, target, output / "installer-app-build")
+    (contents / "UNSIGNED.txt").write_text(WARNING, encoding="utf-8")
     require_owned(contents)
-    files = native.inventory(contents / "payload")
+    files = native.inventory(contents)
     image = output / f"airk-{version}-{target}-UNSIGNED-installer.dmg"
-    dmg.run(["/usr/bin/hdiutil", "create", "-quiet", "-format", "UDZO", "-fs", "HFS+",
-             "-volname", f"AIRK {version} UNSIGNED", "-srcfolder", contents, image], timeout=600)
+    dmg.create_disk_image(contents, image, f"AIRK {version} UNSIGNED")
     require_owned(image)
     dmg.run(["/usr/bin/hdiutil", "verify", image], timeout=600)
-    dmg.verify_mounted_payload(image, output / "verify-mount", files, wrappers, native)
-    return image, native.inventory(contents)
+    dmg.verify_mounted_payload(image, output / "verify-mount", files, native, version=version, target=target)
+    return image, files
 
 
 def main():

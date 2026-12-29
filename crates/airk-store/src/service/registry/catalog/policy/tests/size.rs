@@ -24,7 +24,7 @@ fn left_out(root: SourceRootId, path: &str, rule: u8) -> SizeRule {
 }
 
 /// The first policy of the fixture index, as `change` makes it.
-fn first(
+pub(super) fn first(
     registry: &ServiceRegistry,
     request: &CatalogRequest,
     change: PolicyChange,
@@ -55,7 +55,7 @@ fn first(
     Ok(request)
 }
 
-fn root_of(request: &CatalogRequest) -> SourceRootId {
+pub(super) fn root_of(request: &CatalogRequest) -> SourceRootId {
     match &request.operation {
         CatalogOperation::ChangeIndexPolicy {
             change: PolicyChange::Trim { selector, .. },
@@ -81,7 +81,7 @@ fn pair(kind: &str, state: &str) -> (String, String) {
 }
 
 /// Let the worker apply the current policy.
-fn applied(registry: &mut ServiceRegistry, id: IndexId, now: u64) -> Result<()> {
+pub(super) fn applied(registry: &mut ServiceRegistry, id: IndexId, now: u64) -> Result<()> {
     let current = registry.catalog_policy_status(id)?.unwrap();
     let mut lease =
         crate::service::ProjectLease::acquire(&registry.root, current.policy.owner_binding)?;

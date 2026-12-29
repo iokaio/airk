@@ -1,12 +1,12 @@
 # Current agent assignment
 
-**AIRK 1.10.3 · fixes · `fix/1.10.3-fixes` · 24 December 2026**
+**AIRK 1.10.4 · fixes · `fix/1.10.4-fixes` · 26 December 2026**
 
-AIRK 1.10.2 is published. The current work is the [1.10.3 plan](1.10.3/plan.md), which holds the fixes, their status and acceptance checks. F1 to F9 are committed.
+AIRK 1.10.3 is published. The current work is the [1.10.4 plan](1.10.4/plan.md), which holds the fixes, their status and acceptance checks.
 
-**Authority.** The owner authorized the branch, the plan and the implementation, with an Antigravity writer and a Grok reviewer. Commit reviewed slices locally on `fix/1.10.3-fixes`. On 26 December 2026 the owner authorized push, pull request, merge and publication of 1.10.3, but only after the [owner's checklist](1.10.3/owner-checklist.md) has passed ([Decision 203](workbench-v2/decisions.md#decision-203--what-1103-leaves-for-1104)). The Trim campaign is closed. The Trim branches, `fix/1.10.1-fix`, `fix/1.10.2-ui-tweaks` and `docs/reorg-docs` are closed: do not commit to them, push them or branch from them. Never start `extension-release.yml` again with `publish=true` for a published version: it would open a pull request for the next version.
+**Authority.** The owner authorized the branch, the plan, the implementation by pairs of Opus 5.6 and GPT-6.2 Sol, local commits, every needed test on the Mac Neo, and sending reviewed test candidates of the Mac installer to Apple for notarization. A push, pull request, merge or publication needs a new yes: the owner decides together with the coordinator when to release. The branches of 1.10.3 and earlier are closed: do not commit to them, push them or branch from them. Never start `extension-release.yml` again with `publish=true` for a published version: it would open a pull request for the next version.
 
-A release follows [Before a release PR](../../CONTRIBUTING.md#before-a-release-pr) on its exact final commit, then the [release procedure](../development/release-workflow.md). The sections below come from the Trim campaign. Their protections, costs and host rules still apply. For the pair, version and branch, this section and the 1.10.3 plan take precedence.
+A release follows [Before a release PR](../../CONTRIBUTING.md#before-a-release-pr) on its exact final commit, then the [release procedure](../development/release-workflow.md). The sections below come from the Trim campaign. Their protections, costs and host rules still apply. For the pair, version and branch, this section and the 1.10.4 plan take precedence.
 
 ## Where to start
 
@@ -29,7 +29,7 @@ Keep the reviewed plan, linked specifications, mocks and generator together. The
 1. One coordinator works in Orca, with [`peer:successor` for handoff](../trim-plan.md#transfer-the-coordinator-role). A successor inherits only the remaining authorized work. On resume, reconcile the live workers and pending reviews first.
 2. Codex GPT 6.2 Sol writes and Grok 4.7 reviews, both with high effort. A reviewer never wrote what it reviews. The coordinator also reads each change and alone integrates, pushes and starts workflows.
 3. Keep development coordination outside the product. The [release scope](../drastically-simplify.md#release-scope) retires model-based retrieval and agent launching. Rebuild every index from approved sources; 1.9.x data is not migrated.
-4. Private builds used the numbers from 1.9.201 to 1.9.207. **1.10.2** is the current public version. A later private build consumes the next free number.
+4. Private builds used the numbers from 1.9.201 to 1.9.207. See the [release records](../releases/README.md) for the latest published version. A later private build consumes the next free number.
 5. Each supported OS and architecture needs a self-contained offline VSIX, a standalone installer and a portable ZIP. Any missing or unverified combination blocks the release. [Required packages](../drastically-simplify/installation-and-migration.md#required-packages) · [Upgrade checks](../drastically-simplify/acceptance-criteria.md#distribution-and-upgrade-checks)
 
 ## Build targets and private state

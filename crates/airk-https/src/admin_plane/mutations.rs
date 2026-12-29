@@ -306,7 +306,7 @@ fn public_keys(response: &ControlResponse) -> Vec<Value> {
                 keys.observation(observation);
             }
         }
-        ControlResponse::CatalogSourceMutationDraft { draft } => keys.catalog(&draft.request),
+        ControlResponse::CatalogSourceMutationDraft { draft, .. } => keys.catalog(&draft.request),
         ControlResponse::CatalogReceiptUnprepared { request, .. } => keys.catalog(request),
         ControlResponse::CatalogSourceChangeObservation { observation } => keys.source(observation),
         ControlResponse::CatalogIndexSetupDraft { draft, .. } => keys.add(&draft.request.key),

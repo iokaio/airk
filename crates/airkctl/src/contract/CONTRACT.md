@@ -413,6 +413,20 @@ partial rows. The report carries the total, up to
 is a lower bound. The field appears only when a missing path
 is confirmed. See the [service contract](../../../airk-service/src/service_runtime/CONTRACT.md#missing-exclusions).
 
+`airk index status` also prints what became of excluded folders that AIRK
+follows (Decision 210): each old path with its new one, folders that AIRK
+cannot follow, and folders that are missing in a restored source folder. With
+`--json` that is `renamed` beside `missing_exclusions`. The review of an
+exclusion of one folder says what a rename means and has `folder_tracking`
+with `--preview --json`. `folder add` with `--exclude`, and `folder edit` that
+excludes several folders, print the warning below each folder that AIRK cannot
+follow and have these folders in `untracked_folders` beside the draft or the
+preview, as the service gave them. The field is missing when there is none, and it
+does not change the `request_id`. The `request_id` of these reviews belongs to one run of the service,
+and so does that of `folder add` with `--exclude`: after a restart the apply is
+refused with `change_review_expired`. A changed folder is refused with
+`excluded_folder_changed`.
+
 `folder edit --storage <path>` gives the index of a folder other storage. It is a
 setup review (`CatalogIndexMoveDraft`, then the apply and the receipt of a new
 folder), so its `request_id` has the setup kind and no name is asked for. The
@@ -438,10 +452,16 @@ is being reviewed is refused as well. `index status` reads as the owner, so it
 also answers for a folder that agents may not read. An index that another
 program holds is waited for a short time; if it stays busy, the refusal is
 `retryable` and has `retry_after_ms`. The text gives the freshness of the folder
-in the words of the reads, with the number of changed files, and `folder show`
+in the words of the reads, with the number of changed files when known. A
+whole folder without continuous watch proof can show the age of its last
+completed check. A report about part of a folder omits the date. `folder show`
 marks a directory that is not there with `(not found)`. The JSON of both keeps its
 shape. `index refresh` saves one keyed request
-for each folder before it submits the first one. `index rebuild` and `index
+for each folder before it submits the first one. A successful waited refresh
+says `refresh finished.` in text. Its file count comes from the existing
+post-wait uncached status only when the publication token matches the job
+outcome. Other text replies and all JSON job records retain the job ID.
+`index rebuild` and `index
 watch` take one folder. `index rebuild --preview` creates the service's plan,
 answers with `plan` and `items` (with the disk space in
 `items[].inspection.snapshot.storage`), executes nothing and cancels the
@@ -543,7 +563,7 @@ then the best guide for a question with up to four others. Nothing found is
 | `scope_name_unknown`, `scope_name_ambiguous`, `location_not_found`, `rule_not_found`, `invalid_name` | A name, path or rule that does not match one thing |
 | `job_failed`, `job_canceled`, `job_wait_timeout` (retryable), `job_already_finished`, `unknown_job` | Job results |
 | `login_startup_unchanged` | The operating system kept its login setting |
-| `login_startup_in_use` | The sign-in entry started the running service. Run `airk service stop`, `airk service start`, then `airk service settings --login off` |
+| `login_startup_in_use` | The sign-in entry started the running service, so that service cannot remove the entry. `airk service settings --login off` restarts AIRK once and removes the entry; a reviewed change (`--setup`) and AIRK Management answer with this code |
 | `login_startup_unsupported` | A change of sign-in startup was asked for where AIRK has none to change: Linux after the installation, or a portable copy. Nothing changed. Without `--login`, the same place answers `login.supported: false` and exit 0 |
 | `settings_changed` | Another program changed keep running at the same time |
 | `native_owner_required` | The command needs a process that the caller started itself. A session cannot relay it |
@@ -794,13 +814,40 @@ whose actual EXE and finalized DAT match Core's private original-operation
 handoff receipt. Missing legacy evidence or ambiguity refuses automation.
 An unfinished historical portable journal or a historical portable current.json
 refuses with portable_registration_retired (exit 7) before image verification
-and names the file to back up. After a native managed removal handoff, AIRK starts
+and names the file to back up.
+Before `service uninstall` makes a folder, it checks every file of the approved
+payload inventory and, for Inno, the uninstaller pair. A missing, changed or
+unreadable file refuses with `uninstall_not_started`. If it stops the
+installation check, the refusal has the class `installation_unverified` (exit
+7) and keeps the code of the failed check, such as `installation_unverified`,
+`signature_unverified` or `install_file_malformed`. The message names
+the file, says that nothing was removed and gives all repair steps for the
+platform at once. When a file cannot be read, the message instead asks to close
+programs that use it, check that it can be read and try again. It still names
+missing and changed files, and gives no repair or move steps.
+The command then creates the private `airk-setup-<operation id>`
+folder and holds it open. If the copy fails before the admission program
+starts, or if that program answers `removal_not_started`, the command deletes
+what it wrote there. It deletes a file only when its identity, size and SHA-256
+are those of the file that it wrote, a folder only when its identity matches,
+and the outer folder only when it is the held one and is empty. The answer of
+the admission program counts only when `error.txt` was absent before that
+program started. No folder listing selects a file to delete. Anything else, such
+as an unknown, changed or replaced entry or a link, stays with the folder. On
+Windows, so does a file or folder that has a data stream which AIRK did not
+write, or whose streams cannot be read. Unix
+deletes by name right after it checks the identity, so another process of the
+same user has a moment to replace the file. The refusal and exit code stay the
+same. A sentence after the refusal names a folder that stays and never says that
+it can be deleted. Any other end of the admission program, and
+everything after admission or on a continued removal, keeps the folder.
+After a native managed removal handoff, AIRK starts
 the retained CLI to
 remove agent hooks from outside the installation and does not wait for it.
 If that launch fails, the pending response includes `hooks.skipped`. For Inno,
 the uninstaller owns hook removal after native completion. Native receipt
 closure alone does not prove wrapper removal;
-the wrapper owns its separate completion observation. On Linux and macOS, airkctl waits for the native removal and confirms its exact successful receipt. It writes and flushes the result before calling private setup cleanup. The response names the request, runtime and receipt used for the operation. Their paths can be gone by the time airkctl returns after a successful purge. The purge message directs the user to cleanup notices. Cleanup can add a diagnostic to stderr and is allowed 30 seconds before airkctl returns the completed uninstall status. The cleanup process can finish separately if it needs more time.
+the wrapper owns its separate completion observation. On Linux and macOS, airkctl waits for the native removal and confirms its exact successful receipt. It writes and flushes the result before calling private setup cleanup with the durable original `operation-request.json`. The response names the request, runtime and receipt used for the operation. Their paths can be gone by the time airkctl returns after a successful purge. The purge message directs the user to cleanup notices. Cleanup can add a diagnostic to stderr and is allowed 30 seconds before airkctl returns the completed uninstall status. The cleanup process can finish separately if it needs more time.
 
 Help pilot projections are retained in the Rust-emitted
 [semantic cases](../../../../fixtures/split/ui_pilot/README.md). I2 preserves the
@@ -836,6 +883,12 @@ These commands differ, each for its own reason:
 
 - `service start` waits for a new instance, and `service restart` replaces one.
   The stop request of a restart names the old instance.
+- `service settings --login off` restarts AIRK once if the running instance
+  refuses with `login_startup_in_use`. The restart stops only that instance
+  and starts the program that passed the full check. The command then selects
+  the instance that the start reports, compares it with the same record, and
+  names it in every later request. A further replacement still ends the
+  command with `service_instance_changed`.
 - `open` asks once for the service's loopback HTTP address. The rest goes over
   HTTP, which `expected_instance` does not cover.
 - `session` outlives one instance.

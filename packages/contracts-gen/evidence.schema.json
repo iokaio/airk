@@ -419,7 +419,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "A selected folder gave no evidence. `cause` says why, only to the owner\nand only when the folder itself answered; a worker that failed has none.",
+          "description": "A selected folder gave no evidence. `cause` says why, only to the owner\nand only when the index state or its policy application was proved.",
           "properties": {
             "cause": {
               "anyOf": [
@@ -1573,6 +1573,9 @@
         "source_changed",
         "source_limit_exceeded",
         "source_file_in_use",
+        "ignore_control_git_reference",
+        "ignore_control_git_layout",
+        "ignore_control_git_unreadable",
         "protected_source_boundary",
         "storage_full",
         "storage_quota_reached",
@@ -4210,6 +4213,11 @@
         {
           "const": "not_indexed",
           "description": "Nothing of the folder was published yet.",
+          "type": "string"
+        },
+        {
+          "const": "policy_applying",
+          "description": "An owner's saved folder policy is still being applied.",
           "type": "string"
         }
       ]

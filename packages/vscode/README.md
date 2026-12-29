@@ -1,6 +1,6 @@
 # AIRK: Local Search for Coding Agents
 
-AIRK 1.10.3 indexes folders you approve and finds cited passages in code and documents. Indexing and search run on your computer, without a cloud service or API key.
+AIRK 1.10.4 indexes folders you approve and finds cited passages in code and documents. Indexing and search run on your computer, without a cloud service or API key.
 
 ## Set up AIRK
 
@@ -11,13 +11,19 @@ AIRK 1.10.3 indexes folders you approve and finds cited passages in code and doc
 
 Already have AIRK? The extension reuses a compatible installation. A stopped service offers **Start service** and a damaged installation offers **Review repair**. An earlier 1.10 installation can offer **Review upgrade**. Updating the extension alone leaves the installed service in place. A newer service offers **Update extension**. Setup never installs an older version over a newer one.
 
+If Setup finds a damaged settings database, use the [standalone installer](https://airk.ioka.io/#downloads) for your installed version or a newer one. The VS Code extension can’t approve starting with new settings. Review the folders the installer will keep, then approve the change if you want to proceed. Add your folders again in AIRK Management and choose **Check again** in VS Code.
+
 Choose **Not now** to leave Setup. **AIRK: Set Up or Repair AIRK** opens the review later. Set up the service in a local window. A remote window cannot run this setup for the local computer.
 
 To use AIRK without VS Code, choose a standalone installer or portable ZIP from the [AIRK downloads page](https://airk.ioka.io/index.html) or [GitHub Releases](https://github.com/iokaio/airk/releases). A portable copy keeps its own storage in the extracted folder. The extension connects to the managed service. [Use the portable ZIP](https://github.com/iokaio/airk/blob/main/installers/guide/installation.md#use-the-portable-zip)
 
 ## Install the VS Code extension from a VSIX
 
-For an offline installation, get the 1.10.3 VSIX for your platform. In VS Code, open **Extensions**, then **…** and **Install from VSIX…**, and choose the file. Continue with **Set up AIRK**.
+For an offline installation, get the 1.10.4 VSIX for your platform. In VS Code, open **Extensions**, then **…** and **Install from VSIX…**, and choose the file. Continue with **Set up AIRK**.
+
+## Upgrade from an earlier AIRK 1.10 release
+
+If you use folder exclusions, leave the excluded folders in place while you update AIRK. After updating, run Refresh now and wait for it to finish before moving or renaming an excluded folder. If you already moved or renamed it, exclude its new path too. Until the first refresh, AIRK may index files at the new path and return them to agents.
 
 ## Upgrade from AIRK 1.9
 

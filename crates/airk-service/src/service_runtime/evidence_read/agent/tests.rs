@@ -170,3 +170,63 @@ fn a_refusal_has_one_text_and_no_context() {
             "retry_after_ms":250}})
     );
 }
+
+#[tokio::test]
+async fn an_agent_lookup_checks_a_save_on_both_sides_before_disclosing_the_result()
+-> anyhow::Result<()> {
+    use airk_catalog_control::catalog_admission::NativeCatalogAdmission;
+    use airk_core::{
+        catalog_management::{CatalogOperation, CatalogRequest},
+        identity::Incarnation,
+        index_catalog::{CatalogRevision, IndexId},
+        service::RequestKey,
+    };
+
+    for pending_before in [true, false] {
+        let namespace = Incarnation::from_bytes([71; 16]);
+        let service = Incarnation::from_bytes([72; 16]);
+        let gate = NativeCatalogAdmission::new(service, namespace, CatalogRevision::INITIAL, 1)?;
+        let start_save = || {
+            gate.close_request_admission(&CatalogRequest {
+                caller: service,
+                key: RequestKey {
+                    namespace,
+                    epoch: 1,
+                    nonce: Incarnation::from_bytes([73; 16]),
+                },
+                expected_catalog_revision: CatalogRevision::INITIAL,
+                operation: CatalogOperation::SetAgentAvailability {
+                    id: IndexId::from_identity(Incarnation::from_bytes([74; 16])),
+                    expected_revision: Some(CatalogRevision::INITIAL),
+                    enabled: false,
+                    exclusions: Vec::new(),
+                },
+            })
+            .unwrap();
+        };
+        if pending_before {
+            start_save();
+        }
+        let looked = std::cell::Cell::new(false);
+        let result = super::lookup_under_catalog(
+            || {
+                gate.begin_issue(namespace, CatalogRevision::INITIAL)
+                    .map(|_| ())
+                    .map_err(|error| super::from_selection(super::tools_call::setup_refusal(error)))
+            },
+            async {
+                looked.set(true);
+                if !pending_before {
+                    start_save();
+                }
+                Ok("scope resolved")
+            },
+        )
+        .await;
+        assert_eq!(looked.get(), !pending_before);
+        let error = result.expect_err("save must win over the lookup");
+        assert_eq!(error.code, "catalog_admission_pending");
+        assert!(error.retryable && error.details.is_none());
+    }
+    Ok(())
+}

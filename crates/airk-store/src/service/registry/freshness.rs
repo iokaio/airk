@@ -20,6 +20,18 @@ const RECONCILES: &str =
     "(j.kind IN('index','reconcile','rebuild') OR (j.kind='repair' AND s.job IS NOT NULL))";
 
 impl ServiceRegistry {
+    /// Take the ordinary source sample without waiting for SQLite locks.
+    /// Used during activation, where unavailable metadata must not refuse a read.
+    pub fn try_source_freshness(
+        &self,
+        project: ProjectBinding,
+        now_ms: u64,
+        reading: Option<WatchReading>,
+    ) -> Result<SourceObservation> {
+        let _busy = super::scope::busy_scope(Some(super::scope::scope_now()), None);
+        self.source_freshness(project, now_ms, reading)
+    }
+
     /// One folder's jobs, requests and watcher, for the kernel to set against
     /// its stored reconciliation. The supervisor forwards this content-free
     /// sample through fenced worker control; retrieval never opens the service

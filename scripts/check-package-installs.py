@@ -17,6 +17,7 @@ Nothing else may install, repair or remove AIRK on that account during the run:
 """
 import argparse
 import contextlib
+import ctypes
 import hashlib
 import importlib.util
 import json
@@ -52,6 +53,7 @@ def load(name, filename):
 
 
 standalone = load("package_install_names", "standalone-installer-contract.py")
+processes = load("package_install_processes", "owned-runtime-processes.py")
 
 
 class Failed(Exception):
@@ -537,6 +539,115 @@ def service_processes(image):
     return [path_key(line.strip()) for line in running].count(path_key(image))
 
 
+def windows_children(parent):
+    """The IDs of all processes that name this ID as their parent. An older process can have had the same ID."""
+    from ctypes import wintypes as w
+
+    class Entry(ctypes.Structure):  # PROCESSENTRY32W
+        _fields_ = [("size", w.DWORD), ("usage", w.DWORD), ("pid", w.DWORD), ("heap", ctypes.c_size_t),
+                    ("module", w.DWORD), ("threads", w.DWORD), ("parent", w.DWORD), ("priority", w.LONG),
+                    ("flags", w.DWORD), ("image", w.WCHAR * 260)]
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateToolhelp32Snapshot.argtypes, kernel.CreateToolhelp32Snapshot.restype = [w.DWORD, w.DWORD], w.HANDLE
+    kernel.CloseHandle.argtypes = [w.HANDLE]
+    for step in (kernel.Process32FirstW, kernel.Process32NextW):
+        step.argtypes, step.restype = [w.HANDLE, ctypes.POINTER(Entry)], w.BOOL
+    listing = kernel.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
+    if listing == w.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        entry, children = Entry(size=ctypes.sizeof(Entry)), []
+        more = kernel.Process32FirstW(listing, ctypes.byref(entry))
+        while more:
+            if entry.parent == parent:
+                children.append(entry.pid)
+            more = kernel.Process32NextW(listing, ctypes.byref(entry))
+        if ctypes.get_last_error() != 18:  # ERROR_NO_MORE_FILES: only then the listing is complete.
+            raise ctypes.WinError(ctypes.get_last_error())
+        return children
+    finally:
+        kernel.CloseHandle(listing)
+
+
+class Uninstaller:
+    """The Windows uninstaller that this run's removal command started, until all its work is done.
+
+    Inno runs a copy of itself, `_unins.tmp`. The started process ends when the program files are gone, but the
+    copy then still cleans up AIRK's setup files under the setup lock and waits for that. No file says when it is
+    finished; only the end of the copy does. While a process is held open, Windows gives its ID to no other. Before
+    that an ID proves nothing, so each opened process must show what it is.
+    """
+
+    def __init__(self, program, reply):
+        self.started = self.copy = None
+        try:
+            with self.evidence():
+                reply = json.loads(reply)
+                require(reply["started"] is True and (reply["kind"], reply["delete_indexes"]) == ("uninstall", "purge"),
+                        f"the command did not start this removal: {reply}")
+                pid = reply["process_id"]
+                # ctypes would cut a larger number down to the ID of another process.
+                require(type(pid) is int and 0 < pid < 1 << 32, f"the command named no process ID: {reply}")
+                self.windows = processes._backend()
+                self.started = self.windows.open(pid)
+                self.facts = self.started.observation()
+                image = Path(self.facts["path"])
+                require(path_key(image.parent) == path_key(program) and re.fullmatch(r"unins[0-9]{3}\.exe", image.name)
+                        and self.facts["user"] == self.windows.user, f"another program has its process ID: {self.facts}")
+        except BaseException:
+            self.close()
+            raise
+
+    @staticmethod
+    @contextlib.contextmanager
+    def evidence():
+        """Without proof of these processes, the uninstaller may still be at work."""
+        try:
+            yield
+        except (Failed, OSError, RuntimeError, KeyError, TypeError, ValueError) as error:
+            raise CustodyLost(f"The uninstaller could not be followed: {type(error).__name__}: {error}") from None
+
+    def ended(self):
+        """Whether the copy has ended. The copy is found while the process that started it is still known."""
+        with self.evidence():
+            if self.copy is None:
+                over = self.started.gone()
+                self.find_copy()
+                require(self.copy or not over, "it ended before its copy was seen")
+            return self.copy is not None and self.copy.gone()
+
+    def find_copy(self):
+        """Hold the one process that the started process created."""
+        with contextlib.ExitStack() as opened:
+            created = []
+            for pid in windows_children(self.started.pid):
+                try:
+                    process = self.windows.open(pid)
+                    opened.callback(lambda process=process: process is self.copy or process.close())
+                    facts = process.observation()
+                except OSError as error:
+                    raise Failed(f"process {pid} names it as its parent, but cannot be read, so it can be"
+                                 f" a child of an older process with the same ID: {error}") from None
+                # Such an older process ended before this one started, so its children are older too.
+                if int(facts["start"]) >= int(self.facts["start"]):
+                    created.append((process, facts))
+            if not created:
+                return
+            require(len(created) == 1, f"it started more than one process: {[facts for _, facts in created]}")
+            (process, facts), = created
+            # The ID may have passed to another process before it was opened. Now it cannot.
+            require(process.pid in windows_children(self.started.pid), f"its child ended before it was held: {facts}")
+            require(Path(facts["path"]).name == "_unins.tmp" and facts["user"] == self.windows.user,
+                    f"it started another program: {facts}")
+            self.copy = process
+
+    def close(self):
+        with contextlib.ExitStack() as opened:  # The second is closed also when the first fails.
+            for process in (self.started, self.copy):
+                if process is not None:
+                    opened.callback(process.close)
+
+
 def client(command, *arguments, accepted=(0,), timeout=180, option=("--json",)):
     """Run a public command that prints JSON. Returns its data, or the whole document when it refused."""
     ran = subprocess.run([*map(str, command), *map(str, arguments), *option], stdin=subprocess.DEVNULL,
@@ -745,11 +856,15 @@ class Machine:
         require(self.custody.operation is None, "A setup of this run is unfinished")
         if seen is None:
             return
-        subprocess.run([str(seen["cli"]), "service", "uninstall", "--yes", "--purge-indexes"],
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True, timeout=SETUP_SECONDS)
-        # On Windows the client must exit before Setup can remove it.
-        wait_until(lambda: not os.path.lexists(self.custody.base / "current.json") and not seen["cli"].exists()
-                   and self.custody.settled(), "The uninstall did not finish")
+        removal = subprocess.run([str(seen["cli"]), "service", "uninstall", "--yes", "--purge-indexes"],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE if WINDOWS else subprocess.DEVNULL,
+                                 check=True, timeout=SETUP_SECONDS)
+        # On Windows the client must exit before Setup can remove it, and the uninstaller works on after the removal.
+        with (contextlib.closing(Uninstaller(seen["locations"]["program"], removal.stdout)) if WINDOWS
+              else contextlib.nullcontext()) as uninstaller:
+            wait_until(lambda: (uninstaller is None or uninstaller.ended())
+                       and not os.path.lexists(self.custody.base / "current.json") and not seen["cli"].exists()
+                       and self.custody.settled(), "The uninstall did not finish")
         self.custody.owned = None
         offer = self.standalone.review()
         require(offer["action"] == "install" and offer["installed"] is None, f"The uninstall left an installation: {offer}")
@@ -1200,6 +1315,23 @@ def require_usage_only(before, after):
     require(not other, f"The predecessor's read changed more than its usage ledger: {other}")
 
 
+def same_replacement_offer(reviewed, current, folders):
+    """Every Windows review runs in two new folders and names them in the last line of its summary.
+    Their two IDs must both be new. Everything else of the offer must be unchanged."""
+    if current == reviewed:
+        return True
+    if not WINDOWS or not all(isinstance(offer.get("summary"), str) for offer in (reviewed, current)):
+        return False
+    details = re.compile(
+        re.escape(f"\r\nSummary only. Full details: {folders['LOCALAPPDATA']}\\airk-setup-recovery-")
+        + r"([0-9a-f]{32})\\airk-setup-([0-9a-f]{32})\\plan\.json\r\n\Z")
+    before, after = (details.search(offer["summary"]) for offer in (reviewed, current))
+    return (before is not None and after is not None
+            and before[1] != after[1] and before[2] != after[2]
+            and reviewed["summary"][:before.start()] == current["summary"][:after.start()]
+            and {**current, "summary": reviewed["summary"]} == reviewed)
+
+
 @with_earlier
 def failed_replacement(machine):
     """A replacement that stops before it takes over leaves 1.9.201 working. The upgrade can be made later."""
@@ -1239,7 +1371,8 @@ def failed_replacement(machine):
     retry_data = tree_state(old_data)
     census("after-predecessor-read", retry_data)
     require_usage_only(before_data, retry_data)
-    require(machine.standalone.review() == offer, "The original replacement is no longer offered")
+    require(same_replacement_offer(offer, machine.standalone.review(), machine.custody.folders),
+            "The original replacement is no longer offered")
     census("after-second-preview", tree_state(old_data), retry_data)
     machine.approve(machine.standalone, "replace", replacement=offer["locations"])
     census("after-approved-replacement", tree_state(old_data), retry_data)

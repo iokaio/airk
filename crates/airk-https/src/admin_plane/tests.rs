@@ -1978,6 +1978,7 @@ async fn r04_actual_setup_apply_and_receipt_preserve_data_but_not_session_identi
                 draft: draft.clone(),
                 request_digest,
                 likely_omitted: None,
+                untracked_folders: Vec::new(),
             }),
             Some(ControlResponse::Failure { code: code.into() }),
         ]);
@@ -2008,7 +2009,7 @@ async fn r04_actual_setup_apply_and_receipt_preserve_data_but_not_session_identi
             refused,
             json!({
                 "schema": "airk-admin/1", "ok": false,
-                "error": {"code": code, "class": "refused", "retryable": false,
+                "error": {"code": code, "class": "refused", "retryable": code == "catalog_revision_changed",
                     "native": {"status": "failure", "code": code}}
             })
         );
@@ -2021,6 +2022,7 @@ async fn r04_actual_setup_apply_and_receipt_preserve_data_but_not_session_identi
             draft,
             request_digest,
             likely_omitted: None,
+            untracked_folders: Vec::new(),
         }),
         Some(ControlResponse::CatalogIndexSetupMeasured {
             request_digest,
@@ -2206,6 +2208,7 @@ async fn a_reviewed_move_reaches_the_service_with_the_index_that_it_keeps() {
             draft,
             request_digest,
             likely_omitted: None,
+            untracked_folders: Vec::new(),
         }),
         Some(ControlResponse::Failure {
             code: "index_move_busy".into(),

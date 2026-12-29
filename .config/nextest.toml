@@ -30,6 +30,15 @@ priority = 100
 test-group = "storage-heavy"
 threads-required = 2
 
+# Each document read in this test has the product's real five-second deadline.
+# Beside other tests on the two-CPU Linux gate, and under a controlled CPU load,
+# one read ran short of time and returned no row. Run the test alone there.
+[[profile.ci.overrides]]
+platform = 'cfg(target_os = "linux")'
+filter = 'binary_id(=airk-kernel::read_document) & test(=a_workbook_whose_facts_fill_the_limit_keeps_its_cells_and_discloses_lost_visibility)'
+test-group = "storage-heavy"
+threads-required = "num-test-threads"
+
 [[profile.ci.overrides]]
 filter = 'package(airk-kernel) | package(airk-store) | package(airk-retrieval)'
 test-group = "storage-heavy"
@@ -98,3 +107,15 @@ threads-required = 2
 platform = 'cfg(target_os = "windows")'
 filter = 'package(airk-cli) & kind(test)'
 test-group = "windows-cli-fixtures"
+
+# The Mac Setup journeys start real programs from private folders and delete
+# those folders while the programs run. Setup reviews every process of the
+# account, so one journey can refuse a program of another. The owner approved
+# running them one at a time on 28 December 2026. The ci profile inherits this.
+[test-groups.mac-setup-journeys]
+max-threads = 1
+
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "macos")'
+filter = 'package(airk-service) & test(/^setup_role::(mac_settings_journey|unix_removal_journey)::/)'
+test-group = "mac-setup-journeys"

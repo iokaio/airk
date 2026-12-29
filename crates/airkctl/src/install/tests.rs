@@ -62,7 +62,7 @@ fn case(group: &str, name: &str) -> Value {
 
 /// Write an owner-private file; its folder was created owner-only (the
 /// temporary folder may grant other accounts access, which the reader refuses).
-fn private(path: &Path, bytes: &[u8]) {
+pub(crate) fn private(path: &Path, bytes: &[u8]) {
     std::fs::write(path, bytes).unwrap();
     #[cfg(unix)]
     {
@@ -186,13 +186,211 @@ pub(crate) fn portable_registration_fixture() -> Fixture {
     fixture
 }
 
+/// An installation whose finished setup is on record, with every program file
+/// in place. `service` is the program that a removal starts.
+pub(crate) fn finished_fixture(service: &[u8]) -> Fixture {
+    finished_fixture_with(service, &[])
+}
+
+/// As [`finished_fixture`], with more program files. Names use `/`.
+pub(crate) fn finished_fixture_with(service: &[u8], more: &[(&str, &[u8])]) -> Fixture {
+    use airk_core::install_record::{
+        SetupReceipt,
+        inno_handoff::{HANDOFF_FILE, HANDOFF_SCHEMA, InnoHandoff, ORIGINAL_OPERATION},
+        setup_recovery::active::{ActiveSetup, Target},
+    };
+    use airk_process::directory::OpenedDirectory;
+
+    let signing = if cfg!(windows) {
+        windows_signing()
+    } else {
+        json!({"platform":"linux","signed":false,"integrity":"record-sha256"})
+    };
+    let fixture = fixture(signing);
+    let program = &fixture.program;
+    let record_path = program.join("install-record.json");
+    let mut record: InstallRecord =
+        serde_json::from_slice(&std::fs::read(&record_path).unwrap()).unwrap();
+    // The fixture's setup and its receipt name one operation.
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/split/i4/setup_active_2.json"
+    ))
+    .unwrap();
+    let row = |group: &str, key: &str, name: &str| {
+        cases[group]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row[key] == name && row["expect"] == "ok")
+            .unwrap()
+            .clone()
+    };
+    let text = row("decode_cases", "name", "settled")["text"].clone();
+    let mut active: Value = serde_json::from_str(text.as_str().unwrap()).unwrap();
+    record.installed_by = serde_json::from_value(
+        active["target"]["publication"]["candidate"]["record"]["installed_by"].clone(),
+    )
+    .unwrap();
+
+    let airk = program.join(&record.executables.airk.path);
+    private(&airk, service);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&airk, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    record.executables.airk.sha256 = hex(service).parse().unwrap();
+    record.executables.airk.bytes = service.len() as u64;
+    private(&program.join("THIRD-PARTY-NOTICES"), b"notices");
+    for (relative, bytes) in more {
+        let mut file = program.clone();
+        for part in relative.split('/') {
+            if !file.exists() {
+                airk_ipc::endpoint::prepare_root(&file).unwrap();
+            }
+            file.push(part);
+        }
+        private(&file, bytes);
+    }
+    let listed = |relative: &str| {
+        let bytes = std::fs::read(program.join(relative)).unwrap();
+        json!({"sha256": hex(&bytes), "bytes": bytes.len()})
+    };
+    let executables = &record.executables;
+    let mut files = serde_json::Map::new();
+    for relative in [
+        executables.airk.path.as_str(),
+        executables.airkctl.path.as_str(),
+        "THIRD-PARTY-NOTICES",
+    ]
+    .into_iter()
+    .chain(more.iter().map(|(relative, _)| *relative))
+    {
+        files.insert(relative.into(), listed(relative));
+    }
+    let inventory = serde_json::to_vec(&json!({
+        "schema": "airk-service-payload/1", "version": record.version, "channel": record.channel,
+        "target": record.target, "files": files, "admin_assets": record.admin_assets,
+        "signing": record.signing,
+        "executables": {"airkctl": executables.airkctl.path, "airk": executables.airk.path},
+    }))
+    .unwrap();
+    private(&program.join("payload-inventory.json"), &inventory);
+
+    let record_bytes = canonical(&record);
+    private(&record_path, &record_bytes);
+    let mut pointer = InstallPointer::decode(&std::fs::read(&fixture.pointer).unwrap()).unwrap();
+    pointer.record_sha256 = hex(&record_bytes).parse().unwrap();
+    private(&fixture.pointer, &canonical(&pointer));
+
+    if cfg!(windows) {
+        let part = |name: &str, bytes: &[u8]| {
+            private(&program.join(name), bytes);
+            json!({"path": name, "sha256": hex(bytes), "bytes": bytes.len()})
+        };
+        let handoff: InnoHandoff = serde_json::from_value(json!({
+            "schema": HANDOFF_SCHEMA, "install_id": record.install_id,
+            "operation_id": record.installed_by.operation_id, "version": record.version,
+            "capability": ORIGINAL_OPERATION,
+            "uninstaller": part("unins000.exe", b"inert uninstaller"),
+            "data": part("unins000.dat", b"finalized script data"),
+        }))
+        .unwrap();
+        private(&program.join(HANDOFF_FILE), &canonical(&handoff));
+    }
+
+    // Each identity in the case is replaced by one of this platform.
+    let authority = fixture.pointer.parent().unwrap();
+    let identity =
+        serde_json::to_value(root_identity(&OpenedDirectory::open(authority).unwrap())).unwrap();
+    native_identities(&mut active, &identity);
+    active["operation"]["locations"] = json!(record.locations);
+    active["operation"]["payload_inventory_sha256"] = json!(hex(&inventory));
+    let operation = serde_json::from_value::<airk_core::install_record::SetupOperation>(
+        active["operation"].clone(),
+    )
+    .unwrap();
+    let operation_sha256 = hex(&canonical(&operation));
+    active["operation_sha256"] = json!(operation_sha256);
+    let publication = &mut active["target"]["publication"];
+    publication["operation_sha256"] = json!(operation_sha256);
+    publication["payload_inventory_sha256"] = json!(hex(&inventory));
+    for image in ["prior", "candidate"] {
+        publication[image] = json!({"pointer": pointer, "record": record});
+    }
+    let active: ActiveSetup = serde_json::from_value(active).unwrap();
+    active.validate().unwrap();
+    assert!(matches!(active.target, Target::Place { .. }));
+    private(&authority.join("active-setup.json"), &canonical(&active));
+
+    let text = row("settlements", "active", "settled")["receipt"].clone();
+    let mut receipt: SetupReceipt = serde_json::from_str(text.as_str().unwrap()).unwrap();
+    receipt.operation_sha256 = active.operation_sha256;
+    let state = PathBuf::from(&record.locations.state);
+    airk_ipc::endpoint::prepare_root(&state).unwrap();
+    airk_ipc::endpoint::prepare_root(&state.join("setup")).unwrap();
+    private(
+        &state
+            .join("setup")
+            .join(format!("{}.json", receipt.operation_id)),
+        &canonical(&receipt),
+    );
+    fixture
+}
+
+fn root_identity(
+    folder: &airk_process::directory::OpenedDirectory,
+) -> airk_core::install_record::setup_recovery::RootIdentity {
+    use airk_core::install_record::setup_recovery::RootIdentity;
+    use airk_process::directory::ObjectIdentity;
+    match folder.identity().unwrap() {
+        ObjectIdentity::Unix { device, inode } => RootIdentity::Unix { device, inode },
+        ObjectIdentity::Windows {
+            volume_serial,
+            file_id,
+        } => RootIdentity::Windows {
+            volume_serial,
+            file_id: file_id.iter().map(|byte| format!("{byte:02x}")).collect(),
+        },
+    }
+}
+
+/// Give the case's folders identities of this platform. The authority gets its
+/// real one, and the others stay distinct from it and from each other.
+fn native_identities(value: &mut Value, authority: &Value) {
+    if let Some(id) = value.get("file_id").and_then(Value::as_str) {
+        let id = u64::from_str_radix(id, 16).unwrap();
+        *value = if id == 0xff {
+            authority.clone()
+        } else if cfg!(windows) {
+            let mut other = authority.clone();
+            other["file_id"] = json!(format!("{id:032x}"));
+            other
+        } else {
+            let mut other = authority.clone();
+            other["inode"] = json!(authority["inode"].as_u64().unwrap().wrapping_add(id));
+            other
+        };
+        return;
+    }
+    match value {
+        Value::Array(rows) => rows
+            .iter_mut()
+            .for_each(|row| native_identities(row, authority)),
+        Value::Object(map) => map
+            .values_mut()
+            .for_each(|row| native_identities(row, authority)),
+        _ => {}
+    }
+}
+
 /// Save the historical removal operation with identities from the private fixture.
 pub(crate) fn write_portable_removal_journal(fixture: &Fixture, applied: bool) -> PathBuf {
     use airk_core::install_record::setup_recovery::{
-        RootIdentity, RootObservation,
+        RootObservation,
         active::{ActiveSetup, Stage, Target},
     };
-    use airk_process::directory::{ObjectIdentity, OpenedDirectory};
+    use airk_process::directory::OpenedDirectory;
 
     let cases: Value = serde_json::from_str(include_str!(
         "../../../../fixtures/split/i4/setup_active_2.json"
@@ -212,16 +410,7 @@ pub(crate) fn write_portable_removal_journal(fixture: &Fixture, applied: bool) -
     active.operation.locations = installation.record.locations.clone();
     active.operation_sha256 = hex(&canonical(&active.operation)).parse().unwrap();
 
-    let identity = |path: &Path| match OpenedDirectory::open(path).unwrap().identity().unwrap() {
-        ObjectIdentity::Unix { device, inode } => RootIdentity::Unix { device, inode },
-        ObjectIdentity::Windows {
-            volume_serial,
-            file_id,
-        } => RootIdentity::Windows {
-            volume_serial,
-            file_id: file_id.iter().map(|byte| format!("{byte:02x}")).collect(),
-        },
-    };
+    let identity = |path: &Path| root_identity(&OpenedDirectory::open(path).unwrap());
     active.authority_root = identity(fixture.pointer.parent().unwrap());
     let locations = &active.operation.locations;
     for (binding, path) in [

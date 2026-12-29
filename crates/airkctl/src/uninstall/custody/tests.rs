@@ -117,6 +117,81 @@ fn changed_dat_or_duplicate_uninstaller_refuses_before_signature_or_launch() {
     );
 }
 
+/// The file on disk is intact, so another look at it would find no error.
+#[test]
+fn a_digest_that_cannot_be_read_keeps_the_error_of_that_read() {
+    struct Broken(File);
+    impl Read for Broken {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            match self.0.read(buffer)? {
+                0 => Err(std::io::Error::from_raw_os_error(5)),
+                read => Ok(read),
+            }
+        }
+    }
+    let f = fixture();
+    let data = f.program.join("unins000.dat");
+    let refusal = read_digest(&data, Broken).unwrap_err();
+    let cause = refusal.unread.as_ref().unwrap().to_string();
+    assert_eq!(refusal.message, cause);
+    let refusal = InnoRefusal::of(&data, refusal);
+    assert_eq!(
+        uninstaller_refused(&f.verified, refusal).message,
+        format!(
+            "{NOTHING_REMOVED} AIRK could not read this program file: {} ({cause}). Close any program using the file and check that you can read it. Then try removing AIRK again.",
+            data.display()
+        )
+    );
+    // A continued removal shows the line that it always showed.
+    let refusal = InnoRefusal::of(&data, read_digest(&data, Broken).unwrap_err());
+    assert_eq!(ErrorLine::from(refusal).message, cause);
+    assert_eq!(file_digest(&data).unwrap(), f.handoff.data.sha256);
+
+    // These files can be read, or there is nothing to read.
+    std::fs::hard_link(&data, f.program.join("second")).unwrap();
+    for path in [&data, &f.program, &f.program.join("absent")] {
+        let refusal = read_digest(path, |file| file).unwrap_err();
+        assert!(refusal.unread.is_none(), "{refusal:?}");
+        assert!(refusal.message.contains(&path.display().to_string()));
+    }
+}
+
+/// A missing file, a second name, a folder or other content in place of an
+/// uninstaller file needs the repair, whatever the system says about it.
+#[test]
+fn a_damaged_uninstaller_file_is_not_an_unreadable_one() {
+    type Damage = fn(&Path);
+    let missing: Damage = |path| std::fs::remove_file(path).unwrap();
+    let second: Damage = |path| std::fs::hard_link(path, path.with_extension("copy")).unwrap();
+    let folder: Damage = |path| {
+        std::fs::remove_file(path).unwrap();
+        std::fs::create_dir(path).unwrap();
+    };
+    let changed: Damage = |path| std::fs::write(path, b"other").unwrap();
+    for name in [HANDOFF_FILE, "unins000.exe", "unins000.dat"] {
+        for (case, damage) in [
+            ("missing", missing),
+            ("second name", second),
+            ("folder", folder),
+            ("changed", changed),
+        ] {
+            // Windows does not check the handoff for a second name.
+            if (name, case) == (HANDOFF_FILE, "second name") {
+                continue;
+            }
+            let f = fixture();
+            damage(&f.program.join(name));
+            let refusal = inno(&f.program, &image(&f), |_, _| Ok(())).err().unwrap();
+            assert!(
+                matches!(refusal, InnoRefusal::Unverified(_)),
+                "{name} {case}: {refusal:?}"
+            );
+            let text = uninstaller_refused(&f.verified, refusal).message;
+            assert!(text.contains("Repair AIRK first"), "{name} {case}: {text}");
+        }
+    }
+}
+
 #[test]
 fn missing_legacy_receipt_or_foreign_i4_operation_refuses_handoff() {
     let f = fixture();
@@ -183,10 +258,10 @@ fn retain_fixture(f: &Fixture, files: serde_json::Map<String, serde_json::Value>
         .canonicalize()
         .unwrap()
         .join("private-recovery");
-    airk_ipc::endpoint::prepare_root(&folder).unwrap();
+    let mut own = OwnFolder::create(folder.parent().unwrap(), "private-recovery").unwrap();
     let recovery = retain(
         &f.program,
-        &folder,
+        &mut own,
         &f.verified,
         &raw,
         &inventory,

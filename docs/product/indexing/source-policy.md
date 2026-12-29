@@ -2,14 +2,15 @@
 
 In AIRK 1.10, open **Folders**, select the folder and choose **Review exclusions**. To review an exclusion in a terminal, use `airk folder edit <folder> --exclude <path>`. Pass the exact path to a file or directory in that folder. End a directory path with `/` to exclude that directory and everything below it. Apply only the reviewed change. [Folder edit](../../cli-reference.md#airk-folder-edit)
 
-An exclusion takes precedence over includes and ignore negation. If restricted ignore rules cannot be read safely, AIRK reports the affected coverage gap or refuses the source. Git worktree or commondir references at the selected root can block indexing with exclusions. Review read scope and omissions in Admin. Excluding a path does not erase original files or guarantee secure erasure of earlier copies. [Source scope contract](../../../crates/airk-ingest/src/source_scope/CONTRACT.md)
+An exclusion takes precedence over includes and ignore negation. If restricted ignore rules cannot be read safely, AIRK reports the affected coverage gap or refuses the source. You can select a linked Git worktree or submodule as a source. With exclusions, AIRK skips nested linked checkouts inside a larger source. Add each one separately. Review read scope and omissions in Admin. Excluding a path does not erase original files or guarantee secure erasure of earlier copies. [Source scope contract](../../../crates/airk-ingest/src/source_scope/CONTRACT.md)
 
-An exclusion follows the path you selected. If you rename or move a folder
-or file, exclude its new path to keep it out. When AIRK confirms that an
-excluded path is gone, Admin and `airk index status` show a note. If it has
-moved, its files may now be indexed. Open **Exclusions** to exclude the new
-path or remove the old exclusion. If the old path returns, the saved
-exclusion applies again.
+If you exclude an individual folder, AIRK can follow it when you rename it or move it within the same source folder. The original path stays excluded too. A copy is a new folder. Exclusions for individual files and exclusions based on size still follow paths, as do group rules.
+
+After updating, run Refresh now and wait for it to finish before moving or renaming an excluded folder. If you already moved or renamed it, exclude its new path too. See [the first refresh after an upgrade](../../releases/known-issues.md#moving-an-excluded-folder-before-the-first-refresh).
+
+**Folders**, **Exclusions** and `airk index status` show missing paths and
+tracked moves. The original path stays excluded. If AIRK says it can’t track a
+folder, exclude its new path after a move or rename.
 
 ## Earlier source policy
 

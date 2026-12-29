@@ -365,7 +365,7 @@ fn both_measurements_count_the_same_files_under_the_same_folders() -> Result<()>
         extracted_bytes: 1,
     };
     let none = SourceRules::default();
-    let names = folder.kernel.source_sizes(limits(), tight, none)?;
+    let names = folder.kernel.source_sizes(limits(), tight, none.clone())?;
     let (names, _) = names.context("measured completely")?;
     let (text, _) = folder.kernel.extracted_sizes(limits(), none)?;
     let sizes = |tree: &FolderTree| -> Vec<(String, String, u64, u64)> {
@@ -465,6 +465,7 @@ fn a_reviewed_change_of_the_exclusions_is_measured_like_the_next_scan() -> Resul
         let check = crate::setup_preview::size_check_with(
             &registration,
             policy,
+            Default::default(),
             std::time::Duration::from_secs(120),
             &|| false,
         );
@@ -493,6 +494,7 @@ fn a_reviewed_change_of_the_exclusions_is_measured_like_the_next_scan() -> Resul
     let check = crate::setup_preview::size_check_with(
         &missing,
         &folder.policy(DenyReason::Trim, "runs")?,
+        Default::default(),
         std::time::Duration::from_secs(120),
         &|| false,
     );
@@ -636,5 +638,251 @@ fn a_rule_that_is_on_or_that_the_user_turned_off_is_not_turned_on() -> Result<()
     assert!(!found.generated_files, "the user turned it off");
     let paths = found.folders.iter().map(|folder| &*folder.path);
     assert_eq!(paths.collect::<Vec<_>>(), ["out"]);
+    Ok(())
+}
+
+#[test]
+fn refresh_after_applying_an_exclusion_preserves_git_checkout_sources() -> Result<()> {
+    use crate::RefreshRequest;
+    use std::path::Path;
+
+    use airk_core::{
+        identity::Incarnation,
+        index_catalog::{CatalogRevision, DenyId, PathScope},
+        service::ProjectRegistration,
+        source_policy::{DenyReason, DenyRule},
+    };
+    use std::fs;
+
+    let owner = tempfile::tempdir()?;
+    let base = owner.path().canonicalize()?;
+    let git = |directory: &Path, args: &[&str]| -> Result<()> {
+        let output = std::process::Command::new("git")
+            .current_dir(directory)
+            .env("GIT_CONFIG_GLOBAL", base.join("fixture.gitconfig"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_COUNT", "0")
+            .env_remove("GIT_CONFIG_PARAMETERS")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .args([
+                "-c",
+                "user.name=AIRK fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "protocol.file.allow=always",
+            ])
+            .args(args)
+            .output()?;
+        anyhow::ensure!(
+            output.status.success(),
+            "fixture Git command failed: {:?}: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(())
+    };
+    git(&base, &["init", "-q", "origin"])?;
+    let origin = base.join("origin");
+    let origin_text = origin.to_str().context("Git fixture path")?;
+    let origin_url = origin_text
+        .strip_prefix(r"\\?\")
+        .unwrap_or(origin_text)
+        .replace('\\', "/");
+    git(&origin, &["commit", "-q", "--allow-empty", "-m", "Fixture"])?;
+    git(&base, &["clone", "--bare", "origin", "bare.git"])?;
+    let bare = base.join("bare.git");
+    git(&bare, &["worktree", "add", "--detach", "../next-to-bare"])?;
+    git(&bare, &["worktree", "add", "--detach", "main"])?;
+    git(&bare, &["worktree", "add", "--detach", "automatic"])?;
+    git(
+        &bare,
+        &["worktree", "add", "--detach", "../worktree-config"],
+    )?;
+    git(&bare, &["config", "extensions.worktreeConfig", "true"])?;
+    git(
+        &base.join("worktree-config"),
+        &["config", "--worktree", "fixture.setting", "true"],
+    )?;
+    git(&origin, &["worktree", "add", "--detach", ".git/wt/a"])?;
+    git(&origin, &["worktree", "add", "--detach", ".worktrees/a"])?;
+    git(
+        &origin,
+        &["worktree", "add", "--detach", ".claude/worktrees/a"],
+    )?;
+    git(&origin, &["worktree", "add", "--detach", "../linked"])?;
+
+    fs::create_dir(base.join("hub"))?;
+    let hub = base.join("hub");
+    git(&hub, &["clone", "--bare", "../origin", ".bare"])?;
+    fs::write(hub.join(".git"), "gitdir: ./.bare\n")?;
+    git(&hub, &["worktree", "add", "--detach", "main"])?;
+    git(
+        &hub.join("main"),
+        &["submodule", "add", &origin_url, "module"],
+    )?;
+    fs::create_dir(base.join("custom"))?;
+    let custom = base.join("custom");
+    git(&custom, &["clone", "--bare", "../origin", "control"])?;
+    fs::write(custom.join(".git"), "gitdir: ./control\n")?;
+
+    git(&base, &["init", "-q", "container"])?;
+    let container = base.join("container");
+    git(&container, &["submodule", "add", &origin_url, "module"])?;
+    git(
+        &container.join("module"),
+        &["worktree", "add", "--detach", "../../module-checkout"],
+    )?;
+
+    let linked = base.join("linked");
+    git(&linked, &["submodule", "add", &origin_url, "module"])?;
+    git(
+        &linked.join("module"),
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            "../../linked-module-checkout",
+        ],
+    )?;
+    git(
+        &linked,
+        &["sparse-checkout", "set", "--no-cone", "/module/"],
+    )?;
+
+    fs::create_dir(bare.join("main").join("src"))?;
+    fs::write(bare.join(".airkignore"), b"by-airk.md\n")?;
+    fs::write(bare.join(".ignore"), b"by-ignore.md\n")?;
+    for (number, relative) in [
+        "bare.git/main",
+        "bare.git/main/src",
+        "bare.git/automatic",
+        "origin/.git/wt/a",
+        "next-to-bare",
+        "worktree-config",
+        "origin/.worktrees/a",
+        "origin/.claude/worktrees/a",
+        "hub",
+        "hub/main",
+        "hub/main/module",
+        "custom",
+        "container/module",
+        "module-checkout",
+        "linked/module",
+        "linked-module-checkout",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let root = base.join(relative).canonicalize()?;
+        let data = base.join(format!("data-{number}"));
+        fs::create_dir(&data)?;
+        fs::create_dir(root.join("blocked"))?;
+        fs::write(root.join("public.rs"), b"pub fn retained() {}\n")?;
+        let automatic = relative == "bare.git/automatic";
+        let private = format!(
+            "pub fn excluded() {{}}\n// {}\n",
+            "size ".repeat(if automatic { 512 } else { 1 })
+        );
+        fs::write(root.join("blocked/private.rs"), private)?;
+        let inherited_ignores = ["by-airk.md", "by-ignore.md"];
+        if relative.starts_with("bare.git/") {
+            for name in inherited_ignores {
+                fs::write(root.join(name), b"# This file should stay out\n")?;
+            }
+        }
+
+        let collection = format!("checkout-{number}");
+        let kernel = Kernel::open_service_collection(&root, Some(data.clone()), &collection)?;
+        kernel.configure_vectors(false)?;
+        kernel.index_service_sources()?;
+        let artifacts = kernel.store.plain_read()?.artifacts()?;
+        assert!(artifacts.contains_key("public.rs"), "{relative}");
+        assert!(artifacts.contains_key("blocked/private.rs"), "{relative}");
+        for name in inherited_ignores {
+            assert!(
+                !artifacts.contains_key(name),
+                "{relative}, before policy: {name}"
+            );
+        }
+
+        let mut policy = kernel.policy_without_exclusions()?;
+        policy.owner_binding = ProjectRegistration::new(
+            kernel.root_id(),
+            data.canonicalize()?
+                .to_str()
+                .context("fixture data root")?
+                .into(),
+            collection,
+        )?
+        .binding;
+        let size = if automatic {
+            kernel.configure_scan_limits(ScanLimits {
+                corpus_bytes: 512,
+                ..limits()
+            })?;
+            let error = kernel
+                .index_service_sources()
+                .expect_err("the fixture exceeds its size limit");
+            let code =
+                crate::diagnostics::indexing_failure_code(&error).context("no failure code")?;
+            let exceeded = exceeded_limit(&code).context("expected a size limit")?;
+            let adjustment = kernel.folders_over_size_limits(exceeded)?;
+            assert_eq!(adjustment.folders.len(), 1);
+            assert_eq!(adjustment.folders[0].path, "blocked");
+            Some(adjustment.folders[0].size)
+        } else {
+            None
+        };
+        policy.denies.push(DenyRule {
+            source_root_id: policy.roots[0].id,
+            kind: PathScope::Subtree,
+            path: "blocked".into(),
+            rule_id: DenyId::from_identity(Incarnation::from_bytes([23; 16])),
+            reason: if automatic {
+                DenyReason::Size
+            } else {
+                DenyReason::Trim
+            },
+            created_epoch: CatalogRevision::INITIAL,
+            size,
+        });
+        kernel.apply_source_policy(&policy, Incarnation::from_bytes([24; 16]))?;
+        assert!(
+            !kernel
+                .store
+                .plain_read()?
+                .artifacts()?
+                .contains_key("blocked/private.rs"),
+            "{relative}"
+        );
+
+        for explicit in [false, true] {
+            kernel.refresh_service_sources(RefreshRequest {
+                explicit,
+                ..Default::default()
+            })?;
+            let artifacts = kernel.store.plain_read()?.artifacts()?;
+            for name in inherited_ignores {
+                assert!(
+                    !artifacts.contains_key(name),
+                    "{relative}, explicit={explicit}: {name}"
+                );
+            }
+            assert!(
+                artifacts.contains_key("public.rs"),
+                "{relative}, explicit={explicit}"
+            );
+            assert!(
+                !artifacts.contains_key("blocked/private.rs"),
+                "{relative}, explicit={explicit}"
+            );
+        }
+    }
     Ok(())
 }

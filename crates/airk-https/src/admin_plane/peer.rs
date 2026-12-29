@@ -1,212 +1,150 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Same-account admission from the native loopback socket, backed by OS evidence.
 use airk_endpoint::admin_contract::PeerProof;
-use airk_ipc::tcp_peer;
+use airk_ipc::tcp_peer::{self, Refusal};
 #[cfg(test)]
 pub(super) use airk_ipc::tcp_peer::{
     OwnSocket, linux_peer_uid, macos_found_among, windows_owner_pid,
 };
-use std::{
-    net::SocketAddr,
-    sync::{Arc, OnceLock},
-    time::Duration,
-};
-use tokio::sync::watch;
+use std::{net::SocketAddr, time::Duration};
+use tokio::time::Instant;
 
 const PROOF_BUDGET: Duration = Duration::from_millis(500);
 
-/// The TCP 4-tuple of one accepted connection and its single proof attempt.
+/// HTTP only receives the final decision. No request, including one cancelled
+/// during dispatch, can initiate or replace a connection's observation.
 #[derive(Clone)]
 pub(crate) struct ConnectionPeer {
-    client: SocketAddr,
-    server: SocketAddr,
-    proof: Arc<OnceLock<watch::Receiver<Option<PeerProof>>>>,
+    loopback: bool,
+    proof: PeerProof,
 }
 
 impl ConnectionPeer {
-    /// The client is the remote end and the server is the listener's end.
-    pub(crate) fn new(client: SocketAddr, server: SocketAddr) -> Self {
+    pub(crate) async fn resolve(
+        client: SocketAddr,
+        server: SocketAddr,
+        refused: impl FnOnce(&'static str, u64),
+    ) -> Self {
+        let proof = observe(move || tcp_peer::verify(client, server), refused).await;
         Self {
-            client,
-            server,
-            proof: Arc::new(OnceLock::new()),
+            loopback: client.ip().is_loopback() && server.ip().is_loopback(),
+            proof,
         }
     }
 
-    /// A connection whose proof is already known (handler tests).
     #[cfg(test)]
     pub(crate) fn proven(proof: PeerProof) -> Self {
-        let unspecified = SocketAddr::from(([127, 0, 0, 1], 0));
-        let peer = Self::new(unspecified, unspecified);
-        let (_, proof) = watch::channel(Some(proof));
-        let _ = peer.proof.set(proof);
-        peer
+        Self {
+            loopback: true,
+            proof,
+        }
     }
 
     pub(crate) fn is_loopback(&self) -> bool {
-        self.client.ip().is_loopback() && self.server.ip().is_loopback()
+        self.loopback
     }
 
-    /// An unavailable observation refuses this accepted connection.
-    pub(crate) async fn proof(&self) -> PeerProof {
-        if !self.is_loopback() {
-            return PeerProof::Unavailable;
-        }
-        let (client, server) = (self.client, self.server);
-        self.observe(
-            move || tcp_peer::observe_account(client, server),
-            tcp_peer::SamePeer::recheck,
-        )
-        .await
+    pub(crate) fn proof(&self) -> PeerProof {
+        self.proof
     }
+}
 
-    async fn observe<T: Send + 'static>(
-        &self,
-        lookup: impl FnOnce() -> tcp_peer::Observation<T> + Send + 'static,
-        recheck: impl FnOnce(T) -> bool + Send + 'static,
-    ) -> PeerProof {
-        let mut proof = self
-            .proof
-            .get_or_init(|| {
-                let (publish, proof) = watch::channel(None);
-                let deadline = tokio::time::Instant::now() + PROOF_BUDGET;
-                // The connection owns this attempt. Cancelling one request
-                // cannot restart it or discard an unavailable observation.
-                tokio::spawn(async move {
-                    let lookup = tokio::task::spawn_blocking(move || match lookup() {
-                        tcp_peer::Observation::Same(peer) => {
-                            if recheck(peer) {
-                                PeerProof::SameUser
-                            } else {
-                                PeerProof::Unavailable
-                            }
-                        }
-                        tcp_peer::Observation::Foreign => PeerProof::OtherUser,
-                        tcp_peer::Observation::Unavailable => PeerProof::Unavailable,
-                    });
-                    let result = match tokio::time::timeout_at(deadline, lookup).await {
-                        Ok(Ok(result)) if tokio::time::Instant::now() <= deadline => result,
-                        _ => PeerProof::Unavailable,
-                    };
-                    publish.send_replace(Some(result));
-                });
-                proof
-            })
-            .clone();
-        let result = proof.wait_for(Option::is_some).await;
-        result
-            .ok()
-            .and_then(|value| *value)
-            .unwrap_or(PeerProof::Unavailable)
+async fn observe(
+    verify: impl FnOnce() -> Result<(), Refusal> + Send + 'static,
+    refused: impl FnOnce(&'static str, u64),
+) -> PeerProof {
+    // Include blocking-pool queue time. A late task has no channel back to
+    // the connection or the logger, even if the task eventually succeeds.
+    let start = Instant::now();
+    let deadline = start + PROOF_BUDGET;
+    let mut task = tokio::task::spawn_blocking(verify);
+    let result = tokio::time::timeout_at(deadline, &mut task).await;
+    let elapsed = start.elapsed();
+    let reject = |code, proof| {
+        refused(code, elapsed.min(PROOF_BUDGET).as_millis() as u64);
+        proof
+    };
+    if result.is_err() || elapsed > PROOF_BUDGET {
+        task.abort();
+        return reject("deadline", PeerProof::Unavailable);
+    }
+    let Ok(Ok(observation)) = result else {
+        return reject("task", PeerProof::Unavailable);
+    };
+    match observation {
+        Ok(()) => PeerProof::SameUser,
+        Err(Refusal::Foreign) => reject("foreign", PeerProof::OtherUser),
+        Err(Refusal::Unavailable) => reject("unavailable", PeerProof::Unavailable),
+        Err(Refusal::NoRow) => reject("no_row", PeerProof::Unavailable),
+        Err(Refusal::Ambiguous) => reject("ambiguous", PeerProof::Unavailable),
+        Err(Refusal::Unreadable) => reject("unreadable", PeerProof::Unavailable),
+        Err(Refusal::Malformed) => reject("malformed", PeerProof::Unavailable),
+        Err(Refusal::Changed) => reject("changed", PeerProof::Unavailable),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use tcp_peer::Observation;
-
-    fn connection() -> ConnectionPeer {
-        ConnectionPeer::new(
-            ([127, 0, 0, 1], 10001).into(),
-            ([127, 0, 0, 1], 10002).into(),
-        )
-    }
 
     #[tokio::test]
-    async fn an_unavailable_observation_never_adopts_a_later_same_account() {
-        let peer = connection();
-        let calls = Arc::new(AtomicUsize::new(0));
-        for _ in 0..2 {
-            let calls = calls.clone();
-            let proof = peer
-                .observe(
-                    move || {
-                        if calls.fetch_add(1, Ordering::Relaxed) == 0 {
-                            Observation::Unavailable
-                        } else {
-                            Observation::Same(())
-                        }
-                    },
-                    |()| true,
-                )
-                .await;
-            assert_eq!(proof, PeerProof::Unavailable);
+    async fn each_connection_retains_its_first_decision_and_reports_only_failure() {
+        let mut reports = Vec::new();
+        for (reason, code) in [
+            (Refusal::NoRow, "no_row"),
+            (Refusal::Ambiguous, "ambiguous"),
+            (Refusal::Unreadable, "unreadable"),
+            (Refusal::Malformed, "malformed"),
+            (Refusal::Changed, "changed"),
+            (Refusal::Unavailable, "unavailable"),
+            (Refusal::Foreign, "foreign"),
+        ] {
+            let proof = observe(move || Err(reason), |code, ms| reports.push((code, ms))).await;
+            let peer = ConnectionPeer::proven(proof);
+            let next = observe(|| Ok(()), |_, _| panic!("reported success")).await;
+            assert_eq!(next, PeerProof::SameUser);
+            let expected = if reason == Refusal::Foreign {
+                PeerProof::OtherUser
+            } else {
+                PeerProof::Unavailable
+            };
+            assert_eq!(peer.proof(), expected);
+            assert_eq!(peer.clone().proof(), expected);
+            assert!(matches!(reports.as_slice(), [(actual, 0..=500)] if *actual == code));
+            reports.clear();
         }
-        assert_eq!(calls.load(Ordering::Relaxed), 1);
     }
 
     #[tokio::test]
-    async fn a_same_account_observation_with_a_failed_recheck_is_refused() {
-        let peer = connection();
-        assert_eq!(
-            peer.observe(
-                || Observation::Same(17),
-                |observed| {
-                    assert_eq!(observed, 17);
-                    false
-                }
-            )
-            .await,
-            PeerProof::Unavailable
-        );
-        assert_eq!(
-            peer.observe(|| Observation::Same(()), |()| true).await,
-            PeerProof::Unavailable
-        );
+    async fn a_failed_task_cannot_attest_to_a_peer() {
+        let mut report = None;
+        let proof = observe(|| panic!("lookup failed"), |code, _| report = Some(code)).await;
+        assert_eq!(proof, PeerProof::Unavailable);
+        assert_eq!(report, Some("task"));
     }
 
-    #[tokio::test]
-    async fn a_same_account_observation_with_a_holding_recheck_is_cached() {
-        let peer = connection();
-        assert_eq!(
-            peer.observe(|| Observation::Same(17), |observed| observed == 17)
-                .await,
-            PeerProof::SameUser
-        );
-        assert_eq!(
-            peer.clone()
-                .observe(
-                    || -> Observation<()> { panic!("repeated lookup") },
-                    |()| { panic!("repeated recheck") }
-                )
-                .await,
-            PeerProof::SameUser
-        );
-    }
-
-    #[tokio::test]
-    async fn a_foreign_account_is_refused_without_a_same_account_recheck() {
-        let peer = connection();
-        assert_eq!(
-            peer.observe(
-                || Observation::<()>::Foreign,
-                |()| panic!("unexpected recheck")
-            )
-            .await,
-            PeerProof::OtherUser
-        );
-    }
-
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_proof_that_exceeds_the_budget_stays_unavailable() {
-        let peer = connection();
         let (release, held) = std::sync::mpsc::channel::<()>();
-        let proof = peer
-            .observe(
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let lookup = tokio::spawn(async move {
+            let mut report = None;
+            let proof = observe(
                 move || {
+                    let _ = started.send(());
                     let _ = held.recv_timeout(PROOF_BUDGET * 4);
-                    Observation::Same(())
+                    Ok(())
                 },
-                |()| true,
+                |code, ms| report = Some((code, ms)),
             )
             .await;
+            (proof, report)
+        });
+        ready.await.unwrap();
+        tokio::time::advance(PROOF_BUDGET + Duration::from_millis(1)).await;
+        let (proof, report) = lookup.await.unwrap();
         drop(release);
         assert_eq!(proof, PeerProof::Unavailable);
-        assert_eq!(
-            peer.observe(|| Observation::Same(()), |()| true).await,
-            PeerProof::Unavailable
-        );
+        assert_eq!(report, Some(("deadline", 500)));
     }
 }

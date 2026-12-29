@@ -811,6 +811,7 @@ impl Kernel {
         trim_metadata(&mut receipt, receipt_bytes_budget)?;
         let mut policies =
             BTreeMap::<String, Result<airk_ingest::source_scope::SelectedSourcePolicy>>::new();
+        let remembered = self.remembered_folders();
         let mut attempted = 0;
         let allocation_exhausted =
             budget.max_sources == 0 || budget.max_bytes == 0 || budget.deadline_ms == 0;
@@ -895,6 +896,7 @@ impl Kernel {
                 Ok(airk_ingest::verify_saved_source(
                     Path::new(&location.root),
                     Path::new(&location.relative_path),
+                    &remembered,
                     expected,
                     budget.max_bytes.saturating_sub(receipt.counts.bytes_read),
                     deadline,

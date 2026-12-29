@@ -833,6 +833,122 @@ fn the_base_folders_of_earlier_layouts_are_known() {
     );
 }
 
+pub(super) fn failed_first_pass(locations: &Folders, name: &str) -> Result<()> {
+    use airk_core::service::{JobKind, JobOutcome, RequestKey};
+    use airk_store::service::{ProjectLease, collection::Collection, registry::ServiceRegistry};
+
+    let state = Path::new(&locations.state);
+    let data = Path::new(&locations.data);
+    let source = state.with_file_name(format!("source-{name}"));
+    let project = register_folder(state, data, &source, name, "note.txt", b"source file")?;
+    let id = |number| Incarnation::from_bytes([number; 16]);
+    Collection::initialize(data, &project.root, &project.collection, id(0x32))?;
+    let mut registry = ServiceRegistry::open(state, id(0x33))?;
+    let (namespace, epoch) = registry.request_epoch()?;
+    let nonce = airk_kernel::service_broker::new_instance_id;
+    let job = registry.enqueue(
+        project.binding,
+        nonce()?,
+        &RequestKey {
+            namespace,
+            epoch,
+            nonce: nonce()?,
+        },
+        JobKind::Index,
+    )?;
+    let mut lease = ProjectLease::acquire(state, project.binding)?;
+    registry.admit_worker(&mut lease)?;
+    registry
+        .claim_job_id(&lease, job.id)?
+        .context("missing first indexing")?;
+    registry.complete_job(
+        &lease,
+        job.id,
+        JobOutcome::Failed {
+            code: "source_unavailable".into(),
+        },
+    )?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn g15_kept_data_finish_and_review_name_the_unindexed_folder_without_a_rebuild() -> Result<()>
+{
+    let (mut kept, retained) = KeptJourney::installed().await?;
+    drop(retained);
+    let keep = kept.keep(2).await?;
+    failed_first_pass(&keep.locations, "new-folder")?;
+    let request = kept.journey.request.clone();
+    let (review, _, result) = kept.install(3, untouched()).await?;
+    assert_eq!(review.storage, "kept");
+    let done = summary(&result)?;
+    for text in [review.text.as_str(), done] {
+        assert!(text.contains("Nothing is indexed again."), "{text}");
+        assert_eq!(text.matches("AIRK has not indexed this folder yet: \"new-folder\". Open it in AIRK Management to see why.").count(), 1, "{text}");
+        assert!(
+            !text.contains("Files kept in place and other setup observations"),
+            "{text}"
+        );
+        assert!(!text.contains(REINDEX), "{text}");
+    }
+    assert_eq!(field(request, RecoveryField::KeepsIndexes)?, "true");
+    let receipt = files::read_receipt(
+        Path::new(&keep.locations.state),
+        &review.operation.operation_id,
+    )?
+    .context("completion receipt missing")?;
+    assert!(receipt.leftovers.iter().any(
+        |item| item.item == "new-folder" && item.reason == "the folder has never been indexed"
+    ));
+    assert!(rebuilds(&keep.locations.state)?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn g15_in_place_repair_reports_both_folders_without_rebuilds() -> Result<()> {
+    let mut same = SamePackage::new()?;
+    same.operation.kind = OperationKind::Repair;
+    same.operation.options.start = false;
+    for name in ["a", "b"] {
+        failed_first_pass(&same.original.record.locations, name)?;
+    }
+    fs::remove_file(same.installed_guide())?;
+    let review = same.review().await?;
+    let notice = "AIRK has not indexed these folders yet: \"a\", \"b\". Open them in AIRK Management to see why.";
+    let plan = summary(&review)?;
+    assert!(
+        plan.contains("keeps its indexes, state, cache and logs"),
+        "{plan}"
+    );
+    assert!(plan.contains(notice), "{plan}");
+    let prior = files::read_installation()?.context("repair installation missing")?;
+    same.run(
+        SetupMode::Prepare,
+        ManagedPlacement::Initial(ReviewedPlacement {
+            transition: Transition::Retain,
+            prior_digest: Some(prior.pointer.record_sha256),
+            bases: [None, None, None, None],
+            unchosen: [false; 4],
+            operation_digest: None,
+        }),
+    )
+    .await?;
+    let request = same.folder.join("operation-request.json");
+    place_fixture_payload(&same.operation, &request)?;
+    run_inno_test_request(request.clone(), SetupMode::Complete).await?;
+    run_inno_test_request(request.clone(), SetupMode::SealInno).await?;
+    reuse::report(&request, false)?;
+    let result = installer_result(&same.folder)?;
+    let report = summary(&result)?;
+    assert!(
+        report.contains("Your indexes and saved service settings were kept."),
+        "{report}"
+    );
+    assert!(report.contains(notice), "{report}");
+    assert_eq!(field(request, RecoveryField::KeepsIndexes)?, "true");
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_index_that_became_old_after_the_review_needs_a_new_review() -> Result<()> {
     let (kept, retained) = KeptJourney::installed().await?;
@@ -943,10 +1059,10 @@ async fn a_resumed_setup_reports_an_index_as_it_is_now() -> Result<()> {
             assert_eq!(field(request, RecoveryField::KeepsIndexes)?, "true");
         } else {
             assert!(
-                done.contains("\"My notes\"")
+                done.contains("AIRK cannot rebuild the index of \"My notes\" because its stored index folder is missing. After Setup, open AIRK Management, remove the folder, then add it again with a new name.")
                     && !done.contains("indexed again")
-                    && done.contains("Try Rebuild index in AIRK Management"),
-                "vanished index on resume must report refusal: {done}"
+                    && !done.contains("Try Rebuild index in AIRK Management"),
+                "vanished index on resume must give the missing-storage instructions: {done}"
             );
             assert_eq!(
                 field(request, RecoveryField::KeepsIndexes)?,
@@ -1452,5 +1568,110 @@ async fn old_folders_that_an_earlier_release_emptied_are_not_named_as_kept_data(
         "{}",
         review.text
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn reinstalls_take_each_damaged_selection_through_setup_and_the_worker() -> Result<()> {
+    use crate::setup_role::kept::rebuild_tests as real;
+    use airk_core::service::{JobKind, RequestKey};
+    use airk_kernel::service_broker::new_instance_id;
+    use airk_store::service::registry::ServiceRegistry;
+
+    let mut kept = KeptJourney::new()?;
+    let (_, installed, _) = kept.install(1, untouched()).await?;
+    let state = Path::new(&installed.record.locations.state);
+    let data = Path::new(&installed.record.locations.data);
+    let service = new_instance_id()?;
+    let mut registry = if state.join(REGISTRY).is_file()
+        && ServiceRegistry::open_saved(state)?
+            .catalog_state()?
+            .is_some_and(|catalog| catalog.activated)
+    {
+        ServiceRegistry::open(state, service)?
+    } else {
+        airk_host::catalog_test_fixture::authority_one(state, service)?
+    };
+    let project = real::register(
+        &mut registry,
+        state,
+        &kept.elsewhere("rebuild-source"),
+        data,
+        "rebuild-notes",
+        11,
+    )?;
+    let healthy = real::register(
+        &mut registry,
+        state,
+        &kept.elsewhere("rebuild-sibling-source"),
+        data,
+        "healthy-notes",
+        51,
+    )?;
+    let worker = real::start(state, &mut registry)?;
+    for folder in [&project, &healthy] {
+        let (namespace, epoch) = registry.saved_request_epoch()?;
+        let job = registry.enqueue(
+            folder.binding,
+            new_instance_id()?,
+            &RequestKey {
+                namespace,
+                epoch,
+                nonce: new_instance_id()?,
+            },
+            JobKind::Index,
+        )?;
+        real::succeeded(&registry, job).await?;
+    }
+    drop(worker);
+    registry.pause(healthy.binding, true)?;
+    let healthy_path = real::collection(&healthy);
+    let healthy_before = real::snapshot(&healthy_path)?;
+
+    for (id, damage) in [
+        (2, "truncated"),
+        (4, "empty"),
+        (6, "missing manifest"),
+        (8, "missing slot"),
+    ] {
+        let before = registry
+            .inspection(project.binding)?
+            .context("inspection missing before Keep")?;
+        drop(registry);
+        kept.keep(id).await?;
+        real::damage_index(&project, before.snapshot.incarnation, damage)?;
+        let review = kept.review(id + 1, untouched()).await?;
+        assert_eq!(review.storage, "kept_reindex", "{damage}: {}", review.text);
+        assert!(
+            review.text.contains("\"rebuild-notes\"") && review.text.contains(REINDEX),
+            "{}",
+            review.text
+        );
+        assert!(
+            !review.text.contains("\"healthy-notes\""),
+            "{}",
+            review.text
+        );
+        kept.prepare(&review).await?;
+        let (_, result) = kept.complete(&review).await?;
+        let completion = summary(&result)?;
+        assert!(
+            completion.contains("AIRK queued these indexes for rebuilding.")
+                && completion.contains("rebuild-notes"),
+            "{completion}"
+        );
+        assert_eq!(real::snapshot(&healthy_path)?, healthy_before);
+        assert!(queued_rebuild_jobs(state, healthy.binding)?.is_empty());
+        let queued = queued_rebuild_jobs(state, project.binding)?;
+        assert_eq!(queued.len(), 1, "{damage}: {queued:?}");
+        registry = ServiceRegistry::open(state, new_instance_id()?)?;
+        let job = registry.job(queued[0])?;
+        let worker = real::start(state, &mut registry)?;
+        real::succeeded(&registry, job).await?;
+        drop(worker);
+        real::check_rebuilt(&registry, &project, &before)
+            .with_context(|| format!("after reinstall rebuilt {damage}"))?;
+        assert_eq!(real::snapshot(&healthy_path)?, healthy_before);
+    }
     Ok(())
 }

@@ -157,7 +157,12 @@ fn markers(
                 if name == ".git" && marker.entry_kind == MarkerEntryKind::File {
                     observation.git_marker_reads += 1;
                     observation.git_marker_read_budget_bytes += 4097;
-                    match airk_ingest::read_git_marker(root, &locator) {
+                    match airk_ingest::read_git_marker(
+                        root,
+                        &locator,
+                        // A look at a folder that is not indexed yet.
+                        &airk_ingest::remembered_folders::RememberedFolders::none(),
+                    ) {
                         Err(_) => {
                             observation.observation_errors += 1;
                             marker.target_state = GitTargetState::Unavailable;

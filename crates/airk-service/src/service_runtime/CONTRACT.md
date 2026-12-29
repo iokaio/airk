@@ -36,8 +36,9 @@ settles through the normal delivery path.
 W4 validates a nonempty roster of exact index IDs at the requested
 namespace and catalog revision. Set-only pickers gather the readable
 members from revision-bound catalog pages before submitting the grant.
-A page or detail for a stale revision returns `catalog_revision_changed`
-so the caller can refresh the library and reselect. The client keeps the
+A page or detail for a stale revision returns retryable
+`catalog_revision_changed`. A new lookup can be tried again. A page holding the old selection asks its
+reader to reload the folder list before trying again. The client keeps the
 reviewed revision through grant admission. A group member lists its rules, each
 with its review reason. A set with a rule that needs review refuses with
 `group_review_required`. Repository and exclusion rules apply in every read:
@@ -603,7 +604,8 @@ have retired. Ordinary resource observations use `airk.service.resources/3`.
 
 - `connection_failure_code` maps catalog-control `CatalogAdmissionPending`
   (a catalog fence or mutation in flight at the begin side) to the existing
-  retryable `catalog_connection_busy`.
+  retryable `catalog_admission_pending`. Queue and resident-turn contention
+  use `catalog_connection_busy`.
 - `tools_call.rs` `setup_refusal`: a selection or open backend that could
   not be set up (`selection_backing`, `resolve_selection`, `resolve_open`)
   keeps a typed pre-query transient's own code through
@@ -638,6 +640,68 @@ group. The service holds the registration until the helper leaves and sends it n
 request after the greeting. No private recording listener exists. Shutdown closes
 the helper registry and drains the ordinary service paths.
 
+## Folder saves during a read
+
+A verified general catalog fence can return `catalog_admission_pending` with
+the existing retry delay. Agent reads check the general fence before looking
+up folders and check it again before answering a lookup. The advisory gives
+the same reply for an allowed, hidden or missing folder. The local HTTP
+endpoint answers with this advisory before dispatch and keeps its MCP session.
+A browser or window grant that already names indexes receives a save or
+stale-revision advisory only if its grant is still live and its folders and
+memberships still resolve.
+Queue, resident-turn and clock lag retain general busy guidance.
+
+A folder whose accepted policy is still being applied can return
+`policy_applying` to its owner. A combined owner reply with evidence from
+other members uses `member_unavailable` with cause `policy_applying` for the
+waiting folder. Its total, freshness, coverage bounds and cursor rules stay
+those of a partial reply. Agent gaps omit this cause entirely. A reader that
+does not recognize a cause shows the generic unavailable-member wording.
+
+A lost delivery gate can report an interrupted read without identifying the
+cause. The gate still cuts a reply whose delivery has begun, and the client
+discards the evidence. None of these advisories grants access or allows
+automatic replay of a completed or interrupted request.
+
+## A folder that did not start
+
+`project_restart_backoff` tells the owner that the last start of a folder's
+worker gave no answer: in the read that met it, while its owner is leaving, and
+before the next start. Its message is
+`service_resources::PROJECT_RESTART_BACKOFF_MESSAGE`. The only evidence is the
+supervisor's `ProjectStartUnanswered`. `admission_failure` turns it into
+`FolderNotStarted` for `ReadAudience::Owner` alone. For an agent, and for a
+session without an audience, the reply is the one without the mark. The service
+cannot see why the worker waited, so no reply says that a system asks for
+access. The code is not new, and it is no `UnavailableCause`.
+
+- One folder: evidence reads refuse with the code, its message, the existing
+  `retryable` and wait, and no `context`. The folder tree answers with `Retry`
+  while the earlier start is leaving and with `Failure` otherwise. The folder
+  status carries the code in its error body. A saved reason for a rebuild still
+  wins over a final refusal there.
+- Several folders: such a folder is a `member_unavailable` gap without a cause,
+  the others keep their rows, the total is `at_least` and there is no page token.
+  When no folder answers, the reply has the gaps and no rows. The folder is not
+  asked a second time in the same read. An exhausted start keeps its priority.
+- When the last allowed start gave no answer and its worker has not left, the
+  supervisor sends `LastStartUnanswered`. `admission_failure` turns it into
+  `FolderStartsUsedUp` for the owner alone. After the usual wait for that worker
+  the owner gets `worker_start_exhausted` or the gap of such a folder, as after
+  the worker has left. An agent is refused as during any such wait.
+- When a place or a page token of several folders cannot be decided without such
+  a folder, the refusal is the one from before: `scoped_connection_unavailable`
+  while the earlier start is leaving, and `scoped_read_unavailable` otherwise.
+- An agent that reads several folders is refused as before.
+- Each folder uses the existing setup attempts and the time left of the read. No
+  deadline is longer. A document read has less time than one start, so it can
+  still end as `read_attempt_expired`, and so can a group with many such folders.
+- A start that waits holds up new connections to every folder for its 10 seconds.
+  A read that asks for another folder meanwhile can be refused with
+  `registry_busy`, as before. The folders of one group are asked in turn, so a
+  group read alone does not meet this.
+
 ## Corpus status and diagnostics (Workbench decision 38)
 
 For Status and Diagnostics, the admitted project and index selection must
@@ -660,6 +724,14 @@ report `member_deadline_exhausted` if member work exceeds its actual deadline.
   following links, and the folder itself if it is then empty
   (`airk_endpoint::http_endpoint::retired_credentials::remove`, entry 68
   part 4; tests `retired_credentials::tests`).
+- For a failed TCP ownership check the gateway submits at most one local
+  diagnostic per connection. The service limits each reason to one per
+  second per listener and uses the bounded owner-private error writer.
+  The operation is `tcp_peer`. Its only details are a closed reason
+  (`no_row`, `ambiguous`, `unreadable`, `malformed`, `foreign`, `changed`,
+  `unavailable`, `task` or `deadline`) and elapsed milliseconds capped at
+  500. No endpoint, account, process or request data is included.
+  A dropped diagnostic cannot affect the decision or the public response.
 - The `/mcp` and JSON API requests use the built-in local agent session.
   The gateway validates catalog readiness in the endpoint namespace and
   dispatches through the service's loopback hook. See
@@ -1047,7 +1119,7 @@ section 5). `evidence_read.rs` is its only executor. Each read follows one order
   such a folder succeeds with that status and no rows, and a read of a document
   in it is the retryable `index_unavailable`. An agent never sees the cause: it
   gets the plain gap, and `scoped_read_unavailable` for the document. A worker
-  that failed has no cause.
+  that failed or did not start has no cause.
 - `hid_every_match` is said only of a finished search, with a complete count and a
   settled order in every member. The hidden categories are named either way.
 - A folder whose worker used up its starts is such a gap while another folder
@@ -1063,7 +1135,10 @@ section 5). `evidence_read.rs` is its only executor. Each read follows one order
   `context` names. The location may have been published since. Where a folder
   without a publication was asked for the location, its first publication may
   bring it, so there the refusal is `scoped_read_unavailable`.
-- Losing the catalog issue or the live selection before the first byte leaves only `scoped_read_unavailable`, before any other outcome.
+- Losing the catalog issue before the first byte leaves the retryable, cause-free
+  `read_interrupted`. Proven loss of the live selection or service authority
+  leaves only `scoped_read_unavailable` and wins over interruption. Once a byte
+  has left, the delivery fence can still stop the rest of the response.
   After the first byte the transmission stops at the boundary where the loss was
   seen, and nothing else is written.
 - The open, window, Admin and Project adapters of `find_code` and
@@ -1343,6 +1418,31 @@ observation never counts as missing, and a shortened report gives a lower
 bound. With no confirmed miss the field is absent. The check writes no state.
 Search, refresh, group admission and MCP replies keep their existing rules.
 
+The owner's folder read, and only this one, may also carry `renamed`
+([Decision 210](../../../../docs/campaigns/workbench-v2/decisions.md)). It is beside
+`missing_exclusions`, so a group page cannot carry it.
+
+- `folders` has the old and the new path of excluded folders that lie elsewhere in
+  their source folder. A pair is there only if the disk shows the folder at the new
+  path and not at the old one now. A folder that moved with an excluded folder
+  around it is not listed.
+- `untracked` has folders that AIRK could not find again after a rename.
+- `unplaced` has folders that are missing in a restored or replaced source folder.
+  The index is not updated while there is one.
+- `renamed_total`, `untracked_total` and `unplaced_total` count each kind by itself.
+  Together with `missing_exclusions` the lists have at most 128 rows. `unplaced` gets
+  its rows and its bytes first, then the missing paths, `untracked` and `folders`, so
+  missing paths never hide why the updates are paused. `truncated` says that a list
+  is shorter than its total or that a total can be too small.
+- A path in one of these lists is not in `missing_exclusions`. Between a rename and
+  the end of the next complete scan, AIRK does not know the new place yet, so the
+  path can be in `missing_exclusions` for that time.
+
+It shares the 500 ms, the probe pool and the frame bound of the read. Nothing of it
+is stored or logged, and a refusal never names a new path.
+Tests: `missing_exclusions::renamed::tests` and, in `airk-cli`,
+`combined_reads::renamed_exclusion`.
+
 ### Personal skills for the browser
 
 The service never writes agent settings. For a signed-in Admin session it
@@ -1387,14 +1487,16 @@ ceiling refuses with `invalid_arguments`.
   and no rows. One that names a location or a parent refuses with
   `scoped_read_unavailable`, because the first publication may bring the place.
   When a fault stopped every folder, the read fails, and with
-  `worker_start_exhausted` when a worker used up its starts.
+  `worker_start_exhausted` when a worker used up its starts. Folders that only
+  [did not start](#a-folder-that-did-not-start) are gaps for the owner of a group.
 - While a folder did not answer, nothing is decided about a page token: the
   resumed page is partial, with no rows and no token. A folder that answers
   without a publication after it proved the selection from one has changed, so
   the token is stale, before its position is judged.
 - A refusal that the folders decided describes the published tree that was
   examined, as a page does, and stands when a newer publication follows. A
-  catalog change that ends the custody leaves only `scoped_read_unavailable`.
+  catalog change that ends custody interrupts the reply. Proven withdrawal of
+  its folder or group scope leaves only `scoped_read_unavailable`.
 - Repository facts come from the stored source boundaries. A source root without
   an entry was never examined: it has no repository rows, each of its rows has
   `repository_uncertain`, and a repository location in it refuses with

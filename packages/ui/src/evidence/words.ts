@@ -72,19 +72,17 @@ export function emptyText(what: 'match' | 'evidence', total: ResultTotal | null,
 }
 
 const REASONS: Record<FreshnessReason, string> = {
-  never_indexed: 'never indexed', unwatched: 'not watched for changes', polled: 'checked at intervals',
+  never_indexed: 'never indexed', unwatched: 'not watched for changes', polled: 'later changes may be missing',
   watch_gap: 'some change events were missed', reconciliation_failed: 'the last check failed',
   reconciliation_interrupted: 'the last check was interrupted', reconciliation_pending: 'the first check is still due',
   paused: 'indexing is paused', files_in_use: 'some files are in use by another program', evidence_unavailable: 'the last check cannot be read',
 };
 export function ago(then: number, now: number): string {
-  const seconds = Math.max(0, Math.round((now - then) / 1000));
+  const seconds = Math.floor((now - then) / 1000);
   if (seconds < 60) return 'just now';
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 48) return `${plural(hours, 'hour')} ago`;
-  return `${plural(Math.round(hours / 24), 'day')} ago`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+  if (seconds < 172_800) return `${plural(Math.floor(seconds / 3600), 'hour')} ago`;
+  return `${plural(Math.floor(seconds / 86_400), 'day')} ago`;
 }
 
 export const folderName = (status: ReadStatus, index: string | null | undefined): string =>
@@ -104,6 +102,26 @@ export function clockTime(at: number, now: number): string {
   const then = new Date(at), time = then.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
   return then.toDateString() === new Date(now).toDateString() ? time : `${then.toLocaleDateString()} ${time}`;
 }
+/**
+ * A folder whose last finished check is all that AIRK can vouch for: watching is off (`unwatched`), or the watcher cannot
+ * prove that it saw every later save (`polled`, as for every watched folder on a Mac). The service calls the state
+ * `unknown`, because nothing accounts for the time since that check. For a reader that is a dated index and no fault:
+ * the words give the age of the check. They never say that the index is current, and never that later changes are
+ * ignored: a watched folder is checked again when a change is noticed.
+ */
+const dated = (folder: FolderFreshness): boolean =>
+  // A report about a part of a folder gets no date: the check that is dated was of the whole folder.
+  folder.state === 'unknown' && folder.describes === 'folder' && (folder.reason === 'unwatched' || folder.reason === 'polled') && typeof folder.last_reconciled_unix_ms === 'number';
+const DATED = { unwatched: 'Watching off', polled: 'Later changes may be missing' } as const;
+/**
+ * The oldest finished check when every folder in the answer is dated. Copied text gives an absolute time.
+ * `several` says that it is the oldest of more than one, and `off` that watching is off for each.
+ */
+export function datedSince(status: ReadStatus): { at: number; several: boolean; off: boolean } | null {
+  const folders = status.folders ?? [];
+  if (isCut(status) || status.index_freshness !== 'unknown' || folders.length === 0 || !folders.every(dated)) return null;
+  return { at: Math.min(...folders.map(folder => folder.last_reconciled_unix_ms!)), several: folders.length > 1, off: folders.every(folder => folder.reason === 'unwatched') };
+}
 export type FreshnessWords = { state: IndexFreshness; tone: 'good' | 'warn' | 'none'; parts: string[] };
 /**
  * The freshness line. Mixed folders name the folder that limits the answer, never an average. A read that left something
@@ -115,10 +133,17 @@ export function freshnessWords(status: ReadStatus, now: number, away = false): F
   const cut = isCut(status);
   const folders = status.folders ?? [];
   const limiting = folders.filter(folder => folder.state === state);
-  const last = limiting.map(folder => folder.last_reconciled_unix_ms).filter(at => typeof at === 'number');
-  const indexed = last.length ? `Indexed ${ago(Math.min(...last), now)}` : null;
-  const parts: string[] = [], checked = folders.map(folder => folder.checked_unix_ms);
-  if (away) parts.push(checked.length ? `Last check ${clockTime(Math.min(...checked), now)}` : 'From the last check');
+  const last = limiting.every(folder => folder.describes === 'folder' && typeof folder.last_reconciled_unix_ms === 'number')
+    ? limiting.map(folder => folder.last_reconciled_unix_ms!)
+    : [];
+  // The time of the last finished check. A check can finish without replacing the index, so this is not "indexed".
+  const indexed = last.length ? `${last.length > 1 && new Set(last).size > 1 ? 'Oldest check' : 'Last checked'} ${ago(Math.min(...last), now)}` : null;
+  const parts: string[] = [], checked = folders.every(folder => folder.describes === 'folder') ? folders.map(folder => folder.checked_unix_ms) : [];
+  const calm = !cut && state === 'unknown' && indexed !== null && limiting.length > 0 && limiting.every(dated);
+  if (away) {
+    const times = calm ? last : checked;
+    parts.push(times.length ? `Last check ${clockTime(Math.min(...times), now)}` : 'From the last check');
+  }
   if (state === 'current') {
     parts.push('Index current');
     if (checked.length && !away) parts.push(`checked ${ago(Math.min(...checked), now)}`);
@@ -126,21 +151,27 @@ export function freshnessWords(status: ReadStatus, now: number, away = false): F
   else if (state === 'changes_detected') {
     const counts = limiting.map(folder => folder.changes);
     const known = counts.length > 0 && counts.every(count => typeof count === 'number');
-    if (indexed) parts.push(indexed);
+    if (!away && indexed) parts.push(indexed);
     parts.push(known ? `${plural(counts.reduce((sum, count) => sum + count, 0), 'change')} detected` : 'Changes detected');
+  } else if (calm) {
+    // Several folders with different limits get the weaker statement, which holds for each of them.
+    const off = limiting.every(folder => folder.reason === 'unwatched');
+    if (!away) parts.push(indexed!);
+    if (!off || new Set(last).size > 1) parts.push(DATED.polled);
+    if (off) parts.push(DATED.unwatched);
   } else {
     parts.push('Freshness unknown');
     if (limiting.length > 0 && limiting.every(folder => folder.reason === 'never_indexed')) {
       const scanIncomplete = new Set((status.coverage_gaps ?? []).flatMap(gap => gap.reason === 'scan_incomplete' ? [gap.index_id] : []));
       parts.push(limiting.every(folder => folder.index_id != null && scanIncomplete.has(folder.index_id)) ? 'Partial index' : 'Never indexed');
     }
-    else if (indexed) parts.push(indexed);
+    else if (!away && indexed) parts.push(indexed);
   }
   if (folders.length > 1 && limiting.length > 0 && limiting.length < folders.length) {
     parts.push(listOf(limiting.map(folder => folderName(status, folder.index_id))));
   }
   if (cut) parts.unshift('Partly searched');
-  return { state, tone: state !== 'current' || cut ? 'warn' : away ? 'none' : 'good', parts };
+  return { state, tone: calm && !cut ? 'none' : state !== 'current' || cut ? 'warn' : away ? 'none' : 'good', parts };
 }
 const STATES: Record<IndexFreshness, string> = {
   current: 'Index current', changes_detected: 'Changes detected', refreshing: 'Refreshing', unknown: 'Freshness unknown',
@@ -157,9 +188,11 @@ function shortDuration(ms: number): string {
 }
 
 export function folderFreshnessText(folder: FolderFreshness, now: number): string {
-  const parts = [typeof folder.changes !== 'number' ? STATES[folder.state] ?? 'Freshness unknown' : `${plural(folder.changes, 'change')} detected`];
-  if (folder.reason) parts.push(REASONS[folder.reason] ?? 'reason unknown');
-  if (typeof folder.last_reconciled_unix_ms === 'number') parts.push(`last indexed ${ago(folder.last_reconciled_unix_ms, now)}`);
+  const parts = dated(folder) ? [DATED[folder.reason as keyof typeof DATED]]
+    : [typeof folder.changes !== 'number' ? STATES[folder.state] ?? 'Freshness unknown' : `${plural(folder.changes, 'change')} detected`];
+  // A check that has just finished accounts for the saved files, also where watching cannot prove it later.
+  if (folder.reason && !dated(folder) && !(folder.state === 'current' && folder.reason === 'polled')) parts.push(REASONS[folder.reason] ?? 'reason unknown');
+  if (folder.describes === 'folder' && typeof folder.last_reconciled_unix_ms === 'number') parts.push(`last checked ${ago(folder.last_reconciled_unix_ms, now)}`);
   if (folder.job) {
     const job = folder.job;
     const work = job.work ?? null;
@@ -196,7 +229,7 @@ export function folderFreshnessText(folder: FolderFreshness, now: number): strin
       parts.push(`no progress for ${shortDuration(job.unpaused_idle_ms ?? 0)}`);
     }
   }
-  if (folder.failure) parts.push('the last refresh failed; see Diagnostics');
+  if (folder.failure) parts.push(gitFailureText(folder.failure) ?? 'the last refresh failed; see Diagnostics');
   return parts.join(' · ');
 }
 
@@ -205,7 +238,9 @@ export function gapText(gap: CoverageGap, status: ReadStatus, scopes: ScopeList 
   const named = (index: string) => status.members.some(member => member.index_id === index) ? folderName(status, index) : scopes?.folders.find(folder => folder.id === index)?.name ?? 'A folder';
   switch (gap.reason) {
     // Which one it is stays unsaid when the reply names no folder that this page knows.
-    case 'member_unavailable': return `${named(gap.index_id)} ${gap.cause === 'not_indexed' ? 'has no index yet, so it was not searched' : 'could not be read'}.`;
+    case 'member_unavailable': return gap.cause === 'policy_applying'
+      ? `${named(gap.index_id)}. ${POLICY_APPLYING_TEXT}`
+      : `${named(gap.index_id)} ${gap.cause === 'not_indexed' ? 'has no index yet, so it was not searched' : 'could not be read'}.`;
     case 'scan_incomplete': return `${named(gap.index_id)} is only partly indexed.`;
     case 'repository_uncertain': return `AIRK could not tell which repository holds ${isRoot(gap.at) ? 'the files' : gap.at.path} in ${named(gap.at.index_id)}.`;
     case 'extraction_failed': return `${plural(gap.files, 'file')} in ${named(gap.index_id)} could not be read.`;
@@ -456,8 +491,18 @@ const PLACES: Record<string, [string, string]> = {
   brief_scope_too_large: ['These locations do not fit one briefing', 'Choose fewer locations, or read the overview on this page.'],
   agent_scope_too_large: ['Too many locations are selected', 'Choose fewer locations.'],
 };
+export const FOLDER_SAVE_TITLE = 'AIRK is saving a change to your folders or access';
+export const FOLDER_SAVE_TEXT = 'Try again in a few seconds.';
+export const FOLDER_LIST_CHANGED_TEXT = 'The folder list changed. Reload it, then try again.';
+export const READ_INTERRUPTED_TITLE = 'The read was interrupted';
+export const READ_INTERRUPTED_TEXT = 'Run a new read.';
+export const START_FAILED_TITLE = 'AIRK could not start reading this folder';
+export const START_FAILED_TEXT = 'On a Mac, check whether macOS is asking for access, then try again.';
+export const POLICY_APPLYING_TEXT = 'AIRK is applying a change to this folder. Try again when its job has finished.';
+
 const BUSY: Record<string, string> = {
-  registry_busy: 'The service is busy', queue_full: 'The service is busy', catalog_admission_pending: 'The folder list is changing',
+  registry_busy: 'The service is busy', queue_full: 'The service is busy',
+  catalog_connection_busy: 'The service is busy', catalog_clock_pending: 'The service is busy',
 };
 const detailsOf = (details: unknown): { kind?: unknown; names?: unknown; what?: unknown } =>
   typeof details === 'object' && details !== null ? details : {};
@@ -475,14 +520,18 @@ export function problemOf(failure: HostFailure, what: string): Problem | null {
     case 'cancelled': return null;
     case 'not_served': return { kind: 'not_served', title: `${what} is not yet available`,
       text: 'The AIRK service on this computer does not serve it yet. Find still works.', action: null };
-    case 'cut_off': return { kind: 'revoked', title: 'Access ended',
-      text: 'A folder or its index changed while AIRK was answering. The evidence was removed from this page.', action: 'retry' };
+    case 'cut_off': return { kind: 'revoked', title: READ_INTERRUPTED_TITLE, text: READ_INTERRUPTED_TEXT, action: 'retry' };
     case 'signed_out': return { kind: 'revoked', title: 'This page is signed out', text: 'Run airk open workbench to open it again.', action: null };
     case 'unreachable': return { kind: 'failed', title: 'The service did not answer',
       text: 'If it is stopped, run airk service start. Then try again.', action: 'retry' };
     default: break;
   }
   const { code, retryable, retryAfterMs } = failure;
+  if (code === 'catalog_admission_pending') return { kind: 'failed', title: FOLDER_SAVE_TITLE, text: FOLDER_SAVE_TEXT, action: 'retry' };
+  if (code === 'policy_applying') return { kind: 'failed', title: 'AIRK is applying a change to this folder', text: 'Try again when its job has finished.', action: 'retry' };
+  if (code === 'project_restart_backoff') return { kind: 'failed', title: START_FAILED_TITLE, text: START_FAILED_TEXT, action: 'retry' };
+  if (code === 'read_interrupted') return { kind: 'revoked', title: READ_INTERRUPTED_TITLE, text: READ_INTERRUPTED_TEXT, action: 'retry' };
+  if (code === 'catalog_revision_changed') return { kind: 'changed', title: 'The folder list changed', text: 'Reload it, then try again.', action: 'reload' };
   if (code === 'scoped_read_unavailable') return { kind: 'revoked', title: 'These locations are no longer available',
     text: 'Access was removed or the index is gone. The evidence was removed from this page.', action: 'where' };
   if (code === 'read_context_changed') return detailsOf(failure.details).what === 'scope'
@@ -524,6 +573,16 @@ export function previewProblem(failure: HostFailure): Problem | null {
   const known = failure.kind === 'refused' ? SOURCE_PROBLEMS[failure.code] : undefined;
   return known ? { kind: 'failed', title: known[0], text: known[1], action: known[2] } : problemOf(failure, 'The preview');
 }
+
+const UNSUPPORTED_GIT_LAYOUT = 'AIRK cannot use exclusions with this Git folder layout yet, so it did not index the folder. Remove the exclusions of this folder to index it.';
+const GIT_FAILURES = new Map([
+  ['ignore_control_git_reference', 'AIRK could not check the Git link of this worktree or submodule, so it did not index the folder. Run git status there to see if the link is broken.'],
+  ['ignore_control_git_layout', UNSUPPORTED_GIT_LAYOUT],
+  ['ignore_control_git_name_equivalence', 'AIRK cannot use exclusions with this Git folder yet, because the names of its folders contain letters that AIRK cannot compare safely. AIRK did not index the folder.'],
+  ['ignore_control_git_unreadable', 'AIRK could not read the Git files of this folder. Another program may be using them. Try again shortly.'],
+]);
+
+export const gitFailureText = (code: string | null): string | null => code === null ? null : GIT_FAILURES.get(code) ?? null;
 
 /** Why a refresh did not end well, from the code of its job. Null when the code says nothing more. */
 const JOB_FAILURES: Record<string, string> = {

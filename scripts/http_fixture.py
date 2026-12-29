@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import sys
 import time
 import uuid
 
@@ -266,6 +267,38 @@ def phase_counts(outcomes, planned):
             "planned": planned, "passed": not counts["failed"] and not counts["uncertain"] and len(outcomes) == planned}
 
 
+MCP_STAGES = {"initialize": "initialize", "notifications/initialized": "initialized", "tools/list": "tools_list",
+              "tools/call": "tools_call", "ping": "ping"}
+# Every code that the service's two local HTTP layers give a 403 on /mcp.
+MCP_403_REASONS = ("host_refused", "origin_refused", "peer_refused", "cookie_on_bearer_plane", "native_grant_refused")
+
+
+def log_mcp_403(method, value, data, connected, started):
+    """One stderr line of fixed words and two client intervals; it never raises.
+
+    A caller that runs clients in parallel may keep only one of their errors.
+    The intervals end when the refusal was read, at most an hour. Neither is
+    the duration of the service's peer proof.
+    """
+    try:
+        now = time.perf_counter()
+        connect, request = (min(int((now - at) * 1000), 3_600_000) if isinstance(at, float)
+                            else "reused" if at == "reused" else "unavailable" for at in (connected, started))
+        name = value.get("method") if isinstance(value, dict) else None
+        stage = "close" if method == "DELETE" else MCP_STAGES.get(name, "other") if isinstance(name, str) else "other"
+        reason = "unknown"
+        try:
+            body = json.loads(data) if len(data) <= MAX_RESPONSE_BYTES else None
+            if body["schema"] == "airk.local-api-error/1" and body["error"]["code"] in MCP_403_REASONS:
+                reason = body["error"]["code"]
+        except (ValueError, TypeError, KeyError, RecursionError):
+            pass
+        sys.stderr.write(f"http_fixture mcp_refusal stage={stage} status=403 reason={reason} "
+                         f"since_connect_ms={connect} since_request_ms={request}\n")
+    except Exception:  # A closed or missing stderr must not replace the refusal.
+        pass
+
+
 def request_protocol(value, initialized, negotiated):
     # Initial negotiation belongs to the untouched initialize body. The SDK
     # permits omitting this header, and rejects a mismatching initial header.
@@ -329,6 +362,13 @@ def scoped_arguments(tool, arguments, scope):
     if tool.removeprefix("airk_") in UNSCOPED_TOOLS or any(key in arguments for key in SCOPE_KEYS):
         return arguments
     return {**arguments, **json.loads(json.dumps(scope))}
+
+
+class TimedConnection(http.client.HTTPConnection):
+    """Keeps when its latest attempt began, until the first request takes it."""
+    def connect(self):
+        self.attempted = time.perf_counter()
+        super().connect()
 
 
 class McpClient:
@@ -411,7 +451,7 @@ class McpClient:
             scope = {"index_ids": [selection["selection"]["index_id"]]}
         self.scope = scope_value(**scope) if scope else {}
         # Plain HTTP to the literal loopback address; http.client uses no proxy.
-        self.connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+        self.connection = TimedConnection("127.0.0.1", port, timeout=timeout)
         self.connection.connect()  # An unreachable endpoint fails before any request bytes.
         self.session = None
         self.initialized = False
@@ -441,9 +481,17 @@ class McpClient:
             headers["Mcp-Session-Id"] = self.session
         if self.connection.sock is None:
             self.connection.connect()
+        connected = getattr(self.connection, "attempted", None)
+        self.connection.attempted = "reused"
+        started = time.perf_counter()
         self.connection.request(method, path, encoded, headers)
         response = self.connection.getresponse()
-        data = response.read(MAX_RESPONSE_BYTES + 1)
+        data = b""
+        try:
+            data = response.read(MAX_RESPONSE_BYTES + 1)
+        finally:
+            if response.status == 403 and path == "/mcp":
+                log_mcp_403(method, value, data, connected, started)
         response_headers = response.getheaders()
         if len(data) > MAX_RESPONSE_BYTES:
             # Consume no more bytes; the connection is not safe for another exchange.

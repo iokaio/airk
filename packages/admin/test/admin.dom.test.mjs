@@ -38,6 +38,96 @@ test('a folder is reviewed with its exact place, exclusions and storage before A
   await page.read();
 });
 
+test('Add folder reviews the first free automatic storage and approves exactly that draft', options, async t => {
+  const existing = folder(11, 'airk-click-test', 'D:\\work\\first');
+  const page = await shellPage(t, {
+    path: '/admin/manage/folders#add',
+    state: { ...none(), folders: [existing] },
+    ask: (operation, body) => {
+      if (operation === 'catalog.index_setup_draft' && body.catalog_index_setup_draft.selection.collection === 'airk-click-test') {
+        return refusal('index_setup_storage_occupied');
+      }
+      return undefined;
+    },
+  });
+  await page.type('Source folder', 'D:\\work\\second');
+  await page.type('Name', 'AIRK click test');
+  await page.press('Review folder');
+  await page.see('Review AIRK click test');
+  const selections = page.sent('catalog.index_setup_draft').map(call => call.catalog_index_setup_draft.selection);
+  assert.deepEqual(selections.map(({ collection, data_root }) => [collection, data_root]), [
+    ['airk-click-test', 'C:\\Users\\Public\\airk\\airk-click-test'],
+    ['airk-click-test-2', 'C:\\Users\\Public\\airk\\airk-click-test-2'],
+  ]);
+  assert.deepEqual(selections.map(({ name, primary_root, expected_catalog_revision }) => [name, primary_root, expected_catalog_revision]),
+    [['AIRK click test', 'D:\\work\\second', 41], ['AIRK click test', 'D:\\work\\second', 41]]);
+  assert.equal(page.sent('catalog.index_setup_apply').length, 0);
+  await page.see('airk-click-test-2');
+  await page.press('Approve and index');
+  const [applied] = page.sent('catalog.index_setup_apply');
+  assert.deepEqual(applied.method.catalog_index_setup_apply.draft.request.registration,
+    { root: 'D:\\work\\second', data_root: 'C:\\Users\\Public\\airk\\airk-click-test-2', collection: 'airk-click-test-2' });
+  await page.see('AIRK click test is approved');
+});
+
+test('the index of a removed folder is never passed over, and the same folder can be added again beside its own index', options, async t => {
+  const RETAINED = 'The storage folder still holds the index of a removed folder. Purge that index first, or choose another folder.';
+  const codes = { trip: 'index_setup_storage_retained', 'busy-trip': 'index_setup_storage_occupied', 'busy-trip-2': 'index_setup_storage_retained', 'same-trip': 'index_setup_already_registered' };
+  const page = await shellPage(t, { path: '/admin/manage/folders#add', state: none(), ask: (operation, body) => {
+    const code = operation === 'catalog.index_setup_draft' ? codes[body.catalog_index_setup_draft.selection.collection] : undefined;
+    return code ? refusal(code) : undefined;
+  } });
+  const asked = () => page.sent('catalog.index_setup_draft').map(call => call.catalog_index_setup_draft.selection.data_root);
+  await page.type('Source folder', 'D:\\work\\trip');
+  // Storage that AIRK chose itself.
+  await page.press('Review folder');
+  await page.see(RETAINED);
+  assert.deepEqual(asked(), ['C:\\Users\\Public\\airk\\trip']);
+  // A later candidate.
+  await page.type('Name', 'Busy trip');
+  await page.press('Review folder');
+  await page.see(RETAINED);
+  assert.deepEqual(asked().slice(1), ['C:\\Users\\Public\\airk\\busy-trip', 'C:\\Users\\Public\\airk\\busy-trip-2']);
+  // Storage that the person chose.
+  await page.type('Name', 'Trip');
+  await page.type('Private index storage', 'E:\\kept');
+  await page.press('Review folder');
+  await page.see(RETAINED);
+  assert.deepEqual(asked().slice(3), ['E:\\kept']);
+  assert.equal(page.sent('catalog.index_setup_apply').length, 0);
+  // The same folder and storage already have an index, so AIRK proposes another place.
+  await page.press('Cancel');
+  await page.press('Add folder');
+  await page.type('Source folder', 'D:\\work\\trip');
+  await page.type('Name', 'Same trip');
+  await page.press('Review folder');
+  await page.see('Review Same trip');
+  await page.see('C:\\Users\\Public\\airk\\same-trip-2');
+  assert.deepEqual(asked().slice(4), ['C:\\Users\\Public\\airk\\same-trip', 'C:\\Users\\Public\\airk\\same-trip-2']);
+  assert.equal(page.sent('catalog.index_setup_apply').length, 0);
+});
+
+test('a folder that is paused, damaged or just refreshed gets no watch note that its card contradicts', options, async t => {
+  const names = { 'Quiet one': folder(11, 'Quiet one', 'D:\\a', { health: 'paused' }), 'Broken one': folder(12, 'Broken one', 'D:\\b'), 'Fresh one': folder(13, 'Fresh one', 'D:\\c'), 'Plain one': folder(14, 'Plain one', 'D:\\d') };
+  const page = await shellPage(t, { state: { ...none(), folders: Object.values(names) }, ask: (operation, body) => {
+    if (operation !== 'indexes.status') return undefined;
+    const freshness = body.index_id === names['Fresh one'].id ? { state: 'current', reason: 'polled' }
+      : { state: 'unknown', reason: 'polled', ...(body.index_id === names['Broken one'].id ? { failure: 'index_damaged' } : {}) };
+    return { status: 'index_status', result: { isError: false, structuredContent: { schema: 'airk.index.status/3', index_state: 'available', freshness } } };
+  } });
+  await page.see('The index is damaged. Rebuild it.');
+  for (const [name, action, refresh] of [['Quiet one', 'Resume indexing', false], ['Broken one', 'Rebuild', false], ['Fresh one', 'Refresh now', false], ['Plain one', 'Refresh now', true]]) {
+    const card = `[...document.querySelectorAll('.cards > li')].find(node => node.querySelector('h3').innerText.startsWith(${JSON.stringify(name)}))`;
+    // The first folder of the list, by name, is open already.
+    if (name !== 'Broken one') await page.press(`Actions for ${name}`);
+    await page.user.see(`${card}.innerText.includes(${JSON.stringify(action)})`);
+    await page.user.see(`${card}.querySelector('.card-more .switch-row')`);
+    const text = await page.user.see(`${card}.innerText`);
+    assert.equal(text.includes('cannot confirm that it saw every change. Use Refresh now to be sure.'), refresh, `${name}: ${text}`);
+    assert.doesNotMatch(text, /On a Mac/);
+  }
+});
+
 test('a wrong path or a pattern is explained next to the field, and a refusal keeps what was typed', options, async t => {
   const answers = [refusal('index_setup_storage_retained')];
   const page = await shellPage(t, { path: '/admin/manage/folders#add', state: none(), ask: operation => operation === 'catalog.index_setup_draft' ? answers.shift() : undefined });
@@ -92,6 +182,40 @@ test('a slow review keeps what was typed, sends one request and can be left', op
   gate.release(undefined);
   await page.see('The index matches the saved files');
   assert.equal(page.sent('catalog.index_setup_draft').length, 1);
+});
+
+test('watching says what the native watcher can establish even when freshness is polled', options, async t => {
+  const good = folder(11, 'Mac watched', '/Users/tester/mac');
+  const limited = folder(22, 'Over limit', '/Users/tester/large');
+  const off = folder(33, 'Watching off', '/Users/tester/off', { watching: false });
+  const waiting = folder(44, 'Watch starting', '/Users/tester/waiting');
+  const page = await shellPage(t, {
+    state: { ...none(), folders: [good, limited, off, waiting] },
+    ask: (operation, body) => {
+      if (operation === 'indexes.status') return { status: 'index_status', result: { isError: false, structuredContent: {
+        schema: 'airk.index.status/3', index_state: 'available', freshness: { state: 'unknown', reason: 'polled' },
+      } } };
+      if (operation !== 'indexes.watch_state') return undefined;
+      const binding = body.watch.project;
+      const failure = binding === limited.binding ? 'project_directory_limit'
+        : binding === waiting.binding ? 'backend_unavailable' : null;
+      return { status: 'watch', observation: { enabled: binding !== off.binding, backend: failure ? 'periodic_fallback' : 'native', failure } };
+    },
+  });
+  for (const [name, words] of [
+    ['Mac watched', 'AIRK updates this folder when files change, but it cannot confirm that it saw every change. Use Refresh now to be sure.'],
+    ['Over limit', 'AIRK cannot watch all of this folder because it is over a watch limit. AIRK checks it from time to time.'],
+    ['Watch starting', 'AIRK cannot watch all of this folder right now. AIRK checks it from time to time.'],
+    ['Watching off', null],
+  ]) {
+    const card = `[...document.querySelectorAll('.cards > li')].find(node => node.querySelector('h3').innerText.startsWith(${JSON.stringify(name)}))`;
+    if (name !== 'Mac watched') await page.press(`Actions for ${name}`);
+    await page.user.see(`${card}.querySelector('.card-more .switch-row')`);
+    const observed = await page.user.see(`${card}.innerText`);
+    if (words) await page.user.see(`${card}.innerText.includes(${JSON.stringify(words)})`);
+    else assert.doesNotMatch(observed, /watch limit|cannot confirm that it saw|cannot watch all/);
+  }
+  assert.doesNotMatch(await page.read(), /The system cannot report changes/);
 });
 
 test('each folder says what its index holds, and the next step fits its state', options, async t => {
@@ -255,7 +379,7 @@ test('a change elsewhere stops a review and applies nothing, and the next review
   await page.press('Specs is available to AI agents');
   await page.press('Review changes');
   await page.press('Save sharing');
-  await page.see('Folders or groups changed in another window, so nothing was saved.');
+  await page.see('The folder list changed. Reload it, then try again.');
   await page.press('Review again');
   await page.press('Review changes');
   await page.press('Save sharing');

@@ -818,7 +818,7 @@ Options:
   -h, --help
           Print help (see a summary with '-h')
 
-After index status succeeds, AIRK takes up to one second to check for missing exclusions. Exclude the new path or remove the old exclusion in Admin. JSON includes missing_exclusions beside index_status for each affected folder.
+After index status succeeds, AIRK takes up to one second to check for missing or renamed exclusions. Review them in Admin under Exclusions. JSON can include `missing_exclusions` and `renamed` alongside `index_status` for each affected folder.
 ```
 
 ## airk index watch

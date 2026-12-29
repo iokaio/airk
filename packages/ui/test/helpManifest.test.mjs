@@ -21,10 +21,10 @@ test('the bundled Help names no page or control of the retired Workbench', async
 function boldControlText(topic) {
   // A bold introduction names a step or an entry.
   return topic.replace(/^(\s*(?:- |\d+\. )?)\*\*[^*\r\n]*[.:,?]\*\*/gm, '$1')
-    .replace(/\bSee \*\*([^*\r\n]+)\*\* below\b/g, (reference, heading, at, text) =>
+    .replace(/\b([Ss]ee) \*\*([^*\r\n]+)\*\* below\b/g, (reference, see, heading, at, text) =>
       // An in-topic cross-reference names a heading only if it actually follows.
       [...text.slice(at + reference.length).matchAll(/^#{3,6} (.+)$/gm)]
-        .some(([, title]) => title.trim() === heading) ? 'See ' + heading + ' below' : reference);
+        .some(([, title]) => title.trim() === heading) ? see + ' ' + heading + ' below' : reference);
 }
 
 test('a bold Help cross-reference must point to a later heading in its topic', () => {
@@ -33,6 +33,13 @@ test('a bold Help cross-reference must point to a later heading in its topic', (
   assert.match(boldControlText(introduction + heading + '\n\nSee **Details** below.'), /\*\*Details\*\*/);
   assert.match(boldControlText(introduction + 'See **Details** below.\n\n' + heading), /See Details below\./);
   assert.match(boldControlText(introduction + 'See **Missing** below.\n\n' + heading), /\*\*Missing\*\*/);
+  // The same inside a sentence, which keeps its small letter.
+  const inside = 'For an old version, see **Details** below.';
+  assert.match(boldControlText(introduction + inside + '\n\n' + heading), /^For an old version, see Details below\.$/m);
+  for (const unproven of [heading + '\n\n' + inside, inside, inside + '\n\n### Other', inside + '\n\n### details',
+    'Oversee **Details** below.\n\n' + heading]) {
+    assert.match(boldControlText(introduction + unproven), /ee \*\*Details\*\* below\./, unproven);
+  }
 });
 
 test('bold control names in Help exist in the AIRK surfaces', async () => {
@@ -43,6 +50,14 @@ test('bold control names in Help exist in the AIRK surfaces', async () => {
       /\.[jt]sx?$/.test(file) && !/^(test|generated)[/\\]/.test(file));
     return (await Promise.all(files.map(file => readFile(new URL(file.replaceAll('\\', '/'), dir), 'utf8')))).join('\n');
   }));
+  const [macWindow, macInstaller] = await Promise.all(
+    ['main.swift', 'InstallerView.swift'].map(file =>
+      readFile(new URL('../../../installers/macos/' + file, import.meta.url), 'utf8'))
+  );
+  const macControls = new Set([
+    /\bwindow\.title\s*=\s*"([^"\r\n]+)"/.exec(macWindow)?.[1],
+    /\bbutton\("([^"\r\n]+)",\s*\.management\b/.exec(macInstaller)?.[1],
+  ]);
   // The Admin tab of VS Code shows the pages of the browser.
   const sources = { browser: admin + ui, 'VS Code': vscode + ui + admin, both: admin + ui + vscode };
   const external = new Set([
@@ -57,7 +72,7 @@ test('bold control names in Help exist in the AIRK surfaces', async () => {
     const host = /^In (?:the )?browser,|\bin browser Management[.!?]?$/i.test(clause) ? 'browser'
       : /^In VS Code,|\bin VS Code[.!?]?$/.test(clause) ? 'VS Code' : 'both';
     for (const [, label] of clause.matchAll(/\*\*([^*\r\n]+)\*\*/g)) {
-      if (external.has(label)) continue;
+      if (external.has(label) || macControls.has(label)) continue;
       const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const control = new RegExp("(['\x60\"])" + escaped + "\\1|>\\s*" + escaped + "(?:\\s*[<{]|\\s+\\{)");
       if (!control.test(sources[host])) missing.add(`${host}: ${label}`);

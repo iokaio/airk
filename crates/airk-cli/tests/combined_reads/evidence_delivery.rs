@@ -479,6 +479,27 @@ async fn a_waiting_answer_survives_a_new_publication_and_not_the_loss_of_access(
         .await?
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     assert_eq!(found_in(&opened), vec![json!(folders[2])]);
+    let interrupted = gate
+        .across(pipe_read(&fixture, open.clone(), "search", &find), async {
+            apply(
+                &fixture,
+                2,
+                airk_core::catalog_management::CatalogOperation::SetAgentAvailability {
+                    // Folder 0 contains folder 2. Folder 1 is a separate root.
+                    id: folders[1],
+                    expected_revision: Some(CatalogRevision::INITIAL),
+                    enabled: false,
+                    exclusions: Vec::new(),
+                },
+            )
+            .await
+        })
+        .await?;
+    assert_eq!(tool_refusal(&interrupted), "read_interrupted");
+    let interrupted = interrupted.map_err(|reply| anyhow::anyhow!("{reply}"))?;
+    let error = &interrupted["structuredContent"]["error"];
+    assert_eq!(error["retryable"], true, "{error}");
+    assert!(error.get("details").is_none(), "{error}");
     let unavailable = gate
         .across(pipe_read(&fixture, open, "search", &find), async {
             apply(
@@ -1009,9 +1030,9 @@ async fn a_read_is_bound_to_the_folder_that_it_reads() -> Result<()> {
 }
 
 /// The folder tree's refusal describes the published tree that was examined, so
-/// it stands when the location appears before delivery. A change of the catalog
-/// leaves only the fixed refusal, and so does a location that is missing where
-/// nothing is published, because its first publication may bring it.
+/// it stands when the location appears before delivery. A change to another
+/// group interrupts the reserved reply without revoking access to the folder.
+/// An unpublished missing location still gets only the scope refusal.
 #[tokio::test]
 async fn a_folder_trees_refusal_describes_the_tree_that_it_examined() -> Result<()> {
     let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
@@ -1041,7 +1062,7 @@ async fn a_folder_trees_refusal_describes_the_tree_that_it_examined() -> Result<
             .await
         })
         .await?;
-    assert_eq!(refused(catalog)?, fixed);
+    assert_eq!(refused(catalog)?, "read_interrupted");
     let appeared = gate
         .at("tree", tree(&fixture, absent.clone()), async {
             publish(&fixture, 2, &[("later/new.md", "It is here now.\n")]).await
@@ -1915,7 +1936,7 @@ async fn owner_tree_repeats_after_availability_changes_before_worker_connection(
         }
         Err(code) => {
             eprintln!("C-TREECONNECT: setup refused with {code}");
-            assert_eq!(code, "scoped_read_unavailable");
+            assert_eq!(code, "catalog_revision_changed");
         }
     }
     let repeated = tree(&fixture, request).await?.map_err(anyhow::Error::msg)?;
@@ -1949,7 +1970,7 @@ async fn owner_tree_ends_when_an_unrelated_off_folder_is_removed() -> Result<()>
         },
     )
     .await?;
-    let ControlResponse::CatalogSourceMutationDraft { draft } = reviewed else {
+    let ControlResponse::CatalogSourceMutationDraft { draft, .. } = reviewed else {
         anyhow::bail!(
             "unrelated folder did not review for removal: {}",
             serde_json::to_string(&reviewed)?
@@ -1968,7 +1989,7 @@ async fn owner_tree_ends_when_an_unrelated_off_folder_is_removed() -> Result<()>
         after.revision > before.revision,
         "retirement did not advance the fence"
     );
-    assert_eq!(refusal, Err("scoped_read_unavailable".into()));
+    assert_eq!(refusal, Err("read_interrupted".into()));
     assert_eq!(tree(&fixture, request).await?, Ok(control));
     Ok(())
 }
@@ -2011,7 +2032,7 @@ async fn owner_tree_keeps_answered_publication_and_rejects_its_old_token() -> Re
 
 #[tokio::test]
 async fn owner_tree_refuses_after_a_permanent_policy_edit() -> Result<()> {
-    use crate::permanent_trim::{apply_policy, policy_draft};
+    use crate::permanent_trim::{apply_policy, policy_draft, wait_policy};
     use airk_core::{catalog_source_draft::SourceMutationSelection, index_catalog::PathScope};
 
     let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
@@ -2038,7 +2059,8 @@ async fn owner_tree_refuses_after_a_permanent_policy_edit() -> Result<()> {
         apply_policy(&fixture, &draft),
     )
     .await?;
-    assert_eq!(refusal, Err("scoped_read_unavailable".into()));
+    assert_eq!(refusal, Err("read_interrupted".into()));
+    wait_policy(&fixture).await?;
     let after = tree(&fixture, request).await?.map_err(anyhow::Error::msg)?;
     assert_eq!(after.rows[0].path, before.rows[0].path);
     assert_ne!(after.continuation, before.continuation);
@@ -2105,6 +2127,25 @@ async fn agent_source(
     .await
 }
 
+async fn source_after_catalog_change(
+    fixture: &Fixture,
+    folder: usize,
+    path: &str,
+) -> Result<std::result::Result<Value, Value>> {
+    let answer = agent_source(fixture, folder, path).await?;
+    if let Ok(reply) = &answer
+        && reply["structuredContent"]["error"]["code"] == "catalog_revision_changed"
+    {
+        assert_eq!(tool_refusal(&answer), "catalog_revision_changed");
+        assert_eq!(reply["structuredContent"]["error"]["retryable"], true);
+        // Retiring an earlier spelling can move the catalog after publication.
+        // Ask once from the current clock so this test still proves withholding.
+        pipe::clock(&fixture.control).await?;
+        return agent_source(fixture, folder, path).await;
+    }
+    Ok(answer)
+}
+
 async fn assert_drafts_withheld(fixture: &Fixture) -> Result<Vec<String>> {
     let mut unavailable = Vec::new();
     for (folder, prefix, control) in [
@@ -2113,10 +2154,14 @@ async fn assert_drafts_withheld(fixture: &Fixture) -> Result<Vec<String>> {
     ] {
         for name in ["Drafts", "drafts"] {
             let path = format!("{prefix}{name}/draft.md");
-            let answer = agent_source(fixture, folder, &path).await?;
-            assert_eq!(tool_refusal(&answer), "scoped_read_unavailable", "{path}");
+            let answer = source_after_catalog_change(fixture, folder, &path).await?;
+            assert_eq!(
+                tool_refusal(&answer),
+                "scoped_read_unavailable",
+                "{path}: {answer:?}"
+            );
         }
-        let open = agent_source(fixture, folder, control)
+        let open = source_after_catalog_change(fixture, folder, control)
             .await?
             .map_err(|value| anyhow::anyhow!("open control path {control} was refused: {value}"))?;
         if open["isError"].as_bool().unwrap_or(false) {

@@ -495,6 +495,18 @@ def launcher_name(operating_system, version):
     return service_executable(operating_system, version)
 
 
+# macOS shows this sentence when it asks the user for one of these places.
+# The owner approves the wording.
+MACOS_FOLDER_ACCESS_REASON = "AIRK reads the folders you add, so that it can index and search them."
+MACOS_FOLDER_ACCESS_KEYS = tuple(
+    f"NS{place}UsageDescription"
+    for place in (
+        "DocumentsFolder", "DesktopFolder", "DownloadsFolder", "RemovableVolumes", "NetworkVolumes",
+        "FileProviderDomain",  # iCloud Drive and other cloud storage
+    )
+)
+
+
 def macos_bundle_inventory():
     """Current bundle names shared with native setup's recovery sweep."""
     roster = Path(__file__).resolve().parents[1] / "installers/macos/bundle-files.txt"
@@ -513,6 +525,7 @@ def macos_bundle_files(version):
         "CFBundleExecutable": service, "CFBundlePackageType": "APPL",
         "CFBundleVersion": version, "CFBundleShortVersionString": version,
         "LSMinimumSystemVersion": "13.3" if tuple(map(int, version.split("."))) >= (1, 6, 0) else "13.0", "LSBackgroundOnly": True,
+        **dict.fromkeys(MACOS_FOLDER_ACCESS_KEYS, MACOS_FOLDER_ACCESS_REASON),
     }, sort_keys=True)}
     for name in inventory:
         if not name.startswith("Contents/Library/LaunchAgents/"):
@@ -525,7 +538,9 @@ def macos_bundle_files(version):
                                  if direct
                                  else ["airk", "runtime", entry, "--channel", channel]),
             "RunAtLoad": True, "KeepAlive": {"SuccessfulExit": False},
-            "ThrottleInterval": 30, "ProcessType": "Background",
+            # Background limits CPU and disk use to a small part of the Mac.
+            "ThrottleInterval": 30,
+            "ProcessType": "Interactive" if tuple(map(int, version.split("."))) >= (1, 10, 4) else "Background",
         }, sort_keys=True)
     return files
 

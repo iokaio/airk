@@ -58,10 +58,10 @@ pub(super) fn automatic_source_where(now_ms: &str, ignored_job: &str) -> String 
     let in_use_cap = super::recovery::IN_USE_MAX_INTERVAL_MS;
     let failure_cap = super::recovery::FAILURE_MAX_INTERVAL_MS;
     let size_cap = super::recovery::SIZE_LIMIT_IDLE_INTERVAL_MS;
-    let valid_sb = "json_valid(sb.engine) AND json_type(sb.engine)='object' \
-        AND json_extract(sb.engine,'$.kind') IN('in_use','failure','size_limit') \
-        AND json_type(sb.engine,'$.step')='integer' \
-        AND json_type(sb.engine,'$.last_ms')='integer'";
+    let valid_sb = "CASE WHEN json_valid(sb.engine) THEN coalesce(json_type(sb.engine)='object' \
+         AND json_extract(sb.engine,'$.kind') IN('in_use','failure','size_limit') \
+         AND json_type(sb.engine,'$.step')='integer' \
+         AND json_type(sb.engine,'$.last_ms')='integer',0) ELSE 0 END";
     let safe_kind =
         "CASE WHEN json_valid(sb.engine) THEN json_extract(sb.engine,'$.kind') ELSE NULL END";
     let watch_cap = format!(

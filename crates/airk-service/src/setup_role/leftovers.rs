@@ -2,7 +2,7 @@
 //! Human-facing setup disclosures. The receipt and setup JSON keep their full rows.
 
 use super::{Leftover, display_path, files};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use std::{collections::BTreeMap, fmt::Write, path::Path};
 
 pub(super) const EMPTY_DEFAULT_PARENT: &str =
@@ -65,7 +65,7 @@ fn one_line(text: &str, limit: usize) -> String {
     line
 }
 
-fn is_layout_control(ch: char) -> bool {
+pub(super) fn is_layout_control(ch: char) -> bool {
     ch.is_control()
         || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
@@ -104,12 +104,17 @@ fn write_items(
 
 /// A bounded human summary for both planning and completion.
 pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Option<String> {
-    if leftovers.is_empty() {
+    if leftovers
+        .iter()
+        .all(|item| item.reason == super::kept::NEVER_INDEXED)
+    {
         return None;
     }
 
     let mut programs = Vec::new();
     let mut recovered = Vec::new();
+    let mut reset_folders = Vec::new();
+    let mut earlier_settings_folders = Vec::new();
     let mut unavailable = Vec::new();
     let mut indexed_again = Vec::new();
     let mut changed_folders = Vec::new();
@@ -117,11 +122,20 @@ pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Opt
     let mut setup_records = Vec::new();
     let mut folders = BTreeMap::new();
     let mut observations = 0;
-    for leftover in leftovers {
+    for leftover in leftovers
+        .iter()
+        .filter(|item| item.reason != super::kept::NEVER_INDEXED)
+    {
         if leftover.reason == EMPTY_DEFAULT_PARENT {
             empty_parents.push(leftover);
         } else if leftover.reason == SETUP_AUTHORITY {
             setup_records.push(leftover);
+        } else if super::settings_reset::saved_folder_label(&leftover.reason).is_some() {
+            reset_folders.push(leftover);
+        } else if leftover.reason == super::settings_reset::LEFT_REMOVAL {
+            earlier_settings_folders.push(leftover);
+        } else if leftover.reason == super::kept::INDEX_STORAGE_CANNOT_REBUILD {
+            // Render these together with their complete recovery instruction.
         } else if leftover.reason.starts_with("index storage is unavailable") {
             unavailable.push(leftover);
         } else if super::kept::is_index_note(&leftover.reason) {
@@ -148,7 +162,20 @@ pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Opt
     // Keep known restart risks ahead of programs that can only be run manually.
     programs.sort_by_key(|item| !item.restarts_old_service);
 
-    let mut text = String::new();
+    let mut text = super::kept::missing_index_finish_notice(leftovers, "\n");
+    if let Some(folders) =
+        super::settings_reset::saved_folders_text(reset_folders.into_iter(), "\n")
+    {
+        text.push_str("AIRK uses new settings.\n");
+        text.push_str(&folders);
+    }
+    write_items(
+        &mut text,
+        "Earlier settings and indexes kept outside this removal:",
+        &earlier_settings_folders,
+        FOLDER_LIMIT,
+        FOLDER_CHARS,
+    );
     write_items(
         &mut text,
         "Earlier AIRK programs, registrations, or possible restart risks",
@@ -249,10 +276,19 @@ fn report_location(report_path: &Path) -> String {
     }
 }
 
-pub(super) fn publish(folder: &Path, leftovers: &[Leftover], receipt_path: &Path) -> Result<()> {
+/// The exact files that a complete [`publish`] leaves in `folder`.
+pub(super) fn published(folder: &Path, leftovers: &[Leftover]) -> Vec<(&'static str, String)> {
     if leftovers.is_empty() {
-        return Ok(());
+        return Vec::new();
     }
+    let mut files = vec![(FULL_REPORT, full_report(leftovers))];
+    if let Some(notice) = leftover_notice(leftovers, &folder.join(FULL_REPORT)) {
+        files.push((SUMMARY, notice));
+    }
+    files
+}
+
+fn full_report(leftovers: &[Leftover]) -> String {
     let mut report = String::new();
     for item in leftovers {
         let _ = writeln!(
@@ -267,14 +303,24 @@ pub(super) fn publish(folder: &Path, leftovers: &[Leftover], receipt_path: &Path
             item.restarts_old_service
         );
     }
+    report
+}
+
+pub(super) fn publish(folder: &Path, leftovers: &[Leftover], receipt_path: &Path) -> Result<()> {
+    if leftovers.is_empty() {
+        return Ok(());
+    }
+    let report = full_report(leftovers);
     let report_written = files::write_owner_file(folder, FULL_REPORT, report.as_bytes()).is_ok();
-    let full_report = folder.join(FULL_REPORT);
+    let written_path = folder.join(FULL_REPORT);
     let report_path = if report_written {
-        &full_report
+        &written_path
     } else {
         receipt_path
     };
-    let mut notice = leftover_notice(leftovers, report_path).context("setup leftovers missing")?;
+    let Some(mut notice) = leftover_notice(leftovers, report_path) else {
+        return Ok(());
+    };
     if !report_written {
         notice.insert_str(0, &format!("{REPORT_UNAVAILABLE}\n"));
     }

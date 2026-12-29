@@ -81,7 +81,7 @@ function Card({ catalog, group, missing, show, go, reload }: PageProps & { group
     {removing && <Review change={removing} opener={`delete-${group.id}`} title={`Delete ${group.name}`} confirm={group.name} action="Delete group" onCancel={() => setRemoving(null)} onAgain={() => { setRemoving(null); reload(); }} onDone={() => { setRemoving(null); reload(); }}>
       <ul class="effects"><li>Searches and client defaults can no longer use this group.</li><li>The folders, their indexes and your files stay as they are.</li></ul></Review>}
     {group.needsReview && <Notice action={<Button look="link" onClick={() => show({ name: 'group', group: group.id })}>Review locations</Button>}>A location of this group changed on the disk, so AIRK does not search the group. Review its locations.</Notice>}
-    {missing && <MissingExclusionsNote group report={missing.report} label={at => {
+    {missing?.report && <MissingExclusionsNote group report={missing.report} label={at => {
       const folder = catalog.folders.find(item => item.id === at.index_id)?.name;
       return [folder, missing.labels.get(at.source_root_id)].filter(Boolean).join(': ');
     }}

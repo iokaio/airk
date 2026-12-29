@@ -412,6 +412,7 @@ pub struct UnavailablePublication {
     pub name: String,
     pub binding: ProjectBinding,
     pub storage: PathBuf,
+    pub can_rebuild: bool,
 }
 
 /// A registered index in an older format. Only an explicit rebuild uses it again.
@@ -436,6 +437,8 @@ pub struct RetainedPublications {
     pub unavailable: Vec<UnavailablePublication>,
     pub unreadable: Vec<UnreadablePublication>,
     pub old_format: Vec<OldPublication>,
+    /// Absent publications whose first source job failed and has no normal job pending.
+    pub never_indexed: Vec<String>,
 }
 
 /// How a publication reader treats an index that this build cannot read.
@@ -553,6 +556,7 @@ fn retained_publications_before(
         };
         let observations = capture_publications(registry, &bindings, &indexes, until, formats)?;
         let mut unavailable = Vec::new();
+        let mut never_indexed = Vec::new();
         for row in observations {
             let active = indexes
                 .iter()
@@ -561,13 +565,28 @@ fn retained_publications_before(
                 && matches!(row.publication, PublicationState::UnavailableStorage)
             {
                 let registration = registry.retained_project(row.binding)?.registration;
+                // A missing database or active slot can leave a usable collection owner
+                // and settings behind. The whole-folder proof is only for lost storage.
+                let whole_storage_missing =
+                    crate::service::collection::Collection::missing_rebuild_storage(&registration)?;
                 unavailable.push(UnavailablePublication {
                     name: publication_name(registry, &registration, active)?,
                     binding: row.binding,
+                    can_rebuild: !whole_storage_missing
+                        || registry.can_restore_missing_index(&registration),
                     storage: Path::new(&registration.data_root)
                         .join("collections-1.4")
                         .join(&registration.collection),
                 });
+            } else if allow_unreadable
+                && (row.registered || active.is_some())
+                && matches!(row.publication, PublicationState::NotInitialized)
+                && active.is_none_or(|index| index.source_import_state != "pending_metadata")
+                && first_source_pass_failed(registry, row.binding)?
+                && !first_pass_work_expected(registry, row.binding)?
+            {
+                let registration = registry.retained_project(row.binding)?.registration;
+                never_indexed.push(publication_name(registry, &registration, active)?);
             }
         }
         let unreadable = unreadable_raw
@@ -605,6 +624,7 @@ fn retained_publications_before(
             unavailable,
             unreadable,
             old_format,
+            never_indexed,
         })
     })
 }
@@ -794,6 +814,94 @@ fn absent_storage_directory(path: &Path) -> Result<bool> {
     }
 }
 
+/// A terminal failed first Index receipt identifies a folder that went through
+/// normal initial indexing. Missing or pruned history is insufficient proof.
+fn first_source_pass_failed(registry: &ServiceRegistry, binding: ProjectBinding) -> Result<bool> {
+    Ok(registry.connection.query_row(
+        "SELECT coalesce((
+            SELECT j.kind='index' AND j.state='failed'
+            FROM service_jobs j JOIN service_job_source s ON s.job=j.id
+            WHERE j.project=?1 ORDER BY j.seq LIMIT 1
+         ),0)
+         AND NOT EXISTS(SELECT 1 FROM service_watch WHERE project=?1
+                        AND (indexed>0 OR last_reconciled_ms IS NOT NULL))
+         AND NOT EXISTS(SELECT 1 FROM service_jobs j JOIN service_job_source s ON s.job=j.id
+                        WHERE j.project=?1 AND j.state='succeeded')",
+        [binding.to_string()],
+        |row| row.get(0),
+    )?)
+}
+
+fn first_pass_work_expected(registry: &ServiceRegistry, binding: ProjectBinding) -> Result<bool> {
+    let waiting: bool = registry.connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM service_jobs WHERE project=?1 AND state IN('pending','running'))",
+        [binding.to_string()],
+        |row| row.get(0),
+    )?;
+    if waiting || registry.project_setup_pending(binding)? {
+        return Ok(true);
+    }
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis();
+    Ok(super::watch::automatic_source_candidate(
+        &registry.connection,
+        binding,
+        u64::try_from(now_ms)?,
+        None,
+    )?
+    .is_some())
+}
+
+/// A worker can open a slot's gates before it reads any source. Only the
+/// durable database owner record proves that a slot once held an index.
+fn no_index_owner_records(logical: &Path) -> Result<bool> {
+    let slots = logical.join("incarnations");
+    if absent_storage_directory(logical)? {
+        return Ok(false);
+    }
+    if absent_storage_directory(&slots)? {
+        return Ok(true);
+    }
+    for entry in std::fs::read_dir(&slots)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_file() {
+            continue;
+        }
+        ensure!(
+            kind.is_dir(),
+            "invalid index slot {}",
+            entry.path().display()
+        );
+        match std::fs::symlink_metadata(entry.path().join(crate::current::OWNER_FILE)) {
+            Ok(_) => return Ok(false),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(true)
+}
+
+fn missing_publication(
+    registry: &ServiceRegistry,
+    binding: ProjectBinding,
+    logical: &Path,
+    pending: PublicationState,
+    setup_review: bool,
+) -> Result<PublicationState> {
+    if registry.project_setup_pending(binding)? {
+        return Ok(pending);
+    }
+    if setup_review
+        && first_source_pass_failed(registry, binding)?
+        && no_index_owner_records(logical)?
+    {
+        return Ok(PublicationState::NotInitialized);
+    }
+    Ok(PublicationState::UnavailableStorage)
+}
+
 fn capture_publication(
     registry: &ServiceRegistry,
     registration: &ProjectRegistration,
@@ -810,11 +918,23 @@ fn capture_publication(
     let publication = if pending_adoption {
         PublicationState::NotInitialized
     } else if absent_storage_directory(data)? || absent_storage_directory(&logical)? {
-        if registry.project_setup_pending(binding)? {
-            PublicationState::NotInitialized
-        } else {
-            PublicationState::UnavailableStorage
-        }
+        missing_publication(
+            registry,
+            binding,
+            &logical,
+            PublicationState::NotInitialized,
+            false,
+        )?
+    } else if verify_current
+        && crate::service::collection::Collection::missing_rebuild_storage(registration)?
+    {
+        missing_publication(
+            registry,
+            binding,
+            &logical,
+            PublicationState::NotInitialized,
+            true,
+        )?
     } else {
         let collection = crate::service::collection::Collection::existing(
             data,
@@ -825,11 +945,13 @@ fn capture_publication(
         // a writable index and no model/source provisioning is permitted.
         let selected = if verify_current {
             let Some(selected) = collection.select_existing_for_setup(until)? else {
-                return Ok(if registry.project_setup_pending(binding)? {
-                    PublicationState::Empty
-                } else {
-                    PublicationState::UnavailableStorage
-                });
+                return missing_publication(
+                    registry,
+                    binding,
+                    &logical,
+                    PublicationState::Empty,
+                    true,
+                );
             };
             selected
         } else {

@@ -27,6 +27,9 @@ pub(super) const INDEX_OLD: &str =
 const INDEX_AGAIN: &str = "index uses an older format; AIRK queued it for rebuilding";
 const INDEX_UNREADABLE_AGAIN: &str = "index was unreadable; AIRK queued it for rebuilding";
 const INDEX_MISSING_AGAIN: &str = "index storage was missing; AIRK queued it for rebuilding";
+pub(super) const INDEX_STORAGE_CANNOT_REBUILD: &str =
+    "stored index folder is missing; AIRK cannot rebuild it";
+pub(super) const NEVER_INDEXED: &str = "the folder has never been indexed";
 pub(super) const REBUILD_REQUEST: &str = "Setup will request a rebuild for these indexes.";
 const REBUILD_QUEUED: &str =
     "AIRK queued these indexes for rebuilding. Check their status in AIRK Management.";
@@ -559,6 +562,9 @@ pub(super) fn completed_text(
     receipt: &SetupReceipt,
 ) -> String {
     let version = &record.version;
+    if let Some(text) = settings_reset::completed_text(version, receipt, "\r\n") {
+        return text;
+    }
     if let Some(prior) = prior {
         let old = &prior.record;
         if !in_place::current_state(old) {
@@ -570,8 +576,8 @@ pub(super) fn completed_text(
                 folders(old.locations.retained_paths())
             );
         }
-        let rebuilds = repair_rebuild_completed_text(receipt, "\r\n");
-        let kept_sentence = kept_status_sentence(!rebuilds.is_empty());
+        let (has_rebuilds, rebuilds) = repair_rebuild_completed_text(receipt, "\r\n");
+        let kept_sentence = kept_status_sentence(has_rebuilds);
         let mut text = if operation.kind == OperationKind::Upgrade {
             format!(
                 "AIRK {version} replaced AIRK {}. {kept_sentence}\r\n",
@@ -593,8 +599,8 @@ pub(super) fn completed_text(
     };
     let reused = reuses_storage(operation, record.install_id);
     let mut text = if reused {
-        let mut indexed = repair_rebuild_completed_text(receipt, "\r\n");
-        let all_kept = indexed.is_empty();
+        let (has_rebuilds, mut indexed) = repair_rebuild_completed_text(receipt, "\r\n");
+        let all_kept = !has_rebuilds;
         if all_kept {
             indexed.push_str("Nothing is indexed again.\r\n");
         }
@@ -664,18 +670,61 @@ fn is_provisional_index_notice(reason: &str) -> bool {
         || (reason.starts_with("index at ") && reason.ends_with(" is unreadable"))
 }
 
-pub(super) fn repair_rebuild_completed_text(receipt: &SetupReceipt, newline: &str) -> String {
-    let queued: Vec<&str> = receipt
-        .leftovers
-        .iter()
-        .filter(|item| {
-            matches!(
-                display_index_reason(&item.reason),
-                INDEX_AGAIN | INDEX_UNREADABLE_AGAIN | INDEX_MISSING_AGAIN
-            )
-        })
-        .map(|item| item.item.as_str())
-        .collect();
+fn missing_index_sentence<'a>(indexes: impl IntoIterator<Item = &'a str>, newline: &str) -> String {
+    let indexes: Vec<_> = indexes.into_iter().collect();
+    let listed = match indexes.as_slice() {
+        [] => return String::new(),
+        [name] => {
+            return format!(
+                "AIRK cannot rebuild the index of \"{name}\" because its stored index folder is missing. After Setup, open AIRK Management, remove the folder, then add it again with a new name.{newline}"
+            );
+        }
+        _ if indexes.len() > MAX_NAMED => names(indexes),
+        [first @ .., last] => format!("{} and \"{last}\"", names(first.iter().copied())),
+    };
+    format!(
+        "AIRK cannot rebuild the indexes of {listed} because their stored index folders are missing. After Setup, open AIRK Management, remove these folders, then add them again with new names.{newline}"
+    )
+}
+
+pub(super) fn missing_index_advice(leftovers: &[Leftover], newline: &str) -> String {
+    missing_index_sentence(
+        leftovers
+            .iter()
+            .filter(|item| item.reason == INDEX_STORAGE_CANNOT_REBUILD)
+            .map(|item| item.item.as_str()),
+        newline,
+    )
+}
+
+fn queued_indexes(leftovers: &[Leftover]) -> impl Iterator<Item = &str> {
+    leftovers.iter().filter_map(|item| {
+        matches!(
+            display_index_reason(&item.reason),
+            INDEX_AGAIN | INDEX_UNREADABLE_AGAIN | INDEX_MISSING_AGAIN
+        )
+        .then_some(item.item.as_str())
+    })
+}
+
+/// The finish window reads these leading lines from the bounded setup summary.
+pub(super) fn missing_index_finish_notice(leftovers: &[Leftover], newline: &str) -> String {
+    let mut text = missing_index_advice(leftovers, newline);
+    if !text.is_empty() {
+        let queued = names(queued_indexes(leftovers));
+        if !queued.is_empty() {
+            text.push_str(&format!("{REBUILD_QUEUED} Indexes: {queued}.{newline}"));
+        }
+        text.push_str(&never_indexed_notice(leftovers, newline));
+    }
+    text
+}
+
+pub(super) fn repair_rebuild_completed_text(
+    receipt: &SetupReceipt,
+    newline: &str,
+) -> (bool, String) {
+    let queued: Vec<&str> = queued_indexes(&receipt.leftovers).collect();
     let refused = refused_indexes(receipt);
     let mut text = String::new();
     if !queued.is_empty() {
@@ -690,11 +739,41 @@ pub(super) fn repair_rebuild_completed_text(receipt: &SetupReceipt, newline: &st
             names(refused)
         ));
     }
-    if !text.is_empty() {
+    let has_rebuilds = !text.is_empty();
+    if has_rebuilds {
         text.push_str(REBUILD_RECOVERY);
         text.push_str(newline);
     }
-    text
+    let missing = missing_index_advice(&receipt.leftovers, newline);
+    text.push_str(&missing);
+    text.push_str(&never_indexed_notice(&receipt.leftovers, newline));
+    (has_rebuilds || !missing.is_empty(), text)
+}
+
+pub(super) fn never_indexed_notice(leftovers: &[Leftover], newline: &str) -> String {
+    never_indexed_text(
+        leftovers
+            .iter()
+            .filter(|item| item.reason == NEVER_INDEXED)
+            .map(|item| item.item.as_str())
+            .collect(),
+        newline,
+    )
+}
+
+fn never_indexed_text(mut folders: Vec<&str>, newline: &str) -> String {
+    folders.sort_unstable();
+    match folders.as_slice() {
+        [] => String::new(),
+        [_] => format!(
+            "AIRK has not indexed this folder yet: {}. Open it in AIRK Management to see why.{newline}",
+            names(folders)
+        ),
+        _ => format!(
+            "AIRK has not indexed these folders yet: {}. Open them in AIRK Management to see why.{newline}",
+            names(folders)
+        ),
+    }
 }
 
 fn refused_indexes(receipt: &SetupReceipt) -> Vec<&str> {
@@ -709,7 +788,15 @@ fn refused_indexes(receipt: &SetupReceipt) -> Vec<&str> {
 /// What this setup does with the indexes of the kept data that it uses, for the
 /// `keeps-indexes` recovery field.
 pub(super) fn index_outcome(receipt: &SetupReceipt) -> &'static str {
-    if !refused_indexes(receipt).is_empty() {
+    if settings_reset::was_reset(receipt) {
+        return "false";
+    }
+    if !refused_indexes(receipt).is_empty()
+        || receipt
+            .leftovers
+            .iter()
+            .any(|item| item.reason == INDEX_STORAGE_CANNOT_REBUILD)
+    {
         "reindex_refused"
     } else if receipt
         .leftovers
@@ -722,13 +809,12 @@ pub(super) fn index_outcome(receipt: &SetupReceipt) -> &'static str {
     }
 }
 
-/// Plain-language review disclosure for missing, unreadable, or older-format
-/// indexes on an in-place repair/upgrade or orphaned-pointer recovery.
-pub(super) fn repair_rebuild_plan_text(
+/// Review text and whether Setup will request a rebuild for any listed index.
+pub(super) fn repair_index_plan_text(
     found: &airk_store::service::registry::checkpoint::RetainedPublications,
-) -> String {
+) -> (bool, String) {
     let mut names_list: Vec<&str> = Vec::new();
-    for entry in &found.unavailable {
+    for entry in found.unavailable.iter().filter(|entry| entry.can_rebuild) {
         if !names_list.contains(&entry.name.as_str()) {
             names_list.push(&entry.name);
         }
@@ -743,13 +829,27 @@ pub(super) fn repair_rebuild_plan_text(
             names_list.push(&entry.name);
         }
     }
-    if names_list.is_empty() {
-        return String::new();
+    let has_rebuilds = !names_list.is_empty();
+    let mut text = String::new();
+    if has_rebuilds {
+        text.push_str(&format!(
+            "{REBUILD_REQUEST} Indexes: {}. Healthy indexes are kept untouched.\r\n",
+            names(names_list)
+        ));
     }
-    format!(
-        "{REBUILD_REQUEST} Indexes: {}. Healthy indexes are kept untouched.\r\n",
-        names(names_list)
-    )
+    text.push_str(&missing_index_sentence(
+        found
+            .unavailable
+            .iter()
+            .filter(|entry| !entry.can_rebuild)
+            .map(|entry| entry.name.as_str()),
+        "\r\n",
+    ));
+    text.push_str(&never_indexed_text(
+        found.never_indexed.iter().map(String::as_str).collect(),
+        "\r\n",
+    ));
+    (has_rebuilds, text)
 }
 
 /// Queue one explicit rebuild for every missing, unreadable, or older-format
@@ -798,7 +898,12 @@ pub(super) fn index_again(setup: &mut Setup) -> Result<()> {
         }
     }
     let is_in_place = setup.existing.is_some();
+    let mut cannot_rebuild = std::collections::BTreeSet::new();
     for index in &found.unavailable {
+        if !index.can_rebuild {
+            cannot_rebuild.insert(index.name.as_str());
+            continue;
+        }
         // On a resumed Keep-data install, an older-format index whose storage
         // disappeared between Prepare and Complete reports reindex_refused.
         let vanished_kept_old = !is_in_place
@@ -816,6 +921,20 @@ pub(super) fn index_again(setup: &mut Setup) -> Result<()> {
     // is already current by now was not enqueued by this call, so remove its
     // provisional INDEX_OLD notice rather than claiming a rebuild.
     setup.receipt.leftovers.retain_mut(|item| {
+        if item.reason == INDEX_STORAGE_CANNOT_REBUILD
+            || (cannot_rebuild.contains(item.item.as_str())
+                && (is_index_note(&item.reason) || is_provisional_index_notice(&item.reason)))
+        {
+            return false;
+        }
+        if item.reason == NEVER_INDEXED {
+            return found.never_indexed.contains(&item.item);
+        }
+        if found.never_indexed.contains(&item.item)
+            && (is_index_note(&item.reason) || is_provisional_index_notice(&item.reason))
+        {
+            return false;
+        }
         if !is_index_note(&item.reason) || targets.iter().any(|(_, name, _)| *name == item.item) {
             return true;
         }
@@ -833,6 +952,12 @@ pub(super) fn index_again(setup: &mut Setup) -> Result<()> {
             item.reason != INDEX_OLD
         }
     });
+    for name in &found.never_indexed {
+        setup.leave_once(name.clone(), NEVER_INDEXED);
+    }
+    for name in cannot_rebuild {
+        setup.leave_once(name.to_owned(), INDEX_STORAGE_CANNOT_REBUILD);
+    }
     if targets.is_empty() {
         return Ok(());
     }
@@ -886,6 +1011,28 @@ pub(super) fn index_again(setup: &mut Setup) -> Result<()> {
 
 #[cfg(test)]
 #[test]
+fn missing_index_advice_names_every_refusal_together() {
+    let item = |name: &str| Leftover {
+        item: name.into(),
+        reason: INDEX_STORAGE_CANNOT_REBUILD.into(),
+        restarts_old_service: false,
+    };
+    assert_eq!(
+        missing_index_advice(&[item("Alpha"), item("Beta"), item("Gamma")], "\n"),
+        "AIRK cannot rebuild the indexes of \"Alpha\", \"Beta\" and \"Gamma\" because their stored index folders are missing. After Setup, open AIRK Management, remove these folders, then add them again with new names.\n"
+    );
+    let more: Vec<_> = (1..=22)
+        .map(|index| item(&format!("Folder {index:02}")))
+        .collect();
+    let advice = missing_index_advice(&more, "\n");
+    assert_eq!(advice.matches("\"Folder ").count(), 20);
+    assert!(advice.contains("\"Folder 20\" and 2 more"));
+    assert!(!advice.contains("Folder 21"));
+    assert!(!advice.contains("Folder 22"));
+}
+
+#[cfg(test)]
+#[test]
 fn earlier_kept_index_receipts_display_queue_acceptance() {
     for (old, label) in [
         (
@@ -907,6 +1054,20 @@ fn earlier_kept_index_receipts_display_queue_acceptance() {
             format!("{label}; AIRK queued it for rebuilding")
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn never_indexed_is_reported_without_a_rebuild_in_setup_review() {
+    let found = airk_store::service::registry::checkpoint::RetainedPublications {
+        never_indexed: vec!["Reviewed index".into()],
+        ..Default::default()
+    };
+    let (has_rebuilds, text) = repair_index_plan_text(&found);
+    assert!(!has_rebuilds);
+    assert!(text.contains("AIRK has not indexed this folder yet:"));
+    assert!(text.contains("Reviewed index"));
+    assert!(!text.contains(REBUILD_REQUEST));
 }
 
 #[cfg(test)]
@@ -945,3 +1106,6 @@ fn kept_wording_constants_match_installer_finish_scripts() -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+pub(super) mod rebuild_tests;

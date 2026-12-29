@@ -17,7 +17,10 @@ use airk_core::{
     scoped_reads::{CompiledReadScope, ScopeReadRefused},
     verification::SourceCheckState,
 };
-use airk_ingest::root_identity::{RootIdentity, roots_digest};
+use airk_ingest::{
+    remembered_folders::RememberedFolders,
+    root_identity::{RootIdentity, roots_digest},
+};
 use airk_store::current::{CurrentRead, postings::Lookup};
 use anyhow::{Result, ensure};
 use std::{collections::BTreeMap, path::Path, time::Instant};
@@ -52,12 +55,14 @@ struct AdmittedRoots {
     primary: String,
     extra: BTreeMap<String, String>,
     known: BTreeMap<String, RootIdentity>,
+    /// Folders that nothing is read from, whatever their names are now.
+    remembered: RememberedFolders,
 }
 
 impl AdmittedRoots {
     /// None when nothing proves it: no complete scan has recorded the roots, or
     /// one of them is another directory now or cannot be identified.
-    fn of(read: &CurrentRead) -> Result<Option<Self>> {
+    fn of(read: &CurrentRead, remembered: &RememberedFolders) -> Result<Option<Self>> {
         let configured = read.collection_state()?.ok_or(ScopeReadRefused)?;
         let primary = read.head().scope.root.clone();
         let extra = configured.configuration.roots;
@@ -75,6 +80,7 @@ impl AdmittedRoots {
             primary,
             extra,
             known,
+            remembered: remembered.clone(),
         }))
     }
 
@@ -98,6 +104,7 @@ impl AdmittedRoots {
             Path::new(&location.root),
             identity,
             Path::new(&location.relative_path),
+            &self.remembered,
             expected,
             *bytes,
             deadline,
@@ -117,6 +124,7 @@ impl AdmittedRoots {
 /// rule keeps out answers like one that never was.
 pub(super) fn state(
     read: &CurrentRead,
+    remembered: &RememberedFolders,
     member: &EvidenceMember,
     narrowed: &CompiledReadScope,
     at: &Location,
@@ -139,7 +147,7 @@ pub(super) fn state(
         );
         return Ok(CitedFileState::NotIndexed);
     }
-    let Some(roots) = AdmittedRoots::of(read)? else {
+    let Some(roots) = AdmittedRoots::of(read, remembered)? else {
         return Ok(CitedFileState::Unchecked);
     };
     let mut bytes = MAX_HASHED_BYTES;
@@ -157,8 +165,10 @@ pub(super) fn state(
 /// The indexed files of the selection with this content that hold it now. The
 /// index is compared one page after another, and only files that the reader may
 /// read count for its bounds.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn copies(
     read: &CurrentRead,
+    remembered: &RememberedFolders,
     member: &EvidenceMember,
     narrowed: &CompiledReadScope,
     expected: Sha256Digest,
@@ -176,7 +186,7 @@ pub(super) fn copies(
         complete: true,
         contradicted: false,
     };
-    let Some(roots) = AdmittedRoots::of(read)? else {
+    let Some(roots) = AdmittedRoots::of(read, remembered)? else {
         return Ok(cut(found));
     };
     let mut bytes = MAX_HASHED_BYTES;

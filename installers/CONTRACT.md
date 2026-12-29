@@ -49,11 +49,22 @@ the Linux and macOS installers, the information page in Windows Setup, and
 `README.txt` and `manual.html` in the ZIP. Validators refuse a VSIX or ZIP
 whose text differs from that source.
 
+On macOS, a fresh installation uses the same receipt-owned link step with or without prompts. The wrapper can create missing, private `~/.local` and `~/.local/bin` folders under the account's home. An update or repair can use a surviving link to the installed CLI. The completion text after install, update, replacement or repair uses a quoted absolute command, choosing the shorter link when verified. It describes how to use the short name in another shell and omits the PATH line when the name is occupied. The installer window can use the same `Try AIRK in Terminal` block from standard output after verifying the native result. The block supplies display text and copyable commands. The native result still determines the outcome. Removal cleans up the verified link and its receipt and leaves `~/.local` and `~/.local/bin` in place. The direct recovery command for an interrupted Unix update or repair still prints its short completion instructions.
+
 ## Review, approval and result
 
 The extension and `airk service repair` drive the same installers as a person.
 Setup owns the decision; the caller shows it and passes back what the user
-approved. [Actions and result file](../crates/airk-service/src/setup_role/CONTRACT.md#reuse-repair-and-the-installer-result-1100)
+approved. The Mac app runs the digest-verified script on its read-only image.
+It displays the native review in full and passes the reviewed action and
+placement choices back to the script. The app cannot acknowledge earlier
+installation removal. A complete result must match the reviewed action, and
+the window displays any differences in final locations. The window shows Setup's
+complete outcome and human-readable warnings. After success, preparation-only
+interruption guidance and verified internal diagnostics remain in Details. A
+recovery command with absolute paths can be copied from a failed run. A healthy reuse shows a short
+confirmation and keeps the native review in Details. Its Terminal guidance comes
+directly from the review. [Actions and result file](../crates/airk-service/src/setup_role/CONTRACT.md#reuse-repair-and-the-installer-result-1100)
 
 | Purpose | Windows, with `--silent` | Linux and macOS |
 | --- | --- | --- |
@@ -66,8 +77,25 @@ approved. [Actions and result file](../crates/airk-service/src/setup_role/CONTRA
 - Without an approval, an unattended run over a healthy copy of the same
   release changes nothing and exits 0. `repair` can be approved for a healthy
   copy, and then the files are placed again.
-- Approving an action does not acknowledge a reset. A run that removes an
-  earlier installation still needs its own acknowledgement option.
+- A damaged settings database offers the separate action `new-settings`.
+  Confirm it in the wizard, answer the Terminal prompt, or use
+  `/AIRKAPPROVE=new-settings` or `--approve new-settings` after reviewing it.
+  Native Setup compares its private review with the folders and diagnosis at
+  preparation. The Mac app always sends `--expect-settings-review-sha256` with
+  the native `settings_review_sha256` from its separate review run, or `none`
+  when Setup offered no reset. This binds the placement, installed record,
+  saved folder names and diagnosis across the two runs. A changed offer
+  requires a fresh review. Only damaged settings need the checkbox.
+  Without approval an unattended run refuses to reset a damaged database.
+  Missing settings follow the ordinary repair or update review. Terminal
+  callers may omit the digest; they still need explicit approval for damage.
+  Removing earlier installations still requires its own acknowledgement.
+- The Unix wrappers' `--restore-settings` mode runs only native restoration
+  under the installation lock and returns its exit status. It accepts no
+  placement or result options. The Mac app uses it from Restore Folders and
+  starts a new review only after it succeeds. Interactive Terminal Setup
+  still checks restoration before review. Read-only and ordinary silent
+  runs leave an interrupted, unadmitted operation for explicit restoration.
 - The result goes to a new file. Setup refuses an occupied name, a link and, on
   Linux and macOS, a folder that belongs to another user or that others can
   change. It refuses before it starts anything.
@@ -84,6 +112,8 @@ approved. [Actions and result file](../crates/airk-service/src/setup_role/CONTRA
   interrupted run keeps them for recovery.
 - In interactive setup, a healthy copy offers **Reuse** (the default) and
   **Repair**.
+
+On Windows, Back and Install can retry the same review after Setup is refused. Setup checks that the saved request matches that review byte for byte and takes a fresh wrapper lease for the new attempt. Reviewing a different choice produces a new request. A request that already owns changes remains available for continuation.
 
 Two installers started together use the native setup lock. The wrapper lease and
 the lock share one wait of at most five seconds, on every platform and route. A
@@ -362,6 +392,36 @@ summary to the uninstall log. Declining the
 saved choice or cancelling a new choice discards the wrapper's new private
 copy and leaves the original request intact. A native
 `removal_not_started` refusal displays its guidance without offering a resume.
+
+The Windows uninstaller also discards that copy when a new removal is refused
+before it calls native removal, or when native removal answers
+`removal_not_started`. It keeps the folder of a continued or discovered
+removal, of a refusal whose saved request native setup copied into the folder,
+and of every other end once native removal was called.
+
+The uninstaller creates the folder, holds it open without delete sharing and
+deletes it by the same identity. It keeps a list of what it made there: each
+file and folder that it wrote, and the few fixed names that one native step may
+write, when the name was free before that step. The list holds the identity of
+each entry, and for a file also its SHA-256. Only a listed entry that still
+matches is deleted, through an open handle, while the folder around it is held.
+Windows deletes the data streams of a file or an empty folder with it, so the
+deleting handle must show no stream but the unnamed one of a file. If Windows
+does not answer that question, the entry stays. No name, pattern or folder
+listing selects a file to delete. An unknown file or folder, a link, a changed
+file, a replaced file or folder, an entry with another data stream, and an entry
+that could not be recorded stay, and so does the folder.
+The list exists only in memory, so an uninstaller that is ended deletes nothing.
+Another program of the same user that replaces a new file between its creation
+and its entry in the list is not detected.
+
+A discarded folder has no `wrapper-outcome.txt`; the refusal is in the message
+and in the uninstall log. The message names nothing in a discarded folder. If
+the folder stays, one sentence after the refusal names it and tells the person
+to check its contents. It never says that the folder can be deleted. The exit
+code stays the same. A canceled removal shows no message, so it writes that
+sentence to the uninstall log only.
+
 The CLI admission path reports that refusal without claiming an unknown result.
 The shell and disk image wrappers show the native removal diagnostic on
 failure. Inno removes agent hooks only after native removal succeeds. Recovery
@@ -467,7 +527,7 @@ optional native-owned files outside the static two-image payload. The installer
 offers another safe alias or no alias when PATH already resolves a foreign
 command; airk remains available. Native setup owns alias validation, conflict
 checks, exact target/byte receipts and conservative removal, as defined by its
-setup-role contract. Shell profiles are not edited.
+setup-role contract. Setup does not edit shell profiles for these shortcuts.
 
 Portable archives contain a package-local rk.cmd (Windows) or executable rk
 (macOS/Linux), forwarding arguments and exit status to the canonical relative

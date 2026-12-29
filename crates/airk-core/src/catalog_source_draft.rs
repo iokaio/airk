@@ -124,6 +124,16 @@ impl SourceMutationDraftSelection {
         Ok(())
     }
 }
+/// Whether the exclusion of a folder can follow it to another name or place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FolderTracking {
+    Tracked,
+    /// No folder lies at the path yet.
+    NotThere,
+    /// The drive does not say when the folder was created.
+    NoCreationTime,
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SourceMutationDraft {

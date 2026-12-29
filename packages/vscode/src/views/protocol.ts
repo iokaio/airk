@@ -87,7 +87,7 @@ export type ViewMessage =
 
 /** The service takes the access of the page back with these replies. The window and the page end their evidence for them. */
 export const withdraws = (reply: { readonly kind: string; readonly code?: string; readonly details?: unknown }): boolean => reply.kind === 'cut_off' || reply.kind === 'signed_out'
-    || reply.kind === 'refused' && (reply.code === 'scoped_read_unavailable' || reply.code === 'read_context_changed' && (reply.details as { what?: unknown } | null | undefined)?.what === 'scope');
+    || reply.kind === 'refused' && (reply.code === 'scoped_read_unavailable' || reply.code === 'read_interrupted' || reply.code === 'read_context_changed' && (reply.details as { what?: unknown } | null | undefined)?.what === 'scope');
 
 export type ViewName = 'folders' | 'admin' | 'workbench';
 /** What the page holds before its first message. */

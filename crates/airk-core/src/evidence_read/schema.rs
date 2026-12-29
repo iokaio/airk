@@ -76,3 +76,49 @@ fn checked_types_are_closed_in_the_schema() {
         );
     }
 }
+
+/// Rust-owned cases for the same coverage gap in owner and agent replies.
+#[test]
+fn evidence_member_cases_match_the_checked_in_copy() {
+    use crate::{
+        evidence_report::{CoverageGap, UnavailableCause},
+        identity::Incarnation,
+        index_catalog::IndexId,
+    };
+    let index_id = IndexId::from_identity(Incarnation::from_bytes([0x1a; 16]));
+    let owner = CoverageGap::MemberUnavailable {
+        index_id,
+        cause: Some(UnavailableCause::PolicyApplying),
+    };
+    let agent = CoverageGap::MemberUnavailable {
+        index_id,
+        cause: None,
+    };
+    let mut future = serde_json::to_value(&agent).unwrap();
+    future["cause"] = serde_json::json!("future_cause");
+    assert_eq!(
+        serde_json::from_value::<CoverageGap>(future.clone()).unwrap(),
+        agent
+    );
+    let observed = serde_json::to_string_pretty(&serde_json::json!({
+        "owner": owner,
+        "agent": agent,
+        "unrecognized_cause": future
+    }))
+    .unwrap()
+        + "\n";
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../packages/contracts-gen/evidence-member-cases.json");
+    if std::env::var_os("AIRK_WRITE_CONTRACT_SCHEMA").is_some_and(|value| value == "1") {
+        std::fs::write(&path, &observed).unwrap();
+    }
+    let expected = std::fs::read_to_string(&path)
+        .unwrap_or_default()
+        .replace("\r\n", "\n");
+    assert_eq!(
+        expected,
+        observed,
+        "{} differs from the Rust cases",
+        path.display()
+    );
+}

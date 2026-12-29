@@ -1290,9 +1290,12 @@ fn canonical_control(
                     state.management.request_guarded(request, effect_check)
                 })
                 .await;
-                setup_preview::measure_policy(response, policy, |method| {
-                    state.management.request(method)
-                })
+                setup_preview::measure_policy(
+                    response,
+                    policy,
+                    state.control_root.clone(),
+                    |method| state.management.request(method),
+                )
                 .await
             }
             method => {
@@ -1549,7 +1552,8 @@ async fn serve_once(
     let instance = new_instance_id()?;
     // A legacy control ownership receipt may need to open the registry.
     let startup =
-        airk_host::service_logs::ResidentStart::prepare(lease.root().to_path_buf(), instance);
+        airk_host::service_logs::ResidentStart::prepare(lease.root().to_path_buf(), instance)
+            .with_code(start_identity(source));
     airk_host::install_layout::record_control_root(&lease)?;
     if let Err(error) =
         airk_store::service::registry::ServiceRegistry::recover_wal_after_stop(&lease)
@@ -1602,6 +1606,17 @@ async fn serve_once(
         return result;
     }
     terminal::record(&log, result)
+}
+
+/// Under which identity macOS runs this installed service (Decision 208).
+fn start_identity(source: ServiceSource<'_>) -> Option<&'static str> {
+    use airk_process::own_identity::{StartIdentity, VARIABLE};
+    if !cfg!(target_os = "macos") || !matches!(source, ServiceSource::Standard) {
+        return None;
+    }
+    let by_sign_in = crate::setup_role::started_by_login(std::env::args_os().skip(1));
+    StartIdentity::observed(by_sign_in, std::env::var_os(VARIABLE).as_deref())
+        .map(StartIdentity::code)
 }
 
 fn service_startup_diagnostic(started: Instant, phase: &'static str) {
@@ -1786,7 +1801,7 @@ async fn run_resident(
         let state = catalog_state.get().and_then(std::sync::Weak::upgrade);
         Box::pin(async move {
             let state = state.ok_or("service_draining")?;
-            open_reads::listing(&state, true).await
+            open_reads::owner_listing(&state, true).await
         })
     }));
     let evidence_state = reader_state.clone();
@@ -2450,7 +2465,7 @@ mod window_selection_revocation_tests {
 mod connection_setup_contract_tests {
     use super::*;
     /// Change-log entry 67: a catalog fence in flight at the begin side is
-    /// the retryable `catalog_connection_busy`, never a scope refusal.
+    /// the `catalog_admission_pending` fence code, distinct from queue pressure.
     #[test]
     fn begin_side_catalog_admission_pending_is_the_busy_code() {
         let error =
@@ -2458,7 +2473,7 @@ mod connection_setup_contract_tests {
                 .context("connection admission");
         assert_eq!(
             connection_failure_code(&error, "scoped_connection_unavailable"),
-            "catalog_connection_busy"
+            "catalog_admission_pending"
         );
     }
     /// A look at the registered folders that did not come in time, or that no

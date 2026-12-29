@@ -6,8 +6,9 @@
 # AIRK.app, notices/ and payload-inventory.json in the program folder and hands
 # every other step to the bundled airk's private setup role through one
 # airk-setup-operation/1 file. Interactive login startup uses SMAppService and
-# may require System Settings approval. When ~/.local/bin exists it adds one receipt-owned airk
-# link there; no shell startup file is edited.
+# may require System Settings approval. A new installation adds one receipt-owned
+# airk link in ~/.local/bin when the folder and name can be used safely.
+# The per-user login profile can make that link available in Terminal.
 set -euo pipefail
 umask 077
 # Native images are verified; standard tools resolve only from OS-owned locations.
@@ -41,7 +42,9 @@ initial_handoff=false
 review_operation_digest='' review_transition='' review_prior='' wait_until=''
 review_data_base='' review_state_base='' review_cache_base='' review_logs_base=''
 alias_option=false alias_mode=auto alias_name=''
-review_only=false approved_action='' result_path=''
+review_only=false approved_action='' result_path='' confirmed_settings_reset=false
+skip_terminal_path=false
+restore_settings_only=false expected_settings_review=''
 acknowledged=false unattended=false start=true login=false
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -62,13 +65,26 @@ while [[ $# -gt 0 ]]; do
             esac
             shift 2; continue ;;
         --review) overrides=true; review_only=true; unattended=true; shift; continue ;;
+        --restore-settings)
+            [ "$restore_settings_only" = false ] || fail 'choose --restore-settings only once.'
+            restore_settings_only=true; unattended=true; shift; continue ;;
+        --confirmed-settings-reset-handoff) confirmed_settings_reset=true; shift; continue ;;
         --approve)
             overrides=true
             [ -z "$approved_action" ] || fail 'approve one setup action.'
             case ${2:-} in
-                install|repair|upgrade|replace) approved_action=$2; shift 2; continue ;;
-                *) fail '--approve needs install, repair, upgrade or replace.' ;;
+                install|repair|upgrade|replace|new-settings) approved_action=$2; shift 2; continue ;;
+                *) fail '--approve needs install, repair, upgrade, replace or new-settings.' ;;
             esac ;;
+        --expect-settings-review-sha256)
+            overrides=true
+            [ -z "$expected_settings_review" ] || fail 'choose one expected settings review.'
+            case ${2:-} in
+                none) ;;
+                *[!0-9a-f]*|'') fail '--expect-settings-review-sha256 needs a native review digest or none.' ;;
+                *) [ "${#2}" -eq 64 ] || fail '--expect-settings-review-sha256 needs a native review digest or none.' ;;
+            esac
+            expected_settings_review=$2; shift 2; continue ;;
         --result)
             [ -z "$result_path" ] || fail 'choose one result file.'
             case ${2:-} in /?*) result_path=$2; shift 2; continue ;; *) fail '--result needs an absolute file path.' ;; esac ;;
@@ -100,11 +116,12 @@ while [[ $# -gt 0 ]]; do
         --silent|--yes) unattended=true; shift ;;
         --login-startup) overrides=true; login=true; shift ;;
         --no-start) overrides=true; start=false; shift ;;
+        --no-terminal-path) skip_terminal_path=true; shift ;;
         -h|--help)
             cat <<'EOF'
-Usage: ./"Install AIRK.command" [options]
+Usage: /bin/bash "<image>/Install AIRK.command" [options]
 
-  --resume FILE       resume the original private operation; no option overrides
+  --resume FILE       resume the original private operation (no placement overrides)
   --program-dir DIR   program folder (default ~/Library/Application Support/AIRK/program)
   --data-dir DIR      index data parent (default ~/Library/Application Support/AIRK)
   --state-dir DIR     service state parent (default ~/Library/Application Support/AIRK)
@@ -115,10 +132,15 @@ Usage: ./"Install AIRK.command" [options]
   --silent            unattended: no prompts (--yes also works)
   --review            show what setup would do, change nothing and exit
   --approve ACTION    continue only when setup still offers the reviewed action:
-                      install, repair, upgrade or replace
+                      install, repair, upgrade, replace or new-settings
+  --expect-settings-review-sha256 DIGEST|none
+                      optionally match the settings offer from a previous review
+  --restore-settings  restore folders after an interrupted settings change and exit
   --result FILE       write the setup result (JSON) to this new file (absolute path)
   --login-startup     also start AIRK Service when you sign in (interactive only)
   --no-start          do not start AIRK Service after installing
+  --no-terminal-path  keep the login shell's startup file unchanged
+                      (repeat this option if you resume in another window)
   --cli-alias NAME    choose an unoccupied short command for airk
   --no-cli-alias      install no shortcut; keep the airk command
   --help              show this help
@@ -135,6 +157,13 @@ EOF
 done
 
 [ "$review_only" = false ] || [ -z "$approved_action" ] || fail 'choose --review or --approve.'
+[ -z "$expected_settings_review" ] || [ -n "$approved_action" ] \
+    || fail '--expect-settings-review-sha256 requires --approve.'
+if [ "$restore_settings_only" = true ]; then
+    [ "$overrides" = false ] && [ -z "$resume$result_path" ] \
+        || fail '--restore-settings runs on its own, without placement options or a result file.'
+fi
+[ "${confirmed_settings_reset:-false}" = false ] || [ "$initial_handoff" = true ] || fail 'settings approval requires a native initial lease handoff.'
 if [ "$initial_handoff" = true ]; then
     # The shell that started this one writes the caller's result file.
     [ -z "$result_path" ] && [ -n "$resume" ] && [ -n "$review_operation_digest" ] && [ -n "$review_prior" ] && [ -n "$wait_until" ] \
@@ -154,6 +183,15 @@ else
         || fail 'placement arguments require the native initial lease handoff.'
 fi
 
+if [ "$skip_terminal_path" = true ]; then
+    export AIRK_MAC_SKIP_TERMINAL_PATH=1
+elif [ -z "$resume" ]; then
+    unset AIRK_MAC_SKIP_TERMINAL_PATH
+fi
+export AIRK_MAC_CAPTURE_TERMINAL_REVIEW=1
+if [ -z "$resume" ]; then
+    unset AIRK_MAC_TERMINAL_REVIEW
+fi
 if [ -n "$resume" ]; then
     [ "$overrides" = false ] || fail '--resume takes original options and locations; overrides are forbidden.'
     case $resume in /?*) ;; *) fail '--resume requires an absolute original request path.' ;; esac
@@ -161,6 +199,22 @@ if [ -n "$resume" ]; then
 fi
 
 @@UNIX_FINISH@@
+
+# A verified reuse has no applying run. Give it the same completion guidance.
+airk_macos_reuse_next_steps() (
+    read_plan_field action
+    [ "$plan_value" = reuse ] || exit 0
+    read_plan_field location-program
+    cli="$plan_value/$airkctl_relative"
+    link="$home/.local/bin/airk"
+    read_terminal_notice "$folder/plan.txt"
+    linked=''
+    if [[ -L $link && -x $link && "$(/usr/bin/readlink "$link")" == "$cli" ]]; then
+        linked=$link
+    fi
+    found=$(PATH="$invoking_path" command -v airk) || found=''
+    airk_macos_next_steps "$cli" "$linked" "$found" "$link"
+)
 
 [[ "$(/usr/bin/uname -m)" == "@@ARCH@@" ]] || fail 'this installer is for @@ARCH@@ Macs. Download the installer for your Mac.'
 
@@ -206,6 +260,8 @@ recovery_field() {
         return "$status"
     }
 }
+# Native review reports the startup file it saw on a line for this wrapper only.
+visible_setup_errors() { /usr/bin/sed '/^__AIRK_MAC_TERMINAL_REVIEW__=/d' "$work/setup.err"; }
 # Command substitution removes trailing LF; a success-only suffix preserves
 # the native scalar exactly, including any suffix already present in a root.
 show_completion() { # operation folder, did native completion run
@@ -214,7 +270,7 @@ show_completion() { # operation folder, did native completion run
     if [ -s "$1/leftovers-summary.txt" ]; then
         cat "$1/leftovers-summary.txt" >&2 || :
     elif [ "$2" = true ] && [ -s "$work/setup.err" ]; then
-        cat "$work/setup.err" >&2 || :
+        visible_setup_errors >&2 || :
     fi
 }
 
@@ -260,6 +316,7 @@ lease_wrapper() {
                 esac
             fi
             [ "$unattended" = false ] || set -- "$@" --wrapper-silent
+            [ "${confirmed_settings_reset:-false}" = false ] || set -- "$@" --confirm-damaged-state-reset
             hand_over "$@" ;;
         *) fail 'invalid native wrapper lease observation.' ;;
     esac
@@ -419,7 +476,7 @@ run_setup() { # image [mode]
 }
 setup_failure() {
     [ "${setup_diagnostic_streamed:-false}" = false ] || return 0
-    if [[ -s $folder/error.txt ]]; then /bin/cat "$folder/error.txt" >&2; else /bin/cat "$work/setup.err" >&2; fi
+    if [[ -s $folder/error.txt ]]; then /bin/cat "$folder/error.txt" >&2; else visible_setup_errors >&2; fi
 }
 
 
@@ -455,7 +512,23 @@ if [ -n "$resume" ]; then
     fi
 else
 write_operation install false false false preview
-run_placement_review || { setup_failure; fail 'setup could not review this installation.'; }
+restore_interrupted_settings
+if ! run_placement_review; then
+    setup_failure
+    if [ -n "$approved_action" ] &&
+        /usr/bin/grep -Eq '^in_place_(locations|program)_mismatch:' "$folder/error.txt" "$work/setup.err" 2>/dev/null; then
+        fail 'setup_action_changed: the approved folders no longer match. Review setup again.'
+    fi
+    fail 'setup could not review this installation.'
+fi
+terminal_review=$(/usr/bin/sed -n 's/^__AIRK_MAC_TERMINAL_REVIEW__=//p' "$work/setup.err")
+case $terminal_review in
+    ''|*[!0-9a-f]*) export AIRK_MAC_TERMINAL_REVIEW=skip ;;
+    *) export AIRK_MAC_TERMINAL_REVIEW=$terminal_review ;;
+esac
+if [[ $review_only = true && ${AIRK_MAC_APP_TERMINAL_REVIEW:-} = 1 ]]; then
+    printf '__AIRK_MAC_TERMINAL_REVIEW__=%s\n' "$AIRK_MAC_TERMINAL_REVIEW" >&2
+fi
 /usr/bin/tr -d '\r' < "$folder/plan.txt"
 read_placement_review
 case $setup_kind in
@@ -513,12 +586,15 @@ fi
 
 
 show_login_consent() {
-    local diagnostic=$1 request=$2
+    local diagnostic=$1 request=$2 terminal_option=''
+    if [[ ${AIRK_MAC_SKIP_TERMINAL_PATH:-} = 1 ]]; then
+        terminal_option=' --no-terminal-path'
+    fi
     /usr/bin/grep -Fq 'login_startup_failed: Approve AIRK in System Settings Login Items, then resume the original setup' "$diagnostic" || return 1
     printf '%s\n\n' 'AIRK Service files are installed. Setup needs permission to start AIRK at login.' >&2
     printf '%s\n' 'Open System Settings, choose General, then Login Items, and allow AIRK.' >&2
-    printf '%s\n  %s --resume %s\n\n' 'Resume the original setup from the same disk image:' \
-        "$(airk_shell_quote "$installer_dir/Install AIRK.command")" "$(airk_shell_quote "$request")" >&2
+    printf '%s\n  %s --resume %s%s\n\n' 'Resume the original setup from the same disk image:' \
+        "$(airk_shell_quote "$installer_dir/Install AIRK.command")" "$(airk_shell_quote "$request")" "$terminal_option" >&2
     printf '%s\n' 'Keep the recovery request and verified setup image.' >&2
 }
 
@@ -536,7 +612,7 @@ fi
 fi
 show_completion "$folder" "$completion_required"
 
-# ---------- airk on PATH: one receipt-owned link, no shell startup edits ----------
+# ---------- airk on PATH: the receipt-owned link ----------
 airk_is_mountpoint() {
     local _m=$1 _p _md _pd
     [[ -d $_m && ! -L $_m && -r $_m && -x $_m ]] || return 1
@@ -613,22 +689,19 @@ airk_replace_cli_link() {
     return 1
 }
 
-airkctl="$program/$airkctl_relative"
-if [ "$setup_kind" != install ]; then
-    report_complete
-    airk_finish "$version" "$airkctl" "" "$invoking_path" "$start" "$setup_kind" "${review_transition:-}"
-    exit 0
-fi
-link="$home/.local/bin/airk"
-receipt="$program/airkctl-link-owner.txt"
-linked_cli=''
-if [[ -d $home/.local/bin && ! -L $home/.local/bin ]]; then
-    if [[ -L $link && "$(/usr/bin/readlink "$link")" == "$airkctl" ]]; then
-        linked_cli=$link
-        if [[ ! -f $receipt ]]; then
-            printf 'airk-airkctl-link/1\n%s\n%s\n' "$link" "$airkctl" > "$receipt"
+airk_cli_link_directory() {
+    local dir
+    [[ -d $home && ! -L $home && -O $home ]] || return 1
+    for dir in "$home/.local" "$home/.local/bin"; do
+        if [[ ! -e $dir && ! -L $dir ]]; then
+            /bin/mkdir -m 700 "$dir" || return 1
         fi
-    elif airk_dangling_cli_link "$link"; then
+        [[ -d $dir && ! -L $dir && -O $dir ]] || return 1
+    done
+}
+
+airk_install_cli_link() {
+    if airk_dangling_cli_link "$link"; then
         if airk_replace_cli_link "$link" "$airk_dangling_cli_link_target" "$airkctl" "$receipt"; then
             linked_cli=$link
         fi
@@ -639,18 +712,40 @@ if [[ -d $home/.local/bin && ! -L $home/.local/bin ]]; then
             printf '%s exists and was left unchanged. airk is %s\n' "$link" "$airkctl"
         fi
     else
-        printf 'airk-airkctl-link/1\n%s\n%s\n' "$link" "$airkctl" > "$receipt"
+        local created_receipt=false
+        if [[ ! -e $receipt && ! -L $receipt ]]; then
+            ( set -C; printf 'airk-airkctl-link/1\n%s\n%s\n' "$link" "$airkctl" > "$receipt" ) || return 0
+            created_receipt=true
+        elif [[ ! -f $receipt || -L $receipt || ! -O $receipt ]] ||
+            ! printf 'airk-airkctl-link/1\n%s\n%s\n' "$link" "$airkctl" | /usr/bin/cmp -s "$receipt" -; then
+            return 0
+        fi
         if airk_symlink "$airkctl" "$link"; then
             linked_cli=$link
-        else
+        elif [[ $created_receipt = true ]]; then
             /bin/rm -f "$receipt"
         fi
+    fi
+}
+
+airkctl="$program/$airkctl_relative"
+link="$home/.local/bin/airk"
+receipt="$program/airkctl-link-owner.txt"
+linked_cli=''
+if airk_cli_link_directory; then
+    if [[ -L $link && -x $link && "$(/usr/bin/readlink "$link")" == "$airkctl" ]]; then
+        linked_cli=$link
+        if [[ ! -e $receipt && ! -L $receipt ]]; then
+            ( set -C; printf 'airk-airkctl-link/1\n%s\n%s\n' "$link" "$airkctl" > "$receipt" ) || :
+        fi
+    elif [[ $setup_kind = install || ( ! -e $link && ! -L $link ) ]]; then
+        airk_install_cli_link
     fi
 fi
 report_complete
 # Display the native completion note; it records the actual saved alias and
 # canonical absolute client path, including no-alias recovery.
-if [ -f "$program/airkctl-aliases.txt" ] && [ ! -L "$program/airkctl-aliases.txt" ]; then
+if [[ $setup_kind = install && -f $program/airkctl-aliases.txt && ! -L $program/airkctl-aliases.txt ]]; then
     cat "$program/airkctl-aliases.txt"
 fi
-airk_finish "$version" "$airkctl" "$linked_cli" "$invoking_path" "$start"
+airk_finish "$version" "$airkctl" "$linked_cli" "$invoking_path" "$start" "$setup_kind" "${review_transition:-}"

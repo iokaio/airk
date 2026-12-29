@@ -1,5 +1,11 @@
 {
-  "unsupportedFormatFiles": 25,
+  "unsupportedFormatFiles": 247,
+  "unsupportedFormatFixture": {
+    "revision": "e84cb7774099812378bc056d132d2782fa1b9e81",
+    "trackedFiles": 2937,
+    "filesByExtension": { "eot": 1, "jar": 2, "png": 211, "ttf": 1, "woff": 1, "woff2": 1, "zip": 30 },
+    "note": "Counted with git ls-files in the clean Munarium fixture at this revision, not taken from an AIRK reply. Count again when the fixture moves to another revision."
+  },
   "search": [
     {
       "id": "identifier",
@@ -14,9 +20,9 @@
     },
     {
       "id": "behaviour-cited",
-      "query": "configured root that is not",
+      "query": "configured root that is not a Matrix checkout",
       "path": "server/tools/matrix_pin.py",
-      "note": "The pin tool documents when it refuses to fall back."
+      "note": "Part of the comment on line 68 of the pin tool. No other tracked file of the fixture revision has this text."
     },
     {
       "id": "config",

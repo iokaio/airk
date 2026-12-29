@@ -163,6 +163,7 @@ impl Group {
                 cursor.take(page);
             }
             answers.push(TreeAnswer {
+                unavailable: None,
                 index_id,
                 name: name.into(),
                 reply,

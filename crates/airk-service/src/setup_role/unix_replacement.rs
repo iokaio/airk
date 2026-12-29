@@ -1,15 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Custody of the verified Unix installer payload across setup invocations.
 use super::*;
-use airk_core::install_record::setup_recovery::active::{Stage, Target};
-use airk_process::directory::OpenedDirectory;
-use std::ffi::OsStr;
+use airk_core::install_record::setup_recovery::{
+    PublicationReceipt,
+    active::{ActiveSetup, Stage, Target},
+};
+use airk_process::directory::{ObjectIdentity, OpenedDirectory};
+use effects::program_files::{self, Removal};
+use std::{
+    collections::BTreeMap,
+    ffi::{OsStr, OsString},
+};
 
 mod place;
 
-#[cfg(all(test, windows))]
+#[cfg(all(test, any(windows, target_os = "macos")))]
 mod tests;
 
+#[cfg(target_os = "macos")]
+pub(super) use place::swap_entries;
 pub(super) use place::{install, preflight_swap};
 
 const REQUEST: &str = "operation-request.json";
@@ -17,6 +26,8 @@ const PAYLOAD: &str = "payload";
 const PLACEMENT: &str = "placement";
 const APP: &str = "AIRK.app";
 const PARTIAL: &str = "partial";
+/// These prove the rest of a stage, so its deletion removes them last.
+const PROOF: [&str; 2] = [REQUEST, INVENTORY_FILE];
 
 pub(super) fn stage_name(operation: &SetupOperation) -> String {
     format!("{STAGE_PREFIX}{}", operation.operation_id)
@@ -132,11 +143,7 @@ pub(super) fn clean_unadmitted_stages(
             continue;
         };
         let checked = || -> Result<()> {
-            let id: Incarnation = suffix
-                .strip_suffix(".partial")
-                .unwrap_or(suffix)
-                .parse()
-                .context("the folder name does not identify a setup operation")?;
+            let id = stage_operation(suffix)?;
             let stage = program.open_child(&name)?;
             airk_ipc::endpoint::require_private_directory_handle(stage.as_file())?;
             let operation = read_stage_request(&stage)?;
@@ -158,14 +165,388 @@ pub(super) fn clean_unadmitted_stages(
             Ok(())
         };
         if let Err(error) = checked() {
-            let reason = format!(
-                "AIRK kept this staging entry because it could not verify ownership. {error:#}"
-            );
+            let reason = kept_stage_reason(&error);
             eprintln!("{}: {reason}", entry.path().display());
             setup.leave(entry.path().display().to_string(), reason, false);
         }
     }
     Ok(())
+}
+
+fn stage_operation(suffix: &str) -> Result<Incarnation> {
+    suffix
+        .strip_suffix(".partial")
+        .unwrap_or(suffix)
+        .parse()
+        .context("the folder name does not identify a setup operation")
+}
+
+fn kept_stage_reason(error: &anyhow::Error) -> String {
+    format!("AIRK kept this staging entry because it could not verify ownership. {error:#}")
+}
+
+/// A Mac setup that did not start the service keeps its stage. The admitted
+/// removal of that installation retires every such stage it can prove, so that
+/// a new installation finds an empty program folder. Returns each kept entry
+/// with its reason. Both setup locks are held.
+pub(super) fn retire_settled_stages(
+    owner: &transaction::Owner,
+    program: &OpenedDirectory,
+    host: Host,
+) -> Vec<(PathBuf, String)> {
+    if host != Host::Macos {
+        return Vec::new();
+    }
+    let root = Path::new(&owner.active.operation.locations.program);
+    let list = || -> std::io::Result<Vec<OsString>> {
+        let mut names = Vec::new();
+        for entry in std::fs::read_dir(root)? {
+            let name = entry?.file_name();
+            if name
+                .to_str()
+                .is_some_and(|name| name.starts_with(STAGE_PREFIX))
+            {
+                names.push(name);
+            }
+        }
+        names.sort();
+        Ok(names)
+    };
+    let names = match list() {
+        Ok(names) => names,
+        Err(error) => {
+            return vec![(
+                root.to_owned(),
+                format!("AIRK could not inspect this folder. {error}"),
+            )];
+        }
+    };
+    let mut kept = Vec::new();
+    for name in names {
+        if let Err(error) = retire_settled_stage(owner, program, host, &name) {
+            // A deletion that stopped has already renamed the stage.
+            let named = root.join(&name);
+            let path = if named.symlink_metadata().is_ok() {
+                named
+            } else {
+                named.with_extension(PARTIAL)
+            };
+            kept.push((path, kept_stage_reason(&error)));
+        }
+    }
+    kept
+}
+
+/// Prove the whole stage, then rename it to its `.partial` name and delete
+/// exactly the proved entries. The new name lets a resumed removal tell an
+/// interrupted deletion from a damaged stage.
+fn retire_settled_stage(
+    owner: &transaction::Owner,
+    program: &OpenedDirectory,
+    host: Host,
+    name: &OsStr,
+) -> Result<()> {
+    let text = name
+        .to_str()
+        .and_then(|name| name.strip_prefix(STAGE_PREFIX))
+        .context("the folder name does not identify a setup operation")?;
+    let (placement, receipt) = owner.settled_placement(stage_operation(text)?)?;
+    let operation = &placement.operation;
+    ensure!(
+        in_place::is_unix_installer_request(host, operation)
+            && in_place::is_replacement_request(operation),
+        "its request does not identify this stage and installation"
+    );
+    let ready = stage_name(operation);
+    let retiring = format!("{ready}.{PARTIAL}");
+    let interrupted = name == OsStr::new(&retiring);
+    ensure!(
+        interrupted || name == OsStr::new(&ready),
+        "the folder name does not identify a setup operation"
+    );
+    let contents = settled_contents(
+        program,
+        host,
+        &placement,
+        receipt.as_ref(),
+        name,
+        interrupted,
+    )?;
+    if !interrupted {
+        program.publish_new_to(name, program, OsStr::new(&retiring))?;
+        program.sync_all()?;
+    }
+    let stage = program.open_child(OsStr::new(&retiring))?;
+    ensure!(
+        stage.identity()? == contents.identity,
+        "directory removal identity changed"
+    );
+    let remove = |file: &StagedFile| -> Result<()> {
+        ensure!(
+            program_files::remove(&stage, &file.relative, file.sha256, Some(file.bytes))?
+                == Removal::Removed,
+            "could not verify retained file {}",
+            file.relative
+        );
+        Ok(())
+    };
+    // The sorted order is part of the proof that `settled_contents` accepts
+    // from an interrupted deletion.
+    let (proof, rest): (Vec<_>, Vec<_>) = contents
+        .files
+        .iter()
+        .partition(|file| PROOF.contains(&file.relative.as_str()));
+    for file in rest {
+        remove(file)?;
+    }
+    for relative in &contents.directories {
+        program_files::empty_folder(&stage, relative)?;
+    }
+    // Sorted names put the inventory after the request.
+    for file in proof.into_iter().rev() {
+        remove(file)?;
+    }
+    drop(stage);
+    program_files::remove_verified_empty_child(program, OsStr::new(&retiring), contents.identity)
+}
+
+struct StagedFile {
+    relative: String,
+    sha256: Sha256Digest,
+    bytes: u64,
+}
+
+struct SettledContents {
+    identity: ObjectIdentity,
+    /// Sorted by name.
+    files: Vec<StagedFile>,
+    /// Children first.
+    directories: Vec<String>,
+}
+
+/// Every entry of a settled stage, or the reason that one of them is not
+/// proved. The expected bytes never come from the stage itself: they come from
+/// the settled request, its approved packages and the settled receipt. A ready
+/// stage must be complete. A `.partial` name alone proves nothing, because
+/// staging uses it too. There, the absent files must be exactly the first ones
+/// that the deletion removes.
+fn settled_contents(
+    program: &OpenedDirectory,
+    host: Host,
+    placement: &ActiveSetup,
+    receipt: Option<&SetupReceipt>,
+    name: &OsStr,
+    interrupted: bool,
+) -> Result<SettledContents> {
+    let operation = &placement.operation;
+    let Target::Place { publication } = &placement.target else {
+        bail!("replacement program is missing");
+    };
+    let root = Path::new(&operation.locations.program);
+    let path = root.join(name);
+    let stage = program.open_child(name)?;
+    airk_ipc::endpoint::require_private_directory_handle(stage.as_file())?;
+    require_stage_volume(program, &stage)?;
+    let mut contents = SettledContents {
+        identity: stage.identity()?,
+        files: Vec::new(),
+        directories: Vec::new(),
+    };
+    let (names, directories) = files::list_program(&path)?;
+    if interrupted && names.is_empty() && directories.is_empty() {
+        return Ok(contents);
+    }
+    ensure!(
+        read_stage_request(&stage)? == *operation,
+        "its request does not identify this stage and installation"
+    );
+    let inventory = airk_ipc::private_record::read_private_at(
+        &stage,
+        INVENTORY_FILE,
+        airk_core::install_record::payload_inventory::MAX_INVENTORY_BYTES,
+    )?
+    .map(|bytes| PayloadInventory::decode(&bytes, operation.payload_inventory_sha256))
+    .transpose()?;
+    // Setup wrote its reports before any removal renamed the stage.
+    let reports = settled_reports(&root.join(stage_name(operation)), receipt);
+    let holds = |folder: &str| directories.iter().any(|name| name == folder);
+    let displaced = holds("placement/AIRK.app");
+    // `discard_stage` keeps only the request, inventory and reports of a
+    // healthy direct recovery.
+    let reclaimed = !holds(PAYLOAD)
+        && !holds(PLACEMENT)
+        && receipt.is_some_and(|receipt| {
+            receipt.reached(SetupPhase::Healthy)
+                && (!receipt.leftovers.is_empty() || receipt.stays_stopped())
+        });
+    // The placement folder holds the app that setup displaced. If the
+    // installed app already matched, it is the copy of the new app.
+    let prior;
+    let mut apps: Vec<&PayloadInventory> = Vec::new();
+    if interrupted {
+        prior = displaced
+            .then(|| displaced_inventory(publication).ok())
+            .flatten();
+        if displaced {
+            apps.extend(inventory.as_ref());
+            apps.extend(prior.as_ref().map(|(inventory, _)| inventory));
+        }
+    } else {
+        let inventory = inventory
+            .as_ref()
+            .context("original payload inventory is missing")?;
+        let candidate = &publication.candidate.record;
+        if !reclaimed {
+            verified_retained_stage(program, operation, candidate, host)?;
+        }
+        let app = path.join(PLACEMENT).join(APP);
+        if displaced && verify_app(&app, inventory, &candidate.signing).is_err() {
+            let (original, signing) = displaced_inventory(publication)?;
+            verify_app(&app, &original, &signing)?;
+            prior = Some((original, signing));
+        } else {
+            prior = None;
+        }
+        if displaced {
+            apps.push(prior.as_ref().map_or(inventory, |(original, _)| original));
+        }
+    }
+    for relative in directories {
+        let directory = path.join(&relative);
+        files::owned_folder(&directory)?;
+        require_stage_volume(&stage, &OpenedDirectory::open(&directory)?)?;
+        let prefix = |name: &str| format!("{name}/");
+        ensure!(
+            relative == PAYLOAD
+                || relative == PLACEMENT
+                || staged_packages(&relative, inventory.as_ref(), &apps).any(|(name, package)| {
+                    package
+                        .files
+                        .range(prefix(name)..)
+                        .next()
+                        .is_some_and(|(file, _)| file.starts_with(&prefix(name)))
+                }),
+            "a stage directory is not part of the retained payload: {relative}"
+        );
+        contents.directories.push(relative);
+    }
+    let mut staged = BTreeMap::new();
+    for relative in names {
+        let private = |limit: usize| -> Result<Vec<u8>> {
+            airk_ipc::private_record::read_private_at(&stage, &relative, limit)?
+                .with_context(|| format!("could not verify retained file {relative}"))
+        };
+        let (sha256, bytes) = if relative == REQUEST {
+            let raw = canonical(operation);
+            (files::digest_bytes(&raw), raw.len() as u64)
+        } else if relative == INVENTORY_FILE {
+            let raw = private(airk_core::install_record::payload_inventory::MAX_INVENTORY_BYTES)?;
+            (operation.payload_inventory_sha256, raw.len() as u64)
+        } else if let Some((_, text)) = reports.iter().find(|(name, _)| *name == relative) {
+            ensure!(
+                private(text.len())? == text.as_bytes(),
+                "could not verify retained file {relative}"
+            );
+            (files::digest_bytes(text.as_bytes()), text.len() as u64)
+        } else {
+            let file = path.join(&relative);
+            in_place::require_replacement_payload(&file)?;
+            let found = files::digest_file(&file)?;
+            ensure!(
+                staged_packages(&relative, inventory.as_ref(), &apps)
+                    .filter_map(|(name, package)| package.files.get(name))
+                    .any(|entry| (entry.sha256, entry.bytes) == found),
+                "the folder contains an unlisted file: {relative}"
+            );
+            staged.insert(relative.clone(), found);
+            found
+        };
+        contents.files.push(StagedFile {
+            relative,
+            sha256,
+            bytes,
+        });
+    }
+    let first = if interrupted {
+        contents
+            .files
+            .iter()
+            .map(|file| file.relative.as_str())
+            .find(|name| !PROOF.contains(name))
+    } else {
+        Some("")
+    };
+    if let Some(first) = first {
+        let listed = |app: Option<&PayloadInventory>| -> BTreeMap<String, (Sha256Digest, u64)> {
+            let payload = inventory.iter().filter(|_| !reclaimed).flat_map(|package| {
+                let files = package.files.iter();
+                files.map(|(name, entry)| (format!("payload/{name}"), entry))
+            });
+            let placed = app.into_iter().flat_map(|package| {
+                let files = package.files.iter().filter(|(name, _)| inside_app(name));
+                files.map(|(name, entry)| (format!("placement/{name}"), entry))
+            });
+            payload
+                .chain(placed)
+                .filter(|(name, _)| name.as_str() >= first)
+                .map(|(name, entry)| (name, (entry.sha256, entry.bytes)))
+                .collect()
+        };
+        let complete = if apps.is_empty() {
+            listed(None) == staged
+        } else {
+            apps.iter().any(|app| listed(Some(app)) == staged)
+        };
+        ensure!(
+            complete,
+            "the verified installer payload is unavailable or its file roster changed"
+        );
+    }
+    Ok(contents)
+}
+
+/// The reports that a direct recovery of this settled setup wrote into its
+/// `ready` stage. Without the receipt, no report can be proved.
+fn settled_reports(ready: &Path, receipt: Option<&SetupReceipt>) -> Vec<(&'static str, String)> {
+    let Some(receipt) = receipt else {
+        return Vec::new();
+    };
+    let mut reports = leftovers::published(ready, &receipt.leftovers);
+    if receipt.stays_stopped() {
+        reports.push((STAYS_STOPPED_FILE, STAYS_STOPPED_TEXT.into()));
+    }
+    reports
+}
+
+/// The packages that can own a staged entry, with its name in the package.
+fn staged_packages<'a>(
+    relative: &'a str,
+    candidate: Option<&'a PayloadInventory>,
+    apps: &'a [&'a PayloadInventory],
+) -> impl Iterator<Item = (&'a str, &'a PayloadInventory)> {
+    let payload = relative.strip_prefix("payload/").zip(candidate);
+    let placed = relative
+        .strip_prefix("placement/")
+        .filter(|name| *name == APP || inside_app(name));
+    payload.into_iter().chain(
+        placed
+            .into_iter()
+            .flat_map(move |name| apps.iter().map(move |package| (name, *package))),
+    )
+}
+
+/// The approved package of the installation that this setup replaced.
+fn displaced_inventory(publication: &PublicationReceipt) -> Result<(PayloadInventory, Signing)> {
+    let prior = publication
+        .prior
+        .as_ref()
+        .context("replacement has no predecessor")?;
+    let digest = transaction::replacement_inventory(&files::pointer_path()?, prior)?
+        .context("the original program inventory is unverified")?;
+    let state = Path::new(&publication.candidate.record.locations.state);
+    let inventory = transaction::find_prior_inventory_in_state(state, digest)?
+        .context("original payload inventory is missing")?;
+    Ok((inventory, prior.record.signing.clone()))
 }
 
 fn read_stage_request(stage: &OpenedDirectory) -> Result<SetupOperation> {
@@ -598,9 +979,21 @@ pub(super) fn pending(
 }
 
 pub(super) fn recovery_command(stage: &Pending) -> String {
+    let opted_out =
+        cfg!(target_os = "macos") && std::env::var_os("AIRK_MAC_SKIP_TERMINAL_PATH").is_some();
+    continuation(stage, opted_out)
+}
+
+/// The command keeps the choice to leave the Mac login startup file alone.
+fn continuation(stage: &Pending, opted_out: bool) -> String {
     let image = Setup::posix_quote(&stage.setup_image.display().to_string());
     let operation = Setup::posix_quote(&stage.operation.display().to_string());
-    format!("{image} __airk_role setup --operation {operation}")
+    let kept_choice = if opted_out {
+        "AIRK_MAC_SKIP_TERMINAL_PATH=1 "
+    } else {
+        ""
+    };
+    format!("{kept_choice}{image} __airk_role setup --operation {operation}")
 }
 
 /// After a failure, how to finish a replacement that already owns the installation.
@@ -653,13 +1046,24 @@ pub(super) fn show_completion(setup: &Setup) {
             .map(|directory| directory.join("airk"))
             .find(|path| is_executable(path))
     });
-    let rebuilds = kept::repair_rebuild_completed_text(&setup.receipt, "\n");
+    if let Some(text) =
+        settings_reset::completed_text(&setup.inventory.version, &setup.receipt, "\n")
+    {
+        print!("{text}");
+        let command = Setup::posix_quote(&client.display().to_string());
+        if setup.receipt.stays_stopped() || !setup.operation.options.start {
+            println!("First run {command} service start to start AIRK Service.");
+        }
+        println!("Next: run {command} open to open AIRK Management.");
+        return;
+    }
+    let (has_rebuilds, rebuilds) = kept::repair_rebuild_completed_text(&setup.receipt, "\n");
     let text = completion_text(
         &setup.inventory.version,
         &client,
         from_path.as_deref(),
         setup.operation.options.start && !setup.receipt.stays_stopped(),
-        &rebuilds,
+        (has_rebuilds, &rebuilds),
     );
     print!("{text}");
 }
@@ -682,8 +1086,9 @@ fn completion_text(
     client: &Path,
     from_path: Option<&Path>,
     start: bool,
-    rebuilds: &str,
+    indexes: (bool, &str),
 ) -> String {
+    let (has_rebuilds, rebuilds) = indexes;
     let command =
         if from_path.is_some_and(|found| canonical_or_same(found) == canonical_or_same(client)) {
             "airk".to_owned()
@@ -695,7 +1100,7 @@ fn completion_text(
     } else {
         format!("First run {command} service start to start AIRK Service.\n")
     };
-    let kept_line = kept::kept_status_sentence(!rebuilds.is_empty());
+    let kept_line = kept::kept_status_sentence(has_rebuilds);
     format!(
         "AIRK Service {version} is installed.\n{kept_line}\n{rebuilds}{first}Next: run {command} open to open AIRK Management.\n"
     )
@@ -703,7 +1108,24 @@ fn completion_text(
 
 #[cfg(test)]
 #[test]
-fn direct_completion_matches_the_unix_installer_copy() {
+fn a_continuation_command_keeps_the_terminal_choice() {
+    let pending = Pending {
+        version: "1.10.4".into(),
+        setup_image: "/tmp/My stage/airk".into(),
+        operation: "/tmp/My stage/operation.json".into(),
+        recovery_note: None,
+    };
+    let command =
+        "'/tmp/My stage/airk' __airk_role setup --operation '/tmp/My stage/operation.json'";
+    assert_eq!(continuation(&pending, false), command);
+    assert_eq!(
+        continuation(&pending, true),
+        format!("AIRK_MAC_SKIP_TERMINAL_PATH=1 {command}")
+    );
+}
+
+#[test]
+fn direct_completion_prints_the_short_unix_recovery_commands() {
     let client = Path::new("/tmp/My AIRK/bin/airk");
     for (from_path, command) in [(None, "'/tmp/My AIRK/bin/airk'"), (Some(client), "airk")] {
         for start in [true, false] {
@@ -713,13 +1135,22 @@ fn direct_completion_matches_the_unix_installer_copy() {
                 format!("First run {command} service start to start AIRK Service.\n")
             };
             assert_eq!(
-                completion_text("1.9.1", client, from_path, start, ""),
+                completion_text("1.9.1", client, from_path, start, (false, "")),
                 format!(
                     "AIRK Service 1.9.1 is installed.\nYour indexes and saved service settings were kept.\n{first}Next: run {command} open to open AIRK Management.\n"
                 )
             );
+            let first_pass_note = "AIRK has not indexed this folder yet: \"new-folder\". Open it in AIRK Management to see why.\n";
+            let first_pass =
+                completion_text("1.9.1", client, from_path, start, (false, first_pass_note));
+            assert!(
+                first_pass.contains(kept::KEPT_INDEXES_AND_SETTINGS),
+                "{first_pass}"
+            );
+            assert!(first_pass.contains(first_pass_note), "{first_pass}");
             let rebuild_note = "AIRK queued these indexes for rebuilding. Check their status in AIRK Management.\nIndexes: \"Notes\".\n";
-            let with_rebuild = completion_text("1.9.1", client, from_path, start, rebuild_note);
+            let with_rebuild =
+                completion_text("1.9.1", client, from_path, start, (true, rebuild_note));
             assert!(
                 !with_rebuild.contains(kept::KEPT_INDEXES_AND_SETTINGS),
                 "direct completion with rebuilds must not claim all indexes were kept: {with_rebuild}"

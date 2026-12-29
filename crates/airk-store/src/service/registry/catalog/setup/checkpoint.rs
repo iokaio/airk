@@ -9,12 +9,13 @@ pub(crate) fn uninitialized_legacy_adoption(
     registration: &ProjectRegistration,
 ) -> Result<bool> {
     let mut statement = registry.connection.prepare(
-        "SELECT substr(payload,1,16385) FROM index_operation_receipts WHERE kind=?1 AND stage='prepared' AND json_extract(payload,'$.request.registration.binding')=?2 LIMIT 2",
+        "SELECT substr(payload,1,?3) FROM index_operation_receipts WHERE kind=?1 AND stage='prepared' AND json_extract(payload,'$.request.registration.binding')=?2 LIMIT 2",
     )?;
     let rows = statement
-        .query_map(params![KIND, registration.binding.to_string()], |row| {
-            row.get::<_, Vec<u8>>(0)
-        })?
+        .query_map(
+            params![KIND, registration.binding.to_string(), saved::READ_BYTES],
+            |row| row.get::<_, Vec<u8>>(0),
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     ensure!(
         rows.len() <= 1,
@@ -23,13 +24,9 @@ pub(crate) fn uninitialized_legacy_adoption(
     let Some(bytes) = rows.first() else {
         return Ok(false);
     };
-    ensure!(
-        bytes.len() <= MAX_RECEIPT_BYTES,
-        "checkpoint adoption preparation exceeds bound"
-    );
-    let receipt: IndexSetupReceipt = serde_json::from_slice(bytes)
-        .context("cannot read adoption receipt from service registry")?;
-    receipt.validate()?;
+    let receipt = SavedSetup::decode(bytes)
+        .context("cannot read adoption receipt from service registry")?
+        .receipt;
     if receipt.legacy_adoption.is_none() {
         return Ok(false);
     }

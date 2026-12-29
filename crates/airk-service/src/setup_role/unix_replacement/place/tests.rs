@@ -214,7 +214,7 @@ int main(int argc, char **argv) {{
     check_swap_volume(&program, ".airk-swap-fixture")?;
     let live = OpenedDirectory::open(&program)?;
     let exchange = OpenedDirectory::open(&placement)?;
-    swap_entries(&live, c"AIRK.app", &exchange, c"AIRK.app")?;
+    swap_apps(&live, c"AIRK.app", &exchange, c"AIRK.app")?;
     verify(&program, b"candidate\n")?;
     verify(&placement, b"original\n")?;
     let failed_start = Command::new(program.join(relative)).arg("start").status()?;

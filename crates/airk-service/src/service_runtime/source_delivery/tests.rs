@@ -156,7 +156,7 @@ async fn ordinary_search_outer_write_refuses_revocation_without_replacing_result
 /// loses its selection after the folder was resolved, only the fixed refusal
 /// reaches the caller.
 #[tokio::test]
-async fn a_folder_tree_answer_becomes_the_fixed_refusal_when_access_is_lost() -> Result<()> {
+async fn a_folder_tree_answer_distinguishes_an_ended_issue_from_revoked_access() -> Result<()> {
     let page = serde_json::json!({"status": "location_tree", "reply": {
         "status": {
             "scope": "folder:Private", "members": [],
@@ -164,11 +164,15 @@ async fn a_folder_tree_answer_becomes_the_fixed_refusal_when_access_is_lost() ->
         "rows": [], "total": {"kind": "exact", "count": 0}}});
     let refusal = serde_json::json!({"status": "failure", "code": "location_not_found"});
     let fixed = serde_json::json!({"status": "failure", "code": "scoped_read_unavailable"});
-    for (answer, lost, expected) in [
-        (&page, false, &page),
-        (&refusal, false, &refusal),
-        (&page, true, &fixed),
-        (&refusal, true, &fixed),
+    let interrupted =
+        serde_json::json!({"status":"retry", "code":"read_interrupted", "retry_after_ms":100});
+    for (answer, closed, lost, expected) in [
+        (&page, false, false, &page),
+        (&refusal, false, false, &refusal),
+        (&page, true, false, &interrupted),
+        (&refusal, true, false, &interrupted),
+        (&page, false, true, &fixed),
+        (&refusal, true, true, &interrupted),
     ] {
         let service = Incarnation::from_bytes([41; 16]);
         let namespace = Incarnation::from_bytes([42; 16]);
@@ -190,6 +194,28 @@ async fn a_folder_tree_answer_becomes_the_fixed_refusal_when_access_is_lost() ->
             selection: Some(selection),
             identity: selection.scope_identity,
         }))?;
+        if closed {
+            use airk_core::{
+                catalog_management::{CatalogOperation, CatalogRequest},
+                index_catalog::QueryProjectId,
+                service::RequestKey,
+            };
+            gate.close_request_admission(&CatalogRequest {
+                caller: service,
+                key: RequestKey {
+                    namespace,
+                    epoch: 1,
+                    nonce: Incarnation::from_bytes([45; 16]),
+                },
+                expected_catalog_revision: CatalogRevision::INITIAL,
+                operation: CatalogOperation::DeleteProject {
+                    id: QueryProjectId::from_identity(Incarnation::from_bytes([46; 16])),
+                    expected_definition_revision: CatalogRevision::INITIAL,
+                    expected_scope_revision: CatalogRevision::INITIAL,
+                    expected_defaults_revision: CatalogRevision::INITIAL,
+                },
+            })?;
+        }
         if lost {
             assert!(gate.revoke_selection(&[selection.grant_nonce])?.is_empty());
         }
@@ -209,6 +235,13 @@ async fn a_folder_tree_answer_becomes_the_fixed_refusal_when_access_is_lost() ->
                 .await?
                 .context("missing answer frame")?;
         assert_eq!(&actual, expected);
+        if closed && lost {
+            context.mark_source_scope_lost();
+            assert_eq!(
+                context.source_delivery_refusal(),
+                Some("scoped_read_unavailable")
+            );
+        }
     }
     Ok(())
 }
@@ -318,6 +351,13 @@ async fn lost_access_ends_the_reply_at_the_write_that_was_waiting() -> Result<()
         code: "scoped_read_unavailable".into(),
     })
     .await?;
+    let interrupted = refusal_frame(&ControlResponse::Retry(
+        airk_core::service::ManagementRetry {
+            code: "read_interrupted".into(),
+            retry_after_ms: 100.try_into()?,
+        },
+    ))
+    .await?;
     let deadline = || Instant::now() + Duration::from_secs(90);
     // The writes of an undisturbed reply: their sizes set the boundaries.
     let delivery = owner_delivery(ReadAttemptContext::new(deadline(), Default::default()))?;
@@ -386,7 +426,12 @@ async fn lost_access_ends_the_reply_at_the_write_that_was_waiting() -> Result<()
             let accepted = accepted.lock().unwrap().clone();
             if boundary == 0 {
                 written?;
-                assert_eq!(accepted, refused, "{event} before the first byte");
+                let expected = if event == "revoke" {
+                    &refused
+                } else {
+                    &interrupted
+                };
+                assert_eq!(&accepted, expected, "{event} before the first byte");
             } else {
                 assert!(written.is_err(), "{event} at write {boundary}");
                 let before: usize = sizes[..boundary].iter().sum();

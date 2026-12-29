@@ -180,12 +180,14 @@ def render_choice(record, choice, artifact, manifest, where):
     heading = f"<h5>{name}</h5><p>{about}</p>"
     if not record["verified"]:
         return f'{heading}<span class="button unavailable-download" aria-disabled="true">{name} not verified</span>'
-    label = f"Download {channel} AIRK {noun} for {where}"
+    button = f"{button} for {where}"
+    label = f"{button} ({channel})"
+    record_label = f"Build record for {where}"
     return (f'{heading}<a class="button primary" aria-label="{escape(label, quote=True)}" '
-            f'href="{escape(files[artifact]["url"], quote=True)}">{button} <span aria-hidden="true">↓</span></a>'
+            f'href="{escape(files[artifact]["url"], quote=True)}">{escape(button)} <span aria-hidden="true">↓</span></a>'
             f'<p class="installer-meta">{file_meta(files[artifact])}</p>'
-            f'<a class="native-link" aria-label="{escape(f"Build record of the {channel} {noun} for {where}", quote=True)}" '
-            f'href="{escape(files[manifest]["url"], quote=True)}">Build record</a>')
+            f'<a class="native-link" aria-label="{escape(f"{record_label} ({channel} {noun})", quote=True)}" '
+            f'href="{escape(files[manifest]["url"], quote=True)}">{escape(record_label)}</a>')
 
 
 def render_release(record):
@@ -194,7 +196,8 @@ def render_release(record):
     base = f"{GITHUB}/releases/download/{tag}"
     files = record["files"]
     cards = []
-    for _, target, system, architecture, mark in PLATFORMS:
+    for platform_target, target, system, architecture, mark in PLATFORMS:
+        platform = platform_target.split("-", 1)[0]
         where = f"{system} {architecture}"
         names = ((standalone.vsix_artifact(version, target), standalone.vsix_manifest(version, target)),
                  (standalone.artifact(version, target), standalone.manifest(version, target)),
@@ -204,13 +207,16 @@ def render_release(record):
         listing = ""
         if record["verified"]:
             payload = files[f"airk-{version}-{target}.zip"], files[f"airk-{version}-{target}.native-manifest.json"]
+            payload_label = f"Developer native payload for {where}"
+            signing_label = f"Native payload build and signing record for {where}"
             listing = ('<ul class="file-list">'
-                       + file_link(payload[0], "Developer native payload",
-                                   f"Download {channel} AIRK service and airk ZIP for developers, {where}")
-                       + file_link(payload[1], "Native payload build and signing record",
-                                   f"Download {channel} native payload record for {where}") + "</ul>")
-        cards.append(f"""<article class="download-card">
-            <span class="os-mark" aria-hidden="true">{mark}</span>
+                       + file_link(payload[0], payload_label, f"{payload_label} ({channel})")
+                       + file_link(payload[1], signing_label, f"{signing_label} ({channel})") + "</ul>")
+        cards.append(f"""<article class="download-card" data-download-platform="{platform}">
+            <div class="download-card-heading">
+              <span class="os-mark" aria-hidden="true">{mark}</span>
+              <span class="download-suggestion" hidden>Suggested</span>
+            </div>
             <h4>{system}</h4><p>{architecture}</p>
             {packages}
             {listing}
@@ -368,7 +374,7 @@ def build(catalog, output, fetch_record=None, fetch_help=None, *,
     figures = stage_screenshots(output, release, fetch_screenshot)
     page = template.replace(markers[0], rendered).replace(markers[1], figures)
     (output / "index.html").write_text(page, encoding="utf-8")
-    for name in ("style.css", "favicon.svg"):
+    for name in ("style.css", "favicon.svg", "download-platform.js"):
         shutil.copyfile(ROOT / "site" / name, output / name)
     build_help(records, catalog, output, fetch_help)
 

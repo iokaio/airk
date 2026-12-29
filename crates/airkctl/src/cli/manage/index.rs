@@ -19,7 +19,7 @@ use airk_core::{
     generated_files::{GeneratedFilesState, GeneratedFilesStatus},
     identity::{Incarnation, Sha256Digest},
     index_catalog::{IndexId, RemovedIndexData},
-    index_freshness::{FolderFreshness, FreshnessReason},
+    index_freshness::{FolderFreshness, FreshnessReason, IndexFreshness},
     read_attempt::ReadAttemptBudget,
     service::{
         ControlMethod, ControlResponse, JobKind, JobRecord, JobState, ManagementRetry, RequestKey,
@@ -29,7 +29,11 @@ use airk_core::{
         RepairRequest, RepairSelection,
     },
     service_progress::{ProgressObservation, WorkActivity, WorkPhase, WorkProgress},
-    service_resources::{WORKER_START_EXHAUSTED, WORKER_START_EXHAUSTED_MESSAGE},
+    service_resources::{
+        PROJECT_RESTART_BACKOFF, PROJECT_RESTART_BACKOFF_MESSAGE, WORKER_START_EXHAUSTED,
+        WORKER_START_EXHAUSTED_MESSAGE,
+    },
+    service_watch::{WatchBackend, WatchFailure, WatchObservation},
     size_exclusions::SizeLimit,
     source_policy::{LeftOutFolder, LeftOutForSize, largest_first},
 };
@@ -43,7 +47,7 @@ use std::time::{Duration, Instant};
 pub(in crate::cli) enum IndexCommand {
     /// Show what is indexed, how current it is, and what runs now.
     #[command(
-        after_long_help = "After index status succeeds, AIRK takes up to one second to check for missing exclusions. Exclude the new path or remove the old exclusion in Admin. JSON includes missing_exclusions beside index_status for each affected folder."
+        after_long_help = "After index status succeeds, AIRK takes up to one second to check for missing or renamed exclusions. Review them in Admin under Exclusions. JSON can include `missing_exclusions` and `renamed` alongside `index_status` for each affected folder."
     )]
     Status {
         #[command(flatten)]
@@ -267,6 +271,13 @@ fn index_status(
     })?;
     let result = match response {
         ControlResponse::ToolResult { result } => result,
+        ControlResponse::Retry(retry)
+            if airk_core::catalog_management::catalog_read_retry_message(&retry.code).is_some()
+                || retry.code == "catalog_clock_pending"
+                || retry.code == PROJECT_RESTART_BACKOFF =>
+        {
+            return Err(refusal(&ControlResponse::Retry(retry)));
+        }
         ControlResponse::Retry(retry) if retry.code != "registry_busy" => {
             let mut failure = refused(
                 &retry.code,
@@ -301,13 +312,15 @@ fn index_status(
         if code != WORKER_START_EXHAUSTED && error["retryable"] == true {
             failure.error.retryable = true;
             failure.error.retry_after_ms = error["retry_after_ms"].as_u64();
-            failure.error.message = match error["resident_limit"]
-                .as_u64()
-                .and_then(|limit| usize::try_from(limit).ok())
-            {
-                Some(limit) => airk_core::service_resources::resident_capacity_message(limit),
-                None => format!("The index of {} is busy. Try again soon.", folder.name),
-            };
+            if code != PROJECT_RESTART_BACKOFF {
+                failure.error.message = match error["resident_limit"]
+                    .as_u64()
+                    .and_then(|limit| usize::try_from(limit).ok())
+                {
+                    Some(limit) => airk_core::service_resources::resident_capacity_message(limit),
+                    None => format!("The index of {} is busy. Try again soon.", folder.name),
+                };
+            }
         }
         return Err(failure);
     }
@@ -347,6 +360,9 @@ pub(super) fn cause(
 }
 
 fn status_unavailable(folder: &Folder, code: &str) -> CliFailure {
+    if code == PROJECT_RESTART_BACKOFF {
+        return refused(code, PROJECT_RESTART_BACKOFF_MESSAGE);
+    }
     let mut message = format!("The index status of {} is not available.", folder.name);
     if code == WORKER_START_EXHAUSTED {
         message.push(' ');
@@ -355,8 +371,8 @@ fn status_unavailable(folder: &Folder, code: &str) -> CliFailure {
     refused(code, &message)
 }
 
-/// Index, progress and watch state of each folder. When one folder cannot be
-/// read, the failure keeps the rows that could.
+/// Index, progress and watch state of each folder. An applying policy leaves
+/// an advisory in its own row when the command reads several folders.
 pub(super) fn status(
     native: &dyn Native,
     folders: &[Folder],
@@ -368,6 +384,14 @@ pub(super) fn status(
             Ok((row, line)) => {
                 rows.push(row);
                 text.push_str(&line);
+            }
+            Err(failure)
+                if folders.len() > 1
+                    && failure.error.code
+                        == airk_core::catalog_management::POLICY_APPLYING_READ_CODE =>
+            {
+                text.push_str(&format!("{}: {}\n", folder.name, failure.error.message));
+                rows.push(folder.row(json!({"error": value(&failure.error)?})));
             }
             Err(failure) => return Err(keep(failure, rows)),
         }
@@ -384,6 +408,58 @@ fn keep(failure: CliFailure, rows: Vec<Value>) -> CliFailure {
         Ok(data) => failure.with_data(data),
         Err(failure) => failure,
     }
+}
+
+/// What watching adds to the status of a folder. The status and the watch
+/// state are two reads, so neither proves the system or the time of the other.
+/// `updating` is false while the folder is paused or its index has a problem.
+fn watch_note(
+    watch: &WatchObservation,
+    freshness: Option<&FolderFreshness>,
+    updating: bool,
+    working: bool,
+) -> Option<String> {
+    if !watch.enabled {
+        return None;
+    }
+    let limited = |fact: &str| {
+        let checks = if updating {
+            " AIRK checks it from time to time."
+        } else {
+            ""
+        };
+        Some(format!("{fact}{checks}"))
+    };
+    if matches!(
+        watch.failure,
+        Some(
+            WatchFailure::RootLimit
+                | WatchFailure::ProjectDirectoryLimit
+                | WatchFailure::GlobalDirectoryLimit
+                | WatchFailure::ProjectPathBytesLimit
+                | WatchFailure::GlobalPathBytesLimit
+                | WatchFailure::ScanEntryLimit
+                | WatchFailure::DepthLimit
+                | WatchFailure::PathLengthLimit
+        )
+    ) {
+        return limited("AIRK cannot watch all of this folder because it is over a watch limit.");
+    }
+    if watch.backend == WatchBackend::PeriodicFallback {
+        return limited("AIRK cannot watch all of this folder right now.");
+    }
+    // The watcher reports no failure, but the last check could not account for
+    // every later change.
+    let unproved = freshness.is_some_and(|folder| {
+        folder.reason == Some(FreshnessReason::Polled) && folder.state != IndexFreshness::Current
+    });
+    (updating && unproved && watch.backend == WatchBackend::Native && watch.failure.is_none())
+        .then(|| {
+            format!(
+                "AIRK updates this folder when files change, but it cannot confirm that it saw every change.{}",
+                if working { "" } else { " Refresh this folder to be sure." }
+            )
+        })
 }
 
 fn status_row(
@@ -421,9 +497,16 @@ fn status_row(
     // The same words as in the replies to reads, with the changed files.
     let parsed_freshness =
         serde_json::from_value::<FolderFreshness>(status["freshness"].clone()).ok();
-    let freshness = parsed_freshness
-        .as_ref()
-        .map_or_else(|| word("/freshness/state"), folder_freshness_text);
+    let freshness = parsed_freshness.clone().map_or_else(
+        || word("/freshness/state"),
+        |mut folder| {
+            // Watching was turned on after this status was read.
+            if watch.enabled && folder.reason == Some(FreshnessReason::Unwatched) {
+                folder.reason = Some(FreshnessReason::Polled);
+            }
+            folder_freshness_text(&folder)
+        },
+    );
     let fresh_observation = observation.as_deref().filter(|obs| {
         obs.worker.fencing_generation == obs.current_fencing_generation
             && obs.job.fencing_generation == obs.worker.fencing_generation
@@ -444,9 +527,9 @@ fn status_row(
         && parsed_freshness
             .as_ref()
             .is_some_and(|folder| folder.reason == Some(FreshnessReason::NeverIndexed));
-    let freshness_refreshing = parsed_freshness.as_ref().is_some_and(|folder| {
-        folder.state == airk_core::index_freshness::IndexFreshness::Refreshing
-    });
+    let freshness_refreshing = parsed_freshness
+        .as_ref()
+        .is_some_and(|folder| folder.state == IndexFreshness::Refreshing);
     let policy_blocked = !available
         && (status.pointer("/index_error/code").and_then(Value::as_str)
             == Some("source_policy_unavailable")
@@ -490,7 +573,16 @@ fn status_row(
         PolicyState::Failed(_, false) => "unavailable (AIRK could not finish applying the exclusions of this folder. Refresh the folder to try again.)".into(),
         PolicyState::Unknown => "unavailable (exclusion status unknown)".into(),
         PolicyState::NotBlocked => {
-            if let Some(obs) = running_observation {
+            let problem = &status["index_error"];
+            let code = problem["code"].as_str().unwrap_or_default();
+            let rebuild_message = if code == "source_unavailable" && problem["retryable"] == true {
+                problem["message"].as_str().map(str::to_owned)
+            } else {
+                airk_core::service::rebuild_failure_message(code)
+            };
+            if let Some(message) = rebuild_message {
+                format!("unavailable ({message})")
+            } else if let Some(obs) = running_observation {
                 let activity = cli_job_activity(
                     obs.job.kind,
                     obs.progress.work.or(obs.job.work),
@@ -542,6 +634,16 @@ fn status_row(
         index_line,
         if watch.enabled { "on" } else { "off" },
     );
+    let updating = *project_paused != Some(true)
+        && !removal_pending
+        && !status["index_error"]["code"].is_string()
+        && parsed_freshness.as_ref().is_none_or(|folder| {
+            folder.failure.is_none() && folder.reason != Some(FreshnessReason::ReconciliationFailed)
+        });
+    let working = running_observation.is_some() || pending_job.is_some() || !queued_jobs.is_empty();
+    if let Some(note) = watch_note(watch, parsed_freshness.as_ref(), updating, working) {
+        line.push_str(&format!("  {note}\n"));
+    }
     if *project_paused == Some(true) {
         line.push_str("  Indexing: paused\n");
     }
@@ -663,10 +765,17 @@ fn status_row(
             (None, _) => line.push_str("  Cleanup: pending (excluded data cleanup remaining)\n"),
         }
     }
-    if status.pointer("/freshness/failure").and_then(Value::as_str) == Some("source_file_in_use") {
-        line.push_str(
-            "  Failure: Another program is using a file that AIRK needs. Close the program, then try again.\n",
-        );
+    if let Some(code) = status.pointer("/freshness/failure").and_then(Value::as_str) {
+        let guidance = if code == "source_file_in_use" {
+            Some(
+                "Another program is using a file that AIRK needs. Close the program, then try again.",
+            )
+        } else {
+            airk_core::index_freshness::FailureCode::of_job(code).git_message()
+        };
+        if let Some(guidance) = guidance {
+            line.push_str(&format!("  Failure: {guidance}\n"));
+        }
     }
     append_omissions(
         &mut line,
@@ -1404,18 +1513,21 @@ pub(super) fn refresh_with_status(
     let mut text = String::new();
     for Queued { folder, job, nonce } in &queued {
         let mut fields = json!({"job": value(job)?, "request_nonce": nonce});
-        text.push_str(&format!(
-            "{}: {} {}\n",
-            folder.name,
-            job.id,
-            job::state(job)
-        ));
-        if wait.is_some()
-            && job.state == JobState::Succeeded
-            && let Some(attempt_fn) = make_attempt.as_deref_mut()
-        {
+        // A refresh that this command waited for and that succeeded is told in
+        // words. Every other job keeps its ID: `airk job wait` takes it.
+        let finished = wait.is_some() && job.state == JobState::Succeeded;
+        if !finished {
+            text.push_str(&format!(
+                "{}: {} {}\n",
+                folder.name,
+                job.id,
+                job::state(job)
+            ));
+        }
+        if finished && let Some(attempt_fn) = make_attempt.as_deref_mut() {
             match attempt_fn().and_then(|budget| index_status(native, folder, &budget)) {
                 Ok(status) => {
+                    text.push_str(&refreshed_text(&folder.name, files_after(job, &status)));
                     if let Some(in_use) = status.pointer("/omissions/in_use_files")
                         && let Some(in_use_obj) = in_use.as_object()
                     {
@@ -1425,16 +1537,49 @@ pub(super) fn refresh_with_status(
                 }
                 Err(_) => {
                     fields["in_use_check_failed"] = json!(true);
+                    text.push_str(&refreshed_text(&folder.name, None));
                     text.push_str(&format!(
                         "  Could not check for files in use. Run airk index status --in {}\n",
                         crate::contract::literal::literal(&folder.name)
                     ));
                 }
             }
+        } else if finished {
+            text.push_str(&refreshed_text(&folder.name, None));
         }
         json_rows.push(folder.row(fields));
     }
     Answer::new(json!({"folders": json_rows}), text)
+}
+
+/// The number of files in the index that this job's refresh left. It is given
+/// only when the status read after the wait is the service's own answer, not a
+/// cached one, and names the publication that the job reported. A later
+/// refresh may have replaced that publication: then nothing is attributed.
+fn files_after(job: &JobRecord, status: &Value) -> Option<u64> {
+    let airk_core::service::JobOutcome::Succeeded {
+        revision: Some(revision),
+    } = job.outcome.as_ref()?
+    else {
+        return None;
+    };
+    let token = status.pointer("/publication/token")?.as_str()?;
+    (status["cached"] == false && token == revision.to_string())
+        .then_some(status["files"].as_u64())
+        .flatten()
+}
+
+/// What a finished refresh can say from the facts the service gives: that it
+/// finished and how many files the index has now. The service does not report
+/// how many files a refresh read again, added or removed, and a refresh that
+/// found nothing new keeps the publication it had. So the words never say
+/// that something changed or that nothing did. The job ID stays in the JSON.
+fn refreshed_text(name: &str, files: Option<u64>) -> String {
+    match files {
+        Some(1) => format!("{name}: refresh finished. 1 file in the index.\n"),
+        Some(files) => format!("{name}: refresh finished. {files} files in the index.\n"),
+        None => format!("{name}: refresh finished.\n"),
+    }
 }
 
 /// One folder's index job and the request that started it.
@@ -1629,8 +1774,14 @@ pub(super) fn preview_rebuild(
         "Rebuild of {}. This is a preview: nothing was changed.\n",
         folder.name
     );
+    let mut unavailable = false;
     for item in &page.items {
         let seen = item.inspection.as_ref().map(|seen| &seen.snapshot);
+        let damaged = item
+            .code
+            .as_deref()
+            .is_some_and(|code| code.starts_with("rebuild_review_"));
+        unavailable |= damaged;
         if let Some(files) = seen.and_then(|seen| seen.indexed_files) {
             text.push_str(&format!("  Files in the index now: {files}\n"));
         }
@@ -1642,12 +1793,21 @@ pub(super) fn preview_rebuild(
             )),
             None => text.push_str("  Disk space for the new index: not known\n"),
         }
-        if let Some(code) = &item.code {
-            text.push_str(&format!("  Not possible now: {code}\n"));
+        if let Some(code) = &item.code
+            && !damaged
+        {
+            let reason = airk_core::service::rebuild_failure_message(code)
+                .unwrap_or_else(|| format!("Not possible now: {code}"));
+            text.push_str(&format!("  {reason}\n"));
         }
     }
+    let availability = if unavailable {
+        "Searches of this folder are unavailable until the rebuild finishes."
+    } else {
+        "The old index answers until the new one is ready."
+    };
     text.push_str(&format!(
-        "The old index answers until the new one is ready.\nStart it with: airk index rebuild --in {}\n",
+        "{availability}\nStart it with: airk index rebuild --in {}\n",
         folder.id
     ));
     Answer::new(document(&page)?, text)
@@ -1752,22 +1912,36 @@ fn finished(native: &dyn Native, folder: &Folder, plan: MaintenancePlan) -> Outc
 /// The plan with its items. A plan that ended without success is a failure.
 fn ended(folder: &Folder, page: &PlanPage) -> Outcome {
     let document = document(page)?;
-    if page.plan.phase == PlanPhase::Finished && page.plan.outcome != Some(PlanOutcome::Succeeded) {
+    let rebuilt_with_cleanup = page.plan.phase == PlanPhase::Finished
+        && page.plan.outcome == Some(PlanOutcome::PartialFailure)
+        && matches!(page.items.as_slice(), [item]
+            if item.phase == airk_core::service_maintenance::ItemPhase::Succeeded
+                && item.result_revision.is_some() && item.cleanup_pending);
+    if page.plan.phase == PlanPhase::Finished
+        && page.plan.outcome != Some(PlanOutcome::Succeeded)
+        && !rebuilt_with_cleanup
+    {
         let reason = page
             .items
             .iter()
-            .find_map(|item: &PlanItem| item.code.as_deref())
-            .map_or_else(String::new, |code| format!(": {code}"));
+            .find_map(|item: &PlanItem| item.code.as_deref());
         let (code, message) = if page.plan.outcome == Some(PlanOutcome::Canceled) {
-            ("job_canceled", "The rebuild was canceled".to_owned())
+            ("job_canceled", "The rebuild was canceled.".to_owned())
         } else {
-            ("job_failed", format!("The rebuild failed{reason}"))
+            let detail = reason.and_then(airk_core::service::rebuild_failure_message);
+            (
+                "job_failed",
+                detail.unwrap_or_else(|| {
+                    let reason = reason.map_or_else(String::new, |code| format!(": {code}"));
+                    format!("The rebuild failed{reason}.")
+                }),
+            )
         };
-        return Err(
-            refused(code, &format!("{message}.")).with_data(NativeData::document(document)?)
-        );
+        return Err(refused(code, &message).with_data(NativeData::document(document)?));
     }
-    let text = if page.plan.phase == PlanPhase::Finished {
+    let text = if rebuilt_with_cleanup {
+        format!("Rebuilt {}. Cleanup is still pending.", folder.name)
+    } else if page.plan.phase == PlanPhase::Finished {
         format!("Rebuilt {}.", folder.name)
     } else {
         format!(

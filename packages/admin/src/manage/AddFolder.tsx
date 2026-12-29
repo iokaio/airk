@@ -7,8 +7,9 @@ import { topicPath } from '../address';
 import { call, reviewOf } from '../api';
 import { dataLocationOf } from '../dataRootDefault';
 import { browse, FolderPicker, joinPath, readableFolderPath } from '../folderPicker';
+import { visibleText } from '../helpText';
 import { Icon } from '../icons';
-import { useDraft, type DraftId } from '../kept';
+import { isCurrentDraft, useDraft, type DraftId } from '../kept';
 import { Link } from '../navigation';
 import { body, CALLS, type SetupExclusion } from '../operations';
 import { pageHost } from '../pageHost';
@@ -21,6 +22,7 @@ import { PathForm } from './paths';
 import { Button, Field, listOf, Notice, Pill, Switch, Trouble, useAction, useSent } from './parts';
 import { SizeReview } from './SizeReview';
 import { measureSetup, type Place } from './sizeCheck';
+import { CANNOT_TRACK } from './change';
 import { approval, setupOf, type Added, type Setup } from './setup';
 
 /** The last part of a path, or '' for a whole drive. */
@@ -31,6 +33,15 @@ export function nameOf(path: string): string {
 /** The storage folder of a name: lower case letters, digits and single hyphens. */
 export const storageName = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'index';
 
+const STORAGE_ATTEMPTS = 8;
+/** Another automatic place helps only with these. The index of a removed folder is the person's to purge, so AIRK says so and does not step around it. */
+const STORAGE_COLLISIONS = new Set(['index_setup_already_registered', 'index_setup_storage_occupied']);
+function collectionName(base: string, attempt: number): string {
+  if (attempt === 1) return base;
+  const suffix = `-${attempt}`;
+  return base.slice(0, 64 - suffix.length).replace(/-+$/g, '') + suffix;
+}
+
 type Draft = { root: string; name: string | null; storage: string | null; watch: boolean; exclusions: readonly SetupExclusion[]; generated: SetupChoice; editing: boolean; /** The person asked for the review. It is asked for again when they return. */ reviewing: boolean };
 const DRAFT = 'add', FORM = 'add-folder', EMPTY: Draft = { root: '', name: null, storage: null, watch: true, exclusions: [], generated: { on: true, kept: [] }, editing: false, reviewing: false };
 const FIELD_ERRORS: Record<string, readonly (keyof Draft)[]> = {
@@ -38,6 +49,7 @@ const FIELD_ERRORS: Record<string, readonly (keyof Draft)[]> = {
   index_setup_path_redirected: ['root'],
   index_setup_path_not_a_folder: ['root'],
   index_name_conflict: ['name'],
+  automatic_storage_taken: ['name', 'storage'],
   index_setup_already_registered: ['storage'],
   index_setup_storage_occupied: ['storage'],
   index_setup_storage_retained: ['storage'],
@@ -86,12 +98,23 @@ export function AddFolder({ catalog, show, go, reload }: PageProps): JSX.Element
   const review = ({ exclusions: excluded = exclusions, generated: chosen = generated }: Partial<Pick<Draft, 'exclusions' | 'generated'>> = {}) => {
     const mine = draft.set({ reviewing: true, exclusions: excluded, generated: chosen });
     void work.run(async () => {
-      const reply = await call(CALLS.setupDraft, body.indexSetupDraft({ expected_catalog_revision: catalog.revision, name: shownName.trim(), primary_root: root.trim(), data_root: shownStorage.trim(),
-        collection: storageName(shownName), additional_roots: [], setup_watch: watch, ...(excluded.length ? { exclusions: [...excluded] } : {}),
-        ...(chosen.on && chosen.kept.length === 0 ? {} : { generated_files: { on: chosen.on, ...(chosen.kept.length ? { kept: chosen.kept.map(place => ({ root: null, place })) } : {}) } }) }));
-      const found = pickReply(reply, `checking ${shownName}`, result => setupOf(result, reviewOf(reply), shownName => `adding ${shownName}`));
-      if (!found.ok) draft.set({ reviewing: false }, mine);
-      return found;
+      const suggested = storageName(shownName);
+      const automatic = storage === null && base !== null;
+      for (let attempt = 1; attempt <= STORAGE_ATTEMPTS; attempt++) {
+        const collection = collectionName(suggested, attempt);
+        const data_root = automatic ? readableFolderPath(joinPath(base, collection)) : shownStorage.trim();
+        const reply = await call(CALLS.setupDraft, body.indexSetupDraft({ expected_catalog_revision: catalog.revision, name: shownName.trim(), primary_root: root.trim(), data_root,
+          collection, additional_roots: [], setup_watch: watch, ...(excluded.length ? { exclusions: [...excluded] } : {}),
+          ...(chosen.on && chosen.kept.length === 0 ? {} : { generated_files: { on: chosen.on, ...(chosen.kept.length ? { kept: chosen.kept.map(place => ({ root: null, place })) } : {}) } }) }));
+        const found = pickReply(reply, `checking ${shownName}`, result => setupOf(result, reviewOf(reply), shownName => `adding ${shownName}`));
+        if (found.ok) return found;
+        if (!automatic || found.failure.unknown || !STORAGE_COLLISIONS.has(found.failure.code) || !isCurrentDraft(mine)) {
+          draft.set({ reviewing: false }, mine);
+          return found;
+        }
+      }
+      draft.set({ reviewing: false }, mine);
+      return { ok: false, failure: { code: 'automatic_storage_taken', message: 'AIRK could not find free storage for this name. Change Name or choose private index storage.', unknown: false } };
     }, setSetup);
   };
   const waiting = useRef(reviewing);
@@ -160,7 +183,8 @@ function Approval({ setup, folders, onSent, onBack, onLeaveOut, onChoose, onAgai
     <h3 ref={heading} tabIndex={-1}>Review {setup.name}</h3>
     <dl class="summary">
       <dt>Folder</dt><dd class="mono">{setup.root}</dd>
-      <dt>Excluded</dt><dd>{setup.exclusions.length ? setup.exclusions.map(item => <span class="mono line" key={item.path}>{item.path}{item.kind === 'subtree' && '/'}</span>) : 'Only .git and what the ignore files name'}</dd>
+      <dt>Excluded</dt><dd>{setup.exclusions.length ? setup.exclusions.map(item => <span class="line" key={`${item.root}/${item.kind}/${item.path}`}><span class="mono">{item.root && `${visibleText(item.root)}: `}{visibleText(item.path)}{item.kind === 'subtree' && '/'}</span>
+        {item.untracked && <><br />{CANNOT_TRACK}</>}</span>) : 'Only .git and what the ignore files name'}</dd>
       <dt>Private storage</dt><dd class="mono">{setup.storage}</dd>
       <dt>Watch for saved changes</dt><dd>{setup.watch ? 'On' : 'Off'}</dd>
       <dt>Available to AI agents</dt><dd>Off</dd>

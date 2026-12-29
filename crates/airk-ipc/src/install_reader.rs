@@ -76,26 +76,82 @@ pub fn retired_portable_refusal(
     ))
 }
 
+/// Why a file was not accepted.
+#[derive(Debug)]
+pub struct FileRefusal {
+    pub message: String,
+    /// The system's own error when the file is there and could not be read. A
+    /// missing file and a file that fails a check have none.
+    pub unread: Option<std::io::Error>,
+}
+
+impl FileRefusal {
+    /// The file fails a check, whatever the system says about it.
+    pub fn invalid(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            unread: None,
+        }
+    }
+
+    /// The system did not open or read the file.
+    pub fn system(message: impl Into<String>, error: std::io::Error) -> Self {
+        Self {
+            message: message.into(),
+            unread: (error.kind() != std::io::ErrorKind::NotFound).then_some(error),
+        }
+    }
+
+    /// A check that ends with the system's error when it could not look.
+    pub fn check(message: impl Into<String>, error: anyhow::Error) -> Self {
+        match error.downcast::<std::io::Error>() {
+            Ok(error) => Self::system(message, error),
+            Err(_) => Self::invalid(message),
+        }
+    }
+}
+
 /// A regular, single-component file that is not a link.
-fn regular(path: &Path) -> Result<std::fs::Metadata, String> {
-    let metadata = std::fs::symlink_metadata(path).map_err(|error| error.to_string())?;
+fn regular(path: &Path) -> Result<std::fs::Metadata, FileRefusal> {
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|error| FileRefusal::system(error.to_string(), error))?;
     if metadata.file_type().is_symlink() || !metadata.is_file() {
-        return Err(format!("{} is not a regular file", path.display()));
+        return Err(FileRefusal::invalid(format!(
+            "{} is not a regular file",
+            path.display()
+        )));
     }
     Ok(metadata)
 }
 
 /// An owner-private regular file read within `limit` bytes.
 pub fn owned_bytes(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
+    read_owned(path, limit).map_err(|refusal| refusal.message)
+}
+
+/// As [`owned_bytes`], with the system's error when the file could not be read.
+pub fn read_owned(path: &Path, limit: usize) -> Result<Vec<u8>, FileRefusal> {
+    read_owned_with(path, limit, |path| std::fs::File::open(path))
+}
+
+/// `open` can run only once, so the refusal carries the error of that attempt.
+fn read_owned_with<R: Read>(
+    path: &Path,
+    limit: usize,
+    open: impl FnOnce(&Path) -> std::io::Result<R>,
+) -> Result<Vec<u8>, FileRefusal> {
     regular(path)?;
     crate::endpoint::require_owner_private(path)
-        .map_err(|error| format!("{}: {error:#}", path.display()))?;
+        .map_err(|error| FileRefusal::invalid(format!("{}: {error:#}", path.display())))?;
     let mut bytes = Vec::new();
-    std::fs::File::open(path)
+    open(path)
         .and_then(|file| file.take(limit as u64 + 1).read_to_end(&mut bytes))
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| FileRefusal::system(error.to_string(), error))?;
     if bytes.len() > limit {
-        return Err(format!("{} exceeds {limit} bytes", path.display()));
+        return Err(FileRefusal::invalid(format!(
+            "{} exceeds {limit} bytes",
+            path.display()
+        )));
     }
     Ok(bytes)
 }
@@ -302,4 +358,57 @@ pub fn verify_i4_fixture_images(
         require_owner_private(image).context("I4 fixture image owner differs")?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Cursor, Error, ErrorKind};
+
+    /// Some bytes, and then the system's error.
+    struct Broken(Cursor<&'static [u8]>);
+
+    impl Read for Broken {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            match self.0.read(buffer)? {
+                0 => Err(Error::from_raw_os_error(5)),
+                read => Ok(read),
+            }
+        }
+    }
+
+    /// The file on disk is intact, so another look at it would find no error.
+    #[test]
+    fn a_failed_read_keeps_its_own_error_and_no_other_refusal_has_one() {
+        let owner = tempfile::tempdir().unwrap();
+        let root = owner.path().canonicalize().unwrap().join("private");
+        crate::endpoint::prepare_root(&root).unwrap();
+        crate::private_record::write_private(&root, "file", b"intact", 64, true).unwrap();
+        let file = root.join("file");
+        let broken = |_: &Path| Ok(Broken(Cursor::new(b"int")));
+        let transient = |_: &Path| -> std::io::Result<Broken> { Err(Error::from_raw_os_error(5)) };
+        for refusal in [
+            read_owned_with(&file, 64, broken).unwrap_err(),
+            read_owned_with(&file, 64, transient).unwrap_err(),
+        ] {
+            let error = refusal.unread.expect("the system's error stays");
+            assert_eq!(error.raw_os_error(), Some(5));
+            assert_eq!(refusal.message, error.to_string());
+        }
+        assert_eq!(owned_bytes(&file, 64).unwrap(), b"intact");
+
+        let gone = |_: &Path| -> std::io::Result<Broken> { Err(ErrorKind::NotFound.into()) };
+        for refusal in [
+            read_owned_with(&file, 64, gone).unwrap_err(),
+            read_owned(&root.join("absent"), 64).unwrap_err(),
+            read_owned(&root, 64).unwrap_err(),
+            read_owned(&file, 3).unwrap_err(),
+        ] {
+            assert!(refusal.unread.is_none(), "{refusal:?}");
+        }
+        assert_eq!(
+            owned_bytes(&file, 3).unwrap_err(),
+            format!("{} exceeds 3 bytes", file.display())
+        );
+    }
 }

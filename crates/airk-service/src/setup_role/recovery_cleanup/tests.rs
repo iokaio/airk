@@ -22,6 +22,24 @@ fn file(folder: &Path, name: &str, bytes: &[u8]) -> Result<()> {
 }
 
 #[test]
+fn only_the_last_cleanup_of_a_mac_removal_clears_the_terminal_lines() -> Result<()> {
+    use airk_core::install_record::{Installer, setup_recovery::active::Target};
+    let mut installation = transaction::tests::fixture(true)?.original;
+    let clears = |installation: &_, inherited| {
+        let target = Target::Remove {
+            installation: Box::new(Clone::clone(installation)),
+        };
+        clears_terminal_lines(&target, inherited)
+    };
+    assert!(!clears(&installation, false));
+    installation.record.installed_by.installer = Installer::Dmg;
+    // The wrapper runs the cleanup inside its lease and again after it.
+    assert!(!clears(&installation, true));
+    assert!(clears(&installation, false));
+    Ok(())
+}
+
+#[test]
 fn recovery_names_are_exact_and_checkpoint_names_are_distinct() {
     for (host, accepted) in [
         (Host::Windows, WINDOWS),
@@ -663,6 +681,13 @@ fn older_windows_complete_requests_and_projection_are_retired() -> Result<()> {
             file(&review, "operation-preview.json", b"earlier review")?;
             file(&review, "plan-program-review.json", b"F3 proof")?;
             file(&review, "orphaned-pointer.json", b"F3 proof")?;
+            file(&review, "settings-reset-review.json", b"settings review")?;
+            file(&review, "plan-needs-state-reset-confirmation.txt", b"true")?;
+            file(
+                &review,
+                "plan-settings-review-sha256.txt",
+                b"earlier approval binding",
+            )?;
         }
         let (opened, snapshot) = observed(Host::Windows, &parent, &path)?;
         let proof = finished(Host::Windows, &opened, &path, &snapshot, None)?;
@@ -680,6 +705,356 @@ fn older_windows_complete_requests_and_projection_are_retired() -> Result<()> {
         assert!(!path.exists());
         assert!(!path.with_file_name(format!("{WINDOWS}.removing")).exists());
     }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn settled_continuation(
+    authority: &OpenedDirectory,
+    operation: SetupOperation,
+    digest: Sha256Digest,
+) -> Result<ActiveSetup> {
+    let cases: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/split/i4/setup_active_trim_2.json"
+    ))?;
+    let settled = cases["decode_cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["name"] == "fresh_settled")
+        .unwrap();
+    let mut active: ActiveSetup = serde_json::from_str(settled["text"].as_str().unwrap())?;
+    active.operation = operation;
+    active.operation_sha256 = digest;
+    active.authority_root = transaction::native(authority)?;
+    Ok(active)
+}
+
+#[cfg(windows)]
+fn record_fixture_completion(
+    state: &Path,
+    operation: &SetupOperation,
+    digest: Sha256Digest,
+) -> Result<()> {
+    use airk_core::install_record::{SETUP_RECEIPT_SCHEMA, SetupReceipt, SetupStep};
+    airk_ipc::endpoint::prepare_root(state)?;
+    files::write_receipt(
+        &OpenedDirectory::open(state)?,
+        &SetupReceipt {
+            schema: SETUP_RECEIPT_SCHEMA.to_owned(),
+            operation_id: operation.operation_id,
+            operation_sha256: digest,
+            kind: operation.kind,
+            expires_unix_ms: operation.expires_unix_ms,
+            retired: vec![],
+            leftovers: vec![],
+            failure: None,
+            steps: vec![SetupStep {
+                at_unix_ms: operation.created_unix_ms,
+                phase: SetupPhase::Complete,
+                outcome: "closed".to_owned(),
+                detail: String::new(),
+            }],
+            closed: true,
+        },
+    )
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "replay the private resume-finalization fixture from check-windows-installer-wrapper.py"]
+fn windows_replay_compiled_continuation_cleanup() -> Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Observation {
+        original: PathBuf,
+        cleanup_request: PathBuf,
+    }
+
+    let fixture = PathBuf::from(
+        std::env::var_os("AIRK_COMPILED_CONTINUATION")
+            .context("missing compiled fixture directory")?,
+    );
+    let fixture = fixture.canonicalize()?;
+    let fixture_root = std::env::temp_dir()
+        .parent()
+        .context("private temp parent missing")?
+        .canonicalize()?;
+    ensure!(
+        fixture.starts_with(fixture_root) && fixture.ends_with("resume-finalization"),
+        "expected the compiled wrapper's private resume-finalization fixture"
+    );
+    let base = fixture.join("private");
+    let observed: Observation = serde_json::from_slice(&std::fs::read(
+        base.join("fixture-cleanup-continuations.jsonl"),
+    )?)?;
+    let prior = observed.original.canonicalize()?;
+    let current = observed.cleanup_request.canonicalize()?;
+    let outer = |request: &Path| -> Result<PathBuf> {
+        let path = request
+            .ancestors()
+            .nth(2)
+            .context("expected the wrapper's exact recovery layout")?;
+        ensure!(
+            path.parent() == Some(&base)
+                && request.file_name() == Some(OsStr::new(REQUEST))
+                && name_parts(Host::Windows, path.file_name().unwrap().to_str().unwrap())
+                    == Some(false),
+            "compiled wrapper recovery request is outside the fixture"
+        );
+        Ok(path.to_owned())
+    };
+    let original = outer(&prior)?;
+    let continuation = outer(&current)?;
+    ensure!(
+        original != continuation,
+        "the compiled wrapper must resume from a separate producer"
+    );
+    let raw = files::read_operation(&prior)?;
+    ensure!(
+        raw == files::read_operation(&current)?,
+        "the compiled Setup changed the request"
+    );
+    let operation = decode_request(&raw)?;
+    let state_path = PathBuf::from(&operation.locations.state);
+    let state_relative = Path::new(&super::super::display_path(&fixture)).to_path_buf();
+    ensure!(
+        state_path.starts_with(state_relative)
+            && !state_path
+                .components()
+                .any(|component| component == std::path::Component::ParentDir),
+        "compiled state escaped its fixture"
+    );
+
+    // Strip only the inert role's observation files. The wrapper's recovery
+    // program, markers, request, raw inventory and ordinary diagnostics stay.
+    for request in [&prior, &current] {
+        let parent = observed_directory(request.parent().context("request folder missing")?)?;
+        for name in [
+            "observed-complete.json",
+            "observed-operation.json",
+            "observed-plan.json",
+            "observed-prepare.json",
+            "observed-seal.json",
+            "phase-events.txt",
+            "native-completed",
+            "resume-allowed",
+            "setup-settled",
+        ] {
+            if let Ok(file) = parent.open_regular_file(OsStr::new(name)) {
+                let object = identity(&file)?;
+                drop(file);
+                remove_file(&parent, OsStr::new(name), object)?;
+            }
+        }
+    }
+    let digest = files::digest_bytes(&raw);
+    record_fixture_completion(&state_path, &operation, digest)?;
+    let authority = fixture.join("replay-authority");
+    airk_ipc::endpoint::prepare_root(&authority)?;
+    let active = settled_continuation(&OpenedDirectory::open(&authority)?, operation, digest)?;
+    let notice = fixture.join(NOTICE_FOLDER);
+    airk_ipc::endpoint::prepare_root(&notice)?;
+    sweep(
+        &authority.join("current.json"),
+        &current,
+        &active,
+        &[],
+        Some(&notice),
+        SweepScope {
+            host: Host::Windows,
+            base: &base,
+            image: Path::new(""),
+            final_cleanup: true,
+        },
+    )?;
+    assert!(
+        !original.exists(),
+        "the compiled continuation's failed attempt stayed: {original:?}"
+    );
+    assert!(
+        !continuation.exists(),
+        "the compiled continuation's own folder stayed: {continuation:?}"
+    );
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_finished_continuation_retires_only_its_proven_failed_attempt() -> Result<()> {
+    use airk_core::install_record::canonical;
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
+    const CURRENT: &str = "airk-setup-recovery-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const ORIGINAL_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    for case in [
+        "finished",
+        "no marker",
+        "unknown",
+        "wrong hash",
+        "another request",
+        "no receipt",
+        "open receipt",
+        "failed receipt",
+        "unsettled owner",
+        "in use",
+    ] {
+        let (_temp, original, _parent) = fixture(WINDOWS)?;
+        let base = original.parent().unwrap();
+        let operation = operation(base, ORIGINAL_ID, Host::Windows)?;
+        let raw = canonical(&operation);
+        let digest = files::digest_bytes(&raw);
+        let state = Path::new(&operation.locations.state);
+        if case != "no receipt" {
+            record_fixture_completion(state, &operation, digest)?;
+            if matches!(case, "open receipt" | "failed receipt") {
+                let mut receipt = files::read_receipt(state, &operation.operation_id)?.unwrap();
+                receipt.steps.clear();
+                receipt.closed = case == "failed receipt";
+                if receipt.closed {
+                    receipt.failure = Some(airk_core::install_record::SetupFailure {
+                        code: "fixture_failure".into(),
+                        message: "the fixture did not finish".into(),
+                        at_unix_ms: operation.created_unix_ms,
+                    });
+                }
+                files::write_receipt(&OpenedDirectory::open(state)?, &receipt)?;
+            }
+        }
+
+        let prior_request = original.join(format!("airk-setup-{ORIGINAL_ID}"));
+        airk_ipc::endpoint::prepare_root(&prior_request)?;
+        file(&prior_request, REQUEST, &raw)?;
+        file(&prior_request, "failure.txt", b"The first setup failed.")?;
+        if case == "another request" {
+            let other_folder = original.join(OP);
+            airk_ipc::endpoint::prepare_root(&other_folder)?;
+            let mut other = operation.clone();
+            other.operation_id = "0123456789abcdef0123456789abcdef".parse()?;
+            file(&other_folder, REQUEST, &canonical(&other))?;
+        }
+        if case == "wrong hash" {
+            file(
+                &original,
+                OUTCOME,
+                format!("complete\noperation_sha256={SHA}\n").as_bytes(),
+            )?;
+        } else if case != "no marker" {
+            file(&original, OUTCOME, b"failed\nThe first setup failed.\n")?;
+        }
+        file(&original, "airk-setup.exe", b"original image")?;
+        if case == "unknown" {
+            file(&original, "other-file.txt", b"keep")?;
+        }
+        let busy = if case == "in use" {
+            Some(
+                std::fs::OpenOptions::new()
+                    .read(true)
+                    .share_mode(FILE_SHARE_READ)
+                    .open(original.join("airk-setup.exe"))?,
+            )
+        } else {
+            None
+        };
+
+        // Compile-time wrapper calls cleanup on its complete current request.
+        // The original request and the one in the later producer are byte-identical.
+        let current = base.join(CURRENT);
+        let continuation = current.join("recovery-projection");
+        airk_ipc::endpoint::prepare_root(&continuation)?;
+        file(&continuation, REQUEST, &raw)?;
+        file(&current, "airk-setup.exe", b"cleanup producer image")?;
+        file(
+            &current,
+            OUTCOME,
+            format!("complete\noperation_sha256={digest}\n").as_bytes(),
+        )?;
+        let authority = base.join("authority");
+        airk_ipc::endpoint::prepare_root(&authority)?;
+        let pointer = authority.join("current.json");
+        let mut active =
+            settled_continuation(&OpenedDirectory::open(&authority)?, operation, digest)?;
+        if case == "unsettled owner" {
+            active.stage = Stage::Prepared;
+        }
+
+        let notice = base.join(NOTICE_FOLDER);
+        airk_ipc::endpoint::prepare_root(&notice)?;
+        sweep(
+            &pointer,
+            &continuation.join(REQUEST),
+            &active,
+            &[],
+            Some(&notice),
+            SweepScope {
+                host: Host::Windows,
+                base,
+                image: Path::new(""),
+                final_cleanup: true,
+            },
+        )?;
+        let complete = case == "finished" || case == "no marker";
+        assert_eq!(!original.exists(), complete, "{case}");
+        if !complete {
+            let report = std::fs::read_to_string(notice.join("leftovers-summary.txt"))?;
+            assert!(report.contains(WINDOWS), "{case}: {report}");
+            assert!(prior_request.join(REQUEST).exists(), "{case}");
+            assert!(original.join("airk-setup.exe").exists(), "{case}");
+            if matches!(
+                case,
+                "another request"
+                    | "no receipt"
+                    | "open receipt"
+                    | "failed receipt"
+                    | "unsettled owner"
+            ) {
+                assert_eq!(
+                    std::fs::read(original.join(OUTCOME))?,
+                    b"failed\nThe first setup failed.\n"
+                );
+            }
+        }
+        drop(busy);
+        if case == "in use" {
+            // Once the held file closes, the ordinary sweep can use durable proof
+            // even if the producer of the continuation is no longer around.
+            let (opened, snapshot) = observed(Host::Windows, &_parent, &original)?;
+            let proof = finished(Host::Windows, &opened, &original, &snapshot, None)?;
+            drop(opened);
+            retire(
+                Host::Windows,
+                &_parent,
+                OsStr::new(WINDOWS),
+                &original,
+                snapshot,
+                proof,
+                false,
+            )
+            .map_err(|note| anyhow::anyhow!("{}", note.text()))?;
+            assert!(!original.exists());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn windows_complete_marker_with_failure_text_still_requires_native_receipt() -> Result<()> {
+    let (_temp, path, parent) = fixture(WINDOWS)?;
+    windows_operation(&path, OP)?;
+    file(
+        &path.join(OP),
+        "failure.txt",
+        b"the wrapper failed after running native setup",
+    )?;
+    let marker = std::fs::read(path.join(OUTCOME))?;
+    let (opened, snapshot) = observed(Host::Windows, &parent, &path)?;
+    let result = finished(Host::Windows, &opened, &path, &snapshot, None);
+    assert!(
+        result.is_err(),
+        "a marker and a request are not native completion proof"
+    );
+    assert_eq!(std::fs::read(path.join(OUTCOME))?, marker);
+    assert!(path.join("airk-setup.exe").exists());
     Ok(())
 }
 
@@ -1014,5 +1389,186 @@ fn a_rename_collision_leaves_both_proofs_for_the_next_run() -> Result<()> {
         std::fs::read(existing_checkpoint.join("other.txt"))?,
         b"leave this folder alone"
     );
+    Ok(())
+}
+
+#[test]
+fn marker_only_cleanup_keeps_its_image_until_the_retirement_checkpoint() -> Result<()> {
+    let (_temp, path, parent) = fixture(WINDOWS)?;
+    let name = OsStr::new(WINDOWS);
+    let checkpoint_name = format!("{WINDOWS}.removing");
+    let checkpoint = path.with_file_name(&checkpoint_name);
+    file(&path, "airk-setup.exe", b"old setup image")?;
+    file(
+        &path,
+        OUTCOME,
+        format!("complete\noperation_sha256={SHA}\n").as_bytes(),
+    )?;
+    airk_ipc::endpoint::prepare_root(&checkpoint)?;
+    file(&checkpoint, "unrelated.txt", b"keep")?;
+
+    let (opened, snapshot) = observed(Host::Windows, &parent, &path)?;
+    let proof = finished(Host::Windows, &opened, &path, &snapshot, None)?;
+    assert!(matches!(proof, Proof::MarkerOnly));
+    drop(opened);
+    assert!(retire(Host::Windows, &parent, name, &path, snapshot, proof, false).is_err());
+    assert!(
+        path.join("airk-setup.exe").exists(),
+        "the ordinary folder lost its image before the checkpoint existed"
+    );
+    assert!(path.join(OUTCOME).exists());
+    assert_eq!(std::fs::read(checkpoint.join("unrelated.txt"))?, b"keep");
+
+    std::fs::remove_file(checkpoint.join("unrelated.txt"))?;
+    std::fs::remove_dir(&checkpoint)?;
+    // Resume after a stop just after the checked rename and before unlinking
+    // either member of the old marker-only proof.
+    parent.publish_new_to(name, &parent, OsStr::new(&checkpoint_name))?;
+    assert!(
+        retire_checkpoint(
+            Host::Windows,
+            &parent,
+            OsStr::new(&checkpoint_name),
+            &checkpoint,
+            None,
+            Some((Incarnation::from_bytes([9; 16]), SHA.parse()?)),
+        )
+        .is_err()
+    );
+    assert!(checkpoint.join("airk-setup.exe").exists());
+    assert!(checkpoint.join(OUTCOME).exists());
+    retire_checkpoint(
+        Host::Windows,
+        &parent,
+        OsStr::new(&checkpoint_name),
+        &checkpoint,
+        None,
+        None,
+    )
+    .map_err(|notice| anyhow::anyhow!("{}", notice.text()))?;
+    assert!(!checkpoint.exists());
+
+    airk_ipc::endpoint::prepare_root(&checkpoint)?;
+    file(&checkpoint, "airk-setup.exe", b"image without its proof")?;
+    assert!(
+        retire_checkpoint(
+            Host::Windows,
+            &parent,
+            OsStr::new(&checkpoint_name),
+            &checkpoint,
+            None,
+            None,
+        )
+        .is_err()
+    );
+    assert_eq!(
+        std::fs::read(checkpoint.join("airk-setup.exe"))?,
+        b"image without its proof"
+    );
+
+    let (_temp, lone, parent) = fixture(WINDOWS)?;
+    file(
+        &lone,
+        OUTCOME,
+        format!("complete\noperation_sha256={SHA}\n").as_bytes(),
+    )?;
+    let (opened, snapshot) = observed(Host::Windows, &parent, &lone)?;
+    assert!(finished(Host::Windows, &opened, &lone, &snapshot, None).is_err());
+    assert!(lone.join(OUTCOME).exists());
+    Ok(())
+}
+
+#[test]
+fn windows_cleanup_retires_only_proven_staged_completion_markers() -> Result<()> {
+    use airk_core::install_record::{SETUP_RECEIPT_SCHEMA, SetupReceipt, SetupStep};
+    const STAGED: &str = ".airk-private-1234-1780000000000000000-0.tmp";
+
+    for case in [
+        "wrong contents",
+        "partial",
+        "no receipt",
+        "open receipt",
+        "another request",
+        "lookalike",
+        "proven",
+    ] {
+        let (_temp, path, parent) = fixture(WINDOWS)?;
+        let operation = windows_operation(&path, OP)?;
+        let old = std::fs::read(path.join(OUTCOME))?;
+        let digest = files::digest_bytes(&std::fs::read(path.join(OP).join(REQUEST))?);
+        let state = Path::new(&operation.locations.state);
+        if case != "no receipt" {
+            airk_ipc::endpoint::prepare_root(state)?;
+            files::write_receipt(
+                &OpenedDirectory::open(state)?,
+                &SetupReceipt {
+                    schema: SETUP_RECEIPT_SCHEMA.to_owned(),
+                    operation_id: operation.operation_id,
+                    operation_sha256: digest,
+                    kind: operation.kind,
+                    expires_unix_ms: operation.expires_unix_ms,
+                    retired: vec![],
+                    leftovers: vec![],
+                    failure: None,
+                    steps: vec![SetupStep {
+                        at_unix_ms: operation.created_unix_ms,
+                        phase: SetupPhase::Complete,
+                        outcome: "closed".to_owned(),
+                        detail: String::new(),
+                    }],
+                    closed: case != "open receipt",
+                },
+            )?;
+        }
+        if case == "another request" {
+            let mut other = operation.clone();
+            other.operation_id = Incarnation::from_bytes([0xa1; 16]);
+            file(
+                &path.join(OP),
+                "operation.json",
+                &airk_core::install_record::canonical(&other),
+            )?;
+        }
+        let staged = if case == "lookalike" {
+            ".airk-private-note.tmp"
+        } else {
+            STAGED
+        };
+        let contents = match case {
+            "wrong contents" => format!("complete\noperation_sha256={SHA}\n").into_bytes(),
+            "partial" => b"complete\noperation_".to_vec(),
+            _ => old.clone(),
+        };
+        file(&path, staged, &contents)?;
+        let snapshot = scan(Host::Windows, &parent, OsStr::new(WINDOWS), &path, false);
+        if case != "proven" {
+            assert!(snapshot.is_err(), "unverified staging was accepted: {case}");
+            assert_eq!(std::fs::read(path.join(staged))?, contents);
+            assert_eq!(std::fs::read(path.join(OUTCOME))?, old);
+            assert!(path.join("airk-setup.exe").exists());
+            if case == "another request" {
+                std::fs::remove_file(path.join(staged))?;
+                let (opened, snapshot) = observed(Host::Windows, &parent, &path)?;
+                assert!(finished(Host::Windows, &opened, &path, &snapshot, None).is_err());
+                assert!(path.join(OP).join("operation.json").is_file());
+            }
+            continue;
+        }
+        let snapshot = snapshot.map_err(|notice| anyhow::anyhow!("{}", notice.text()))?;
+        let opened = open_dir(&parent, OsStr::new(WINDOWS))?;
+        let proof = finished(Host::Windows, &opened, &path, &snapshot, None)?;
+        drop(opened);
+        retire(
+            Host::Windows,
+            &parent,
+            OsStr::new(WINDOWS),
+            &path,
+            snapshot,
+            proof,
+            false,
+        )
+        .map_err(|notice| anyhow::anyhow!("{}", notice.text()))?;
+        assert!(!path.exists());
+    }
     Ok(())
 }

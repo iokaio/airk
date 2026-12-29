@@ -3,12 +3,14 @@
 No native AIRK state, PATH, icons, uninstall registration or network is touched.
 """
 import argparse
+import collections
 import contextlib
 import ctypes
 import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import sys
@@ -36,6 +38,18 @@ LEFTOVER_REMOVALS = (
     "uninstall-plain-leftovers", "uninstall-silent-leftovers",
 )
 LEFTOVER_SUMMARY = "Fixture kept a recovery folder."
+PAGE_EVENT = "fixture wizard page:"
+CONSENT_EVENT = "fixture consent dialog:"
+# What each page event reports, in order, and where Setup reads it.
+WIZARD_PAGE = {
+    "page": "CurPageID", "data_page": "DataPage.ID", "form": "WizardForm.Handle",
+    "next_button": "WizardForm.NextButton.Handle", "back": "WizardForm.BackButton.Handle",
+    "accept": "WizardForm.LicenseAcceptedRadio.Handle", "data_edit": "DataPage.Edits[0].Handle",
+    "license_page": "wpLicense", "preparing": "wpPreparing", "ready": "wpReady",
+    "disclosure": "DisclosurePage.ID", "ready_memo": "WizardForm.ReadyMemo.Handle",
+    "disclosure_memo": "DisclosureMemo.Handle", "acknowledgement": "AcknowledgeBox.Handle",
+}
+WizardPage = collections.namedtuple("WizardPage", WIZARD_PAGE)
 
 STUB = r'''
 using System;
@@ -195,6 +209,53 @@ class Stub {
   }
   return fallback;
  }
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+ static extern bool CreateHardLinkW(string link,string existing,IntPtr security);
+ // .NET accepts no stream name in a path.
+ static void WriteStream(string path,string text) {
+  IntPtr handle=CreateFileW(path,0x40000000,0,IntPtr.Zero,2,0,IntPtr.Zero);
+  if (handle==new IntPtr(-1)) throw new IOException("stream "+path);
+  using (var stream=new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(handle,true),FileAccess.Write)) {
+   byte[] bytes=new UTF8Encoding(false).GetBytes(text); stream.Write(bytes,0,bytes.Length);
+  }
+ }
+ // Another program puts its own entries into the uninstaller's private folder,
+ // also under names that the uninstaller uses. The case names what it does.
+ static void Plant(string folder) {
+  string cases=Path.Combine(FIXTURE_ROOT,"plant-foreign");
+  if (!File.Exists(cases)) return;
+  string root=Path.GetDirectoryName(folder), canary=Path.Combine(FIXTURE_ROOT,"linked-canary.txt");
+  const string text="not from AIRK";
+  foreach (string name in File.ReadAllLines(cases)) {
+   if (name=="files") {
+    File.WriteAllText(Path.Combine(root,"notes.txt"),text);
+    File.WriteAllText(Path.Combine(folder,"notes.txt"),text);
+    Directory.CreateDirectory(Path.Combine(folder,"mine"));
+    File.WriteAllText(Path.Combine(folder,"mine","inner.txt"),text);
+   }
+   if (name=="hard links") {
+    string inventory=Path.Combine(folder,"payload-inventory.json");
+    File.Delete(inventory);
+    foreach (string link in new[]{inventory,Path.Combine(root,"linked.txt")})
+     if (!CreateHardLinkW(link,canary,IntPtr.Zero)) throw new IOException("hard link");
+   }
+   if (name=="replaced file") {
+    string preview=Path.Combine(folder,"operation-preview.json");
+    File.Move(preview,Path.Combine(folder,"moved.json"));
+    File.WriteAllText(preview,text);
+   }
+   if (name=="changed file") File.WriteAllText(Path.Combine(folder,"operation-preview.json"),text);
+   if (name=="file stream") WriteStream(Path.Combine(folder,"operation-preview.json")+":note",text);
+   if (name=="folder stream") WriteStream(folder+":note",text);
+   if (name=="own folder stream") WriteStream(root+":note",text);
+   if (name=="replaced folder") {
+    string child=Path.Combine(root,"recovery-projection");
+    Directory.Move(child,Path.Combine(root,"moved-projection"));
+    Directory.CreateDirectory(child);
+    File.WriteAllText(Path.Combine(child,"operation-request.json"),text);
+   }
+  }
+ }
  static int Main(string[] args) {
   try { return Dispatch(args); }
   catch (Exception error) { Console.Error.WriteLine(error.Message); return 92; }
@@ -214,6 +275,17 @@ class Stub {
   string upgradeOutcome=Path.Combine(FIXTURE_ROOT,"fixture-upgrade-index-outcome.txt");
   bool retainedUpgrade=File.Exists(upgradeOutcome) && (string)value["kind"]=="upgrade";
   if (Array.IndexOf(args,"--retire-finished-setup")>=0) {
+   string continuations=Path.Combine(FIXTURE_ROOT,"fixture-cleanup-continuations.jsonl");
+   if (File.Exists(continuations)) {
+    string original=ActiveRequest();
+    string prior=Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(original)),"wrapper-outcome.txt");
+    string current=Path.Combine(Path.GetDirectoryName(folder),"wrapper-outcome.txt");
+    File.AppendAllText(continuations,new JavaScriptSerializer().Serialize(new {
+     original=original, cleanup_request=op, original_hash=Digest(original), cleanup_hash=Digest(op),
+     original_outcome=File.Exists(prior)?File.ReadAllText(prior):null,
+     wrapper_outcome=File.ReadAllText(current)
+    })+"\n");
+   }
    if (!retainedUpgrade && !File.Exists(Path.Combine(FIXTURE_ROOT,"show-uninstall-leftovers"))) return 0;
    string stage=Path.GetDirectoryName(Scoped(SCENARIO_ROOT,System.Reflection.Assembly.GetExecutingAssembly().Location));
    string notice=Scoped(SCENARIO_ROOT,Argument(args,"--projection-dir"));
@@ -232,7 +304,8 @@ class Stub {
    var installed=(Dictionary<string,object>)Operation(installedRequest)["locations"];
    if ((string)installed["program"]!=Argument(args,"--installed-program")
        || folder!=Argument(args,"--projection-dir")) return 96;
-   File.WriteAllBytes(Path.Combine(folder,"observed-installed-location-probe.json"),File.ReadAllBytes(op));
+   // Beside the folder: native setup leaves no such file for the uninstaller.
+   File.WriteAllBytes(Path.Combine(FIXTURE_ROOT,"observed-installed-location-probe.json"),File.ReadAllBytes(op));
    foreach(string role in new[]{"program","data","state","cache","logs"})
     Scalar(folder,"installed-location-"+role,(string)installed[role]);
    return 0;
@@ -242,6 +315,12 @@ class Stub {
    string authority=AuthorityFolder(value,folder);
    string projected;
    if(field=="wrapper-lock-handle") {
+    string probe=Path.Combine(FIXTURE_ROOT,"fixture-lock-projection-once.txt");
+    if (File.Exists(probe) && File.ReadAllText(probe)=="request refusal") {
+     File.WriteAllText(probe,folder);
+     Scalar(folder,"error","setup_lock_busy: fixture projection refused");
+     return 96;
+    }
     if ((string)value["kind"]=="uninstall" && File.Exists(Path.Combine(FIXTURE_ROOT,"reject-wrapper-lock"))) {
      File.WriteAllText(Path.Combine(folder,"error.txt"),"installation_in_progress: An AIRK uninstall is not finished. The original resume command is in wrapper-outcome.txt in the earlier airk-setup-recovery-* folder.");
      return 96;
@@ -250,6 +329,14 @@ class Stub {
    }
    else if(field=="matching-inno-request" || field=="matching-inno-removal" || field=="inno-removal-request") {
     string active=ActiveRequest();
+    string retryCase=Path.Combine(FIXTURE_ROOT,"fixture-retry-case");
+    string lookup=Path.Combine(FIXTURE_ROOT,"fixture-retried-lookup");
+    if (active!=null && field=="matching-inno-request" && File.Exists(retryCase)
+      && File.ReadAllText(retryCase)=="setup-retry-admitted" && !File.Exists(lookup)) {
+     File.WriteAllText(lookup,"next lookup succeeds");
+     Scalar(folder,"error","installation_in_progress: fixture lookup was temporarily refused");
+     return 96;
+    }
     var original=active==null?null:Operation(active);
     bool removing=IsRemoval(value);
     bool matches=original!=null && SameRequestScope(value,original)
@@ -271,7 +358,11 @@ class Stub {
      }
      projected=active;
     } else if (matches) {
-     try { projected=RetainRequest(active,folder); }
+     try {
+      string intent=Path.Combine(Path.GetDirectoryName(active),"fixture-alias-intent.txt");
+      if (File.Exists(intent)) File.Copy(intent,Path.Combine(folder,"fixture-alias-intent.txt"),true);
+      projected=RetainRequest(active,folder);
+     }
      catch (InvalidDataException error) {
       File.WriteAllText(Path.Combine(folder,"error.txt"),error.Message);
       return 96;
@@ -304,6 +395,7 @@ class Stub {
    else if(field=="start") projected=(bool)((Dictionary<string,object>)value["options"])["start"]?"true":"false";
    else projected=(string)((Dictionary<string,object>)value["locations"])[field];
    File.WriteAllText(AnyLength(Path.Combine(folder,"recovery-"+field+".txt")),projected,new UTF8Encoding(false));
+   if (field=="matching-inno-removal") Plant(folder);
    Console.Write(projected); return 0;
   }
   if (Array.IndexOf(args,"--finish-inno-removal")>=0) {
@@ -345,7 +437,42 @@ class Stub {
   File.AppendAllText(Path.Combine(folder,"phase-events.txt"),String.Join(" ",args)+"\n");
   File.Copy(op, Path.Combine(folder,"observed-operation.json"), true);
   string occupy=Path.Combine(FIXTURE_ROOT,"fixture-occupy.txt");
+  if (Array.IndexOf(args,"--restore-settings-folders")>=0) return 0;
+  if (Array.IndexOf(args,"--probe-cli-alias")>=0) {
+   Scalar(folder,"cli-alias-probe","available");
+   return 0;
+  }
   if (Array.IndexOf(args,"--confirm-review")>=0) {
+   string retries=Path.Combine(FIXTURE_ROOT,"fixture-interactive-retries.jsonl");
+   if (File.Exists(retries)) {
+    int attempt=File.ReadAllLines(retries).Length;
+    File.AppendAllText(retries,new JavaScriptSerializer().Serialize(value)+"\n");
+    File.AppendAllText(Path.Combine(FIXTURE_ROOT,"fixture-confirm-deadlines.txt"),
+     Argument(args,"--wait-until")+"\n");
+    string fixture=File.ReadAllText(Path.Combine(FIXTURE_ROOT,"fixture-retry-case"));
+    if (fixture=="setup-retry-admitted" && ActiveRequest()!=null) {
+     Scalar(folder,"error","setup_review_refused: resume the original admitted operation without placement review arguments");
+     return 96;
+    }
+    if (attempt==0 && fixture!="setup-retry-admitted") {
+     if (fixture.EndsWith("-rival")) {
+      var rival=Operation(op);
+      var locations=(Dictionary<string,object>)rival["locations"];
+      locations["data"]=Scoped(SCENARIO_ROOT,Path.Combine(SCENARIO_ROOT,"other approved data"));
+      rival["operation_id"]="5566778844332211aabbccddeeff0099";
+      string rivalFolder=Path.Combine(FIXTURE_ROOT,"rival");
+      Directory.CreateDirectory(rivalFolder);
+      string rivalPath=Path.Combine(rivalFolder,"operation-request.json");
+      File.WriteAllText(rivalPath,new JavaScriptSerializer().Serialize(rival)+"\n",new UTF8Encoding(false));
+      Admit(rivalPath,rivalFolder);
+     }
+     string retryRefusal=fixture.StartsWith("setup-retry-expired") ? "setup_operation_refused: setup_operation_expired"
+         : fixture.EndsWith("-rival") ? "setup_review_refused: resume the original admitted operation without placement review arguments"
+         : "setup_action_changed: fixture review was refused";
+     Scalar(folder,"error",retryRefusal);
+     return 96;
+    }
+   }
    string winner=Path.Combine(FIXTURE_ROOT,"fixture-winner.txt");
    if (!File.Exists(winner)) return 0;
    string refusal=File.ReadAllText(winner);
@@ -405,8 +532,8 @@ class Stub {
    string action=File.Exists(offered)?File.ReadAllText(offered):verified!=null?"replace":"install";
    Scalar(folder,"plan-action",action);
    InstallerResult(folder,"reviewed",action);
-   Scalar(folder,"plan-kind",action=="reuse"||action=="repair"?"repair":verified!=null||action=="upgrade"?"upgrade":"install");
-   Scalar(folder,"plan-transition",verified!=null?"predecessor_replacement":action=="upgrade"?"retain_trim":"fresh");
+   Scalar(folder,"plan-kind",action=="reuse"||action=="repair"||action=="new-settings"?"repair":verified!=null||action=="upgrade"?"upgrade":"install");
+   Scalar(folder,"plan-transition",verified!=null?"predecessor_replacement":action=="upgrade"||action=="new-settings"?"retain_trim":"fresh");
    Scalar(folder,"plan-install-id",installId);
    Scalar(folder,"plan-storage",kept!=null?kept[0]:"new");
    Scalar(folder,"plan-prior-record-sha256",verified!=null?(string)verified["record_sha256"]:"none");
@@ -426,8 +553,42 @@ class Stub {
    File.WriteAllText(Path.Combine(folder,"plan.txt"),predecessor?blocker:"Isolated inert fixture"); return 0;
   }
   if (Array.IndexOf(args,"--prepare")>=0) {
+   string retries=Path.Combine(FIXTURE_ROOT,"fixture-interactive-retries.jsonl");
+   if (File.Exists(retries)) {
+    string alias=Argument(args,"--cli-alias");
+    if (Array.IndexOf(args,"--auto-cli-alias")>=0) alias="auto";
+    if (Array.IndexOf(args,"--no-cli-alias")>=0) alias="none";
+    string intent=Path.Combine(folder,"fixture-alias-intent.txt");
+    string active=ActiveRequest();
+    if (active!=null && File.Exists(intent) && alias!=null) {
+     Scalar(folder,"error","CLI alias choice overrides the original admitted setup intent");
+     return 96;
+    }
+    if (alias!=null) File.WriteAllText(intent,alias);
+    File.AppendAllText(Path.Combine(FIXTURE_ROOT,"fixture-prepare-choices.txt"),
+     (alias??"(none passed)")+"\n");
+    int attempts=File.ReadAllLines(retries).Length;
+    string fixture=File.ReadAllText(Path.Combine(FIXTURE_ROOT,"fixture-retry-case"));
+    if (fixture=="setup-retry-admitted" && attempts==1 && active==null) {
+     Admit(op,folder);
+     Scalar(folder,"error","installation_files_in_use: fixture owner admitted before refusal");
+     return 96;
+    }
+    if (fixture=="setup-retry" && (attempts==2 || attempts==3)) {
+     Scalar(folder,"error",attempts==2 ? "index_storage_busy: fixture index is in use" : "setup_lock_busy: fixture lock was busy");
+     return 96;
+    }
+   }
    Admit(op,folder);
    return 0;
+  }
+  if (phase=="complete" && File.Exists(Path.Combine(FIXTURE_ROOT,"fixture-interactive-retries.jsonl"))) {
+   string intent=Path.Combine(folder,"fixture-alias-intent.txt");
+   if (File.Exists(intent) && File.ReadAllText(intent)!="none") {
+    var locs=(Dictionary<string,object>)value["locations"];
+    string alias=Scoped(SCENARIO_ROOT,Path.Combine((string)locs["program"],"bin",File.ReadAllText(intent)+".cmd"));
+    File.WriteAllText(alias,"inert chosen shortcut");
+   }
   }
   if (Array.IndexOf(args,"--seal-inno")>=0) {
    if (retainedUpgrade && File.Exists(Path.Combine(FIXTURE_ROOT,"fixture-fail-seal"))) {
@@ -446,6 +607,15 @@ class Stub {
   if (IsRemoval(value)) {
    if (File.Exists(Path.Combine(folder,"refuse-unstarted-removal"))) {
     File.WriteAllText(Path.Combine(folder,"error.txt"),"removal_not_started: purge_refused: retire the separately stored project index");
+    return 96;
+   }
+   string fresh=Path.Combine(FIXTURE_ROOT,"refuse-fresh-removal");
+   if (File.Exists(fresh)) {
+    string how=File.ReadAllText(fresh);
+    // These are this fixture's own records. Native setup leaves none.
+    foreach (string name in new[]{"phase-events.txt","observed-operation.json","observed-complete.json"}) File.Delete(Path.Combine(folder,name));
+    Plant(folder);
+    File.WriteAllText(Path.Combine(folder,"error.txt"),"removal_not_started: "+(how=="names folder"?"see "+Path.Combine(folder,"error.txt"):"Close VS Code first."));
     return 96;
    }
    Admit(op,folder);
@@ -473,6 +643,9 @@ class Stub {
       || File.Exists(Path.Combine(FIXTURE_ROOT,"native-recovered"))) {
    File.WriteAllText(Path.Combine(folder,"native-completed"),"complete");
    if (retainedUpgrade && Path.GetFileName(op)=="operation.json") {
+    string fixtureSummary=Path.Combine(FIXTURE_ROOT,"fixture-upgrade-index-summary.txt");
+    if (File.Exists(fixtureSummary))
+     File.Copy(fixtureSummary,Path.Combine(folder,"leftovers-summary.txt"));
     RetainRequest(op,folder);
     File.Delete(op);
     File.Delete(Path.Combine(folder,"error.txt"));
@@ -532,12 +705,12 @@ JOB_OBJECT_UI_RESTRICTIONS = (
 )
 PATH_ARGUMENTS = frozenset({"DIR", "DATA", "CACHE", "LOG", "AIRKRESULT", "AIRKOPERATION", "AIRKRECOVERYIMAGE"})
 FLAG_ARGUMENTS = frozenset({
-    "/AIRKREVIEW=1", "/AIRKAPPROVE=install", "/AIRKAPPROVE=repair", "/AIRKAPPROVE=upgrade",
+    "/AIRKREVIEW=1", "/AIRKAPPROVE=install", "/AIRKAPPROVE=repair", "/AIRKAPPROVE=upgrade", "/AIRKAPPROVE=new-settings",
     "/ACKNOWLEDGE-RESET", "/ACKNOWLEDGE-RESET=1", "/PURGE=1", "/SKIPPATHALIASCHECK",
 })
 
 
-def fixture_command(root, image, arguments, *, visible=False):
+def fixture_command(root, image, arguments, *, visible=False, retry_wizard=False):
     for argument in arguments:
         name, separator, value = argument.partition("=")
         if separator and name.removeprefix("/") in PATH_ARGUMENTS:
@@ -545,8 +718,9 @@ def fixture_command(root, image, arguments, *, visible=False):
         elif argument not in FLAG_ARGUMENTS:
             raise ValueError(f"unexpected installer fixture argument {name}")
     flags = ("/NORESTART",) if visible else SILENT_FLAGS
-    if visible and not Path(image).name.lower().startswith("unins"):
-        raise ValueError("only the isolated uninstaller may run visibly")
+    if visible and not (Path(image).name.lower().startswith("unins") or
+                        retry_wizard and Path(image) == root / "fixture.exe"):
+        raise ValueError("only the isolated uninstaller or the retry fixture may run visibly")
     return [fixture_path(root, image), *flags, *arguments]
 
 
@@ -571,7 +745,7 @@ def private_desktop():
             raise ctypes.WinError(ctypes.get_last_error())
 
 
-def run_on_desktop(command, desktop, cwd, timeout, environment=None, *, drive=None):
+def run_on_desktop(command, desktop, cwd, timeout, environment=None, *, drive=None, on_timeout=None):
     """Bind the desktop and kill-on-close job before the child can execute."""
     from ctypes import wintypes as w
 
@@ -681,6 +855,8 @@ def run_on_desktop(command, desktop, cwd, timeout, environment=None, *, drive=No
                     continue
                 if error == 258:
                     RUNS.append({"command": args, "elapsed_seconds": time.perf_counter() - started, "timed_out": True})
+                    if on_timeout is not None:
+                        on_timeout()
                     raise subprocess.TimeoutExpired(args, timeout)
                 raise ctypes.WinError(error)
             if key.value == 1 and message.value == 4:  # JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO
@@ -759,7 +935,8 @@ def uninstall_dialogs(desktop, captions):
         kind = ctypes.create_unicode_buffer(64)
         u.GetWindowTextW(window, title, len(title))
         u.GetClassNameW(window, kind, len(kind))
-        if title.value == "AIRK setup leftovers":
+        # Closing the window that asks what to remove cancels the removal.
+        if title.value in {"AIRK setup leftovers", "Uninstall AIRK Service"}:
             if u.PostMessageW(window, 0x0010, 0, 0):  # WM_CLOSE
                 captions.add(title.value)
         elif kind.value == "#32770" and title.value in {"AIRK Service Uninstall", "Uninstall", "Information", "Error", "Runtime Error"}:
@@ -778,8 +955,9 @@ def uninstall_dialogs(desktop, captions):
             raise ctypes.WinError(ctypes.get_last_error())
 
 
-def run_installer(root, image, *arguments, visible=None, silent_dialogs=None):
-    command = fixture_command(root, image, arguments, visible=visible is not None)
+def run_installer(root, image, *arguments, visible=None, silent_dialogs=None, retry_wizard=None, observe_page=None):
+    command = fixture_command(root, image, arguments, visible=visible is not None or retry_wizard is not None,
+                              retry_wizard=retry_wizard is not None)
     dialogs = visible if visible is not None else silent_dialogs
     scratch = fixture_path(root, root / "scratch")
     scratch.mkdir(exist_ok=True)
@@ -791,6 +969,9 @@ def run_installer(root, image, *arguments, visible=None, silent_dialogs=None):
         )
         if probe.returncode != 0 or observation.read_text(encoding="utf-8") != desktop:
             raise RuntimeError("the child did not enter the private fixture desktop")
+        if retry_wizard is not None:
+            with drive_retry_wizard(root, desktop, retry_wizard, observe_page=observe_page) as (drive, snapshot):
+                return run_on_desktop(command, desktop, root, 45, environment, drive=drive, on_timeout=snapshot)
         if dialogs is None:
             return run_on_desktop(command, desktop, root, 120, environment)
         with uninstall_dialogs(desktop, dialogs) as drive:
@@ -1029,6 +1210,178 @@ def populated_reinstall(work, program, install_args, original):
             "source_and_foreign_sha256": [hashlib.sha256(value).hexdigest() for value in canaries.values()]}
 
 
+def removal_folders(work):
+    return {path for path in (work / "private").glob("airk-setup-recovery-*") if path.is_dir()}
+
+
+@contextlib.contextmanager
+def in_use(path):
+    """Another program has the file open and shares it with nobody."""
+    from ctypes import wintypes as w
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateFileW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, ctypes.c_void_p, w.DWORD, w.DWORD, w.HANDLE]
+    k.CreateFileW.restype = w.HANDLE
+    k.CloseHandle.argtypes = [w.HANDLE]
+    handle = k.CreateFileW(str(path), 0x80000000, 0, None, 3, 0, None)
+    if handle == w.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        yield
+    finally:
+        k.CloseHandle(handle)
+
+
+def refused_removals(work, program, uninstaller):
+    """A new removal that did not start deletes what it wrote and nothing else."""
+    private = work / "private"
+    before = removal_folders(work)
+    nothing = "AIRK was not removed and nothing was changed."
+    foreign = "not from AIRK"
+    fresh, plant, canary = (private / name for name in ("refuse-fresh-removal", "plant-foreign", "linked-canary.txt"))
+    canary.write_text(foreign, encoding="utf-8")
+
+    def refuse(name, **dialogs):
+        log = work / f"refused-{name}.log"
+        result = run_installer(work, uninstaller, f"/LOG={log}", **dialogs)
+        if result.returncode == 0 or not uninstaller.is_file() or not (program / "bin/airk.exe").is_file():
+            raise AssertionError(f"the refused removal ({name}) did not stop before it removed files")
+        text = log.read_text(encoding="utf-8")
+        if "You can delete it." in text:
+            raise AssertionError(f"the refused removal ({name}) recommends a deletion that nothing proves safe")
+        return result.returncode, text, removal_folders(work) - before
+
+    def kept(folder):
+        return (f" AIRK could not identify or delete everything in its temporary folder {folder}, "
+                "so it kept the folder. Check what is in it before you delete it.")
+
+    def files(folder):
+        return {path.relative_to(folder).as_posix(): path.read_text(encoding="utf-8")
+                for path in folder.rglob("*") if path.is_file()}
+
+    # Windows deletes the data streams of an empty folder with it.
+    streams = {
+        "file stream": lambda child: f"{child}/operation-preview.json",
+        "folder stream": lambda child: child,
+        "own folder stream": lambda child: "",
+    }
+
+    def stream(folder, name):
+        return Path(f"{folder / name}:note").read_text(encoding="utf-8")
+
+    inventory = program / "payload-inventory.json"
+    service = program / "service/airksvc.exe"
+    installed = {path: path.read_bytes() for path in (inventory, service)}
+    codes = []
+    for path in installed:
+        # A missing service program first makes the uninstaller look for a saved removal.
+        path.unlink() if path == inventory else path.write_bytes(b"changed")
+        code, text, left = refuse("damaged-" + path.stem)
+        path.write_bytes(installed[path])
+        codes.append(code)
+        if nothing not in text or str(path) not in text or "choose Repair" not in text or left:
+            raise AssertionError(f"the removal did not name {path.name} with its repair: {left}")
+        # The file may be intact, so the advice is to try again and not to repair or move it.
+        with in_use(path):
+            code, text, left = refuse("in-use-" + path.stem)
+        codes.append(code)
+        message = re.search(re.escape(f"{nothing} AIRK could not read this program file: {path} (") + r"[^\r\n]+?" + re.escape(
+            "). Close any program using the file and check that you can read it. Then try removing AIRK again."), text)
+        if message is None or "choose Repair" in text or "another folder" in text or path.read_bytes() != installed[path] or left:
+            raise AssertionError(f"the removal did not ask to try {path.name} again: {left}")
+
+    lock = private / "reject-wrapper-lock"
+    lock.write_text("another uninstall", encoding="utf-8")
+    code, text, left = refuse("before-native")
+    lock.unlink()
+    codes.append(code)
+    if "installation_in_progress" not in text or left:
+        raise AssertionError(f"a removal refused before its native call kept a copy: {left}")
+
+    fresh.write_text("plain", encoding="utf-8")
+    code, text, left = refuse("not-started")
+    codes.append(code)
+    if "Close VS Code first." not in text or "temporary folder" in text or "/AIRKOPERATION=" in text or left:
+        raise AssertionError(f"a removal that did not start kept a copy or offered to continue: {left}")
+    fresh.write_text("names folder", encoding="utf-8")
+    code, text, left = refuse("named-folder")
+    codes.append(code)
+    if nothing + " AIRK could not prepare the removal." not in text or left:
+        raise AssertionError("the refusal points into the folder that was deleted")
+
+    # Entries of another program stay, with its bytes. All of AIRK's own go.
+    fresh.write_text("plain", encoding="utf-8")
+    cases = {
+        "files": lambda child: {"notes.txt", f"{child}/notes.txt", f"{child}/mine/inner.txt"},
+        "hard links": lambda child: {"linked.txt", f"{child}/payload-inventory.json"},
+        "replaced file": lambda child: {f"{child}/operation-preview.json", f"{child}/moved.json"},
+        "changed file": lambda child: {f"{child}/operation-preview.json"},
+        "replaced folder": lambda child: {"recovery-projection/operation-request.json"},
+        "file stream": lambda child: {f"{child}/operation-preview.json"},
+        "folder stream": lambda child: set(),
+        "own folder stream": lambda child: set(),
+    }
+    observed = {}
+    for case, expected in cases.items():
+        plant.write_text(case, encoding="utf-8")
+        code, text, left = refuse("foreign-" + case.replace(" ", "-"))
+        codes.append(code)
+        folder, = left or [None]
+        if folder is None:
+            raise AssertionError(f"the refused removal deleted another program's entries ({case})")
+        child, = {path.name for path in folder.glob("airk-setup-*") if path.is_dir()} or {"airk-setup-"}
+        remaining = files(folder)
+        observed[case] = sorted(name.replace(child, "airk-setup-<id>") for name in remaining)
+        allowed = expected(child)
+        if case == "replaced folder":
+            # The moved folder keeps its files: they no longer stand where AIRK wrote them.
+            allowed |= {name for name in remaining if name.startswith("moved-projection/")}
+        if set(remaining) != allowed:
+            raise AssertionError(f"the refused removal ({case}) left {sorted(remaining)}, not {sorted(allowed)}")
+        for name, contents in remaining.items():
+            if "moved" not in name and case != "file stream" and contents != foreign:
+                raise AssertionError(f"the refused removal ({case}) changed {name}")
+        if case in streams and stream(folder, streams[case](child)) != foreign:
+            raise AssertionError(f"the refused removal ({case}) changed the stream of another program")
+        if canary.read_text(encoding="utf-8") != foreign:
+            raise AssertionError("the refused removal changed a file outside its folder")
+        if "Close VS Code first." + kept(folder) not in text:
+            raise AssertionError(f"the refusal ({case}) does not name the folder that stayed")
+        shutil.rmtree(folder)
+    fresh.unlink()
+
+    # A person closes the choice window. Nothing was asked of native removal.
+    for case in ("", "files\nhard links\nreplaced file", *streams):
+        plant.write_text(case, encoding="utf-8")
+        captions = set()
+        code, text, left = refuse("cancelled-" + ("plain" if not case else case.replace(" ", "-") if case in streams else "foreign"),
+                                  visible=captions)
+        if "Uninstall AIRK Service" not in captions:
+            raise AssertionError(f"the choice window was not cancelled: {sorted(captions)}")
+        if not case:
+            if left:
+                raise AssertionError(f"a cancelled removal kept its copy: {files(*left)}")
+            continue
+        folder, = left or [None]
+        if folder is None:
+            raise AssertionError("a cancelled removal deleted another program's entries")
+        child, = {path.name for path in folder.glob("airk-setup-*") if path.is_dir()} or {"airk-setup-"}
+        remaining = files(folder)
+        if case in streams and stream(folder, streams[case](child)) != foreign:
+            raise AssertionError(f"the cancelled removal ({case}) changed the stream of another program")
+        if set(remaining) != {name for item in case.splitlines() for name in cases[item](child)}:
+            raise AssertionError(f"the cancelled removal left {sorted(remaining)}")
+        if kept(folder).strip() not in text or canary.read_text(encoding="utf-8") != foreign:
+            raise AssertionError("the cancelled removal did not record the folder that it kept")
+        observed["cancelled" + (f" {case}" if case in streams else "")] = sorted(name.replace(child, "airk-setup-<id>") for name in remaining)
+        shutil.rmtree(folder)
+    plant.unlink()
+    canary.unlink()
+    # The service program is checked before Inno starts, with its own code.
+    if len(set(codes[:1] + codes[2:])) != 1 or not all(codes):
+        raise AssertionError(f"the exit code of a refusal depends on its cleanup: {codes}")
+    return {"refused_removals": codes, "kept_foreign_entries": observed}
+
+
 def uninstall_flag_journey(work, program, purge):
     uninstaller, = program.glob("unins*.exe")
     locations = json.loads((work / "private/fixture-installed-request.json").read_bytes())["locations"]
@@ -1040,6 +1393,8 @@ def uninstall_flag_journey(work, program, purge):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(contents, encoding="utf-8")
     flag_pairs = []
+    refusals = {}
+    folders = removal_folders(work)
     if not purge:
         for flag in ("/PURGE=1", "/ACKNOWLEDGE-RESET=1"):
             log = work / (flag[1:].split("=")[0] + ".log")
@@ -1051,6 +1406,9 @@ def uninstall_flag_journey(work, program, purge):
             if any(path.read_text(encoding="utf-8") != contents for path, contents in canaries.items()):
                 raise AssertionError(f"uninstall changed fixture data with {flag} alone")
             flag_pairs.append({"flags": [flag], "outcome": "refused"})
+        if removal_folders(work) != folders:
+            raise AssertionError("a refused flag left a recovery folder")
+        refusals = refused_removals(work, program, uninstaller)
     flags = ["/PURGE=1", "/ACKNOWLEDGE-RESET=1"] if purge else []
     result = run_installer(work, uninstaller, *flags, f"/LOG={work / 'uninstall-flags.log'}")
     if result.returncode != 0 or (program / "service/airksvc.exe").exists():
@@ -1071,7 +1429,7 @@ def uninstall_flag_journey(work, program, purge):
                 raise AssertionError("confirmed purge preserved fixture state")
         elif path.read_text(encoding="utf-8") != contents:
             raise AssertionError("uninstall changed kept data or the source")
-    return {"silent_uninstall_cases": flag_pairs + [{"flags": flags, "outcome": deletion}]}
+    return {"silent_uninstall_cases": flag_pairs + [{"flags": flags, "outcome": deletion}], **refusals}
 
 
 def uninstall_discovery_journey(work, program, original):
@@ -1102,6 +1460,8 @@ def uninstall_discovery_journey(work, program, original):
         raise AssertionError("interrupted uninstall did not retain its admitted purge")
     if not index.is_file() or not state.is_file():
         raise AssertionError("the interruption changed data before the retry")
+    if not (saved.parent.parent / "airk-setup.exe").is_file():
+        raise AssertionError("an admitted removal lost the program copy that continues it")
     hold.unlink()
 
     conflict_log = work / "different-choice.log"
@@ -1110,6 +1470,9 @@ def uninstall_discovery_journey(work, program, original):
         raise AssertionError("a Keep retry with the image present did not disclose the admitted purge")
     if not service.is_file() or not index.is_file() or not state.is_file():
         raise AssertionError("the different deletion choice changed the fixture")
+    named, = set(re.findall(r"exact request at (.+)\.", conflict_log.read_text(encoding="utf-8")))
+    if fixture_path(work, Path(named)).read_bytes() != raw:
+        raise AssertionError("the refusal names a saved request that is not there")
 
     service.unlink()
     (program / "payload-inventory.json").unlink()
@@ -1347,12 +1710,22 @@ def upgrade_index_outcomes(work, program):
     (private / "fixture-uninstall-app-path").write_text(str(program), encoding="utf-8")
     program.mkdir()
     (program / "earlier-installation.txt").write_text("Inert earlier installation", encoding="utf-8")
-    for outcome, finish in INDEX_FINISH.items():
+    mixed = (
+        'AIRK cannot rebuild the index of "Missing" because its stored index folder is missing. After Setup, open AIRK Management, remove the folder, then add it again with a new name.',
+        INDEX_FINISH["reindex"] + ' Indexes: "Queued".',
+        'AIRK has not indexed this folder yet: "First scan". Open it in AIRK Management to see why.',
+    )
+    cases = [(outcome, outcome, (finish,)) for outcome, finish in INDEX_FINISH.items()]
+    cases.append(("mixed", "reindex_refused", mixed))
+    summary_input = private / "fixture-upgrade-index-summary.txt"
+    for label, outcome, finish_lines in cases:
         captions = set()
         before = set(private.rglob("observed-prepare.json"))
+        if label == "mixed":
+            summary_input.write_text("\n".join(finish_lines) + "\n", encoding="utf-8")
         (private / "fixture-upgrade-index-outcome.txt").write_text(outcome, encoding="utf-8")
-        result_file = work / (outcome + ".json")
-        log = work / (outcome + ".log")
+        result_file = work / (label + ".json")
+        log = work / (label + ".log")
         result = run_installer(
             work, work / "fixture.exe", f"/DIR={program}", "/AIRKAPPROVE=upgrade",
             f"/AIRKRESULT={result_file}", f"/LOG={log}", silent_dialogs=captions,
@@ -1366,8 +1739,8 @@ def upgrade_index_outcomes(work, program):
         if json.loads(request)["kind"] != "upgrade" or not (folder / "native-completed").is_file():
             raise AssertionError("the fixture did not complete an in-place upgrade")
         text = log.read_text(encoding="utf-8")
-        if result.returncode or finish not in text:
-            raise AssertionError(f"{outcome}: exit {result.returncode}, expected {finish!r}; {text[-3000:]}")
+        if result.returncode or any(line not in text for line in finish_lines):
+            raise AssertionError(f"{label}: exit {result.returncode}, expected {finish_lines!r}; {text[-3000:]}")
         if captions != {"AIRK setup leftovers"} or (
             f"fixture leftovers memo: {LEFTOVER_SUMMARY}" not in text
             or "fixture Open full report points to an existing file" not in text
@@ -1385,6 +1758,7 @@ def upgrade_index_outcomes(work, program):
             raise AssertionError("sealing used a different request")
         if json.loads(result_file.read_bytes())["state"] != "complete":
             raise AssertionError("the caller did not receive the completed result")
+    summary_input.unlink()
     # If sealing fails after native completion, the caller still gets a failed result.
     before = set(private.rglob("native-completed"))
     (private / "fixture-fail-seal").touch()
@@ -1402,7 +1776,7 @@ def upgrade_index_outcomes(work, program):
         completed.with_name("operation-request.json")
     ) not in failure:
         raise AssertionError("failure reporting did not identify the exact retained request")
-    return {"name": "upgrade-index-outcomes", "exit": 0, "outcomes": list(INDEX_FINISH), "failed_seal": 11}
+    return {"name": "upgrade-index-outcomes", "exit": 0, "outcomes": [case[0] for case in cases], "failed_seal": 11}
 
 
 def visible_leftovers_journey(work, program, original, name):
@@ -1458,6 +1832,337 @@ def visible_leftovers_journey(work, program, original, name):
     return {"visible_dialogs": sorted(captions), "uninstall_exit": result.returncode}
 
 
+def log_event(label, expressions):
+    return "Log('" + label + "'" + "".join(f"\n    + ' ' + IntToStr({item})" for item in expressions) + ");"
+
+
+def read_setup_log(work):
+    try:
+        return (work / "setup.log").read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return ""  # Setup may still be creating or extending its log.
+
+
+def fixture_event(log, label, count):
+    """Return the numbers of the newest event, or None if it is missing or unfinished."""
+    if not log.endswith("\n"):
+        return None
+    events = [line.partition(label)[2].split() for line in log.split("\n") if label in line]
+    if not events or len(events[-1]) != count or not all(value.isdecimal() for value in events[-1]):
+        return None
+    return tuple(map(int, events[-1]))
+
+
+def wizard_page(log):
+    values = fixture_event(log, PAGE_EVENT, len(WizardPage._fields))
+    return None if values is None else WizardPage(*values)
+
+
+def track_retry_consent(source):
+    anchor = "    if Reviewing then Result := Form.ShowModal = mrOk"
+    assert source.count(anchor) == 1
+    event = log_event(CONSENT_EVENT, ("Form.Handle", "OKButton.Handle", "CancelButton.Handle"))
+    return source.replace(anchor, "    if Reviewing then " + event + "\n" + anchor)
+
+
+def track_retry_wizard(source):
+    declaration = "procedure CurPageChanged(CurPageID: Integer);\nbegin\n"
+    if source.count(declaration) != 1:
+        raise ValueError("retry fixture lost the wizard page event")
+    end = "\nend;\n\n{ Unattended installs take the same choices as arguments"
+    if source.count(end) != 1:
+        raise ValueError("retry fixture lost the end of the wizard page event")
+    return source.replace(end, "\n  " + log_event(PAGE_EVENT, WIZARD_PAGE.values()) + end)
+
+
+def visible_wizard_control(form, control):
+    """Read a visible child of the tracked private fixture wizard."""
+    from ctypes import wintypes as w
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.IsChild.argtypes, user.IsChild.restype = [w.HWND, w.HWND], w.BOOL
+    user.IsWindowVisible.argtypes, user.IsWindowVisible.restype = [w.HWND], w.BOOL
+    send = user.SendMessageTimeoutW
+    send.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM, w.UINT, w.UINT, ctypes.POINTER(ctypes.c_size_t)]
+    send.restype = w.LPARAM
+    if not user.IsChild(form, control) or not user.IsWindowVisible(control):
+        return None
+    text = ctypes.create_unicode_buffer(8192)
+    read = ctypes.c_size_t()
+    if not send(control, 0x000D, len(text), ctypes.addressof(text), 2, 50, ctypes.byref(read)):
+        return None
+    return text.value
+
+
+@contextlib.contextmanager
+def drive_retry_wizard(work, desktop, attempts, *, observe_page=None):
+    """Press real buttons only on the private desktop of the compiled fixture."""
+    from ctypes import wintypes as w
+    u = ctypes.WinDLL("user32", use_last_error=True)
+    callback = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    APIs = {
+        "OpenDesktopW": ([w.LPCWSTR, w.DWORD, w.BOOL, w.DWORD], w.HANDLE),
+        "CloseDesktop": ([w.HANDLE], w.BOOL),
+        "EnumDesktopWindows": ([w.HANDLE, callback, w.LPARAM], w.BOOL),
+        "EnumChildWindows": ([w.HWND, callback, w.LPARAM], w.BOOL),
+        "GetClassNameW": ([w.HWND, w.LPWSTR, ctypes.c_int], ctypes.c_int),
+        "GetWindowTextW": ([w.HWND, w.LPWSTR, ctypes.c_int], ctypes.c_int),
+        "IsChild": ([w.HWND, w.HWND], w.BOOL),
+        "IsWindowVisible": ([w.HWND], w.BOOL),
+        "IsWindowEnabled": ([w.HWND], w.BOOL),
+        "PostMessageW": ([w.HWND, w.UINT, w.WPARAM, w.LPARAM], w.BOOL),
+        "SendMessageTimeoutW": ([w.HWND, w.UINT, w.WPARAM, w.LPARAM, w.UINT, w.UINT,
+                                  ctypes.POINTER(ctypes.c_size_t)], w.LPARAM),
+    }
+    for name, (args, result) in APIs.items():
+        function = getattr(u, name)
+        function.argtypes, function.restype = args, result
+    handle = u.OpenDesktopW(desktop, 0, False, 0x0041)
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    last = None
+    change = False
+    change_completed = False
+    tampered = None
+    tamper_verified = False
+    projection_verified = False
+    handled_refusals = 0
+    approved_dialogs = set()
+    config = work / "private/fixture-retry-case"
+    fixture = config.read_text() if config.exists() else ""
+
+    def drive():
+        nonlocal last, change, change_completed, tampered, tamper_verified, projection_verified, handled_refusals
+        log = read_setup_log(work)
+        event = wizard_page(log)
+        if event is None:
+            return
+        page, data_page, form, next_button, back, accept, data_edit, license_page, preparing = event[:9]
+        windows = set()
+
+        @callback
+        def collect(window, _):
+            windows.add(window)
+            return True
+
+        u.EnumDesktopWindows(handle, collect, 0)
+        if form not in windows:
+            return
+        if fixture == "setup-retry-expired":
+            dialog, install, cancel = fixture_event(log, CONSENT_EVENT, 3) or (None, None, None)
+            if dialog in windows and dialog not in approved_dialogs:
+                button = install if approved_dialogs else cancel
+                if u.IsChild(dialog, button) and u.IsWindowVisible(button) and u.PostMessageW(button, 0x00F5, 0, 0):
+                    approved_dialogs.add(dialog)
+                    with (work / "retry-decisions.txt").open("a", encoding="utf-8") as receipt:
+                        receipt.write(("cancel" if button == cancel else "install") + "\n")
+        if not u.IsWindowEnabled(form):
+            for window in windows:
+                if u.IsWindowVisible(window):
+                    title = ctypes.create_unicode_buffer(256)
+                    u.GetWindowTextW(window, title, len(title))
+                    if title.value == "AIRK setup leftovers":
+                        u.PostMessageW(window, 0x0010, 0, 0)  # WM_CLOSE
+            return
+        if observe_page is not None and observe_page(event) is False:
+            return
+        count = len(attempts.read_text(encoding="utf-8").splitlines())
+        log = read_setup_log(work)
+        if wizard_page(log) != event:
+            return  # Setup moved on. Decide from its newest page next time.
+        refusals = log.count("PrepareToInstall failed:")
+        # The preparing page opens before native Setup returns. Do not press
+        # Back on its progress view or record an earlier refusal twice.
+        if page == preparing and refusals <= handled_refusals:
+            return
+        projection = work / "private/fixture-lock-projection-once.txt"
+        projection_refused = "PrepareToInstall failed: setup_lock_busy: fixture projection refused" in log
+        request_refused = "PrepareToInstall failed: AIRK could not retain its setup recovery request." in log
+        checkpoint = ""
+        if fixture.endswith("-rival") and "Go back to the data locations page and click Next to review Setup before installing." in log:
+            raise RivalRequestRefused
+        if fixture == "setup-retry" and page == preparing and not projection_verified and projection_refused:
+            refused_projection = fixture_path(work, Path(projection.read_text()))
+            if refused_projection.exists():
+                raise AssertionError("the failed lease left its private projection")
+            projection_verified = True
+            checkpoint = "projection"
+        if fixture == "setup-retry" and page == preparing and count == 1 and not tamper_verified:
+            if tampered is None:
+                originals = list((work / "private").rglob("operation-request.json"))
+                original, = [item for item in originals if item.parent.name.startswith("airk-setup-")]
+                tampered = original, original.read_bytes()
+                original.write_bytes(tampered[1] + b"\n")
+                checkpoint = "tamper"
+            elif request_refused:
+                original, before = tampered
+                if original.read_bytes() != before + b"\n":
+                    raise AssertionError("Setup overwrote a changed recovery request")
+                original.write_bytes(before)
+                tamper_verified = True
+                checkpoint = "restore"
+        if request_refused and not tamper_verified and tampered is None:
+            raise AssertionError("Back and Install unexpectedly refused the saved request")
+        location = work / "changed data"
+        enabled = lambda button: u.IsChild(form, button) and u.IsWindowVisible(button) and u.IsWindowEnabled(button)
+        action, button = "next", next_button
+        if page == preparing:
+            if count == 3 and not change_completed:
+                change = True
+            action, button = "back", back
+        elif change and page == data_page:
+            text = ctypes.create_unicode_buffer(str(location))
+            result = ctypes.c_size_t()
+            if not u.IsChild(form, data_edit) or not u.SendMessageTimeoutW(
+                    data_edit, 0x000C, 0, ctypes.addressof(text), 2, 2000, ctypes.byref(result)):
+                raise RuntimeError("could not enter a new data parent")
+            change = False
+            change_completed = True
+        elif change:
+            action, button = "back", back
+        elif page == license_page and not enabled(next_button):
+            action, button = "accept", accept
+        if not enabled(button):
+            return
+        stamp = (page, count, action, checkpoint)
+        if stamp == last:
+            return
+        if u.PostMessageW(button, 0x00F5, 0, 0):
+            last = stamp
+            if page == preparing:
+                handled_refusals = refusals
+            with (work / "wizard-steps.txt").open("a", encoding="utf-8") as steps:
+                steps.write(f"{page=} {count=} {action=} {checkpoint=}\n")
+
+    def snapshot():
+        lines = [f"Setup page event {wizard_page(read_setup_log(work))}"]
+
+        @callback
+        def capture(window, _):
+            if not u.IsWindowVisible(window):
+                return True
+            if len(lines) >= 30:
+                return False
+            classname = ctypes.create_unicode_buffer(100)
+            text = ctypes.create_unicode_buffer(4096)
+            size = ctypes.c_size_t()
+            u.GetClassNameW(window, classname, len(classname))
+            if u.SendMessageTimeoutW(window, 0x000D, len(text), ctypes.addressof(text), 2, 50, ctypes.byref(size)):
+                if text.value:
+                    lines.append(f"{classname.value} {text.value}")
+            return True
+
+        @callback
+        def scan(window, _):
+            if len(lines) >= 30:
+                return False
+            if u.IsWindowVisible(window):
+                capture(window, 0)
+                u.EnumChildWindows(window, capture, 0)
+            return True
+
+        u.EnumDesktopWindows(handle, scan, 0)
+        (work / "wizard-timeout.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    try:
+        yield drive, snapshot
+    finally:
+        if not u.CloseDesktop(handle):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+
+class RivalRequestRefused(Exception):
+    pass
+
+
+def setup_retry_journey(work, command, name):
+    attempts = work / "private/fixture-interactive-retries.jsonl"
+    attempts.touch()
+    (work / "private/fixture-retry-case").write_text(name)
+    if name == "setup-retry":
+        (work / "private/fixture-lock-projection-once.txt").write_text("request refusal")
+    try:
+        result = run_installer(work, work / "fixture.exe", *command, retry_wizard=attempts)
+    except RivalRequestRefused:
+        seen = [json.loads(line) for line in attempts.read_text(encoding="utf-8").splitlines()]
+        rival = json.loads((work / "private/rival/operation-request.json").read_bytes())
+        assert len(seen) == 1 and seen[0]["locations"]["data"] != rival["locations"]["data"]
+        log = (work / "setup.log").read_text(encoding="utf-8")
+        assert "Another AIRK setup is unfinished." in log
+        assert not list((work / "private").rglob("observed-prepare.json"))
+        return {"name": name, "different_data_folders": True, "prepare_attempts": 0}
+    seen = [json.loads(line) for line in attempts.read_text(encoding="utf-8").splitlines()]
+    if name != "setup-retry":
+        if result.returncode or len(seen) != 2:
+            raise AssertionError(f"{name} reached {len(seen)} confirmations, exit {result.returncode}")
+        log = (work / "setup.log").read_text(encoding="utf-8")
+        if name == "setup-retry-expired":
+            decisions = (work / "retry-decisions.txt").read_text().splitlines()
+            if seen[0]["operation_id"] == seen[1]["operation_id"] or decisions != ["cancel", "install"] or "The new setup plan was not approved." not in log:
+                raise AssertionError("expired Setup did not show a new review and get fresh approval")
+        else:
+            if seen[0] != seen[1] or "AIRK had already begun this setup. It continues with the folders you chose the first time." not in log or "fixture lookup was temporarily refused" not in log:
+                raise AssertionError("Setup did not continue the original admitted operation")
+            requests = list((work / "private").rglob("observed-prepare.json"))
+            preparations = [json.loads(path.read_bytes()) for path in requests]
+            if not preparations or any(request != seen[0] for request in preparations):
+                raise AssertionError("continued preparation did not use the exact original request")
+            assert (Path(seen[0]["locations"]["program"]) / "bin/rk.cmd").is_file(), "the continued installation lost its shortcut"
+            events = [path.read_text() for path in (work / "private").rglob("phase-events.txt")]
+            if not any("--prepare" in line and "--review-transition" not in line
+                       for event in events for line in event.splitlines()):
+                raise AssertionError("the continuation submitted reviewed placement arguments again")
+        return {"name": name, "confirmations": len(seen)}
+    if result.returncode or len(seen) != 4:
+        raise AssertionError(f"same-window retries reached {len(seen)} native confirmations; exit {result.returncode}")
+    expected = (work / "changed data")
+    if Path(seen[-1]["locations"]["data"]).parents[3] != expected:
+        raise AssertionError("the next setup used a data folder from before Back")
+    if seen[0] != seen[1] or seen[1] != seen[2] or seen[-1]["operation_id"] == seen[0]["operation_id"]:
+        raise AssertionError("an unchanged retry changed its request or a changed review recycled it")
+    steps = (work / "wizard-steps.txt").read_text()
+    if any(f"checkpoint='{case}'" not in steps for case in ("projection", "tamper", "restore")):
+        raise AssertionError("did not prove failed projection cleanup and changed request refusal")
+    choices = (work / "private/fixture-prepare-choices.txt").read_text().splitlines()
+    if choices != ["rk", "rk", "rk"]:
+        raise AssertionError(f"each Prepare must receive a shortcut, got {choices}")
+    deadlines = [int(item) for item in (work / "private/fixture-confirm-deadlines.txt").read_text().splitlines()]
+    if len(deadlines) != 4 or any(first >= second for first, second in zip(deadlines, deadlines[1:])):
+        raise AssertionError(f"Back and Install did not acquire a new wrapper lease: {deadlines}")
+    log = (work / "setup.log").read_text(encoding="utf-8")
+    if any(log.count(reason) != 1 for reason in (
+            "PrepareToInstall failed: setup_action_changed: fixture review was refused",
+            "PrepareToInstall failed: index_storage_busy: fixture index is in use",
+            "PrepareToInstall failed: setup_lock_busy: fixture lock was busy")):
+        raise AssertionError("the wizard did not show each of the three native refusals")
+    return {"name": "setup-retry", "confirmations": len(seen), "changed_data": str(expected)}
+
+
+def settings_approval_journey(work, program):
+    action = work / "private/fixture-action.txt"
+    action.write_text("new-settings")
+    common = ["/DIR=" + str(program), "/SKIPPATHALIASCHECK"]
+    for choice in ((), ("/AIRKAPPROVE=repair",), ("/ACKNOWLEDGE-RESET=1",)):
+        run = run_installer(work, work / "fixture.exe", *common, *choice,
+                            "/LOG=" + str(work / ("refused-settings-" + str(len(list(work.glob("refused-settings-*")))) + ".log")))
+        if run.returncode == 0 or list((work / "private").rglob("observed-prepare.json")):
+            raise AssertionError("unattended Setup changed damaged settings without their typed approval")
+    action.write_text("reuse")
+    stale = run_installer(work, work / "fixture.exe", *common, "/AIRKAPPROVE=new-settings")
+    if stale.returncode == 0 or list((work / "private").rglob("observed-prepare.json")):
+        raise AssertionError("old new-settings approval matched a healthy installation")
+    action.write_text("new-settings")
+    accepted = run_installer(work, work / "fixture.exe", *common, "/AIRKAPPROVE=new-settings",
+                             "/LOG=" + str(work / "settings-approved.log"))
+    if accepted.returncode != 0:
+        raise AssertionError(f"typed settings approval exited {accepted.returncode}")
+    events = "\n".join(path.read_text() for path in (work / "private").rglob("phase-events.txt"))
+    for phase in ("--confirm-review", "--prepare"):
+        seen = [line for line in events.splitlines() if phase in line]
+        if len(seen) != 1 or "--confirm-damaged-state-reset" not in seen[0]:
+            raise AssertionError(f"wrong settings consent at {phase}: {seen}")
+    return {"name": "settings-approval", "refused": 4, "continued": 1}
+
+
 def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, compile_only=False):
     source_path=source_path or SOURCE
     source_bytes=source_path.read_bytes()
@@ -1478,8 +2183,17 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
     (payload / "payload-inventory.json").write_text("{}", encoding="utf-8")
     source = source_bytes.decode("utf-8").replace("\r\n", "\n")
     source = isolate_source(source, work, name)
+    if name.startswith("setup-retry"):
+        source = track_retry_wizard(source)
+    if name == "setup-retry-expired":
+        source = track_retry_consent(source)
+    if name == "setup-retry-admitted":
+        # The production dialog's exact notice is checked in the setup log.
+        source = source.replace("    MsgBox(ContinueSetupText, mbInformation, MB_OK);", "")
     (work / "private").mkdir()
     allow_finalization = work / "private/allow-wrapper-finalization"
+    if name == "resume-finalization":
+        (work / "private/fixture-cleanup-continuations.jsonl").touch()
     source = replace_procedure(
         source, "AddOwnedUserPath",
         f"  if not FileExists('{allow_finalization}') then RaiseException('inert PATH refusal');"
@@ -1498,15 +2212,15 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
                "  end;\n")
         source = add_install_step_probe(source, probe, variables="  PairExe, PairData, PairEvent: String;\n")
     if name == "upgrade-index-outcomes" or name in LEFTOVER_REMOVALS:
-        modal = "    Form.ActiveControl := Memo;\n    Form.ShowModal;"
+        modal = "    Form.ActiveControl := Memo;\n    if Reviewing then Result := Form.ShowModal = mrOk"
         if source.count(modal) != 1:
             raise ValueError("fixture lost the leftovers form")
         source = source.replace(modal, modal.replace(
-            "    Form.ShowModal;",
+            "    if Reviewing then Result := Form.ShowModal = mrOk",
             "    Log('fixture leftovers memo: ' + Memo.Text);\n"
             "    if (ReportPath <> '') and FileExists(ReportPath) then\n"
             "      Log('fixture Open full report points to an existing file');\n"
-            "    Form.ShowModal;",
+            "    if Reviewing then Result := Form.ShowModal = mrOk",
         ))
     if name == "upgrade-index-outcomes":
         show = "      if not WizardSilent then begin\n        try\n          ShowCompletedSetupLeftovers("
@@ -1586,6 +2300,8 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
         if any(file.read_bytes() != contents for file, contents in canaries.items()):
             raise AssertionError("refused replacement modified the predecessor or source")
         return {"name": name, "exit": result.returncode, "predecessor_preserved": True}
+    if name.startswith("setup-retry"):
+        return setup_retry_journey(work, command, name)
     if name == "kept-data":
         return kept_data_journey(work, program)
     if name == "upgrade-index-outcomes":
@@ -1593,6 +2309,8 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
     if name in ("setup-choices", "long-profile"):
         journey = setup_choices_journey if name == "setup-choices" else long_profile_journey
         return journey(work, program, [item for item in command if not item.startswith("/LOG=")])
+    if name == "settings-approval":
+        return settings_approval_journey(work, program)
     result = run_installer(work, work / "fixture.exe", *command)
     expected = 11 if native_exit or path_failure or name=="seal-failure" else 0
     if result.returncode != expected:
@@ -1643,6 +2361,7 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
             raise AssertionError("silent opt-out still passed an alias action to native setup")
         if any(phase not in phase_events for phase in ("--plan", "--prepare", "--seal-inno")):
             raise AssertionError("silent opt-out skipped an upgrade phase")
+    cleanup = None
     if name in ("resume-placement", "resume-finalization", "resume-native-completion", "trim-scalar-placement-recovery"):
         operations=list((work / "private").rglob("observed-complete.json"))
         if len(operations)!=1: raise AssertionError("ambiguous original operation")
@@ -1692,6 +2411,13 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
             ]
             if fixture_path(work, Path(projected)).read_bytes() != retained:
                 raise AssertionError("automatic finalization did not recover the admitted request")
+        if name == "resume-finalization":
+            cleanup, = [json.loads(line) for line in (work / "private/fixture-cleanup-continuations.jsonl")
+                        .read_text(encoding="utf-8").splitlines()]
+            if (Path(cleanup["original"]) != original or cleanup["original_hash"] != cleanup["cleanup_hash"]
+                    or not cleanup["original_outcome"].startswith("failed\n")
+                    or cleanup["wrapper_outcome"] != f"complete\noperation_sha256={cleanup['original_hash']}\n"):
+                raise AssertionError("compiled continuation did not pass exact current proof and original failure")
         if name=="resume-finalization" and ("--prepare" in added or " --seal-inno" not in added or added.count("__airk_role")!=1):
             raise AssertionError("completed native operation was replayed instead of wrapper finalization")
         if name=="resume-native-completion" and ("--prepare" in added or "--seal-inno" not in added or added.count("__airk_role")!=2):
@@ -1822,6 +2548,8 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
         ) != (exe_bytes, exe_digest, 0x1450):
             raise AssertionError("the direct launcher was not the byte-identical, inspectable Inno copy")
     journey = {"synthetic_prior_storage_preserved": True, "install_id": install_id} if replacement_canaries else {}
+    if cleanup is not None:
+        journey["continuation_cleanup_input"] = cleanup
     if replacement_canaries:
         (work / "private/native-recovered").touch()
         journey.update(uninstall_flag_journey(work, program, purge=False))
@@ -1891,7 +2619,7 @@ def main():
                  "resume-native-completion", "skip-path-alias-check", "predecessor-removal-required",
                  "populated-reinstall", "uninstall-keep-flags", "uninstall-purge-flags", "uninstall-discover",
                  "trim-scalar-placement-recovery", "setup-choices", "long-profile", "kept-data",
-                 "upgrade-index-outcomes") + LEFTOVER_REMOVALS
+                 "upgrade-index-outcomes", "setup-retry", "setup-retry-expired", "setup-retry-admitted", "setup-retry-expired-rival", "setup-retry-admitted-rival", "settings-approval") + LEFTOVER_REMOVALS
     parser.add_argument("--scenario", action="append", choices=scenarios)
     parser.add_argument("--emit-utf8",action="store_true",help="Also emit a stable inert canonical I4 operation from the compiled serializer")
     args=parser.parse_args()

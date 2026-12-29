@@ -47,7 +47,7 @@ fn control_capture_retains_complete_original_baseline_and_drift_latch() -> Resul
     let file = root.join("control");
     let absent = root.join("absent");
     std::fs::write(&file, b"ignored\n")?;
-    let snapshot = crate::control_snapshot::ControlSnapshot::capture();
+    let snapshot = crate::control_snapshot::ControlSnapshot::capture(&RememberedFolders::none());
     snapshot.record_environment(&root)?;
     let selected = snapshot.capture_path(&file)?;
     assert_eq!(selected.physical(), file);
@@ -89,7 +89,10 @@ fn control_capture_retains_complete_original_baseline_and_drift_latch() -> Resul
         serde_json::to_vec(&baseline)?,
         serde_json::to_vec(&expected)?
     );
-    let retained = crate::control_snapshot::ControlSnapshot::revalidate(baseline.clone())?;
+    let retained = crate::control_snapshot::ControlSnapshot::revalidate(
+        baseline.clone(),
+        &RememberedFolders::none(),
+    )?;
     retained.revalidate_inputs()?;
     assert_eq!(
         serde_json::to_vec(&retained.seal_complete(configuration, settings)?)?,
@@ -121,7 +124,7 @@ fn ordinary_control_and_source_suffix_aliases_remain_refused() -> Result<()> {
     std::os::unix::fs::symlink(&file, &alias)?;
     let selected = Owner::default().path(&alias)?;
     assert!(selected.read(64, 65).is_err());
-    assert!(crate::source_read::read(&root, &alias, 64, 65).is_err());
+    assert!(crate::source_read::read(&root, &alias, 64, 65, &RememberedFolders::none()).is_err());
     Ok(())
 }
 

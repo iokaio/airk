@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Control-only native capture. Generic source/admin readers never receive this capability.
+use crate::remembered_folders::RememberedFolders;
 use anyhow::{Result, ensure};
 use std::path::{Path, PathBuf};
 #[cfg(any(test, target_os = "macos"))]
@@ -11,56 +12,59 @@ mod tests;
 
 #[derive(Default)]
 pub(crate) struct Owner {
+    remembered: RememberedFolders,
     #[cfg(target_os = "macos")]
     anchor: std::sync::Mutex<Option<std::sync::Arc<macos::SystemEtc>>>,
     #[cfg(target_os = "macos")]
     failed: std::sync::atomic::AtomicBool,
 }
 impl Owner {
-    pub(crate) fn path(&self, path: &Path) -> Result<ControlPath> {
-        ensure!(
-            path.is_absolute()
-                && path.as_os_str().len() <= 32768
-                && path.components().count() <= 256
-                && path.components().all(|part| !matches!(
-                    part,
-                    std::path::Component::CurDir | std::path::Component::ParentDir
-                )),
-            "invalid control locator"
-        );
-        #[cfg(target_os = "macos")]
-        let anchor = {
-            use std::sync::atomic::Ordering;
-            ensure!(
-                !self.failed.load(Ordering::Acquire),
-                "control anchor previously refused"
-            );
-            let result = (|| -> Result<_> {
-                if !path.starts_with("/etc") {
-                    return Ok(None);
-                }
-                let mut captured = self
-                    .anchor
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("control anchor unavailable"))?;
-                if captured.is_none() {
-                    *captured = macos::SystemEtc::capture()?.map(std::sync::Arc::new);
-                }
-                if let Some(anchor) = captured.as_ref() {
-                    anchor.recheck()?;
-                }
-                Ok(captured.clone())
-            })();
-            if result.is_err() {
-                self.failed.store(true, Ordering::Release);
-            }
-            result?
-        };
-        Ok(ControlPath {
-            original: path.to_path_buf(),
+    pub(crate) fn new(remembered: RememberedFolders) -> Self {
+        Self {
+            remembered,
             #[cfg(target_os = "macos")]
-            anchor,
-        })
+            anchor: Default::default(),
+            #[cfg(target_os = "macos")]
+            failed: Default::default(),
+        }
+    }
+    pub(crate) fn path(&self, path: &Path) -> Result<ControlPath> {
+        let captured = strict_path(path, &self.remembered)?;
+        #[cfg(target_os = "macos")]
+        let captured = ControlPath {
+            anchor: self.system_anchor(path)?,
+            ..captured
+        };
+        Ok(captured)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn system_anchor(&self, path: &Path) -> Result<Option<std::sync::Arc<macos::SystemEtc>>> {
+        use std::sync::atomic::Ordering;
+        ensure!(
+            !self.failed.load(Ordering::Acquire),
+            "control anchor previously refused"
+        );
+        let result = (|| -> Result<_> {
+            if !path.starts_with("/etc") {
+                return Ok(None);
+            }
+            let mut captured = self
+                .anchor
+                .lock()
+                .map_err(|_| anyhow::anyhow!("control anchor unavailable"))?;
+            if captured.is_none() {
+                *captured = macos::SystemEtc::capture()?.map(std::sync::Arc::new);
+            }
+            if let Some(anchor) = captured.as_ref() {
+                anchor.recheck()?;
+            }
+            Ok(captured.clone())
+        })();
+        if result.is_err() {
+            self.failed.store(true, Ordering::Release);
+        }
+        result
     }
     pub(crate) fn recheck(&self) -> Result<()> {
         #[cfg(target_os = "macos")]
@@ -84,8 +88,30 @@ impl Owner {
         Ok(())
     }
 }
+/// Git references do not inherit the fixed macOS system-control alias.
+pub(crate) fn strict_path(path: &Path, remembered: &RememberedFolders) -> Result<ControlPath> {
+    ensure!(
+        path.is_absolute()
+            && path.as_os_str().len() <= 32768
+            && path.components().count() <= 256
+            && path.components().all(|part| !matches!(
+                part,
+                std::path::Component::CurDir | std::path::Component::ParentDir
+            )),
+        "invalid control locator"
+    );
+    Ok(ControlPath {
+        original: path.to_path_buf(),
+        remembered: remembered.clone(),
+        #[cfg(target_os = "macos")]
+        anchor: None,
+    })
+}
+
 pub(crate) struct ControlPath {
     original: PathBuf,
+    /// The folders whose ignore files are never read.
+    remembered: RememberedFolders,
     #[cfg(target_os = "macos")]
     anchor: Option<std::sync::Arc<macos::SystemEtc>>,
 }
@@ -162,7 +188,7 @@ impl ControlPath {
             anchor.recheck()?;
             return Ok(result);
         }
-        crate::source_read::missing_protected_path(&self.original)
+        crate::source_read::missing_protected_path(&self.original, &self.remembered)
     }
     pub(crate) fn read(&self, limit: usize, remaining: usize) -> Result<Vec<u8>> {
         #[cfg(target_os = "macos")]
@@ -176,6 +202,7 @@ impl ControlPath {
             &self.original,
             limit,
             remaining,
+            &self.remembered,
         )
     }
 }

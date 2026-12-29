@@ -186,6 +186,20 @@ function Get-SourceHashes([string]$Source) {
         ForEach-Object { Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256 })
 }
 
+# The two censuses are independent of the receipt and may differ only by the two companions.
+function Assert-SettledFixture([string]$Database, $Settled, $Before, $After) {
+    $companions = "$Database-shm", "$Database-wal"
+    $kept = @($Before | Where-Object path -notin $companions)
+    Require ($Before.Count -eq $kept.Count + 2 -and (ConvertTo-Json -InputObject $After -Compress) -ceq
+        (ConvertTo-Json -InputObject $kept -Compress)) 'Settling the format fixture changed more than its two SQLite companions.'
+    foreach ($side in @{ receipt = $Settled.before; census = $Before; files = @($Database) + $companions },
+        @{ receipt = $Settled.after; census = $After; files = @($Database) }) {
+        $rows = @($side.census | Where-Object path -in $side.files | ForEach-Object { "$(Split-Path $_.path -Leaf) $($_.bytes) $($_.sha256)" })
+        $told = @($side.receipt | ForEach-Object { "$($_.name) $($_.bytes) $($_.sha256)" })
+        Require ($rows.Count -eq $side.files.Count -and ($rows -join '|') -eq ($told -join '|')) 'The settling receipt and the census disagree.'
+    }
+}
+
 function Reclaim-ArchivedFixture {
     $pending = $script:pendingCleanup
     if (!$pending) { return }
@@ -290,6 +304,18 @@ function Invoke-Case($Row) {
         foreach ($file in @($db, "$db-journal", "$db-wal", "$db-shm")) {
             Assert-AirkOutputPathObservation $file $local $identity | Out-Null
         }
+        # The stopped service keeps an empty log and its index. Only SQLite may remove
+        # them, only here, and nothing else may differ. No step of this is atomic.
+        Get-AirkCheckedPath $db $root | Out-Null
+        Require (Test-EmptySlot) 'The format fixture still has an installation.'
+        $beforeSettle = @(Get-Census @($layout.data, $layout.state))
+        Write-Json "$id-settle-before" $beforeSettle
+        $settled = Read-JsonResult (Invoke-Logged "$id-settle" $python @('-B', (Join-Path $PSScriptRoot 'keep-data-evidence.py'),
+            'settle-registry', $db))
+        Assert-AirkCreatedOutput $db $local $ExpectedSid | Out-Null
+        $afterSettle = @(Get-Census @($layout.data, $layout.state))
+        Write-Json "$id-settle-after" $afterSettle
+        Assert-SettledFixture $db $settled $beforeSettle $afterSettle
         Read-JsonResult (Invoke-Logged "$id-format" $python @('-B', (Join-Path $PSScriptRoot 'keep-data-evidence.py'),
             'future-registry', $db)) | Out-Null
         Assert-AirkCreatedOutput $db $local $ExpectedSid | Out-Null

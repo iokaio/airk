@@ -92,7 +92,14 @@ disconnected stream as incomplete, not as an empty result.
 These are complete refusals. Unknown codes, delivery fences and HTTP 200
 JSON-RPC/tool errors are failures, even if a payload resembles a retry hint. An
 incomplete exchange or an oversized response is uncertain and is never
-replayed. A typed native pre-admission `selection_busy` can consume one
+replayed. For a still-authorized connection, a pending folder save returns the
+same retryable `catalog_admission_pending` advisory before any folder lookup.
+The JSON tool endpoint uses HTTP 503 and the local API error body. An MCP
+request with an ID receives HTTP 503 and a JSON-RPC error for that ID. The
+advisory leaves the MCP session available for the next request. Loss of access
+retires the session, including when a save is pending.
+
+A typed native pre-admission `selection_busy` can consume one
 internal retry after a 50 ms wait within the original budget.
 
 Native catalog changes invalidate outstanding delivery tickets. Open a fresh

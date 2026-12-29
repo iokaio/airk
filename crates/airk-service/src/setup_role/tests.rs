@@ -1181,6 +1181,7 @@ async fn live_linux_setup_plan_observes_desktop_processes() -> anyhow::Result<()
         mode: SetupMode::Plan,
         wrapper_script: None,
         wrapper_silent: true,
+        confirm_settings_reset: false,
         cli_alias: None,
         cli_alias_search_path: None,
         managed_placement: None,

@@ -34,14 +34,16 @@ SIZES = {INSTALLERS["x86_64-pc-windows-msvc"]: 123_456_789, "airk-1.10.0-win32-x
          PORTABLES["x86_64-unknown-linux-gnu"]: 1_500_000_000}
 
 
-def release(*, preview=False, build=None, published="2026-12-10T10:00:00Z", names=None, record_names=None):
-    """A published 1.10.0 release and its own release.json bytes."""
-    tag = "v" + VERSION + (f"-build.{build}" if build else "")
-    packages = set(PACKAGES if names is None else names)
+def release(*, version=VERSION, preview=False, build=None, published="2026-12-10T10:00:00Z", names=None,
+            record_names=None):
+    """A published release and its own release.json bytes."""
+    tag = "v" + version + (f"-build.{build}" if build else "")
+    packages = {name.replace(VERSION, version) for name in PACKAGES} if names is None else set(names)
     digests = {name: hashlib.sha256(name.encode()).hexdigest() for name in packages}
-    installers = {target: {"artifact": INSTALLERS[target], "manifest": f"airk-1.10.0-{target}-installer.manifest.json",
+    installers = {target: {"artifact": INSTALLERS[target].replace(VERSION, version),
+                           "manifest": f"airk-{version}-{target}-installer.manifest.json",
                            "headless": HEADLESS} for target in TARGETS}
-    record = json.dumps({"schema": "airk-github-release/2", "tag": tag, "package_version": VERSION,
+    record = json.dumps({"schema": "airk-github-release/2", "tag": tag, "package_version": version,
                          "commit": "a" * 40, "tree": "b" * 40, "channel": "preview" if preview else "stable",
                          "run_id": "456", "attempt": "1", "assets": digests,
                          "producer": {"commit": "a" * 40, "run_id": "123"}, "installers": installers}).encode()

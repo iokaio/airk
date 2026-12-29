@@ -23,7 +23,7 @@ use airk_core::{
     catalog_management::{CatalogOperation, CatalogSource},
     catalog_setup::{IndexMoveSelection, IndexSetupSelection, SetupExclusionSelection},
     catalog_source_draft::SourceMutationSelection,
-    index_catalog::{IndexDefinition, PathScope, ScopeAtom, SourceRootId, label},
+    index_catalog::{IndexDefinition, IndexId, PathScope, ScopeAtom, SourceRootId, label},
     location_selection::Location,
     location_tree::{
         LocationKind, LocationTreeInput, LocationTreeReply, MAX_TREE_DEPTH, MAX_TREE_ROWS,
@@ -382,6 +382,7 @@ fn add(cx: &mut Context, selection: &Selection, command: AddFolder) -> Outcome {
             "exclude": command.exclude, "generated": command.generated.typed(),
         }),
     };
+    let automatic_collection = storage.is_none();
     let (native, data_root) = match storage {
         Some(storage) => (connect(selection)?, storage),
         None if selection.control.is_some() => {
@@ -400,6 +401,7 @@ fn add(cx: &mut Context, selection: &Selection, command: AddFolder) -> Outcome {
     };
     review::setup(&native, &change, step, &mut terminal, |key, revision| {
         Ok(SetupChange {
+            automatic_collection,
             method: ControlMethod::CatalogIndexSetupDraft {
                 selection: IndexSetupSelection {
                     key,
@@ -649,6 +651,7 @@ fn move_index(
         }
         let folder = library.folder(folder)?;
         Ok(SetupChange {
+            automatic_collection: false,
             from: Some(folder.backing.data_root.clone()),
             method: ControlMethod::CatalogIndexMoveDraft {
                 selection: IndexMoveSelection {
@@ -876,20 +879,34 @@ fn tree(cx: &mut Context, selection: &Selection, command: TreeCommand) -> Outcom
     let ControlResponse::LocationTree { reply } = response else {
         return Err(reads::scoped(super::refusal(&response), TREE));
     };
-    tree_answer(&reply, |token| {
+    let folder_names = if command.output.json {
+        std::collections::BTreeMap::new()
+    } else {
+        reads::policy_folder_names(|| &native, &reply.status)
+    };
+    tree_answer_with_names(&reply, &folder_names, |token| {
         next_page(&selection.arguments, token, Shell::host())
     })
 }
 
 /// The tree page as one document, and as indented rows.
+#[cfg(test)]
 fn tree_answer(reply: &LocationTreeReply, next: impl Fn(&str) -> String) -> Outcome {
+    tree_answer_with_names(reply, &std::collections::BTreeMap::new(), next)
+}
+
+fn tree_answer_with_names(
+    reply: &LocationTreeReply,
+    folder_names: &std::collections::BTreeMap<IndexId, String>,
+    next: impl Fn(&str) -> String,
+) -> Outcome {
     let data = NativeData::project(
         &reply.status,
         json!({"rows": value(&reply.rows)?, "total": value(&reply.total)?}),
         reply.continuation.as_deref(),
     )?;
     let several = reply.status.members.len() > 1;
-    let mut text = reads::header(&reply.status);
+    let mut text = reads::header_with_names(&reply.status, folder_names);
     text.push('\n');
     for row in &reply.rows {
         let folder = reply

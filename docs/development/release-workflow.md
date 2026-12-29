@@ -4,13 +4,13 @@ The maintainer nominates one exact source commit for a release.
 Qualify the source locally, merge it through the protected
 checks, rehearse on the exact main commit and publish the approved signed
 assembly. Keep main at the nominated SHA for both dispatches. A newer main
-commit needs its own qualification and rehearsal. [Before a release PR](../../CONTRIBUTING.md#before-a-release-pr) · [CI and builds](ci-and-builds.md) · [1.10.3 release notes](../releases/release-1.10.3.md)
+commit needs its own qualification and rehearsal. [Before a release PR](../../CONTRIBUTING.md#before-a-release-pr) · [CI and builds](ci-and-builds.md) · [Release notes](../releases/README.md)
 
 ## Versioned GitHub Releases
 
 1. Complete local Windows, WSL, Mac Neo, installed and manual qualification.
    Check the synchronized source version with
-   `python scripts/release-version.py check --expected 1.10.3`. The source must include the reviewed product
+   `python scripts/release-version.py check --expected 1.10.4`. The source must include the reviewed product
    screenshots required by release preflight. Record the full 40-character
    SHA on protected main after its free checks pass.
 2. Dispatch **GitHub release** from **main** with that `candidate_sha` and
@@ -103,13 +103,13 @@ Once the version is public on GitHub and Marketplace, a new `publish=true` dispa
 
 ## Downloads website
 
-The [Downloads page workflow](../../.github/workflows/downloads.yml) publishes AIRK's own GitHub Pages site at **https://airk.ioka.io/**. It uses [the page template](../../site/index.html), local CSS/SVG assets and [the static builder](../../scripts/build-downloads.py). No visitor-side API calls, third-party scripts, external fonts or website runtime are needed.
+The [Downloads page workflow](../../.github/workflows/downloads.yml) publishes AIRK's own GitHub Pages site at **https://airk.ioka.io/**. It uses [the page template](../../site/index.html), local CSS and SVG assets, [a local platform hint](../../site/download-platform.js) and [the static builder](../../scripts/build-downloads.py). No visitor-side API calls, third-party scripts, external fonts or website runtime are needed.
 
-The page shows the latest published release with the twelve-package set (1.9.201 or later) in each channel, with stable first. Until such a release is public, a deployment from `main` stops and the earlier page stays online. For each platform it links to the VSIX, the installer and the portable ZIP, plus the developer payloads, records, release notes, checksums and the installation guide. Pages requires all three public release PNGs and checks their URLs, sizes and GitHub SHA-256 digests. A publication-triggered refresh uses the PNGs from the exact published tag, including when a stable release is already featured. An independent refresh uses the latest stable release if available. The page builds Product Help from the verified Windows VSIX. All four hold the same Help, because assembly compares each with the one tested base extension. Source previews can show placeholders while captures are pending. A missing verified release, malformed asset or failed download stops deployment and keeps the previous page.
+The page shows the latest published release with the twelve-package set (1.9.201 or later) in each channel, with stable first. Until such a release is public, a deployment from `main` stops and the earlier page stays online. For each platform it links to the VSIX, the installer and the portable ZIP, plus the developer payloads, records, release notes, checksums and the installation guide. The package links name the system and architecture. The local script can highlight the Windows or Linux card, or both Mac cards, based on the browser's platform. Every card and the Mac processor instructions are available without scripts. Pages requires all three public release PNGs and checks their URLs, sizes and GitHub SHA-256 digests. A publication-triggered refresh uses the PNGs from the exact published tag, including when a stable release is already featured. An independent refresh uses the latest stable release if available. The page builds Product Help from the verified Windows VSIX. All four hold the same Help, because assembly compares each with the one tested base extension. Source previews can show placeholders while captures are pending. A missing verified release, malformed asset or failed download stops deployment and keeps the previous page.
 
 Once that release is public, website changes on `main` deploy automatically. For an independent refresh use **Actions → Downloads page → Run workflow → main**. Each successful **GitHub release** publication calls the same workflow explicitly; it does not depend on a `release` event from `GITHUB_TOKEN` starting another workflow. If only website deployment fails after a release is public, rerun **Downloads page**, not the full signed release. Retracted/deleted releases require a manual page refresh.
 
-Only the generated page, its stylesheet and icon, the screenshots and the published Help are uploaded from `artifacts/downloads-site`. The checkout, native packages, private indexes and local review artifacts are never the Pages artifact. The `github-pages` environment allows only the `main` branch. Its deployment job receives `pages: write` and `id-token: write`.
+Only the generated page, its stylesheet, icon and platform script, the screenshots and the published Help are uploaded from `artifacts/downloads-site`. The checkout, native packages, private indexes and local review artifacts are never the Pages artifact. The `github-pages` environment allows only the `main` branch. Its deployment job receives `pages: write` and `id-token: write`.
 
 ### Domain configuration
 
@@ -157,7 +157,7 @@ and channel recorded by that assembly. An authorized maintainer can first
 stage and verify the four target VSIXs without publishing.
 
 ```sh
-gh workflow run extension-release.yml --ref main -f version=1.10.3 -f channel=stable -f signed_run_id="$REHEARSAL_ID" -f publish=false
+gh workflow run extension-release.yml --ref main -f version=1.10.4 -f channel=stable -f signed_run_id="$REHEARSAL_ID" -f publish=false
 ```
 
 After GitHub publication, use the same inputs with `-f publish=true` when
@@ -189,4 +189,23 @@ After the checklist and candidate review, an authorized maintainer dispatches th
 
 Selecting a publication channel and dispatching with publish enabled is the publication action. Adding this workflow does not publish an extension, create a GitHub Release, tag a version or push repository code. Entra federation and publisher membership, signing and notarization are independent prerequisites where required by the release policy.
 
-If publication is interrupted, retain the signed receipt and check whether Marketplace serves the verified package before resuming the original run.
+If an upload is interrupted, retain the signed receipt and check which packages Marketplace serves before resuming the original run.
+
+After the upload job succeeds, **Verify Marketplace downloads** fetches and
+authenticates the signed assembly again using read permissions. It checks every
+30 seconds for up to 30 minutes and logs the platforms it still needs to verify.
+Missing listings and package downloads may appear during the wait. The check
+also retries temporary network errors, non-JSON lookup responses and cut
+downloads. At the deadline it names the unverified packages and the last read
+error, if any. A wrong channel, mismatched payload, certificate error or
+HTTP 403 fails immediately.
+
+When only **Verify Marketplace downloads** fails, re-run that job in the
+original run with **Re-run failed jobs**. GitHub keeps the successful
+preflight's artifact name, so the check can fetch the same signed producer
+record from the earlier attempt. The upload keeps its successful result.
+The signed producer record and its referenced artifacts must still be available.
+Use **Re-run failed jobs** each time. **Re-run all jobs** can finish green
+without comparing any packages if preflight finds all four already listed.
+In that case preflight warns that the run compared no Marketplace packages.
+[Re-running workflows and jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)

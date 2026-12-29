@@ -6,7 +6,17 @@ import type { Folder } from './catalog';
 import { ask, failureOf, rec, str, type Rec, type Reply } from './native';
 
 const done = () => true as const;
-export const refresh = (folder: Folder): Promise<Reply<true>> => ask(CALLS.jobsEnqueue, body.jobsEnqueue(folder.binding), `refreshing ${folder.name}`, done);
+export const refresh = (folder: Folder): Promise<Reply<string>> =>
+  ask(CALLS.jobsEnqueue, body.jobsEnqueue(folder.binding), `refreshing ${folder.name}`, result => {
+    const job = rec(result.job);
+    return job?.project === folder.binding ? str(job.id) : null;
+  });
+
+export const refreshState = (folder: Folder, id: string, signal: AbortSignal): Promise<Reply<string>> =>
+  ask(CALLS.jobsGet, body.jobsGet(id), `checking the refresh of ${folder.name}`, result => {
+    const job = rec(result.job);
+    return job?.id === id && job.project === folder.binding ? str(job.state) : null;
+  }, signal);
 export const stopJob = (job: string): Promise<Reply<true>> => ask(CALLS.jobsCancel, body.jobsCancel(job), 'stopping the index job', done);
 export const pause = (folder: Folder, paused: boolean): Promise<Reply<true>> =>
   ask(CALLS.indexPause, body.indexesPause(folder.binding, paused), paused ? `pausing ${folder.name}` : `resuming ${folder.name}`, done);

@@ -10,7 +10,16 @@ run_initial_prepare() {
         set -- "$@" --review-data-base "$review_data_base" --review-state-base "$review_state_base" \
             --review-cache-base "$review_cache_base" --review-logs-base "$review_logs_base"
     fi
+    [ "${confirmed_settings_reset:-false}" = false ] || set -- "$@" --confirm-damaged-state-reset
     "$@" >"$work/setup.out"
+}
+
+restore_interrupted_settings() {
+    if [ "$restore_settings_only" = true ] ||
+        { [ "$review_only" = false ] && [ "$interactive" = true ]; }; then
+        "$image" __airk_role setup --operation "$operation" --restore-settings-folders || return $?
+    fi
+    [ "$restore_settings_only" = false ] || exit 0
 }
 
 json_path() {
@@ -79,11 +88,33 @@ publish_result() {
     return "$result_named"
 }
 
+# Native setup checks what a new Terminal window finds. Follow its observation,
+# because this shell's PATH can differ.
+read_terminal_notice() {
+    [ -f "$1" ] || return 0
+    if command tr -d '\r' <"$1" | command grep -Fx \
+        -e 'New Terminal windows know the airk command. If Terminal is open, open a new window.' \
+        -e 'New Terminal windows already know the airk command.' >/dev/null; then
+        terminal_path_ready=true
+    elif command tr -d '\r' <"$1" | command grep -Fx \
+        -e 'Another command uses the name airk. Use the full path in Try AIRK in Terminal.' >/dev/null; then
+        terminal_name_taken=true
+    fi
+}
+
 # Every platform step is done. Native setup confirms it and writes the result.
 report_complete() {
+    local report_output=/dev/null
+    if [ "${airkctl_relative:-}" = AIRK.app/Contents/MacOS/airk ]; then
+        report_output="$work/setup.out"
+    fi
     if "$image" __airk_role setup --operation "$recovery_request" --report-complete \
-        >/dev/null 2>"$work/report.err"; then
+        >"$report_output" 2>"$work/report.err"; then
         wrapper_finished=true
+        if [ "$report_output" != /dev/null ]; then
+            read_terminal_notice "$report_output"
+            command cat "$report_output"
+        fi
     else
         command cat "$work/report.err" >&2
     fi
@@ -151,6 +182,10 @@ hand_over() {
             run_state=review
             exit 0
         fi
+        if [ -n "${approved_action:-}" ] && [ -f "$folder/error.txt" ] &&
+            command grep -q '^setup_review_changed:' "$folder/error.txt"; then
+            fail 'setup_action_changed: the approved settings review no longer matches. Review setup again.'
+        fi
     fi
     exit "$handed_status"
 }
@@ -173,7 +208,29 @@ finished_by_another() {
 # Compare what native setup offers now with what the caller approved earlier.
 settle_action() {
     read_plan_field action; plan_action=$plan_value
-    case $plan_action in install|reuse|repair|upgrade|replace) ;; *) fail 'invalid native setup action.' ;; esac
+    case $plan_action in install|reuse|repair|upgrade|replace|new-settings) ;; *) fail 'invalid native setup action.' ;; esac
+    if [ -n "${expected_settings_review:-}" ]; then
+        [ "$approved_action" = "$plan_action" ] \
+            || fail "setup_action_changed: you approved $approved_action, but setup now offers $plan_action. Review setup again."
+        read_plan_field settings-review-sha256
+        [ "$plan_value" = "$expected_settings_review" ] \
+            || fail 'setup_action_changed: the approved settings review no longer matches. Review setup again.'
+    fi
+    if [ "$plan_action" = new-settings ]; then
+        if [ "$approved_action" = new-settings ]; then
+            confirmed_settings_reset=true
+        elif [ "$interactive" = true ] && [ -z "$approved_action" ]; then
+            printf 'Type "yes" to start with new AIRK settings: ' >&2
+            IFS= read -r reply || reply=''
+            [ "$reply" = yes ] || fail 'cancelled; nothing was changed.'
+            confirmed_settings_reset=true
+        else
+            fail 'state_database_damaged: The AIRK settings database is damaged. Review Setup, then approve starting with new settings. Nothing was changed.'
+        fi
+        return 0
+    fi
+    [ "$approved_action" != new-settings ] \
+        || fail "setup_action_changed: you approved new-settings, but setup now offers $plan_action. Review setup again."
     if [ -n "$approved_action" ]; then
         [ "$approved_action:$plan_action" != repair:reuse ] || return 0
         [ "$plan_action" != reuse ] || keep_installation
@@ -195,6 +252,9 @@ read_placement_review() {
     [ "$plan_value" = "$id" ] || fail 'native review returned a different operation.'
     if [ "$review_only" = true ]; then
         printf '%s\n' 'Review finished. Nothing was changed.'
+        if [ "${airkctl_relative:-}" = AIRK.app/Contents/MacOS/airk ] && [ -n "${result_path:-}" ]; then
+            airk_macos_reuse_next_steps
+        fi
         exit 0
     fi
     read_plan_field has-location-problems
@@ -240,6 +300,44 @@ airk_shell_quote() (
     printf "'%s'" "${quoted%.}"
 )
 
+# The installer window displays this same block from a completed run.
+airk_macos_next_steps() (
+    cli=$1 linked=$2 found=$3 link=$4
+    if [ -x "$link" ] && [ "$link" -ef "$cli" ]; then
+        linked=$link
+    fi
+    executable=${linked:-$cli}
+    quoted=$(airk_shell_quote "$executable")
+
+    printf '\n%s\n' 'Try AIRK in Terminal'
+    printf '%s\n' 'Keep this window open until you have copied the lines below.'
+    printf '%s\n' "Open Terminal. If it's already open, press Command-N. Copy one line at a time, paste it into the new window and press Return."
+    printf '  %s service status\n' "$quoted"
+    printf '%s\n  %s service start\n' 'If the service is stopped, run this line to start it.' "$quoted"
+    printf '%s\n  %s open\n' 'Open AIRK Management to add or review your folders.' "$quoted"
+    printf '%s\n' 'After indexing, go to your folder in Terminal and open Workbench.' \
+        'For example, type cd "$HOME/Documents" if you indexed Documents.'
+    printf '  %s open workbench\n' "$quoted"
+    if [ "${terminal_path_ready:-false}" = true ]; then
+        printf '%s\n' 'In a new Terminal window you can also type just airk.'
+    elif [ "${terminal_name_taken:-false}" = true ]; then
+        printf '%s\n' 'Another command uses the name airk. Keep using the full path above.'
+    elif [ -n "$found" ] && [ "$found" -ef "$cli" ]; then
+        printf '%s\n' "You can also type just airk. If a new window can't find it, see GUIDE.txt."
+    elif { [ -n "$found" ] && ! [ "$found" -ef "$cli" ]; } ||
+        { [ -e "$link" ] && ! [ "$link" -ef "$cli" ]; }; then
+        printf '%s\n' 'Another command uses the name airk. Keep using the full path above.'
+    elif [ -L "$link" ] && ! [ -e "$link" ]; then
+        printf 'The link at %s does not work. Keep using the full path above.\n' "$link"
+    else
+        printf '\n%s\n' "To type just airk, open a new window and try it. If Terminal can't find it, paste this line."
+        printf '  export PATH=%s:"$PATH"\n' "$(airk_shell_quote "${executable%/*}")"
+        printf '%s\n' 'It lasts only in that window.'
+    fi
+    printf '%s\n' 'For more help, see GUIDE.txt on the AIRK disk image.'
+    printf '%s\n' 'For VS Code, add the AIRK extension. It reuses this installation.'
+)
+
 airk_finish() (
     finish_version=$1 finish_cli=$2 finish_link=$3 finish_path=$4 finish_start=$5
     finish_found=$(PATH="$finish_path" command -v airk) || finish_found=''
@@ -258,6 +356,7 @@ airk_finish() (
                     finish_keeps=$("$image" __airk_role setup --operation "$operation" --recovery-field keeps-indexes 2>/dev/null) || finish_keeps=''
                 fi
                 case $finish_keeps in
+                    false) ;; # Native Setup already printed the saved folders and new-settings disclosure.
                     true)
                         printf '%s\n' 'Your indexes and saved service settings were kept.' ;;
                     reindex|reindex_refused)
@@ -274,6 +373,12 @@ airk_finish() (
             predecessor_replacement)
                 printf '%s\n' 'Earlier data stays in its original folders. Review your source folders and agent availability again in AIRK Management to rebuild indexes.' ;;
         esac
+    fi
+    if [ "${airkctl_relative:-}" = AIRK.app/Contents/MacOS/airk ]; then
+        airk_macos_next_steps "$finish_cli" "$finish_link" "$finish_found" "${link:-}"
+        exit 0
+    fi
+    if [ "$finish_kind" = repair ] || [ "$finish_kind" = upgrade ]; then
         finish_command=airk
         if [ -z "$finish_found" ] || ! [ "$finish_found" -ef "$finish_cli" ]; then
             finish_command=$(airk_shell_quote "$finish_cli")

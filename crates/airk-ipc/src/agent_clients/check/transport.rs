@@ -194,7 +194,14 @@ impl Session {
         let mut stream = TcpStream::connect_timeout(&self.address, rest.min(CONNECT))
             .map_err(|error| unconnected(error, rest))?;
         let _watch = self.cancellation.watch(&stream)?;
-        prove_listener(&stream, self.address, until, &self.cancellation)?;
+        let local = stream.local_addr().map_err(|_| Fault::Silent)?;
+        tcp_peer::verify_listener(self.address, local, until, || {
+            self.cancellation.check().is_err()
+        })
+        .map_err(|error| match error {
+            tcp_peer::ListenerError::Foreign => Fault::Foreign,
+            tcp_peer::ListenerError::Deadline => Fault::Deadline,
+        })?;
         let body = body.map(Value::to_string).unwrap_or_default();
         let address = self.address;
         let mut head = format!(
@@ -219,6 +226,7 @@ impl Session {
         // In one piece: a listener that answers the head alone and closes
         // would reset the connection, and its answer would be lost.
         head.push_str(&body);
+        self.cancellation.check()?;
         stream.write_all(head.as_bytes()).map_err(fault)?;
         let mut received = Vec::new();
         let mut buffer = vec![0; 64 * 1024];
@@ -277,30 +285,6 @@ fn unconnected(error: std::io::Error, rest: Duration) -> Fault {
         Fault::Silent
     } else {
         fault(error)
-    }
-}
-
-/// A connection to a listener of this account. Connecting can return before
-/// the other side accepts, and Linux can leave a socket out of one look at its
-/// table, so an owner that is not known yet is looked up again.
-fn prove_listener(
-    stream: &TcpStream,
-    address: SocketAddr,
-    until: Instant,
-    cancellation: &Cancellation,
-) -> Result<(), Fault> {
-    let local = stream.local_addr().map_err(|_| Fault::Silent)?;
-    loop {
-        cancellation.check()?;
-        match tcp_peer::account(address, local) {
-            tcp_peer::Account::Foreign => return Err(Fault::Foreign),
-            tcp_peer::Account::Same if tcp_peer::recheck(address, local) => {
-                return cancellation.check();
-            }
-            tcp_peer::Account::Same | tcp_peer::Account::Unavailable => {}
-        }
-        left(until)?;
-        std::thread::sleep(Duration::from_millis(10));
     }
 }
 

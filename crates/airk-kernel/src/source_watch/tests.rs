@@ -12,6 +12,7 @@ fn binding(source: &Path, data: &Path, collection: &str) -> Result<Binding> {
         epoch: 1,
         configuration_observed: true,
         additional_roots: vec![],
+        remembered: airk_ingest::remembered_folders::RememberedFolders::none(),
     })
 }
 
@@ -67,6 +68,7 @@ fn directory_plan_with_policy(
             index: 0,
             root: root.into(),
             data: data.into(),
+            remembered: airk_ingest::remembered_folders::RememberedFolders::none(),
         }]),
         walk: None,
         wanted: BTreeSet::new(),
@@ -537,6 +539,7 @@ fn traversal_reports_a_disappeared_subdirectory_and_clears_on_the_next_successfu
                 index: 0,
                 root: root.clone(),
                 data: data.clone(),
+                remembered: airk_ingest::remembered_folders::RememberedFolders::none(),
             },
             pending: vec![(child.clone(), 1)],
             queued_bytes: child.as_os_str().len(),
@@ -571,6 +574,7 @@ fn traversal_reports_a_disappeared_subdirectory_and_clears_on_the_next_successfu
         index: 0,
         root,
         data,
+        remembered: airk_ingest::remembered_folders::RememberedFolders::none(),
     });
     while !plan.step()? {}
     assert_eq!(plan.failures[&project], vec![None]);
@@ -651,6 +655,7 @@ fn directory_budget_degrades_one_scope_without_adding_unbounded_native_registrat
             index: 0,
             root: source,
             data,
+            remembered: airk_ingest::remembered_folders::RememberedFolders::none(),
         }]),
         walk: None,
         wanted: (0..MAX_DIRECTORIES)
@@ -703,6 +708,7 @@ fn four_project_plans_exceed_old_directory_limit_and_keep_scope_budgets_independ
             index: 0,
             root,
             data: data.clone(),
+            remembered: airk_ingest::remembered_folders::RememberedFolders::none(),
         });
         plan.failures.insert(project, vec![None]);
     }
@@ -729,6 +735,7 @@ fn four_project_plans_exceed_old_directory_limit_and_keep_scope_budgets_independ
             index: 0,
             root,
             data: data.clone(),
+            remembered: airk_ingest::remembered_folders::RememberedFolders::none(),
         });
     }
     while !plan.step()? {}
@@ -757,6 +764,7 @@ fn missing_root_is_reported_before_ignore_metadata_and_recovers_independently() 
         index: 0,
         root: missing.clone(),
         data: data.clone(),
+        remembered: airk_ingest::remembered_folders::RememberedFolders::none(),
     };
     plan.failures.insert(missing_project, vec![None]);
     plan.tasks.push_back(task());

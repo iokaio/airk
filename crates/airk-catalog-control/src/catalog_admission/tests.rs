@@ -70,6 +70,48 @@ fn trim_request(namespace: Incarnation, authority: &Base) -> Result<CatalogReque
 }
 
 #[test]
+fn a_revoked_selection_gets_no_hint_during_a_save() -> Result<()> {
+    let service = Incarnation::from_bytes([61; 16]);
+    let namespace = Incarnation::from_bytes([62; 16]);
+    let gate = NativeCatalogAdmission::new(service, namespace, CatalogRevision::INITIAL, 1)?;
+    let selection = SelectionScopeRef {
+        owner: SelectionOwnerKind::Window,
+        grant_nonce: Incarnation::from_bytes([63; 16]),
+        service_instance: service,
+        scope_identity: "11".repeat(32).parse()?,
+        catalog_revision: CatalogRevision::INITIAL,
+    };
+    gate.register_selection(&selection)?;
+    gate.close_request_admission(&CatalogRequest {
+        caller: service,
+        key: airk_core::service::RequestKey {
+            namespace,
+            epoch: 1,
+            nonce: Incarnation::from_bytes([64; 16]),
+        },
+        expected_catalog_revision: CatalogRevision::INITIAL,
+        operation: CatalogOperation::SetAgentAvailability {
+            id: IndexId::from_identity(Incarnation::from_bytes([65; 16])),
+            expected_revision: Some(CatalogRevision::INITIAL),
+            enabled: false,
+            exclusions: Vec::new(),
+        },
+    })?;
+    assert!(
+        gate.begin_selection_issue(namespace, &selection)
+            .unwrap_err()
+            .is::<CatalogAdmissionPending>()
+    );
+    assert!(gate.revoke_selection(&[selection.grant_nonce])?.is_empty());
+    assert!(
+        gate.begin_selection_issue(namespace, &selection)
+            .unwrap_err()
+            .is::<ScopeReadRefused>()
+    );
+    Ok(())
+}
+
+#[test]
 fn permanent_trim_requires_unscoped_worker_census_and_exit_before_commit() -> Result<()> {
     let directory = airk_host::test_support::tempdir()?;
     let (gate, worker, authority, namespace) = fixture(directory.path().to_str().unwrap());

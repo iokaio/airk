@@ -6,7 +6,7 @@ AIRK (Artifact Indexing and Retrieval Kernel) builds a searchable index of your 
 
 **What it does not do.** AIRK needs no account, cloud service or API key, and it has no embedding model to choose, download or change. It sends no source text, questions or usage data off your machine. A coding agent that you connect is a separate program, and it may send the passages it reads to its own model provider. Search is deterministic: it finds the words you type and does not interpret a question. AIRK reads the folders you approve and never changes them. It starts no agent programs and keeps no change history, so use Git for that. It does not index PDF files and does not run inside a Docker container.
 
-**Status.** AIRK 1.10.3 is the current release, for Windows x64, macOS on Apple silicon and Intel, and Linux x64. Search expressions are a preview and their syntax may change. [Release notes](docs/releases/release-1.10.3.md) · [GitHub release](https://github.com/iokaio/airk/releases/tag/v1.10.3) · [Known issues](docs/releases/known-issues.md)
+**Status.** This checkout contains AIRK 1.10.4 for Windows x64, macOS on Apple silicon and Intel, and Linux x64. Search expressions are a preview and their syntax may change. [1.10.4 release notes](docs/releases/release-1.10.4.md) · [Earlier releases](docs/releases/README.md) · [Latest published release](https://github.com/iokaio/airk/releases/latest) · [Known issues](docs/releases/known-issues.md)
 
 ## From a folder to a cited result
 
@@ -32,7 +32,7 @@ airk read trip.txt --lines 1:1 --in Trip
 3. `search` finds passages that contain every word and prints each with its file and place. This example shows the layout; it is not a captured run:
 
    ```text
-   folder:Trip   1 folder   Index current   Coverage complete
+   folder:Trip   1 folder   Index last checked 2 min ago, later changes may be missing   Coverage complete
 
      1  trip.txt  line 1  [misc, text]
         The orchard opens at nine.
@@ -50,6 +50,8 @@ Add a folder of your own code the same way.
 
 **If AIRK 1.9 is installed,** download the 1.10 standalone installer for your computer from [Downloads](https://airk.ioka.io/#downloads) and run it. The VS Code extension cannot use or upgrade 1.9. AIRK 1.10 does not read 1.9 indexes. Setup leaves the old indexes and settings where they are and starts with an empty folder list, so add your folders again, let AIRK index them anew and review agent access. [Moving from AIRK 1.9](installers/guide/upgrades.md#moving-from-airk-19)
 
+**If you use folder exclusions in AIRK 1.10,** leave those folders in place while upgrading. After updating, run Refresh now and wait for it to finish before moving or renaming an excluded folder. If you already moved or renamed it, exclude its new path too. [Why this matters for agent searches](docs/releases/known-issues.md#moving-an-excluded-folder-before-the-first-refresh)
+
 **For a new installation,** choose one package. Each works offline.
 
 - **VS Code extension.** Install [AIRK: Local Search for Coding Agents](https://marketplace.visualstudio.com/items?itemName=iokaio.airk) from **Extensions** in VS Code 1.140 or later. It includes the AIRK installer for your platform. Then open **AIRK Nav** in the Activity Bar, choose **Set up AIRK** and approve the review. Offline, install the VSIX (the extension as one file) for your platform with **Extensions → … → Install from VSIX…**.
@@ -59,9 +61,11 @@ Add a folder of your own code the same way.
 | Your computer | Standalone installer on [Downloads](https://airk.ioka.io/#downloads) | To install |
 | --- | --- | --- |
 | Windows x64 | `airk-<version>-x86_64-pc-windows-msvc-installer.exe` | Run the file |
-| Mac with Apple silicon | `airk-<version>-aarch64-apple-darwin-installer.dmg` | Open the disk image, then open **Install AIRK.command** |
-| Mac with an Intel processor | `airk-<version>-x86_64-apple-darwin-installer.dmg` | The same |
+| Mac with Apple silicon | `airk-<version>-aarch64-apple-darwin-installer.dmg` | For 1.10.4 or later, open the disk image and double-click **Install AIRK** |
+| Mac with an Intel processor | `airk-<version>-x86_64-apple-darwin-installer.dmg` | For 1.10.4 or later, open the disk image and double-click **Install AIRK** |
 | Linux x64, or Ubuntu under WSL | `airk-<version>-x86_64-unknown-linux-gnu-installer.tar.gz` | `tar -xzf <file>`, `cd` into the extracted folder, then `./install.sh` |
+
+If macOS says it cannot verify **Install AIRK**, close the alert and download a fresh disk image for your Mac. If the alert returns, stop and report the message. For AIRK 1.10.3 and earlier, or to install from Terminal, use the [Mac installation steps](installers/guide/installation.md#install-the-standalone-package-on-a-mac).
 
 No installer needs an administrator password or `sudo`. On a new Linux installation with a working systemd user manager, `./install.sh --login-startup` makes AIRK start when you sign in. To start it yourself, run `airk service start`. The Linux archive and the Mac disk image each hold a README with the full steps. The VSIX and the portable ZIP carry the same platform name. Opening a folder in VS Code does not index it: add it in Admin under **Folders** or with `airk folder add`. [Installation guide](installers/guide/installation.md) · [Upgrades](installers/guide/upgrades.md) · [Installation and recovery](docs/product/setup/service-installation.md)
 
@@ -82,7 +86,7 @@ The six read-only tools are `project_overview`, `search`, `read_source`, `map_ch
 
 ## Evaluate AIRK
 
-- [For reviewers](docs/README.md#for-reviewers): what AIRK claims, what was tested for 1.10.2 and what was not, with the boundaries, the security model and the reasons behind them.
+- [For reviewers](docs/README.md#for-reviewers): the 1.10.4 changes, earlier test records, security boundaries and design decisions.
 - [Known issues](docs/releases/known-issues.md): every open issue with its workaround and status.
 - [Testing guide](docs/testing/guide.md): try 1.10 yourself in VS Code or with the service alone, and send feedback.
 

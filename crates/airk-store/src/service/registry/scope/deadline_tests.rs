@@ -191,3 +191,28 @@ fn retained_publication_check_observes_the_five_second_limit() -> Result<()> {
     writer.execute_batch("ROLLBACK;")?;
     Ok(())
 }
+
+#[test]
+fn activation_freshness_never_waits_for_sqlite_and_restores_the_ordinary_policy() -> Result<()> {
+    let (directory, writer, project) = fixture()?;
+    let registry = ServiceRegistry::open(directory.path(), Incarnation::from_bytes([35; 16]))?;
+    writer.execute_batch("BEGIN EXCLUSIVE;")?;
+    let clock = Clock::start();
+
+    let error = registry.try_source_freshness(project, 1, None).unwrap_err();
+    assert!(is_read_contention(&error), "{error:#}");
+    assert_eq!(clock.elapsed(), Duration::ZERO);
+
+    let error = registry.source_freshness(project, 2, None).unwrap_err();
+    assert!(is_read_contention(&error), "{error:#}");
+    assert_eq!(clock.elapsed(), Duration::from_secs(2));
+
+    writer.execute_batch("ROLLBACK;")?;
+    assert_eq!(
+        registry
+            .try_source_freshness(project, 3, None)?
+            .observed_unix_ms,
+        3
+    );
+    Ok(())
+}

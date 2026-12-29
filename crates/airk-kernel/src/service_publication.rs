@@ -93,7 +93,7 @@ impl Kernel {
         crate::service_execution::checkpoint()?;
         collection.recover_abandoned_replacement()?;
         let mut report = self.retire_service_incarnations()?;
-        if report.pending > 0 {
+        if report.removed_files == 4096 {
             // Share the same deletion budget with active-object reclamation.
             report.pending_objects = true;
         } else {
@@ -158,34 +158,24 @@ impl Kernel {
             .as_ref()
             .context("replacement rebuilding requires a service project owner")?;
         collection.recover_abandoned_replacement()?;
-        let previous = match self.refresh_service_snapshot() {
-            Ok(selected) => Some(selected),
-            Err(error) if airk_store::index::is_corrupt_index_error(&error) => None,
+        let previous = self.refresh_service_snapshot()?;
+        let mut unusable = false;
+        let scope = match previous.current_scope() {
+            Ok(scope) => scope,
+            Err(error) if holds_nothing(&error) => {
+                unusable = true;
+                None
+            }
             Err(error) => return Err(error),
         };
-        // A damaged or incompatible index has nothing that a rebuild could lose.
-        let mut unusable = false;
-        let scope = match &previous {
-            Some(previous) => match previous.current_scope() {
-                Ok(scope) => scope,
-                Err(error) if holds_nothing(&error) => {
-                    unusable = true;
-                    None
-                }
-                Err(error) => return Err(error),
-            },
-            None => None,
-        };
-        let expected = previous
-            .as_ref()
-            .zip(scope.as_ref())
-            .and_then(|(prev, scope)| {
-                prev.store
-                    .current_read(scope)
-                    .and_then(|read| read.token())
-                    .inspect_err(|error| unusable |= holds_nothing(error))
-                    .ok()
-            });
+        let expected = scope.as_ref().and_then(|scope| {
+            previous
+                .store
+                .current_read(scope)
+                .and_then(|read| read.token())
+                .inspect_err(|error| unusable |= holds_nothing(error))
+                .ok()
+        });
         let mut replacement =
             collection.begin_replacement(crate::service_broker::new_instance_id()?, job)?;
         let mut next = self.clone();
@@ -195,25 +185,19 @@ impl Kernel {
         next.store = self.inherit_shared_models(replacement.store())?;
         next.service_selection = None;
         next.request_publication = None;
-        let settings = match &previous {
-            Some(previous) => collection::copy_settings(
-                &previous.store,
-                &next.store,
-                &self.root_id(),
-                &self.collection_quota()?,
-            )?,
-            None => collection::settings_digest(&next.store, &self.root_id())?,
-        };
+        let settings = collection::copy_settings(
+            &previous.store,
+            &next.store,
+            &self.root_id(),
+            &self.collection_quota()?,
+        )?;
         next.rebuild_extraction_policy()?;
         next.scan_limits()?;
         next.configured_roots()?;
         let (_report, receipt, held_paths) =
             next.index_current_requested_with_in_use(true, true, request)?;
         let held_count = usize::try_from(receipt.proof.in_use_files).unwrap_or(usize::MAX);
-        if held_count > 0
-            && let Some(previous) = previous.as_ref().filter(|_| !unusable)
-            && keeps_content_of(&previous.store, &held_paths)?
-        {
+        if held_count > 0 && !unusable && keeps_content_of(&previous.store, &held_paths)? {
             return Err(anyhow::Error::new(airk_ingest::SourceFileInUse).context(
                 "another program is using an indexed file; the current index stays selected",
             ));
@@ -264,23 +248,13 @@ impl Kernel {
                     == Some(coverage.eligible),
             "sources or configuration changed during replacement; keep the current index and reconcile before retrying"
         );
-        if let Some(previous) = &previous {
-            ensure!(
-                collection::settings_digest(&previous.store, &self.root_id())? == settings
-                    && collection::settings_digest(&next.store, &self.root_id())? == settings,
-                "replacement configuration plan expired"
-            );
-        } else {
-            ensure!(
-                collection::settings_digest(&next.store, &self.root_id())? == settings,
-                "replacement configuration plan expired"
-            );
-        }
+        ensure!(
+            collection::settings_digest(&previous.store, &self.root_id())? == settings
+                && collection::settings_digest(&next.store, &self.root_id())? == settings,
+            "replacement configuration plan expired"
+        );
         crate::service_execution::checkpoint()?;
-        let token = match &previous {
-            Some(previous) => replacement.commit_from_store(expected, settings, &previous.store)?,
-            None => replacement.commit(None, settings)?,
-        };
+        let token = replacement.commit_from_store(expected, settings, &previous.store)?;
         self.retire_failed_native_owner_after_replacement(
             scope.as_ref().map(|scope| scope.incarnation),
             token,
@@ -962,7 +936,7 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_index_rebuilds_to_searchable_publication() -> Result<()> {
+    fn corrupt_publication_requires_a_proved_selection_before_rebuild() -> Result<()> {
         for (label, target_file, corrupt_bytes) in [
             ("non_sqlite_garbage", "db", b"corrupted non-sqlite bytes".as_slice()),
             (
@@ -1021,9 +995,14 @@ mod tests {
                 "corrupt-case",
             )?
             .with_expected_source_policy(None)?;
-            let token = opened
-                .rebuild_service(Sha256Digest::from_bytes([0x44; 32]))
-                .with_context(|| format!("{label}: rebuild over corrupt index failed"))?;
+            let rebuilt = opened.rebuild_service(Sha256Digest::from_bytes([0x44; 32]));
+            if matches!(target_file, "active" | "delete_slot") {
+                // Only the native worker can admit and prove those settings.
+                let error = rebuilt.expect_err("an unproved selection was rebuilt");
+                assert!(error.is::<airk_store::service::collection::SelectionDamage>(), "{label}: {error:#}");
+                continue;
+            }
+            let token = rebuilt.with_context(|| format!("{label}: rebuild over corrupt index failed"))?;
             let fresh = opened.refresh_service_snapshot()?;
             assert_eq!(
                 fresh

@@ -66,10 +66,9 @@ impl Kernel {
         self.observe_freshness(None, Some(receipt))
     }
 
-    /// Whether the service has told this worker how `job` ended, and what its
-    /// watcher saw while it ran. The service sends a sample about once a
-    /// second. Until then, a read right after the job is judged by a sample
-    /// from before its end. This opens no reader.
+    /// Whether the worker's latest source sample shows how `job` ended and
+    /// what its watcher saw. A new owner may sample during activation, and the
+    /// service sends updates about once a second. This opens no reader.
     pub fn knows_refresh(&self, job: Sha256Digest) -> bool {
         let sample = self.source_observation().ok().flatten();
         sample.is_some_and(|(source, _)| {

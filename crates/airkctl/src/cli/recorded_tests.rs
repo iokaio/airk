@@ -370,6 +370,183 @@ async fn a_bound_command_cannot_name_a_second_instance() {
     assert_eq!(command.await.unwrap(), "service_instance_changed");
 }
 
+/// The id of a process that has ended. Its open handle keeps the id from
+/// being reused.
+fn ended_process() -> (u32, std::os::windows::io::OwnedHandle) {
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--list", "--exact", "no such test"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    child.wait().unwrap();
+    (child.id(), child.into())
+}
+
+fn health_of(service: &str) -> Value {
+    let mut health = health(VERSION, SERVICE_SHA256);
+    health["observation"]["instance"] = json!(service);
+    health["observation"]["policy"]["service"] = json!(service);
+    health
+}
+
+/// The answers of the instance `current` that the sign-in entry may have
+/// started. As the service does, it refuses a request for another instance.
+fn sign_in_service(
+    current: &str,
+    started_by_sign_in: bool,
+    process: u32,
+    method: &str,
+    expected: Option<Incarnation>,
+    body: &Value,
+) -> Value {
+    if expected.is_some_and(|expected| expected != instance(current)) {
+        return json!({"status": "failure", "code": "service_instance_changed"});
+    }
+    match method {
+        "health" => health_of(current),
+        "login_startup" if started_by_sign_in => {
+            json!({"status": "failure", "code": "login_startup_in_use"})
+        }
+        "login_startup" => json!({"status": "login_startup",
+            "login": {"schema": 1, "supported": true, "registered": false}}),
+        "keep_running" => {
+            json!({"status": "keep_running", "keep_running": true, "needed_by": []})
+        }
+        "request_epoch" => epoch(),
+        "lifecycle" => {
+            let mut request = body["lifecycle"].clone();
+            request["expected_instance"] = json!(current);
+            request["runtime"] = json!("05".repeat(32));
+            request["manager"] = json!(false);
+            json!({"status": "lifecycle_accepted", "service_instance": current,
+                "process_id": process,
+                "record": {"id": "06".repeat(32), "request": request, "phase": "draining"}})
+        }
+        other => panic!("unexpected request {other}"),
+    }
+}
+
+const TURN_OFF: &[&str] = &["service", "settings", "--login", "off"];
+
+/// The whole command against a service that the sign-in entry started: it
+/// restarts that instance, and every later request names the new one.
+#[tokio::test]
+async fn turning_sign_in_off_continues_with_the_instance_that_the_restart_started() {
+    let installed = managed_windows_fixture(VERSION, &this_client());
+    let (ended, _handle) = ended_process();
+    let mut restarted = false;
+    let outcome = exchange_with(
+        &installed.pointer,
+        TURN_OFF,
+        b"",
+        Ok(()),
+        |method, expected, body| {
+            let current = if restarted { REPLACEMENT } else { INSTANCE };
+            let answer = sign_in_service(current, !restarted, ended, method, expected, body);
+            restarted |= method == "lifecycle";
+            answer
+        },
+    )
+    .await;
+    assert_eq!(outcome.code, 0, "{} {}", outcome.stdout, outcome.stderr);
+    assert_eq!(data_of(&outcome.stdout)["login"]["registered"], false);
+    let (first, second) = (Some(instance(INSTANCE)), Some(instance(REPLACEMENT)));
+    assert_eq!(
+        outcome.received,
+        [
+            ("health", None),
+            ("login_startup", first),
+            ("health", None),
+            ("request_epoch", first),
+            ("lifecycle", first),
+            ("health", None),
+            ("login_startup", second),
+            ("keep_running", second),
+        ]
+        .map(|(method, expected)| (method.to_owned(), expected))
+    );
+    assert_eq!(outcome.bodies[4]["lifecycle"]["action"], "restart");
+    for request in [1, 6] {
+        assert_eq!(
+            outcome.bodies[request],
+            json!({"login_startup": {"action": "uninstall"}})
+        );
+    }
+}
+
+const THIRD: &str = "33333333333333333333333333333333";
+
+/// Only the instance that refused is stopped, only the one that the restart
+/// found is asked again, and it must be the recorded service. Each case ends
+/// with a refusal after at most one restart.
+#[tokio::test]
+async fn turning_sign_in_off_refuses_every_other_instance() {
+    let installed = managed_windows_fixture(VERSION, &this_client());
+    let (ended, _handle) = ended_process();
+    let before = &["health", "login_startup", "health"][..];
+    let stopped = &[before, &["request_epoch", "lifecycle", "health"]].concat()[..];
+    let asked = &[stopped, &["login_startup"]].concat()[..];
+    for (name, instances, methods, code) in [
+        (
+            // Requests 0 and 1 reach the first instance.
+            "replaced before the restart",
+            [(2, REPLACEMENT)].as_slice(),
+            before,
+            "service_instance_changed",
+        ),
+        (
+            "replaced after the restart",
+            &[(5, REPLACEMENT), (6, THIRD)],
+            asked,
+            "service_instance_changed",
+        ),
+        (
+            "another image after the restart",
+            &[(5, REPLACEMENT)],
+            stopped,
+            "pair_mismatch",
+        ),
+        (
+            "started at sign-in again",
+            &[(5, REPLACEMENT)],
+            asked,
+            "login_startup_in_use",
+        ),
+    ] {
+        let mut request = 0;
+        let outcome = exchange_with(
+            &installed.pointer,
+            TURN_OFF,
+            b"",
+            Ok(()),
+            |method, expected, body| {
+                let current = instances
+                    .iter()
+                    .rev()
+                    .find(|(from, _)| request >= *from)
+                    .map_or(INSTANCE, |(_, instance)| *instance);
+                request += 1;
+                let mut answer = sign_in_service(current, true, ended, method, expected, body);
+                if method == "health" && code == "pair_mismatch" && current != INSTANCE {
+                    answer["observation"]["executable_sha256"] = json!(CHANGED_SHA256);
+                }
+                answer
+            },
+        )
+        .await;
+        assert_eq!(outcome.error()["code"], code, "{name}: {}", outcome.stdout);
+        assert_ne!(outcome.code, 0, "{name}");
+        assert_eq!(outcome.methods(), methods, "{name}");
+        if code == "service_instance_changed" {
+            assert_eq!(
+                outcome.error()["message"],
+                "AIRK restarted while you were changing this setting. Run the command again.",
+                "{name}"
+            );
+        }
+    }
+}
+
 /// `rk open --url` beside a running package: its address and nothing else. No
 /// one-time sign-in is asked for, and nothing is started.
 #[tokio::test]

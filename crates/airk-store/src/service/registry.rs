@@ -36,11 +36,15 @@ mod scope;
 mod write_diagnostics;
 use write_diagnostics::RegistryWrite;
 pub use write_diagnostics::{RegistryWriteTiming, with_registry_write_log};
+mod selection_recovery;
+mod settings_diagnosis;
+pub use settings_diagnosis::SettingsDiagnosis;
 mod stopped_recovery;
 pub use scope::{
     SavedReadCancel, SavedScopeExpired, SavedScopeObservation, SavedScopeResolution,
     SavedScopeStamp, source_scope_retryable,
 };
+pub use selection_recovery::RebuildStorageMissing;
 
 /// Verify the physical file set after stopped recovery. The caller owns the
 /// stopped directory. The shared index is derived, so only its name, owner,
@@ -131,6 +135,11 @@ pub struct ServiceRegistry {
     connection: Connection,
     /// Answers about registered directories, while a call may not ask for them.
     look: Option<catalog::look::Look>,
+    /// What the exclusion that is accepted next names, read just before.
+    new_folders: Vec<(
+        airk_core::index_catalog::DenyId,
+        catalog::remembered::AtPath,
+    )>,
 }
 
 #[derive(Clone, Copy)]
@@ -686,6 +695,7 @@ impl ServiceRegistry {
             root,
             connection,
             look: None,
+            new_folders: Vec::new(),
         };
         scope::scope_remaining(deadline)?;
         ensure!(
@@ -822,6 +832,7 @@ impl ServiceRegistry {
             root,
             connection,
             look: None,
+            new_folders: Vec::new(),
         };
         ensure!(
             registry.incarnation()? == owner.incarnation,

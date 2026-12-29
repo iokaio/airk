@@ -25,6 +25,10 @@ use std::path::Path;
 
 const KIND: &str = "catalog_index_setup";
 
+mod saved;
+pub use saved::Reviewed;
+pub(super) use saved::SavedSetup;
+
 /// The reservation found no saved request and stopped before attempting commit.
 #[derive(Debug)]
 pub struct IndexSetupReservationRejected(String);
@@ -193,21 +197,17 @@ fn current_key(db: &Connection, key: &RequestKey) -> Result<()> {
     );
     Ok(())
 }
-fn saved(
-    db: &Connection,
-    caller: Incarnation,
-    key: &RequestKey,
-) -> Result<Option<IndexSetupReceipt>> {
-    let row: Option<(String,String,i64,Vec<u8>)> = db.query_row("SELECT kind,stage,revision,substr(payload,1,16385) FROM index_operation_receipts WHERE id=?1", [catalog_operation_id(caller,key)?.to_string()], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))).optional()?;
+fn saved(db: &Connection, caller: Incarnation, key: &RequestKey) -> Result<Option<SavedSetup>> {
+    let row: Option<(String,String,i64,Vec<u8>)> = db.query_row("SELECT kind,stage,revision,substr(payload,1,?2) FROM index_operation_receipts WHERE id=?1", params![catalog_operation_id(caller,key)?.to_string(),saved::READ_BYTES], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))).optional()?;
     let Some((kind, stage, revision, bytes)) = row else {
         return Ok(None);
     };
     ensure!(
-        kind == KIND && bytes.len() <= MAX_RECEIPT_BYTES,
-        "index setup request key belongs to another operation or oversized receipt"
+        kind == KIND,
+        "index setup request key belongs to another operation"
     );
-    let receipt: IndexSetupReceipt = serde_json::from_slice(&bytes)?;
-    receipt.validate()?;
+    let saved = SavedSetup::decode(&bytes)?;
+    let receipt = &saved.receipt;
     ensure!(
         receipt.request.caller == caller
             && receipt.request.key == *key
@@ -215,7 +215,7 @@ fn saved(
             && revision == number(receipt.catalog_revision),
         "index setup receipt owner or stage conflict"
     );
-    Ok(Some(receipt))
+    Ok(Some(saved))
 }
 /// The completed setup behind this operation. None when another kind of
 /// operation, or none, has this ID.
@@ -240,9 +240,9 @@ pub(super) fn completed(
         })
         .transpose()
 }
-fn replace(db: &Connection, before: &IndexSetupReceipt, after: &IndexSetupReceipt) -> Result<()> {
-    after.validate()?;
-    ensure!(db.execute("UPDATE index_operation_receipts SET stage=?1,revision=?2,payload=?3 WHERE id=?4 AND kind=?5 AND stage=?6 AND payload=?7", params![after.stage.as_str(),number(after.catalog_revision),serde_json::to_vec(after)?,after.operation_id.to_string(),KIND,before.stage.as_str(),serde_json::to_vec(before)?])? == 1, "index setup receipt changed");
+fn replace(db: &Connection, before: &SavedSetup, after: &SavedSetup) -> Result<()> {
+    let (old, new) = (&before.receipt, &after.receipt);
+    ensure!(db.execute("UPDATE index_operation_receipts SET stage=?1,revision=?2,payload=?3 WHERE id=?4 AND kind=?5 AND stage=?6 AND payload=?7", params![new.stage.as_str(),number(new.catalog_revision),after.encode()?,new.operation_id.to_string(),KIND,old.stage.as_str(),before.encode()?])? == 1, "index setup receipt changed");
     Ok(())
 }
 /// The index files of a removed folder keep their storage until they are gone.
@@ -256,6 +256,24 @@ fn no_retained_index(db: &Connection, request: &IndexSetupRequest) -> Result<()>
         |row| row.get(0),
     )?;
     ensure!(!retained, IndexSetupConflict::RetainedStorage);
+    Ok(())
+}
+/// One folder with one storage place and collection is one index. A move keeps
+/// its index and has its own check.
+fn no_saved_binding(db: &Connection, request: &IndexSetupRequest) -> Result<()> {
+    let binding = request.registration.binding.to_string();
+    let occupied: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM index_definitions WHERE legacy_binding=?1 OR id=?2)",
+        params![binding, setup_index_id(request)?.to_string()],
+        |row| row.get(0),
+    )?;
+    ensure!(!occupied, IndexSetupConflict::ExistingIndex);
+    let existing: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE binding=?1)",
+        [binding],
+        |row| row.get(0),
+    )?;
+    ensure!(!existing, IndexSetupConflict::ExistingRegistration);
     Ok(())
 }
 /// An index and the parts of it that a move takes along.
@@ -442,7 +460,7 @@ pub(in crate::service::registry) fn require_registration_admission(
         // A new folder registers with its reservation. A move registers its new
         // storage only once it is prepared.
         ensure!(
-            stored.as_ref() == Some(receipt)
+            stored.is_some_and(|stored| stored.receipt == *receipt)
                 && receipt.request.registration == *registration
                 && state.namespace == receipt.request.key.namespace
                 && if receipt.request.moves.is_some() {
@@ -604,11 +622,16 @@ impl ServiceRegistry {
             state.namespace == key.namespace,
             "index setup namespace changed"
         );
-        let receipt = saved(&self.connection, caller, key)?;
-        if receipt.is_none() {
+        let saved = saved(&self.connection, caller, key)?;
+        if saved.is_none() {
             current_key(&self.connection, key)?;
         }
-        Ok(receipt)
+        Ok(saved.map(|saved| saved.receipt))
+    }
+
+    /// Whether this unfinished setup saved which folders its review excluded.
+    pub fn index_setup_reviewed(&self, caller: Incarnation, key: &RequestKey) -> Result<bool> {
+        Ok(saved(&self.connection, caller, key)?.is_some_and(|saved| saved.reviewed.is_some()))
     }
 
     pub fn index_setup_pending(&self, binding: ProjectBinding) -> Result<bool> {
@@ -640,11 +663,17 @@ impl ServiceRegistry {
 
     /// Early storage review. The reservation repeats this under its write lock.
     pub fn preflight_index_setup_storage(&self, request: &IndexSetupRequest) -> Result<()> {
-        no_retained_index(&self.connection, request)
+        no_retained_index(&self.connection, request)?;
+        if request.moves.is_none() {
+            no_saved_binding(&self.connection, request)?;
+        }
+        Ok(())
     }
 
     /// Reserve both the legacy storage binding and its new library identity in
     /// one transaction. No watcher, model, indexing job, Project or grant starts.
+    /// What the review saw at the excluded paths is saved with it, see
+    /// [`Self::see_new_folders`].
     pub fn reserve_index_setup(
         &mut self,
         request: &IndexSetupRequest,
@@ -657,6 +686,7 @@ impl ServiceRegistry {
         legacy_adoption: Option<Sha256Digest>,
     ) -> Result<IndexSetupReceipt> {
         request.validate()?;
+        let reviewed = std::mem::take(&mut self.new_folders);
         let tx = crate::service::registry::RegistryWrite::begin(
             &mut self.connection,
             "reserve_setup_inner",
@@ -666,7 +696,10 @@ impl ServiceRegistry {
             state.namespace == request.key.namespace,
             "index setup namespace changed"
         );
-        if let Some(previous) = saved(&tx, request.caller, &request.key)? {
+        if let Some(SavedSetup {
+            receipt: previous, ..
+        }) = saved(&tx, request.caller, &request.key)?
+        {
             ensure!(
                 previous.request_digest == request.identity()?
                     && previous.legacy_adoption == legacy_adoption,
@@ -675,11 +708,18 @@ impl ServiceRegistry {
             return Ok(previous);
         }
         current_key(&tx, &request.key)?;
-        let receipt = Self::reserve_new_setup(&tx, &self.root, request, legacy_adoption, state)
-            .map_err(|error| {
-                let message = error.to_string();
-                error.context(IndexSetupReservationRejected(message))
-            })?;
+        let receipt = Self::reserve_new_setup(
+            &tx,
+            &self.root,
+            request,
+            (!reviewed.is_empty()).then_some(reviewed),
+            legacy_adoption,
+            state,
+        )
+        .map_err(|error| {
+            let message = error.to_string();
+            error.context(IndexSetupReservationRejected(message))
+        })?;
         tx.commit()?;
         Ok(receipt)
     }
@@ -688,6 +728,7 @@ impl ServiceRegistry {
         tx: &rusqlite::Transaction<'_>,
         root: &Path,
         request: &IndexSetupRequest,
+        reviewed: Option<Reviewed>,
         legacy_adoption: Option<Sha256Digest>,
         state: super::CatalogState,
     ) -> Result<IndexSetupReceipt> {
@@ -709,21 +750,7 @@ impl ServiceRegistry {
             let index = check_move(tx, request, moves)?;
             (index.source_ids, index.generated_files)
         } else {
-            let occupied: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM index_definitions WHERE legacy_binding=?1 OR id=?2)",
-                params![
-                    request.registration.binding.to_string(),
-                    setup_index_id(request)?.to_string()
-                ],
-                |row| row.get(0),
-            )?;
-            ensure!(!occupied, IndexSetupConflict::ExistingIndex);
-            let existing: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM projects WHERE binding=?1)",
-                [request.registration.binding.to_string()],
-                |row| row.get(0),
-            )?;
-            ensure!(!existing, IndexSetupConflict::ExistingRegistration);
+            no_saved_binding(tx, request)?;
             (setup_source_ids(request)?, None)
         };
         let source_revision = request.starting_source_revision();
@@ -812,14 +839,16 @@ impl ServiceRegistry {
             }
             .validate()?;
         }
-        receipt.validate()?;
+        let saved = SavedSetup::new(receipt, reviewed)?;
+        let bytes = saved.encode()?;
+        let receipt = saved.receipt;
         tx.execute(
             "INSERT INTO index_operation_receipts VALUES(?1,?2,'reserved',?3,?4)",
             params![
                 receipt.operation_id.to_string(),
                 KIND,
                 number(receipt.catalog_revision),
-                serde_json::to_vec(&receipt)?
+                bytes
             ],
         )?;
         if request.moves.is_none() {
@@ -889,7 +918,8 @@ impl ServiceRegistry {
             state.namespace == key.namespace,
             "index setup namespace changed"
         );
-        let before = saved(&tx, caller, key)?.context("index setup reservation missing")?;
+        let row = saved(&tx, caller, key)?.context("index setup reservation missing")?;
+        let before = &row.receipt;
         ensure!(
             before.request_digest == request_digest,
             "index setup request digest changed"
@@ -904,7 +934,7 @@ impl ServiceRegistry {
                 previous == &evidence,
                 "native preparation changed after acknowledgement"
             );
-            return Ok(before);
+            return Ok(before.clone());
         }
         no_pending_fence(&tx)?;
         ensure!(
@@ -912,19 +942,19 @@ impl ServiceRegistry {
                 && before.source_revision == evidence.review.expected_source_revision,
             "native preparation review is stale"
         );
-        reserved_sources(&tx, &before)?;
+        reserved_sources(&tx, before)?;
         super::super::source_isolation::validate(
             &tx,
             &self.root,
             &before.request.registration,
             &additional(&before.request),
         )?;
-        let mut after = before.clone();
-        after.preparation = Some(evidence);
-        after.stage = SetupStage::Prepared;
-        replace(&tx, &before, &after)?;
+        let mut after = row.clone();
+        after.receipt.preparation = Some(evidence);
+        after.receipt.stage = SetupStage::Prepared;
+        replace(&tx, &row, &after)?;
         tx.commit()?;
-        Ok(after)
+        Ok(after.receipt)
     }
 
     /// Ready means native source/storage metadata is admitted. Publication and
@@ -952,7 +982,8 @@ impl ServiceRegistry {
             state.namespace == key.namespace,
             "index setup namespace changed"
         );
-        let before = saved(&tx, caller, key)?.context("index setup reservation missing")?;
+        let row = saved(&tx, caller, key)?.context("index setup reservation missing")?;
+        let before = &row.receipt;
         ensure!(
             before.request_digest == request_digest,
             "index setup request digest changed"
@@ -969,7 +1000,7 @@ impl ServiceRegistry {
                 previous == completion,
                 "index setup completion request changed"
             );
-            return Ok(before);
+            return Ok(before.clone());
         }
         no_pending_fence(&tx)?;
         ensure!(
@@ -985,7 +1016,7 @@ impl ServiceRegistry {
                 && before.source_revision == completion.expected_source_revision,
             "index setup completion review is stale"
         );
-        reserved_sources(&tx, &before)?;
+        reserved_sources(&tx, before)?;
         super::super::source_isolation::validate(
             &tx,
             &self.root,
@@ -1000,11 +1031,13 @@ impl ServiceRegistry {
         after.validate()?;
         // A change that AIRK made for the size stays the only one until a complete
         // scan, and a move is none. The switch deletes the policy that says so.
-        let size_adjustment_open = before.request.moves.is_some()
-            && super::policy::snapshot(&tx, after.index_id)?
-                .is_some_and(|policy| policy.size_adjustment_open);
+        // The folders that its exclusions remember move with them.
+        let moved = match before.request.moves {
+            Some(_) => super::policy::snapshot(&tx, after.index_id)?,
+            None => None,
+        };
         if before.request.moves.is_some() {
-            switch_storage(&tx, &self.root, &before, &after)?;
+            switch_storage(&tx, &self.root, before, &after)?;
         } else {
             ensure!(tx.execute("UPDATE index_definitions SET source_import_state='complete',source_revision=?1 WHERE id=?2 AND source_revision=?3 AND source_import_state='pending_metadata' AND tombstone=0",params![number(after.source_revision),after.index_id.to_string(),number(before.source_revision)])? == 1, "index setup source revision changed");
             tx.execute(
@@ -1012,7 +1045,25 @@ impl ServiceRegistry {
                 [after.index_id.to_string()],
             )?;
         }
-        super::policy::admit_setup(&tx, &after, policy, size_adjustment_open)?;
+        let beside = moved.map_or_else(super::policy::Beside::default, |old| {
+            let remembered = match policy.map(|work| &work.request.configuration) {
+                Some(
+                    airk_core::service_configuration::ProjectConfiguration::ApplySourcePolicy {
+                        policy: new,
+                        ..
+                    },
+                ) => airk_core::remembered_folders::carried_over(&old.remembered, &old.policy, new),
+                _ => Vec::new(),
+            };
+            super::policy::Beside {
+                size_adjustment_open: old.size_adjustment_open,
+                remembered,
+            }
+        });
+        super::policy::admit_setup(&tx, &after, policy, beside)?;
+        if let Some(reviewed) = &row.reviewed {
+            super::remembered::keep_new_folders(&tx, after.index_id, reviewed)?;
+        }
         super::super::schedule_project_setup(
             &tx,
             before.request.registration.binding,
@@ -1026,7 +1077,9 @@ impl ServiceRegistry {
                 &super::super::project_removal::moved_guard(moves.index_id),
             )?;
         }
-        replace(&tx, &before, &after)?;
+        let after = SavedSetup::new(after, None)?;
+        replace(&tx, &row, &after)?;
+        let after = after.receipt;
         ensure!(
             tx.execute(
                 "UPDATE index_catalog_meta SET revision=?1 WHERE id=1 AND revision=?2",

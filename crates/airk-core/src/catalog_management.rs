@@ -16,14 +16,44 @@ pub const MAX_RECEIPT_BYTES: usize = 16 * 1024;
 /// A preview carries the operation and both sides of one complete rule set.
 pub const MAX_PREVIEW_BYTES: usize = 160 * 1024;
 
+/// Read guidance for a verified catalog fence before query submission.
+pub const CATALOG_SAVE_READ_CODE: &str = "catalog_admission_pending";
+pub const CATALOG_SAVE_READ_MESSAGE: &str =
+    "AIRK is saving a change to your folders or access. Try again in a few seconds.";
+pub const POLICY_APPLYING_READ_CODE: &str = "policy_applying";
+pub const POLICY_APPLYING_READ_MESSAGE: &str =
+    "AIRK is applying a change to this folder. Try again when its job has finished.";
+pub const READ_INTERRUPTED_CODE: &str = "read_interrupted";
+pub const READ_INTERRUPTED_MESSAGE: &str = "The read was interrupted. Run a new read.";
+
+pub fn catalog_read_retry_message(code: &str) -> Option<&'static str> {
+    match code {
+        CATALOG_SAVE_READ_CODE => Some(CATALOG_SAVE_READ_MESSAGE),
+        POLICY_APPLYING_READ_CODE => Some(POLICY_APPLYING_READ_MESSAGE),
+        CatalogRevisionChanged::CODE => Some(CatalogRevisionChanged::REFRESH_MESSAGE),
+        READ_INTERRUPTED_CODE => Some(READ_INTERRUPTED_MESSAGE),
+        _ => None,
+    }
+}
+
+/// A read of a folder whose saving state was verified for its owner.
+#[derive(Debug)]
+pub struct FolderSaveReadPending;
+
+impl std::fmt::Display for FolderSaveReadPending {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(POLICY_APPLYING_READ_CODE)
+    }
+}
+impl std::error::Error for FolderSaveReadPending {}
+
 /// The catalog no longer matches the revision the caller reviewed.
 #[derive(Debug)]
 pub struct CatalogRevisionChanged;
 
 impl CatalogRevisionChanged {
     pub const CODE: &str = "catalog_revision_changed";
-    pub const REFRESH_MESSAGE: &str =
-        "The index library changed. Refresh the library and select the scope again.";
+    pub const REFRESH_MESSAGE: &str = "The folder list changed. Try again.";
 }
 
 impl std::fmt::Display for CatalogRevisionChanged {
@@ -227,6 +257,43 @@ pub enum CatalogOperation {
     },
 }
 impl CatalogOperation {
+    /// The exclusions that this change adds and that follow their folder, with all
+    /// exclusions as they are after it. `None` if it adds none.
+    pub fn followed_folders(
+        &self,
+    ) -> Option<(
+        &crate::source_policy::SourcePolicy,
+        Vec<&crate::source_policy::DenyRule>,
+    )> {
+        let Self::ChangeIndexPolicy {
+            change,
+            configuration,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let crate::service_configuration::ProjectConfiguration::ApplySourcePolicy {
+            policy, ..
+        } = &configuration.configuration
+        else {
+            return None;
+        };
+        let ids: Vec<DenyId> = match change {
+            crate::source_policy::PolicyChange::Trim { rule_id, .. } => vec![*rule_id],
+            crate::source_policy::PolicyChange::ReplaceSizeExclusions { added, .. } => {
+                added.iter().map(|rule| rule.rule_id).collect()
+            }
+            _ => return None,
+        };
+        let rules: Vec<_> = policy
+            .denies
+            .iter()
+            .filter(|rule| crate::remembered_folders::follows(rule) && ids.contains(&rule.rule_id))
+            .collect();
+        (!rules.is_empty()).then_some((policy, rules))
+    }
+
     /// Whether this operation schedules changes to derived index files.
     pub fn changes_derived_files(&self) -> bool {
         use crate::catalog_source_change::IndexRetirementReason;

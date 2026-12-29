@@ -17,7 +17,7 @@ use airk_core::{
     catalog_setup::{IndexSetupDraft, IndexSetupReceipt, SetupStage},
     catalog_source_change::IndexRetirementReason,
     catalog_source_draft::{
-        SourceMutationDraft, SourceMutationDraftSelection, SourceMutationSelection,
+        FolderTracking, SourceMutationDraft, SourceMutationDraftSelection, SourceMutationSelection,
     },
     generated_files::GeneratedFilesChoices,
     group_review::GroupSummary,
@@ -29,9 +29,11 @@ use airk_core::{
     },
     location_selection::Location,
     service::{
-        CatalogOutcomeObservation, JobKind, JobRecord, JobState, ProjectRegistration, RequestKey,
+        BrokerStatus, CatalogOutcomeObservation, JobKind, JobRecord, JobState, PROTOCOL_VERSION,
+        ProjectRegistration, QueryAllowance, RequestKey, ServiceHealth,
     },
     service_configuration::{ConfigurationRequest, ProjectConfiguration},
+    service_logs::LogTelemetry,
     service_watch::{WatchBackend, WatchObservation},
     size_exclusions::{SizeExclusion, SizeLimit},
     source_policy::{
@@ -221,6 +223,12 @@ pub(in crate::cli) struct Library {
     pub accepted: RefCell<Vec<FenceIntent>>,
     /// The exclusions of Docs.
     pub policy: RefCell<Option<SourcePolicy>>,
+    /// The present run of the service.
+    pub run: Cell<u8>,
+    /// What the review of an exclusion says about the folder.
+    pub tracking: Cell<Option<FolderTracking>>,
+    /// The folders of a review that AIRK cannot follow.
+    pub untracked: RefCell<Vec<Location>>,
     /// Requests that would change something, in order.
     pub changes: RefCell<Vec<Value>>,
     /// Every method name, in order.
@@ -303,6 +311,9 @@ impl Library {
             unfinished_applies: Cell::new(0),
             accepted: RefCell::default(),
             policy: RefCell::default(),
+            run: Cell::new(1),
+            tracking: Cell::new(None),
+            untracked: RefCell::default(),
             changes: RefCell::default(),
             methods: RefCell::default(),
             script: RefCell::default(),
@@ -753,6 +764,45 @@ impl Library {
         }
     }
 
+    fn health(&self) -> ControlResponse {
+        let instance = Incarnation::from_bytes([self.run.get(); 16]);
+        ControlResponse::Health {
+            observation: Box::new(ServiceHealth {
+                catalog_clock: None,
+                storage_formats: None,
+                build: None,
+                build_error: None,
+                logs: LogTelemetry {
+                    available: false,
+                    dropped_records: 0,
+                    write_failures: 0,
+                },
+                previous_exit: None,
+                version: "test".into(),
+                protocol: PROTOCOL_VERSION,
+                instance,
+                process_id: 1,
+                executable_sha256: "0".repeat(64),
+                runtime_sha256: None,
+                user: "test".into(),
+                uptime_ms: 0,
+                policy: BrokerStatus {
+                    service: instance,
+                    accepting: true,
+                    projects: 0,
+                    draining_projects: 0,
+                    pending_connections: 0,
+                    allocated: QueryAllowance {
+                        concurrent_queries: 0,
+                        response_bytes: 0,
+                    },
+                    active_queries: 0,
+                    reserved_response_bytes: 0,
+                },
+            }),
+        }
+    }
+
     fn answer(&self, method: ControlMethod) -> ControlResponse {
         match method {
             ControlMethod::CatalogPage { request } => self.page(&request),
@@ -760,6 +810,7 @@ impl Library {
             ControlMethod::LocationTree { .. } => ControlResponse::Failure {
                 code: "scoped_read_unavailable".into(),
             },
+            ControlMethod::Health => self.health(),
             ControlMethod::RequestEpoch => ControlResponse::RequestEpoch {
                 namespace: self.namespace(),
                 epoch: self.epoch.get(),
@@ -798,7 +849,11 @@ impl Library {
                     preview,
                     request,
                 };
-                ControlResponse::CatalogSourceMutationDraft { draft }
+                ControlResponse::CatalogSourceMutationDraft {
+                    draft,
+                    folder_tracking: self.tracking.get(),
+                    untracked_folders: self.untracked.borrow().clone(),
+                }
             }
             // Both lookups refuse a key that has no receipt and is not one of
             // the present epoch, each with its own general code.
@@ -844,6 +899,7 @@ impl Library {
                         application_job: None,
                         last_error: None,
                         size_adjustment_open: false,
+                        remembered: Vec::new(),
                     }),
                     job: None,
                 }
@@ -869,6 +925,7 @@ impl Native for Library {
             name.as_str(),
             "catalog_page"
                 | "request_epoch"
+                | "health"
                 | "catalog_preview"
                 | "catalog_receipt"
                 | "catalog_source_mutation_draft"

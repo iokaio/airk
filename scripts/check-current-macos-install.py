@@ -259,6 +259,14 @@ def mount_candidate(value, out, commands):
         expected["payload-inventory.json"], digest(mount / "payload.sha256"), expected[IMAGE], len(expected))
     for name, raw in wrappers.items():
         require((mount / name).read_bytes() == raw, "mounted canonical wrapper differs")
+    mac = value["mac"]
+    receipt = value["manifest"]
+    if mac.requires_installer_app(value["version"]) or receipt.get("installer_app") is not None:
+        claim = receipt["signing"]
+        mac.verify_installer_app_receipt(receipt.get("installer_app"), receipt["payload"],
+                                        claim["identity"], value["version"], value["target"])
+        mac.verify_installer_app_build(mount, value["version"], value["target"])
+        mac.verify_signed_mounted_app(mount, claim["identity"], mac.TEAM)
     value["mount"] = mount
     return value
 

@@ -1240,10 +1240,14 @@ fn unavailable_notices(unavailable: Vec<checkpoint::UnavailablePublication>) -> 
         .into_iter()
         .map(|entry| Leftover {
             item: entry.name,
-            reason: format!(
-                "index storage is unavailable at {}",
-                entry.storage.display()
-            ),
+            reason: if entry.can_rebuild {
+                format!(
+                    "index storage is unavailable at {}",
+                    entry.storage.display()
+                )
+            } else {
+                kept::INDEX_STORAGE_CANNOT_REBUILD.into()
+            },
             restarts_old_service: false,
         })
         .collect()
@@ -1258,6 +1262,14 @@ fn unreadable_notices(unreadable: Vec<checkpoint::UnreadablePublication>) -> Vec
             restarts_old_service: false,
         })
         .collect()
+}
+
+fn never_indexed_notices(names: Vec<String>) -> impl Iterator<Item = Leftover> {
+    names.into_iter().map(|item| Leftover {
+        item,
+        reason: kept::NEVER_INDEXED.into(),
+        restarts_old_service: false,
+    })
 }
 
 pub(super) fn recoverable_publications(
@@ -1278,6 +1290,7 @@ pub(super) fn verify_state(
     let found = recoverable_publications(control, data, before_changes)?;
     let mut notices = unavailable_notices(found.unavailable);
     notices.extend(unreadable_notices(found.unreadable));
+    notices.extend(never_indexed_notices(found.never_indexed));
     Ok(notices)
 }
 
@@ -1301,7 +1314,7 @@ pub(super) fn verify_kept_state(
 ) -> Result<(Vec<Leftover>, Vec<String>, Vec<String>)> {
     let found = kept_publications(control, Some(data), before_changes)?;
     let mut rebuild_indexes = Vec::new();
-    for index in &found.unavailable {
+    for index in found.unavailable.iter().filter(|entry| entry.can_rebuild) {
         if !rebuild_indexes.contains(&index.name) {
             rebuild_indexes.push(index.name.clone());
         }
@@ -1313,6 +1326,7 @@ pub(super) fn verify_kept_state(
     }
     let mut notices = unavailable_notices(found.unavailable);
     notices.extend(unreadable_notices(found.unreadable));
+    notices.extend(never_indexed_notices(found.never_indexed));
     Ok((
         notices,
         found
