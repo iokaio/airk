@@ -1,6 +1,6 @@
 # AIRK 1.10.4
 
-Not yet published
+[Release status and downloads](https://github.com/iokaio/airk/releases)
 
 **Upgrading with excluded folders?** After updating, run Refresh now and wait for it to finish before moving or renaming an excluded folder. If you already moved or renamed it, exclude its new path too. [Why this matters for agent searches](known-issues.md#moving-an-excluded-folder-before-the-first-refresh)
 

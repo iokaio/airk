@@ -39,7 +39,7 @@ GPT-6.3 Astra and Fable 5.2 investigated the reports, tried solutions and checke
 | G23 | Mac permission test | Have macOS ask for access under AIRK’s name | Service | The process identity tests passed on Apple silicon. The access prompts still need verification with signed AIRK |
 | G24 | Mac sign-in test | Restore normal speed and allow sign-in startup to be switched off | Service | The status, sign-in renewal and interrupted upgrade tests passed on Apple silicon. Live sign-in, speed and opt-out checks remain open |
 | G25 | [#31](https://github.com/iokaio/airk-feedback/issues/31) | Keep individually excluded folders out after a rename or move | Folders | Implemented and reviewed. The owner approved the scope, private record, owner reply and wording. Windows tests covered the rename, replacement and review. A signed Windows upgrade passed the refresh-first check. Moving the folder before that refresh exposed its contents. The owner approved the [upgrade warning](../../releases/known-issues.md#moving-an-excluded-folder-before-the-first-refresh) |
-| G26 | Ubuntu MCP connection refused | Simplify local account checks | Astra and Fable | Release blocked pending implementation, review and full tests on Windows, Ubuntu and macOS |
+| G26 | Ubuntu MCP connection refused | Simplify local account checks | Astra and Fable | Implemented and reviewed. All three source suites passed. See [the TCP guide](../../tcp/README.md). |
 
 For G9 to G15 the owner approved the new windows and texts in advance on 26 December 2026. They have not seen the pictures yet.
 
@@ -209,10 +209,10 @@ On Ubuntu the service refused an MCP connection during initialization. The respo
 
 Use one check for the service, browser launcher and built-in MCP test. Recheck the same socket and account using each operating system’s evidence. The service decides once when it accepts a connection. Each request on that connection uses that decision. Preserve deadlines and refuse access if evidence is missing, ambiguous or changes. Record the reason locally without identifying the user, connection or request.
 
-On each platform, run the full suite and check an ordinary project from indexing through search and a cited MCP read. Check browser launch and confirm that a fresh connection gets a fresh decision.
+On `7d4b29558`, 6,751 Windows, 6,212 Linux and 6,238 macOS tests passed. On the Mac, the managed project returned a cited MCP read and the HTTP entry check passed. Browser display was not observed. The earlier Ubuntu refusal remains unexplained.
 
 ## Before a release
 
-[Before a release PR](../../../CONTRIBUTING.md#before-a-release-pr) applies to the final commit. The Mac checks cover a fresh installation, an update from 1.10.3, repair and removal. Retain the signed Apple silicon results for unchanged behavior. The owner completed Repair in Finder on the signed build from `fa89f312c`.
+On 28 December the maintainer ended local testing for 1.10.4 and assigned signing and packaging to the hosted release workflow. The remaining Windows and Ubuntu runtime checks, local signed installation and outstanding manual checks in [Before a release PR](../../../CONTRIBUTING.md#before-a-release-pr) were skipped for this release. The Mac checks cover a fresh installation, an update from 1.10.3, repair and removal. Retain the signed Apple silicon results for unchanged behavior. The owner completed Repair in Finder on the signed build from `fa89f312c`.
 
 Repair with the service stopped left old copies that blocked a later installation. The removal fix in `d4feadf44` passed the removal and reinstall test on the Neo with a test signature adapter. On 28 December the owner accepted the risk of skipping another signed test of that fix. The release packages still require signing and notarization.
