@@ -136,6 +136,12 @@ pub(super) fn resume_step(operation: &Path) -> Result<String> {
 /// a change. It authorizes nothing: every change goes through [`checked`].
 pub(super) fn status(install_id: Incarnation) -> Result<MacLoginState> {
     let (installed, bundle) = placed(install_id)?;
+    #[cfg(all(test, target_os = "macos"))]
+    if let Some(observed) =
+        super::unix_removal_journey::launchd_login_status(&bundle, &installed.record.channel)
+    {
+        return observed;
+    }
     airk_installer::service_manager::macos_i4_login(&bundle, &installed.record.channel, "status")
 }
 
@@ -302,6 +308,11 @@ mod tests {
         write(&fixture.pointer, &canonical(&installed.pointer))?;
         let service = program.join(relative.0).canonicalize()?;
         write(&service, b"altered program")?;
+        // The sign-in job of this account's own AIRK has no part in this test.
+        write(
+            &fixture.pointer.with_file_name("fixture-launchd-removal"),
+            b"absent",
+        )?;
         let id = installed.record.install_id;
 
         unix_removal_journey::with_pointer(&fixture.pointer, || {

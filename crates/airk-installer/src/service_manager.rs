@@ -2253,6 +2253,29 @@ pub enum MacLoginState {
 /// I4 adapter to the same native bridge used by managed legacy bundles.
 /// The caller verifies strict I4, exact executing bundle/C10 and mutation fence.
 pub fn macos_i4_login(bundle: &Path, channel: &str, action: &str) -> Result<MacLoginState> {
+    i4_login(bundle, channel, action, None)
+}
+
+/// The read-only `status` of [`macos_i4_login`] for a private test bundle. The
+/// supplied reply stands for launchd's, so this account's own AIRK job has no
+/// part in it. The signed-bundle bridge still runs.
+#[cfg(all(target_os = "macos", feature = "test-support"))]
+pub fn macos_i4_login_status_with(
+    bundle: &Path,
+    channel: &str,
+    present: bool,
+    text: &str,
+) -> Result<MacLoginState> {
+    i4_login(bundle, channel, "status", Some((present, text)))
+}
+
+/// `reply` replaces the launchd query, in tests only.
+fn i4_login(
+    bundle: &Path,
+    channel: &str,
+    action: &str,
+    reply: Option<(bool, &str)>,
+) -> Result<MacLoginState> {
     ensure!(
         matches!(channel, "stable" | "preview"),
         "invalid Mac login channel"
@@ -2265,7 +2288,7 @@ pub fn macos_i4_login(bundle: &Path, channel: &str, action: &str) -> Result<MacL
     };
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (bundle, operation);
+        let _ = (bundle, operation, reply);
         bail!("Mac login requires macOS 13 or later")
     }
     #[cfg(target_os = "macos")]
@@ -2318,7 +2341,10 @@ pub fn macos_i4_login(bundle: &Path, channel: &str, action: &str) -> Result<MacL
             })
         };
         let observe = || -> Result<bool> {
-            let (present, text) = observe_macos_i4_job(channel)?;
+            let (present, text) = match reply {
+                Some((present, text)) => (present, text.to_owned()),
+                None => observe_macos_i4_job(channel)?,
+            };
             if present {
                 verify_split_mac_job(&text, &main, bundle, channel, |pid| {
                     if let Some(pid) = pid {

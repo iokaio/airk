@@ -586,13 +586,33 @@ pub(super) fn launchd_removal_job(
     bundle: &Path,
     channel: &str,
 ) -> Option<Result<airk_installer::service_manager::MacRemovalJob>> {
+    Some(launchd_reply(bundle, channel)?.and_then(|(present, text)| {
+        airk_installer::service_manager::classify_macos_removal_job(bundle, channel, present, &text)
+    }))
+}
+
+/// As [`launchd_removal_job`], for the status read. The real job check and the
+/// signed-bundle bridge still run.
+#[cfg(target_os = "macos")]
+pub(super) fn launchd_login_status(
+    bundle: &Path,
+    channel: &str,
+) -> Option<Result<airk_installer::service_manager::MacLoginState>> {
+    Some(launchd_reply(bundle, channel)?.and_then(|(present, text)| {
+        airk_installer::service_manager::macos_i4_login_status_with(bundle, channel, present, &text)
+    }))
+}
+
+/// The launchd reply that the fixture names, or `None` without a fixture.
+#[cfg(target_os = "macos")]
+fn launchd_reply(bundle: &Path, channel: &str) -> Option<Result<(bool, String)>> {
     let fixture = pointer()?.with_file_name("fixture-launchd-removal");
     let state = match fs::read_to_string(fixture) {
         Ok(state) => state,
         Err(error) => return Some(Err(error.into())),
     };
     let label = format!("io.iokaio.airk.service.{channel}");
-    let (present, text) = match state.as_str() {
+    Some(Ok(match state.as_str() {
         "absent" => (
             false,
             format!("Could not find service \"{label}\" in domain for user gui: 501"),
@@ -611,10 +631,7 @@ pub(super) fn launchd_removal_job(
             ),
         ),
         _ => return Some(Err(anyhow::anyhow!("unexpected fixture launchd state"))),
-    };
-    Some(airk_installer::service_manager::classify_macos_removal_job(
-        bundle, channel, present, &text,
-    ))
+    }))
 }
 
 #[cfg(target_os = "macos")]
