@@ -1134,26 +1134,64 @@ fn an_allowed_folder_keeps_its_read_reason_during_real_saves() -> Result<()> {
     service.shutdown_reviewed()
 }
 
-/// What the service can still say about a refused first search, in closed codes
-/// only. It sends one bounded request, repeats nothing and never fails, so the
-/// refusal stays the result of the test. The job may have moved on since then.
+/// What the service can still say about a refused first group search by the
+/// owner or an agent, in closed words and codes only. It sends one bounded
+/// request, repeats nothing and never fails, so the refusal stays the result of
+/// the test. The job may have moved on since then, and a missing log record does
+/// not show that nothing happened.
 fn refused_search_evidence(
     service: &common::Service,
     since_unix_ms: u128,
     preview: &Value,
 ) -> String {
-    use airk_core::service::{ControlMethod, ControlResponse, JobOutcome};
-
-    let setup: Vec<String> = match airk_host::service_logs::recent(&service.control, 32) {
-        Ok(page) => page
-            .records
-            .into_iter()
-            .filter(|record| u128::from(record.observed_unix_ms) >= since_unix_ms)
-            .filter_map(|record| record.code)
-            .filter(|code| code.starts_with("scoped_connect_"))
-            .collect(),
-        Err(_) => vec!["log_unavailable".into()],
+    use airk_core::{
+        service::{ControlMethod, ControlResponse, JobOutcome},
+        service_logs::LogKind,
     };
+
+    // The rule for a log record's code, which allows the numbers of system
+    // errors. It would also allow an ID, so a long hexadecimal part is not shown.
+    fn log_code(code: Option<&str>) -> &str {
+        let allowed = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
+        let id = |part: &str| part.len() >= 16 && part.bytes().all(|b| b.is_ascii_hexdigit());
+        match code {
+            None => "no_code",
+            Some(code)
+                if (1..=128).contains(&code.len())
+                    && code.bytes().all(allowed)
+                    && !code.split('_').any(id) =>
+            {
+                code
+            }
+            Some(_) => "other_code",
+        }
+    }
+
+    // The page is never proof that a record is absent. Its newest line may be
+    // unfinished, and the service may not have written a record or a drop yet.
+    let (log, log_state) = match airk_host::service_logs::recent(&service.control, 32) {
+        Ok(mut page) => {
+            page.records
+                .retain(|record| u128::from(record.observed_unix_ms) >= since_unix_ms);
+            let dropped = page
+                .records
+                .iter()
+                .filter(|record| record.kind == LogKind::RecordsDropped)
+                .fold(0_u64, |sum, record| sum.saturating_add(record.count));
+            let state = format!(
+                "may miss records (truncated {}, malformed {}, reported dropped {dropped})",
+                page.tail_truncated, page.malformed_records
+            );
+            (page.records, state)
+        }
+        Err(_) => (Vec::new(), "log_unavailable".into()),
+    };
+    let setup: Vec<&str> = log
+        .iter()
+        .filter_map(|record| record.code.as_deref())
+        .filter(|code| code.starts_with("scoped_connect_"))
+        .map(|code| log_code(Some(code)))
+        .collect();
     let ask = || -> Result<ControlResponse> {
         // The preview has already named the folder that changes.
         let index_id = serde_json::from_value(preview["preview"]["operation"]["id"].clone())?;
@@ -1170,12 +1208,14 @@ fn refused_search_evidence(
     };
     let closed =
         |code: &str| code.len() <= 64 && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    let mut changing = None;
     let policy = match ask() {
         Ok(ControlResponse::CatalogPolicyStatus {
             snapshot: Some(snapshot),
             job: Some(job),
             ..
         }) => {
+            changing = Some(snapshot.policy.owner_binding);
             let outcome = match &job.outcome {
                 None => "none",
                 Some(JobOutcome::Succeeded { .. }) => "succeeded",
@@ -1190,7 +1230,30 @@ fn refused_search_evidence(
         Ok(_) => "status refused".into(),
         Err(_) => "no answer".into(),
     };
-    format!("setup codes {setup:?}; policy: {policy}")
+    let workers: Vec<String> = log
+        .iter()
+        .filter(|record| {
+            matches!(
+                record.kind,
+                LogKind::WorkerFailed
+                    | LogKind::WorkerStopped
+                    | LogKind::JobFailed
+                    | LogKind::MetadataUnavailable
+            )
+        })
+        .map(|record| {
+            let folder = match (record.project, changing) {
+                (None, _) => "no",
+                (Some(_), None) => "unknown",
+                (Some(project), Some(changing)) if project == changing => "changing",
+                (Some(_), Some(_)) => "other",
+            };
+            let code = log_code(record.code.as_deref());
+            let after = u128::from(record.observed_unix_ms) - since_unix_ms;
+            format!("{:?} {code}, {folder} folder, {after} ms", record.kind)
+        })
+        .collect();
+    format!("setup codes {setup:?}; policy: {policy}; log {log_state}; worker events {workers:?}")
 }
 
 #[test]
@@ -1260,6 +1323,8 @@ fn a_policy_being_applied_is_a_named_owner_gap_and_a_plain_agent_gap() -> Result
         .cli()
         .args(["index", "status", "--in", group])
         .output()?;
+    let answered = locked.elapsed();
+    eprintln!("owner group status: answered {answered:?} after the lock");
     assert!(status.status.success(), "{status:?}");
     let text = String::from_utf8(status.stdout)?;
     assert!(
@@ -1270,6 +1335,8 @@ fn a_policy_being_applied_is_a_named_owner_gap_and_a_plain_agent_gap() -> Result
         .cli()
         .args(["folder", "tree", "--in", group])
         .output()?;
+    let answered = locked.elapsed();
+    eprintln!("owner group tree: answered {answered:?} after the lock");
     assert!(tree.status.success(), "{tree:?}");
     let text = String::from_utf8(tree.stdout)?;
     assert!(
@@ -1293,7 +1360,17 @@ fn a_policy_being_applied_is_a_named_owner_gap_and_a_plain_agent_gap() -> Result
             _ => anyhow::bail!("agent did not receive a tool result"),
         }
     };
-    let result = agent_search(group)?;
+    // The start is printed first, so it survives a request that never answers.
+    let started = locked.elapsed();
+    eprintln!("first agent group search: started {started:?} after the lock");
+    let result = agent_search(group);
+    let finished = locked.elapsed();
+    eprintln!("first agent group search: finished {finished:?} after the lock");
+    if !matches!(&result, Ok(reply) if reply["isError"] == false) {
+        let evidence = refused_search_evidence(&service, locked_unix_ms, &preview);
+        eprintln!("first agent group search refused: {evidence}");
+    }
+    let result = result?;
     assert_eq!(result["isError"], false, "{result}");
     let answer = &result["structuredContent"];
     assert_eq!(
