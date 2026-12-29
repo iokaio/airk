@@ -35,6 +35,7 @@ AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes co
 | [testing/](testing/guide.md) | Volunteer testing in VS Code or with the service alone |
 | [product/](product/) | `setup/`: installation, agent setup, the extension and Admin. `interfaces/`: the [MCP tools](product/interfaces/mcp.md), the local HTTP API and read behavior. `indexing/`: formats, storage and indexing policy. `usage/`: usage counts |
 | [architecture/](architecture/airk-architecture.md) | The architecture guide with the component contract map, the process model and `service/` component pages |
+| [tcp/](tcp/README.md) | How AIRK checks who owns a local connection, with before and after diagrams and links to the code |
 | [development/](development/) | Builds, CI, signing, versioning, the release workflow and `testing/` |
 | [releases/](releases/README.md) | One record per version, and the [known issues](releases/known-issues.md) |
 | [cli.md](cli.md), [cli-reference.md](cli-reference.md), [headless-cli.md](headless-cli.md) | The command-line guide, the reference generated from the parser, and running AIRK without VS Code |
