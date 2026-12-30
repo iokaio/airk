@@ -22,8 +22,11 @@ This folder holds proposals and follow-up lists. None of them is a commitment, a
 | [todo.md](todo.md) | Follow-ups from the 1.9.0 publication of 13 December 2026: the Marketplace check window, Linux and macOS asset verification, the Windows uninstall fix and the owner's open decisions. None had started when the list was written |
 | [ui-known-issues.md](ui-known-issues.md) | Test failures that shipped as known risks in 1.9, with dated Windows results, and the proposed fix for the [Linux memory issue](../releases/known-issues.md#linux-can-report-waiting-for-memory-when-memory-is-free). Its storage quota item was closed in 1.10 |
 | [cleanup.md](cleanup.md) | Cleanup proposed after 1.9, starting with the unreachable Management bridge pages |
+| [bugplan.md](bugplan.md) | Assessment of feedback issues 33 to 52, filed on 30 December 2026 against 1.10.4: 12 defects and 8 suggestions, each checked against the source, with a proposed order. None has started |
 
 ## Proposed, not started
+
+**[Suggest an `.airkignore` rule for wildcard folder exclusions (#32)](https://github.com/iokaio/airk-feedback/issues/32).** When someone enters a folder pattern while adding a folder or editing exclusions in Admin, show the matching rule and file location beside the field. For example, if the indexed folder is `D:\code\myproj` and the entry is `D:\code\myproj\wt-*`, show “Add `/wt-*/` to `D:\code\myproj\.airkignore` to exclude folders here whose names start with `wt-`.” Keep the entry visible. Do not save it as a literal path or edit the ignore file.
 
 | File | Contents |
 | --- | --- |
