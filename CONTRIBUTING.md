@@ -33,17 +33,13 @@ For the native Mac workflow and architecture-specific release steps, see [the ma
 
 The [starter job probe](scripts/dev/starter-job/README.md) reads the job limits of the current Windows shell. It can diagnose whether the host lets AIRK leave its job at startup.
 
-For the same-user campaign execution rule, dot-source
-`scripts/dev/assert-human-execution.ps1` in the verified human shell. Call
-`Assert-AirkHumanExecution -ExpectedSid <human-SID>` to verify the effective
-user, default owner and current-session Explorer owner. Before each write, call
-`Assert-AirkOutputParent -Path <absolute-output> -Root <approved-root> -ExpectedSid <human-SID>`;
-then audit each output with `Assert-AirkCreatedOutput` using the same arguments
-before consuming it. Create and audit missing parents one level at a time.
-Include child-process outputs and caches. The helper is read-only and refuses
-foreign owners, ambiguous paths and unsupported access policies; it does not
-repair permissions, confine processes atomically or enumerate outputs for you.
-Run its focused controls with `pwsh -NoProfile -File scripts/tests/test-human-execution.ps1`.
+`scripts/dev/assert-human-execution.ps1` is a read-only helper that some test,
+rendering and release scripts dot-source to check the account they run as and
+the folders they write to. Running it before ordinary edits is not required.
+It refuses foreign owners, ambiguous paths and folders that lack a direct
+full-control grant for the user; it does not repair permissions, confine
+processes atomically or enumerate outputs for you. Run its focused controls
+with `pwsh -NoProfile -File scripts/tests/test-human-execution.ps1`.
 
 Assign one Cargo owner per host and target directory. Windows and Mac Neo may
 build concurrently with separate targets; never share a target between concurrent
