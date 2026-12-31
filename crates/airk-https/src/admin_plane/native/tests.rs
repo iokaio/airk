@@ -514,6 +514,71 @@ async fn native_admin_expiry_during_dispatch_suppresses_completed_result() {
     );
 }
 
+/// A window that was idle for the whole limit asks on a session that has
+/// ended. Nothing of the call runs, the refusal has no session to be delivered
+/// to, and the plane says that the session ended, so the service answers with
+/// that and does not only close the connection (feedback issue 33).
+#[tokio::test]
+async fn native_admin_call_after_the_idle_limit_runs_nothing_and_its_session_has_ended() {
+    let clock = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let clock_source = clock.clone();
+    let plane = AdminPlane::with_sources(
+        Arc::new(|_| Box::pin(async { anyhow::bail!("unexpected default dispatch") })),
+        Incarnation::from_bytes([0x41; 16]),
+        Arc::new(move || clock_source.load(Ordering::SeqCst)),
+        Arc::new(|| Some([0x23; 32])),
+    );
+    let session = open(&plane);
+    let ran = Arc::new(AtomicUsize::new(0));
+    let call = |request: u8| {
+        plane.native_call(
+            session.clone(),
+            id(request),
+            "service.health".into(),
+            body("\"health\""),
+            deadline(),
+            observed(ran.clone()),
+            Arc::new(|| true),
+        )
+    };
+
+    // A call just inside the limit is served, delivered, and renews the time.
+    clock.store(SESSION_IDLE_MS - 1, Ordering::SeqCst);
+    let served = call(31).await;
+    assert!(
+        matches!(&served, ControlResponse::AdminNativeChunk { chunk } if chunk.http_status == 200),
+        "{}",
+        serde_json::to_string(&served).unwrap()
+    );
+    assert!(plane.native_delivery(&session, id(31)).is_ok());
+    assert!(!plane.native_ended(&session));
+    assert_eq!(ran.load(Ordering::SeqCst), 1);
+
+    // One millisecond before the renewed limit the session still lives.
+    clock.store(2 * SESSION_IDLE_MS - 2, Ordering::SeqCst);
+    assert!(!plane.native_ended(&session));
+
+    // At the limit it has ended. The call is refused before it runs.
+    clock.store(2 * SESSION_IDLE_MS - 1, Ordering::SeqCst);
+    let refused = call(32).await;
+    assert!(
+        matches!(&refused, ControlResponse::AdminNativeChunk { chunk } if chunk.http_status == 401),
+        "{}",
+        serde_json::to_string(&refused).unwrap()
+    );
+    assert_eq!(ran.load(Ordering::SeqCst), 1);
+    assert!(plane.native_delivery(&session, id(32)).is_err());
+    assert!(plane.native_ended(&session));
+    // The next session of the same client lives, until it is closed.
+    let next = open(&plane);
+    assert!(!plane.native_ended(&next));
+    assert!(matches!(
+        plane.native_close(next.clone()),
+        ControlResponse::AdminNativeClosed {}
+    ));
+    assert!(plane.native_ended(&next));
+}
+
 #[test]
 fn native_admin_chunk_rechecks_expiry_after_session_admission() {
     let plane = plane();

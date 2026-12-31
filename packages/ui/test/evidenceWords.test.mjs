@@ -221,7 +221,7 @@ test('every coverage gap of Rust has its own sentence, with the names that the r
   assert.equal(gap({ reason: 'skipped_links', index_id: SPECS, links: 4, directories: 2 }), 'AIRK does not follow links. 4 links in Specs were skipped, 2 of them to folders.');
   assert.equal(gap({ reason: 'skipped_links', index_id: SPECS, links: 3 }), 'AIRK does not follow links. 3 links in Specs were skipped.');
   assert.equal(gap({ reason: 'skipped_links', index_id: SPECS }), 'AIRK does not follow links. Some links in Specs were skipped.');
-  assert.equal(gap({ reason: 'renamed_import', index_id: SPECS }), 'A file in Specs imports this name, or may import it, under another name. AIRK does not follow uses under that name.');
+  assert.equal(gap({ reason: 'renamed_import', index_id: SPECS }), 'A file in Specs imports this name, or may import it, under another name or with a require call. AIRK does not follow those uses.');
   assert.equal(words.CHECKS.file_in_use, 'File in use; indexed content may be out of date');
   assert.equal(words.checkText('file_in_use'), 'File in use; indexed content may be out of date');
   assert.equal(words.checkText('unreadable', 'file_in_use'), 'File in use; indexed content may be out of date');
@@ -384,15 +384,15 @@ test('missing evidence says why it is missing, and a relationship names its othe
   // Missing test and requirement advice never assumes a nonexistent test or requirement exists.
   assert.equal(missing('no_supporting_evidence', 'test', 'test_assertion'), 'No test was found. Consider adding a test before you change this code.');
   assert.equal(missing('no_supporting_evidence', 'requirement', 'requirement_review'), 'No requirement was found. Find the document that governs this code, or confirm there is none.');
-  assert.equal(missing('no_supporting_evidence', 'renamed_import', 'read_source'), 'A file imports this name, or may import it, under another name. AIRK does not follow uses under that name. Read the source.');
+  assert.equal(missing('no_supporting_evidence', 'renamed_import', 'read_source'), 'A file imports this name, or may import it, under another name or with a require call. AIRK does not follow those uses. Read the source.');
   assert.equal(
     words.missingText({ gap: 'no_supporting_evidence', evidence: 'renamed_import', check: 'read_source', renamed_import: { at: at('use1.py'), line: 1 } }),
-    'A file imports this name, or may import it, under another name. AIRK does not follow uses under that name. See use1.py, line 1.',
+    'A file imports this name, or may import it, under another name or with a require call. AIRK does not follow those uses. See use1.py, line 1.',
   );
   // C1: multi-folder status includes the folder name before the path.
   assert.equal(
     words.missingText({ gap: 'no_supporting_evidence', evidence: 'renamed_import', check: 'read_source', renamed_import: { at: at('use1.py', ROOT, SPECS), line: 1 } }, status()),
-    'A file imports this name, or may import it, under another name. AIRK does not follow uses under that name. See Specs:use1.py, line 1.',
+    'A file imports this name, or may import it, under another name or with a require call. AIRK does not follow those uses. See Specs:use1.py, line 1.',
   );
   // Line past the end of an admitted file reports its indexed line limit.
   assert.equal(words.missingText({ gap: 'no_supporting_evidence', evidence: 'line_out_of_range', check: 'choose_valid_line', line_limit: { path: 'fees.rs', total_lines: 4 } }),

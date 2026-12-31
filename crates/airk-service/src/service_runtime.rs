@@ -704,15 +704,30 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
             }
         }
     };
+    let mut response = response;
     if let ControlResponse::AdminNativeChunk { .. } = &response
         && let Some((session, id)) = admin_delivery
     {
-        let context = state.admin.native_delivery(&session, id)?;
-        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-        let _ =
-            evidence_read::delivery_gate::hold(evidence_read::delivery_gate::Step::Chunk, &context)
+        match state.admin.native_delivery(&session, id) {
+            Ok(context) => {
+                #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+                let _ = evidence_read::delivery_gate::hold(
+                    evidence_read::delivery_gate::Step::Chunk,
+                    &context,
+                )
                 .await;
-        delivery_context = Some(context);
+                delivery_context = Some(context);
+            }
+            // The session of this reply ended, so the reply stays here and the
+            // caller is told why. A connection that only closes looks like a
+            // lost answer, and the caller would keep the ended session.
+            Err(_) if state.admin.native_ended(&session) => {
+                response = ControlResponse::Failure {
+                    code: "admin_session_invalid".into(),
+                };
+            }
+            Err(error) => return Err(error),
+        }
     }
     if let ControlResponse::Failure { code, .. }
     | ControlResponse::CatalogOutcomeUnknown { code, .. }

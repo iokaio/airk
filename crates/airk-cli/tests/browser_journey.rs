@@ -214,6 +214,72 @@ fn the_editor_agent_setup_runs_the_reviewed_owner_commands() -> Result<()> {
     result
 }
 
+/// The pages of a window whose Admin session the service ended, as it does
+/// after 30 minutes without an Admin call. The real session process and the
+/// compiled VS Code host answer them. With `AIRK_LIVE_ADMIN_IDLE_MS` the
+/// window instead stays idle for that long and the session ends by itself.
+#[test]
+#[ignore = "needs the private I4 client and compiled VS Code host"]
+fn the_editor_opens_another_admin_session_after_the_service_ended_one() -> Result<()> {
+    let client = journey_client()?;
+    let parent = std::env::temp_dir().canonicalize()?;
+    let install = I4Fixture::prepare(&parent, &client)?;
+    drop(airk_host::catalog_test_fixture::authority_one(
+        &install.control,
+        Incarnation::from_bytes([0x56; 16]),
+    )?);
+    let service = install.start()?;
+    let result = (|| -> Result<()> {
+        wait_for_pages(&service)?;
+        let install = service.installation();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut child = Command::new("node")
+            .creation_flags(NO_WINDOW)
+            .current_dir(&root)
+            .arg("packages/vscode/src/test/adminSession.live.mjs")
+            .arg(&install.root)
+            .arg(&install.airkctl)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let mut input = child.stdin.take().context("editor journey input")?;
+        let output = BufReader::new(child.stdout.take().context("editor journey output")?);
+        let mut recovered = false;
+        for line in output.lines() {
+            let line = line?;
+            if line == "end the session" {
+                // The service keeps this many sessions. One more takes the place of
+                // the oldest one, which is the window's.
+                for _ in 0..airk_endpoint::admin_contract::MAX_SESSIONS {
+                    let deadline_ns = airk_process::monotonic::now_ns()?
+                        .checked_add(30_000_000_000)
+                        .context("Admin deadline")?;
+                    ensure!(
+                        matches!(
+                            service.request(ControlMethod::AdminNativeOpen { deadline_ns })?,
+                            ControlResponse::AdminNativeOpened { .. }
+                        ),
+                        "the private service opened no further Admin session"
+                    );
+                }
+                writeln!(input, "ended")?;
+            } else {
+                recovered =
+                    serde_json::from_str::<Value>(&line)? == json!({"ok": true, "launches": 2});
+            }
+        }
+        drop(input);
+        let status = child.wait()?;
+        ensure!(
+            status.success() && recovered,
+            "VS Code Admin session journey ended with {status}"
+        );
+        Ok(())
+    })();
+    service.shutdown()?;
+    result
+}
+
 /// The service answers its control pipe before its loopback listener is up.
 fn wait_for_pages(service: &I4Service) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(30);

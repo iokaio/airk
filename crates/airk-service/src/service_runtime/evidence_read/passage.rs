@@ -95,19 +95,32 @@ pub(super) async fn read_with(
     // member is chosen.
     let own = evaluated.of(read.index.id);
     call.require_places(resolved, evaluated)?;
-    if reader.agent && cited.is_some() && !confirms_reference(&answer) {
+    let reopened = match cited {
+        Some(_) if reader.agent => reopens(&answer),
+        _ => Reopened::Confirmed,
+    };
+    if reopened == Reopened::Unconfirmed {
         return Err(stop(EvidenceRefused::ScopedReadUnavailable));
     }
     if let Some(changed) = call.superseded(resolved.scope, &own, None)? {
         return Err(changed);
     }
+    if reopened == Reopened::Changed {
+        return Err(stop(EvidenceRefused::ReferenceChanged));
+    }
     let page = match answer {
         Some(EvidenceMemberReply::Page(page)) => *page,
-        Some(EvidenceMemberReply::Refused { code, .. }) => {
-            return Err(reader.refuse(match code {
+        Some(EvidenceMemberReply::Refused {
+            code, total_lines, ..
+        }) => {
+            let mut refusal = reader.refuse(match code {
                 EvidenceRefused::LocationNotFound => absent,
                 code => code,
-            }));
+            });
+            if let (EvidenceRefused::InvalidArguments, Some(total)) = (code, total_lines) {
+                refusal.message = past_last_line(total);
+            }
+            return Err(refusal);
         }
         Some(EvidenceMemberReply::DocumentRefused { code, known, .. }) => {
             return Err(reader.document(code, known));
@@ -188,24 +201,65 @@ fn follows(
     Ok((more.then_some(end), !more && !whole))
 }
 
+/// What a worker's answer says about an agent's reference.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reopened {
+    /// The original, proved passage.
+    Confirmed,
+    /// A file that the agent may read, with other content than the cited one.
+    Changed,
+    Unconfirmed,
+}
+
 /// For an agent a reference reopens only the original, proved passage.
 /// A withheld, removed, or unknown citation gives the same refusal.
-fn confirms_reference(answer: &Option<EvidenceMemberReply>) -> bool {
-    let Some(EvidenceMemberReply::Page(page)) = answer else {
-        return false;
+///
+/// A changed file is told apart from those. The worker compares the content
+/// only after the agent's access to the path and after it found the file in
+/// the index, and a page comes only from a file that the agent may read. So
+/// `Changed` says no more than a read of the same path does.
+fn reopens(answer: &Option<EvidenceMemberReply>) -> Reopened {
+    use airk_core::verification::SourceCheckState;
+    let page = match answer {
+        Some(EvidenceMemberReply::Page(page)) => page,
+        // The index holds other content at the cited place.
+        Some(EvidenceMemberReply::Refused {
+            code: EvidenceRefused::ReferenceChanged,
+            ..
+        }) => return Reopened::Changed,
+        _ => return Reopened::Unconfirmed,
     };
     let MemberOutput::Read(output) = &page.output else {
-        return false;
+        return Reopened::Unconfirmed;
     };
     match output.as_ref() {
-        ReadOutput::Code(code) => {
-            code.verification == airk_core::verification::SourceCheckState::Matched
+        ReadOutput::Code(code) => match code.verification {
+            SourceCheckState::Matched => Reopened::Confirmed,
+            // The file was edited and the index does not hold the edit yet.
+            SourceCheckState::Mismatch => Reopened::Changed,
+            _ => Reopened::Unconfirmed,
+        },
+        ReadOutput::Document(document)
+            if matches!(
+                document.outcome,
+                airk_core::agent_assist::document::DocumentOutcome::Found
+            ) =>
+        {
+            Reopened::Confirmed
         }
-        ReadOutput::Document(document) => matches!(
-            document.outcome,
-            airk_core::agent_assist::document::DocumentOutcome::Found
+        ReadOutput::Document(_) | ReadOutput::Outline(_) => Reopened::Unconfirmed,
+    }
+}
+
+/// The refusal of a read whose first line lies after the last line of the
+/// indexed file. Every reader of the file gets the same sentence.
+pub(super) fn past_last_line(total_lines: u64) -> String {
+    match total_lines {
+        0 => "The indexed copy of this file has no lines.".into(),
+        1 => "The indexed copy of this file has only 1 line. Choose line 1.".into(),
+        total => format!(
+            "The indexed copy of this file has only {total} lines. Choose lines from 1 to {total}."
         ),
-        ReadOutput::Outline(_) => false,
     }
 }
 

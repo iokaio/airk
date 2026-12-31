@@ -2,6 +2,8 @@
 
 On 30 December 2026 one tester (hectorg2211) filed 20 issues against AIRK 1.10.4 in the [feedback repository](https://github.com/iokaio/airk-feedback/issues): 12 defects and 8 suggestions. This page assesses each one against the source at `fff7855b7`, the 1.10.4 release commit, and proposes an order for the work. It is a proposal. The owner approves each item before work starts, and none has started.
 
+**Update, 30 December 2026.** The owner chose five of these reports for AIRK 1.10.5. It fixes 33, 35, 45 and 47 and makes the mitigation for 34: Map change now says when it cannot follow a `require()`. The [1.10.5 plan](../campaigns/1.10.5/plan.md) records the causes that were found, which differ in part from the assessments below. Report 49 and the others are open.
+
 The assessments come from reading the source. Nothing was reproduced, and the attached screenshots were not opened. All reports come from one Windows 11 laptop with 7.4 GB of memory and VS Code 1.151.1. Unless an entry says otherwise, the tester saw the behavior on both 1.10.3 and 1.10.4. Issue numbers on this page refer to the feedback repository.
 
 ## Proposed order

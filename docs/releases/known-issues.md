@@ -1,8 +1,8 @@
 # Known issues
 
-This page covers [AIRK 1.10.4](release-1.10.4.md) and earlier versions. See the [release records](README.md) for publication dates. An entry applies on every platform unless it names a platform. Each entry states which versions it covers when its scope is known. "No change planned yet" means that no work on the issue is scheduled. To report a new problem, run `airk help report-a-problem` or [open an issue](https://github.com/iokaio/airk-feedback/issues/new). Report a security problem as [SECURITY.md](../../SECURITY.md) describes, not in a public issue.
+This page covers [AIRK 1.10.5](release-1.10.5.md) and earlier versions. See the [release records](README.md) for publication dates. An entry applies on every platform unless it names a platform. Each entry states which versions it covers when its scope is known. "No change planned yet" means that no work on the issue is scheduled. To report a new problem, run `airk help report-a-problem` or [open an issue](https://github.com/iokaio/airk-feedback/issues/new). Report a security problem as [SECURITY.md](../../SECURITY.md) describes, not in a public issue.
 
-For maintainers: this page owns the list of open issues, and other pages link to it. Update it in the same pull request as each release note. Check the [1.10.4 plan](../campaigns/1.10.4/plan.md) and the earlier [1.10 delivery record](../campaigns/trim/ledger.md) for context. The notes for [1.10.0](release-1.10.0.md#known-issues), [1.10.1](release-1.10.1.md#known-issues), [1.10.2](release-1.10.2.md#known-issues) and [1.10.3](release-1.10.3.md#known-issues) keep the lists as published.
+For maintainers: this page owns the list of open issues, and other pages link to it. Update it in the same pull request as each release note. Check the [1.10.5 plan](../campaigns/1.10.5/plan.md), the [1.10.4 plan](../campaigns/1.10.4/plan.md) and the earlier [1.10 delivery record](../campaigns/trim/ledger.md) for context. The notes for [1.10.0](release-1.10.0.md#known-issues), [1.10.1](release-1.10.1.md#known-issues), [1.10.2](release-1.10.2.md#known-issues) and [1.10.3](release-1.10.3.md#known-issues) keep the lists as published.
 
 ## Install, upgrade and repair
 
@@ -316,9 +316,11 @@ After a failed automatic refresh, the command can show only `unknown` or `change
 
 **Affects:** Windows. After adding about 3,000 files to a watched folder of about 2,000 files, forcing `airksvc` to stop and starting it again, `airk index status` and `airk search` returned a busy error (`selection_busy`) for a few minutes before AIRK recovered and search found the new files.
 
+A tester also saw it after an ordinary `airk service stop` and `airk service start`, with two folders of 3 and 17 files and VS Code open. Search worked for 20 to 40 seconds and then answered `selection_busy` for between 90 seconds and more than 11 minutes ([report 49](https://github.com/iokaio/airk-feedback/issues/49)).
+
 **Workaround.** Wait a few minutes and run the command again.
 
-**Status.** Open. The cause of the prolonged busy period is unknown; `airk index status` now prints plain guidance while busy.
+**Status.** Open in 1.10.5. The cause of the prolonged busy period is unknown; `airk index status` now prints plain guidance while busy.
 
 ### Folder reads can be refused for a few seconds while AIRK saves a folder change
 
@@ -335,6 +337,23 @@ After a failed automatic refresh, the command can show only `unknown` or `change
 **Workaround.** Ask the agent to read again. In 1.10.4, the same session continues to work.
 
 **Status.** Open.
+
+### Map change does not list callers that use `require()`
+
+**Affects:** JavaScript and TypeScript files that load a module with `require()`, in every version. AIRK does not follow the names that a script takes from `require()`, so Map change does not list the callers in such a file. In 1.10.4 and earlier the map also said that its coverage was complete ([report 34](https://github.com/iokaio/airk-feedback/issues/34)).
+
+Since 1.10.5 the map says that its coverage is partial, gives its total as "at least", and names the first file and line that load the target's file with `require()`. The note needs a file that writes the target's name and calls `require("./file")` with a relative path that fits exactly one indexed file. The map gives no such note, and can still say that its coverage is complete, in these cases:
+
+- The module name is computed while the script runs, or it is a path alias or the name of a package.
+- The relative path fits more than one indexed file, for example `money.js` beside `money.ts`.
+- The file declares a `require` of its own, for example with `createRequire`.
+- The file uses TypeScript's `import x = require("./file")`.
+- The file takes the function under another name and never writes the target's name.
+- The file reaches the target only through another file that requires it.
+
+**Workaround.** Read the file that the note names. To list every file that writes the name, search for it, for example `airk search formatPrice --match exact --in Shop`.
+
+**Status.** Open. Following these names is not scheduled.
 
 ### Map change can take seconds on a larger project
 

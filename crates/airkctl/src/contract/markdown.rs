@@ -273,7 +273,7 @@ pub fn gap_text_with_names(
             ),
         },
         CoverageGap::RenamedImport { index_id } => format!(
-            "a file in {} imports this name, or may import it, under another name; AIRK does not follow uses under that name",
+            "a file in {} imports this name, or may import it, under another name or with a require call; AIRK does not follow those uses",
             member(*index_id)
         ),
         CoverageGap::TimeBudget {} => "time limit reached".into(),

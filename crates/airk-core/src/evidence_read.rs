@@ -1322,9 +1322,15 @@ pub enum EvidenceMemberReply {
     /// `evaluated` is the publication the refusal was decided against. The
     /// service holds and checks it before it delivers the refusal, exactly as
     /// for a page.
+    ///
+    /// `total_lines` is the line count of the indexed file. The worker gives it
+    /// only when it refused a read because the first line asked for lies after
+    /// the last one, which it decides after the reader's access to the file.
     Refused {
         code: EvidenceRefused,
         evaluated: RevisionToken,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        total_lines: Option<u64>,
     },
     /// T10's typed document refusal, unchanged, with the same proof.
     ///

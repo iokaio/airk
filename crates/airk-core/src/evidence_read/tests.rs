@@ -396,9 +396,32 @@ fn member_replies_have_their_written_states() -> anyhow::Result<()> {
         refused,
         EvidenceMemberReply::Refused {
             code: EvidenceRefused::RepositoryUnresolved,
+            total_lines: None,
             ..
         }
     ));
+    // A refusal without a line count is written as before. Only a read that
+    // starts after the last line of the file carries one.
+    assert_eq!(
+        serde_json::to_value(&refused)?,
+        json!({"state": "refused", "code": "repository_unresolved", "evaluated": REVISION})
+    );
+    let counted = json!({
+        "state": "refused",
+        "code": "invalid_arguments",
+        "evaluated": REVISION,
+        "total_lines": 4,
+    });
+    let past: EvidenceMemberReply = decode(counted.clone())?;
+    assert!(matches!(
+        past,
+        EvidenceMemberReply::Refused {
+            code: EvidenceRefused::InvalidArguments,
+            total_lines: Some(4),
+            ..
+        }
+    ));
+    assert_eq!(serde_json::to_value(&past)?, counted);
     // A refusal without the publication it was decided against proves nothing.
     assert!(
         decode::<EvidenceMemberReply>(json!({"state": "refused", "code": "repository_unresolved"}))

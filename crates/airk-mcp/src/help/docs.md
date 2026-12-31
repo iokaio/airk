@@ -674,7 +674,7 @@ Moved and missing cover the files that the index lists with the cited content, a
 
 AIRK reads no file that the index does not hold. An agent learns only that the index does not hold such a place. You see unchecked when something lies there. When nothing does, and AIRK could check every file with this content, you see moved or missing.
 
-`airk read --ref` opens the passage. It is refused when the content changed.
+`airk read --ref` opens the passage. It is refused when the content changed. An agent that may read the file is told the same, and reads the file by its path or searches again.
 
 ## architecture
 action: See how a project fits together
@@ -723,7 +723,11 @@ The map starts with up to four different kinds of location: the place to edit, a
 
 Follow one kind only with `--focus callers`, `callees`, `tests`, `contracts`, `consumers` or `trace`. Add `--strict` when a script must fail on an incomplete map. `airk help map-rules` lists the rules that put a place in the map.
 
-AIRK runs no tests. A test in the map was found, not passed. A short map does not prove that a change is safe. If a requested line is past the end of the indexed copy, AIRK states the indexed line count, for example: "The indexed copy of fees.rs has only 4 lines. Choose a line from 1 to 4, or refresh the index if the file changed."
+AIRK runs no tests. A test in the map was found, not passed. A short map does not prove that a change is safe.
+
+A map that could not follow every use says so: its coverage is partial and its total is "at least". It names the first file that imports the target under another name, or that loads the target's file with a `require` call. AIRK does not follow the names that a script takes from `require`, so read that file.
+
+If a requested line is past the end of the indexed copy, AIRK states the indexed line count, for example: "The indexed copy of fees.rs has only 4 lines. Choose a line from 1 to 4, or refresh the index if the file changed."
 
 ## map-rules
 title: Why is a place in the map of a change?

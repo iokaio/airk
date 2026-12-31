@@ -524,8 +524,8 @@ fn the_same_folder_gets_a_second_index_only_in_storage_of_its_own() -> Result<()
     let kept = applied(&mut registry, first.clone())?;
     let revision = registry.catalog_state()?.context("no catalog")?.revision;
 
-    // The CLI has one data root for its default storage, Admin has one for
-    // each folder. Neither review accepts the pair that is in use.
+    // The CLI asks first for one data root as its default storage, Admin
+    // has one for each folder. Neither review accepts the pair that is in use.
     assert_eq!(
         drafted(&mut registry, 33, "trip!", "source", "data", "trip")?.unwrap_err(),
         "index_setup_already_registered"
@@ -582,6 +582,90 @@ fn the_same_folder_gets_a_second_index_only_in_storage_of_its_own() -> Result<()
     assert_eq!(second.request.registration.collection, "trip-2");
     let separate = drafted(&mut registry, 37, "Trip 3", "source", "data-3", "trip")?.unwrap();
     assert_ne!(applied(&mut registry, separate)?.index_id, kept.index_id);
+    Ok(())
+}
+
+/// Feedback issue 35. Management keeps each index in a folder of its own inside
+/// the installation's data folder. The data folder itself then holds other
+/// files, so it takes no index under any collection. A new folder inside it
+/// does, and so does the next one.
+#[test]
+fn a_data_folder_that_holds_storage_folders_takes_no_index_itself() -> Result<()> {
+    use crate::catalog_index_setup_control::{IndexSetupRefused, execute};
+    use airk_core::{
+        catalog_setup::IndexSetupSelection,
+        service::{ControlMethod, ControlResponse},
+    };
+
+    let (_temp, control, mut registry) = control_setup_fixture()?;
+    let base = control.parent().unwrap().to_path_buf();
+    fs::create_dir(base.join("other"))?;
+    // Setup creates the data folder empty.
+    let indexes = base.join("indexes");
+    fs::create_dir(&indexes)?;
+    let mut nonce = 60;
+    let mut drafted = |registry: &mut ServiceRegistry, name: &str, root: &str, data: &Path| {
+        nonce += 1;
+        let (namespace, epoch) = registry.request_epoch()?;
+        let selection = IndexSetupSelection {
+            key: RequestKey {
+                namespace,
+                epoch,
+                nonce: Incarnation::from_bytes([nonce; 16]),
+            },
+            expected_catalog_revision: registry.catalog_state()?.context("no catalog")?.revision,
+            name: name.into(),
+            primary_root: base.join(root).to_str().unwrap().into(),
+            data_root: data.to_str().unwrap().into(),
+            collection: name.to_lowercase(),
+            additional_roots: vec![],
+            setup_watch: false,
+            exclusions: vec![],
+            generated_files: None,
+        };
+        match execute(
+            registry,
+            &control,
+            &ControlMethod::CatalogIndexSetupDraft { selection },
+        ) {
+            Ok(Some(ControlResponse::CatalogIndexSetupDraft { draft, .. })) => Ok(Ok(draft)),
+            Err(error) => match error.downcast_ref::<IndexSetupRefused>() {
+                Some(IndexSetupRefused(code)) => Ok(Err(*code)),
+                None => Err(error),
+            },
+            _ => anyhow::bail!("expected a setup draft"),
+        }
+    };
+    let applied = |registry: &mut ServiceRegistry, draft| -> Result<()> {
+        match execute(
+            registry,
+            &control,
+            &ControlMethod::CatalogIndexSetupApply { draft },
+        )? {
+            Some(ControlResponse::CatalogIndexSetupApplied { .. }) => Ok(()),
+            _ => anyhow::bail!("the setup did not succeed"),
+        }
+    };
+
+    // The first folder, added the way Management adds it.
+    let first = drafted(&mut registry, "First", "source", &indexes.join("first"))?.unwrap();
+    assert_eq!(first.storage_action, SetupStorageAction::CreateMissingLeaf);
+    applied(&mut registry, first)?;
+
+    // No collection name makes the data folder itself usable.
+    for name in ["Second", "Second-2", "Second-8"] {
+        assert_eq!(
+            drafted(&mut registry, name, "other", &indexes)?.unwrap_err(),
+            "index_setup_storage_occupied",
+            "{name}"
+        );
+    }
+    // A folder of the collection's name inside it is free.
+    let second = drafted(&mut registry, "Second", "other", &indexes.join("second"))?.unwrap();
+    assert_eq!(second.storage_action, SetupStorageAction::CreateMissingLeaf);
+    applied(&mut registry, second)?;
+    let third = drafted(&mut registry, "Third", "source", &indexes.join("third"))?.unwrap();
+    assert_eq!(third.storage_action, SetupStorageAction::CreateMissingLeaf);
     Ok(())
 }
 

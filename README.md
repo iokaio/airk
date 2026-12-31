@@ -6,7 +6,7 @@ AIRK (Artifact Indexing and Retrieval Kernel) builds a searchable index of your 
 
 **What it does not do.** AIRK needs no account, cloud service or API key, and it has no embedding model to choose, download or change. It sends no source text, questions or usage data off your machine. A coding agent that you connect is a separate program, and it may send the passages it reads to its own model provider. Search is deterministic: it finds the words you type and does not interpret a question. AIRK reads the folders you approve and never changes them. It starts no agent programs and keeps no change history, so use Git for that. It does not index PDF files and does not run inside a Docker container.
 
-**Status.** This checkout contains AIRK 1.10.4 for Windows x64, macOS on Apple silicon and Intel, and Linux x64. Search expressions are a preview and their syntax may change. [1.10.4 release notes](docs/releases/release-1.10.4.md) · [Earlier releases](docs/releases/README.md) · [Latest published release](https://github.com/iokaio/airk/releases/latest) · [Known issues](docs/releases/known-issues.md)
+**Status.** This checkout contains AIRK 1.10.5 for Windows x64, macOS on Apple silicon and Intel, and Linux x64. Search expressions are a preview and their syntax may change. [1.10.5 release notes](docs/releases/release-1.10.5.md) · [Earlier releases](docs/releases/README.md) · [Latest published release](https://github.com/iokaio/airk/releases/latest) · [Known issues](docs/releases/known-issues.md)
 
 ## From a folder to a cited result
 
@@ -86,7 +86,7 @@ The six read-only tools are `project_overview`, `search`, `read_source`, `map_ch
 
 ## Evaluate AIRK
 
-- [For reviewers](docs/README.md#for-reviewers): the 1.10.4 changes, earlier test records, security boundaries and design decisions.
+- [For reviewers](docs/README.md#for-reviewers): the 1.10.5 changes, earlier test records, security boundaries and design decisions.
 - [Known issues](docs/releases/known-issues.md): every open issue with its workaround and status.
 - [Testing guide](docs/testing/guide.md): try 1.10 yourself in VS Code or with the service alone, and send feedback.
 

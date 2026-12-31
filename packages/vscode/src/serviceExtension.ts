@@ -160,9 +160,10 @@ export class AirkWindow implements vscode.Disposable, PageHost {
 
     private readonly adminContext = () => ({ epoch: EPOCH, ready: this.airkctl.state.kind === 'ready', trusted: vscode.workspace.isTrusted, nativeEnabled: nativeExecutionAllowed(),
         serviceInstance: readyServiceInstance(this.airkctl.state) });
+    /** A refusal of the current session ends it. The next check of the service opens another one. */
+    private readonly adminStatus = (status: number): void => { if (status === 401) { this.airkctl.noteReadInterruption(); } };
     async admin(request: unknown, from: ViewName): Promise<unknown> {
-        // A refusal of the current session ends it. The next check of the service opens another one.
-        const reply = await this.admins.request(request, this.adminContext, status => { if (status === 401) { this.airkctl.noteReadInterruption(); } });
+        const reply = await this.admins.request(request, this.adminContext, this.adminStatus);
         const operation = String((request as { operation?: unknown }).operation);
         if (CHANGES.has(operation)) { this.surfaces.post({ type: 'changed' }, from); }
         // A stop, a restart or a lost reply changes the service state sooner than the next check would see.
@@ -220,7 +221,7 @@ export class AirkWindow implements vscode.Disposable, PageHost {
             read: request => this.read('evidence', request, page),
             catalog: async request => {
                 try {
-                    const { current, reply } = await this.admins.request({ v: 1, type: 'admin.call', requestId: 'window', epoch: EPOCH, operation: 'catalog.page', payload: { body: { catalog_page: { request } } } }, this.adminContext) as AdminUiObservation;
+                    const { current, reply } = await this.admins.request({ v: 1, type: 'admin.call', requestId: 'window', epoch: EPOCH, operation: 'catalog.page', payload: { body: { catalog_page: { request } } } }, this.adminContext, this.adminStatus) as AdminUiObservation;
                     const envelope = current && 'body' in reply ? record(JSON.parse(reply.body)) : null;
                     return envelope?.ok === true ? record(record(envelope.result)?.page) : null;
                 } catch (error) { this.log(`AIRK folder list: ${errorOf(error).message}`); return null; }

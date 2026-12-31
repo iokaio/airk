@@ -56,6 +56,23 @@ mod outline;
 mod oversized;
 mod search;
 
+/// Why a line read was refused as `invalid_arguments`: its first line lies
+/// after the last line of the indexed file.
+#[derive(Debug)]
+struct PastLastLine {
+    total_lines: usize,
+}
+
+impl std::fmt::Display for PastLastLine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the read starts after the last of {} indexed lines",
+            self.total_lines
+        )
+    }
+}
+
 /// A member's named gaps use at most this part of its payload, so its results
 /// always have room beside them.
 const NAMED_GAP_SHARE: u64 = 4;
@@ -114,6 +131,9 @@ impl Kernel {
                     return Ok(EvidenceMemberReply::Refused {
                         code: *code,
                         evaluated,
+                        total_lines: error
+                            .downcast_ref::<PastLastLine>()
+                            .map(|past| past.total_lines as u64),
                     });
                 }
                 match error
@@ -125,11 +145,13 @@ impl Kernel {
                         Ok(EvidenceMemberReply::Refused {
                             code: EvidenceRefused::LocationNotFound,
                             evaluated,
+                            total_lines: None,
                         })
                     }
                     Some(AgentToolErrorCode::InvalidInput) => Ok(EvidenceMemberReply::Refused {
                         code: EvidenceRefused::InvalidArguments,
                         evaluated,
+                        total_lines: None,
                     }),
                     Some(code) => Ok(EvidenceMemberReply::DocumentRefused {
                         code,
@@ -732,10 +754,11 @@ impl Kernel {
             cited_end.is_none_or(|end| end <= total_lines.max(1)),
             EvidenceRefused::ReferenceNotFound
         );
-        ensure!(
-            asked.start <= total_lines.max(1),
-            EvidenceRefused::InvalidArguments
-        );
+        if asked.start > total_lines.max(1) {
+            // The reader may read this file, so the refusal can say how long it is.
+            return Err(anyhow::Error::new(EvidenceRefused::InvalidArguments)
+                .context(PastLastLine { total_lines }));
+        }
         let at = Location {
             index_id: member.index_id,
             source_root_id: root.source_root_id,

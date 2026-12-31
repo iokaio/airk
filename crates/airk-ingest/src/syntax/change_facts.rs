@@ -1316,6 +1316,45 @@ impl<'t> SourceFacts<'t> {
         }
     }
 
+    /// The modules that this script loads with `require("…")`: the line of
+    /// each call and the module as written, in file order.
+    ///
+    /// A call counts when `require` is the plain name of the function, the
+    /// file declares no `require` of its own, and the one argument is a string
+    /// without a placeholder. A name computed at run time names no module
+    /// here. Other languages give nothing.
+    pub fn requires(&self) -> Vec<(usize, String)> {
+        if self.lang != Lang::Script || !self.declared("require").is_empty() {
+            return Vec::new();
+        }
+        let mut found: Vec<(usize, String)> = self
+            .names
+            .get("require")
+            .into_iter()
+            .flatten()
+            .filter_map(|node| {
+                let call = node.parent().filter(|call| {
+                    call.kind() == "call_expression" && has_field(*call, "function", *node)
+                })?;
+                let arguments = call.child_by_field_name("arguments")?;
+                if call.has_error() || arguments.named_child_count() != 1 {
+                    return None;
+                }
+                let module = arguments.named_child(0)?;
+                let plain = match module.kind() {
+                    "string" => true,
+                    "template_string" => module
+                        .named_children(&mut module.walk())
+                        .all(|part| part.kind() != "template_substitution"),
+                    _ => false,
+                };
+                plain.then(|| (line_of(*node), self.literal(module)))
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
     /// The fields, constants and variables that declare `name`, in file order.
     pub fn declarations(&self, name: &str) -> Vec<Declaration> {
         let mut found: Vec<Declaration> = self

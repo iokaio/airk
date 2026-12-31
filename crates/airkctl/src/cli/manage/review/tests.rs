@@ -1120,19 +1120,47 @@ fn a_new_folder_is_reviewed_and_then_added() {
     );
 }
 
-/// A service that refuses some collections and drafts every other one.
+/// A service that refuses some storage places and drafts every other one.
+///
+/// A place is a collection in the installation's data folder, written as the
+/// collection alone, or a folder of the collection's name inside that data
+/// folder, written `own:` and the collection. `*` is every collection in the
+/// data folder itself: a data folder that already holds other files refuses
+/// them all.
 struct Storage {
     library: Library,
     refused: std::cell::Cell<&'static [(&'static str, &'static str)]>,
     asked: std::cell::RefCell<Vec<IndexSetupSelection>>,
 }
 
+/// The data folder of the installation in these tests.
+fn shared_storage() -> String {
+    absolute("airk-work")
+}
+
+/// The place that a draft asks for, as [`Storage`] writes it.
+fn place(selection: &IndexSetupSelection) -> String {
+    let shared = shared_storage();
+    if selection.data_root == shared {
+        return selection.collection.clone();
+    }
+    let own = std::path::Path::new(&shared).join(&selection.collection);
+    assert_eq!(
+        std::path::Path::new(&selection.data_root),
+        own,
+        "default storage is the data folder or a folder of the collection's name in it"
+    );
+    format!("own:{}", selection.collection)
+}
+
 impl Native for Storage {
     fn ask_until(&self, method: ControlMethod, until: Option<Instant>) -> Reply {
         if let ControlMethod::CatalogIndexSetupDraft { selection } = method {
             let draft = rebuilt(&selection, true);
-            let refused = (self.refused.get().iter())
-                .find(|(collection, _)| *collection == selection.collection);
+            let asked = place(&selection);
+            let refused = (self.refused.get().iter()).find(|(refused, _)| {
+                *refused == asked || (*refused == "*" && !asked.starts_with("own:"))
+            });
             self.asked.borrow_mut().push(selection);
             return Ok(match refused {
                 Some((_, code)) => ControlResponse::Failure {
@@ -1165,7 +1193,7 @@ impl Storage {
     }
 
     /// `airk folder add work --name "AIRK click test"`. With `--storage` the
-    /// collection is not automatic.
+    /// storage is not automatic.
     fn add(&self, step: Step, automatic_collection: bool) -> Outcome {
         setup(
             self,
@@ -1191,79 +1219,164 @@ impl Storage {
         )
     }
 
+    /// The places asked for since the last look, in order.
     fn asked(&self) -> Vec<String> {
         (self.asked.borrow_mut().drain(..))
-            .map(|selection| selection.collection)
+            .map(|selection| place(&selection))
             .collect()
     }
 }
 
 const RETAINED: &str = "The storage folder still holds the index of a removed folder. Delete that index with 'airk index purge', or choose another folder.";
+const OCCUPIED: &str =
+    "The storage folder already holds other files. Choose an empty or new folder.";
 
 #[test]
-fn default_storage_drafts_a_free_collection_and_apply_refuses_to_choose_again() {
-    for (code, explained) in [
-        (
-            "index_setup_storage_occupied",
-            "The storage folder already holds other files. Choose an empty or new folder.",
+fn a_taken_collection_gets_a_number_and_apply_refuses_to_choose_again() {
+    let taken: &'static [(&str, &str)] = &[("airk-click-test", "index_setup_already_registered")];
+    let service = Storage::refusing(taken);
+    let explicit = service.add(Step::Preview, false).err().unwrap();
+    assert_eq!(explicit.error.code, "index_setup_already_registered");
+    assert_eq!(
+        explicit.error.message,
+        "This storage folder already belongs to an indexed folder. Choose a different one."
+    );
+    assert_eq!(service.asked(), ["airk-click-test"]);
+
+    let shown = service.add(Step::Preview, true).unwrap();
+    assert!(
+        shown.text.contains(
+            "\n  Storage name: airk-click-test-2, because airk-click-test is already in use\n"
         ),
-        (
-            "index_setup_already_registered",
-            "This storage folder already belongs to an indexed folder. Choose a different one.",
+        "{}",
+        shown.text
+    );
+    let document = data(Ok(shown));
+    assert_eq!(
+        document["draft"]["request"]["registration"]["collection"],
+        "airk-click-test-2"
+    );
+    let attempts = service.asked.borrow_mut().drain(..).collect::<Vec<_>>();
+    assert_eq!(attempts.len(), 2);
+    assert_eq!(attempts[0].collection, "airk-click-test");
+    // The data folder stays: only the collection differs.
+    let mut expected = attempts[0].clone();
+    expected.collection = "airk-click-test-2".into();
+    assert_eq!(attempts[1], expected);
+    assert_eq!(service.library.count("catalog_index_setup_apply"), 0);
+
+    // If a formerly taken place has freed up, Apply cannot switch to it.
+    service.refused.set(&[]);
+    let id = document["request_id"].as_str().unwrap();
+    assert_eq!(
+        refusal_of(service.add(apply_step(id, None), true)).1,
+        "review_changed"
+    );
+    assert_eq!(service.library.count("catalog_index_setup_apply"), 0);
+
+    // The original reviewed choice still applies if it is still the first free one.
+    service.refused.set(taken);
+    assert!(service.add(apply_step(id, None), true).is_ok());
+    assert_eq!(service.library.count("catalog_index_setup_apply"), 1);
+    assert_eq!(
+        service.library.changes.borrow().last().unwrap()["catalog_index_setup_apply"]["draft"]["request"]
+            ["registration"]["collection"],
+        "airk-click-test-2"
+    );
+}
+
+/// Feedback issue 35. Management keeps each index in a folder of its own
+/// inside the data folder. The data folder itself then holds other files, and
+/// the service refuses it for every collection, so another collection name
+/// never helped.
+#[test]
+fn an_occupied_data_folder_gives_the_index_a_folder_of_its_own() {
+    let occupied: &'static [(&str, &str)] = &[("*", "index_setup_storage_occupied")];
+    let service = Storage::refusing(occupied);
+    let explicit = service.add(Step::Preview, false).err().unwrap();
+    assert_eq!(explicit.error.code, "index_setup_storage_occupied");
+    assert_eq!(explicit.error.message, OCCUPIED);
+    assert_eq!(service.asked(), ["airk-click-test"]);
+
+    let shown = service.add(Step::Preview, true).unwrap();
+    let own = std::path::Path::new(&shared_storage()).join("airk-click-test");
+    let own = own.to_str().unwrap();
+    assert!(
+        shown.text.contains(&format!("\n  Storage: {own}\n")),
+        "{}",
+        shown.text
+    );
+    // The collection keeps its name, so no line explains another one.
+    assert!(!shown.text.contains("Storage name:"), "{}", shown.text);
+    let document = data(Ok(shown));
+    let registration = &document["draft"]["request"]["registration"];
+    assert_eq!(registration["collection"], "airk-click-test");
+    assert_eq!(registration["data_root"], own);
+    let attempts = service.asked.borrow_mut().drain(..).collect::<Vec<_>>();
+    assert_eq!(attempts.len(), 2);
+    assert_eq!(attempts[0].data_root, shared_storage());
+    // Only the storage folder differs.
+    let mut expected = attempts[0].clone();
+    expected.data_root = own.into();
+    assert_eq!(attempts[1], expected);
+    assert_eq!(service.library.count("catalog_index_setup_apply"), 0);
+
+    // If the data folder has become free, Apply cannot switch to it.
+    service.refused.set(&[]);
+    let id = document["request_id"].as_str().unwrap();
+    assert_eq!(
+        refusal_of(service.add(apply_step(id, None), true)).1,
+        "review_changed"
+    );
+    assert_eq!(service.library.count("catalog_index_setup_apply"), 0);
+
+    // The reviewed folder is applied while it is still the first free place.
+    service.refused.set(occupied);
+    assert!(service.add(apply_step(id, None), true).is_ok());
+    assert_eq!(service.library.count("catalog_index_setup_apply"), 1);
+    assert_eq!(
+        service.library.changes.borrow().last().unwrap()["catalog_index_setup_apply"]["draft"]["request"]
+            ["registration"]["data_root"],
+        own
+    );
+}
+
+/// A folder of the same name can be in use inside an occupied data folder.
+/// The next ones carry the number in the folder and in the collection.
+#[test]
+fn a_taken_folder_of_its_own_gets_a_number() {
+    let service = Storage::refusing(&[
+        ("*", "index_setup_storage_occupied"),
+        ("own:airk-click-test", "index_setup_already_registered"),
+        ("own:airk-click-test-2", "index_setup_storage_occupied"),
+    ]);
+    let shown = service.add(Step::Preview, true).unwrap();
+    assert!(
+        shown.text.contains(
+            "\n  Storage name: airk-click-test-3, because airk-click-test is already in use\n"
         ),
-    ] {
-        let taken: &'static [(&str, &str)] = match code {
-            "index_setup_storage_occupied" => {
-                &[("airk-click-test", "index_setup_storage_occupied")]
-            }
-            _ => &[("airk-click-test", "index_setup_already_registered")],
-        };
-        let service = Storage::refusing(taken);
-        let explicit = service.add(Step::Preview, false).err().unwrap();
-        assert_eq!(explicit.error.code, code);
-        assert_eq!(explicit.error.message, explained);
-        assert_eq!(service.asked(), ["airk-click-test"]);
-
-        let shown = service.add(Step::Preview, true).unwrap();
-        assert!(
-            shown.text.contains(
-                "\n  Storage name: airk-click-test-2, because airk-click-test is already in use\n"
-            ),
-            "{}",
-            shown.text
-        );
-        let document = data(Ok(shown));
-        assert_eq!(
-            document["draft"]["request"]["registration"]["collection"],
-            "airk-click-test-2"
-        );
-        let attempts = service.asked.borrow_mut().drain(..).collect::<Vec<_>>();
-        assert_eq!(attempts.len(), 2);
-        assert_eq!(attempts[0].collection, "airk-click-test");
-        let mut expected = attempts[0].clone();
-        expected.collection = "airk-click-test-2".into();
-        assert_eq!(attempts[1], expected);
-        assert_eq!(service.library.count("catalog_index_setup_apply"), 0);
-
-        // If a formerly occupied path has freed up, Apply cannot switch to it.
-        service.refused.set(&[]);
-        let id = document["request_id"].as_str().unwrap();
-        assert_eq!(
-            refusal_of(service.add(apply_step(id, None), true)).1,
-            "review_changed"
-        );
-        assert_eq!(service.library.count("catalog_index_setup_apply"), 0);
-
-        // The original reviewed choice still applies if it is still the first free one.
-        service.refused.set(taken);
-        assert!(service.add(apply_step(id, None), true).is_ok());
-        assert_eq!(service.library.count("catalog_index_setup_apply"), 1);
-        assert_eq!(
-            service.library.changes.borrow().last().unwrap()["catalog_index_setup_apply"]["draft"]
-                ["request"]["registration"]["collection"],
-            "airk-click-test-2"
-        );
-    }
+        "{}",
+        shown.text
+    );
+    let document = data(Ok(shown));
+    let registration = &document["draft"]["request"]["registration"];
+    assert_eq!(registration["collection"], "airk-click-test-3");
+    assert_eq!(
+        registration["data_root"],
+        std::path::Path::new(&shared_storage())
+            .join("airk-click-test-3")
+            .to_str()
+            .unwrap()
+    );
+    assert_eq!(
+        service.asked(),
+        [
+            "airk-click-test",
+            "own:airk-click-test",
+            "own:airk-click-test-2",
+            "own:airk-click-test-3"
+        ]
+    );
 }
 
 /// The person decides about the index of a removed folder. AIRK names it and
@@ -1272,13 +1385,18 @@ fn default_storage_drafts_a_free_collection_and_apply_refuses_to_choose_again() 
 fn storage_with_the_index_of_a_removed_folder_is_never_passed_over() {
     let first: &'static [(&str, &str)] = &[("airk-click-test", "index_setup_storage_retained")];
     let second: &'static [(&str, &str)] = &[
-        ("airk-click-test", "index_setup_storage_occupied"),
+        ("airk-click-test", "index_setup_already_registered"),
         ("airk-click-test-2", "index_setup_storage_retained"),
+    ];
+    let own: &'static [(&str, &str)] = &[
+        ("*", "index_setup_storage_occupied"),
+        ("own:airk-click-test", "index_setup_storage_retained"),
     ];
     for (refused, automatic, asked) in [
         (first, true, &["airk-click-test"][..]),
         (first, false, &["airk-click-test"][..]),
         (second, true, &["airk-click-test", "airk-click-test-2"][..]),
+        (own, true, &["airk-click-test", "own:airk-click-test"][..]),
     ] {
         let service = Storage::refusing(refused);
         let failure = service.add(Step::Preview, automatic).err().unwrap();
@@ -1289,24 +1407,52 @@ fn storage_with_the_index_of_a_removed_folder_is_never_passed_over() {
     }
 }
 
+const NO_FREE_STORAGE: &str = "AIRK could not find free storage for this name. Choose a different --name, or name a storage folder with --storage.";
+
 #[test]
 fn free_default_storage_is_looked_for_eight_times() {
     let service = Storage::refusing(&[
         ("airk-click-test", "index_setup_already_registered"),
-        ("airk-click-test-2", "index_setup_storage_occupied"),
-        ("airk-click-test-3", "index_setup_storage_occupied"),
-        ("airk-click-test-4", "index_setup_storage_occupied"),
-        ("airk-click-test-5", "index_setup_storage_occupied"),
-        ("airk-click-test-6", "index_setup_storage_occupied"),
-        ("airk-click-test-7", "index_setup_storage_occupied"),
-        ("airk-click-test-8", "index_setup_storage_occupied"),
+        ("airk-click-test-2", "index_setup_already_registered"),
+        ("airk-click-test-3", "index_setup_already_registered"),
+        ("airk-click-test-4", "index_setup_already_registered"),
+        ("airk-click-test-5", "index_setup_already_registered"),
+        ("airk-click-test-6", "index_setup_already_registered"),
+        ("airk-click-test-7", "index_setup_already_registered"),
+        ("airk-click-test-8", "index_setup_already_registered"),
     ]);
     let failure = service.add(Step::Preview, true).err().unwrap();
-    assert_eq!(
-        failure.error.message,
-        "AIRK could not find free storage for this name. Choose a different --name."
-    );
+    assert_eq!(failure.error.code, "index_setup_already_registered");
+    assert_eq!(failure.error.message, NO_FREE_STORAGE);
     assert_eq!(service.asked().len(), 8);
+
+    // The look at the occupied data folder is one of the eight.
+    let service = Storage::refusing(&[
+        ("*", "index_setup_storage_occupied"),
+        ("own:airk-click-test", "index_setup_storage_occupied"),
+        ("own:airk-click-test-2", "index_setup_storage_occupied"),
+        ("own:airk-click-test-3", "index_setup_already_registered"),
+        ("own:airk-click-test-4", "index_setup_storage_occupied"),
+        ("own:airk-click-test-5", "index_setup_storage_occupied"),
+        ("own:airk-click-test-6", "index_setup_storage_occupied"),
+        ("own:airk-click-test-7", "index_setup_storage_occupied"),
+    ]);
+    let failure = service.add(Step::Preview, true).err().unwrap();
+    assert_eq!(failure.error.code, "index_setup_storage_occupied");
+    assert_eq!(failure.error.message, NO_FREE_STORAGE);
+    assert_eq!(
+        service.asked(),
+        [
+            "airk-click-test",
+            "own:airk-click-test",
+            "own:airk-click-test-2",
+            "own:airk-click-test-3",
+            "own:airk-click-test-4",
+            "own:airk-click-test-5",
+            "own:airk-click-test-6",
+            "own:airk-click-test-7"
+        ]
+    );
 }
 
 #[test]

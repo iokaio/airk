@@ -1,6 +1,6 @@
 # Test the signed AIRK installer on a Mac
 
-Use the signed AIRK 1.10.4 candidate for your Mac. In the Apple menu, choose **About This Mac**. A Mac that shows a **Chip** uses the Apple silicon image. A Mac with an Intel **Processor** uses the Intel image.
+Use the signed AIRK 1.10.5 candidate for your Mac. In the Apple menu, choose **About This Mac**. A Mac that shows a **Chip** uses the Apple silicon image. A Mac with an Intel **Processor** uses the Intel image.
 
 The test lead prepares disposable AIRK installations and restores the Mac between cases. Use a clean installation for steps 1–10, an AIRK 1.10.3 installation with a known search result for step 11, a managed AIRK 1.9 installation for step 12, and a running candidate installation with a missing test notice for step 13, and an older installation that needs separate removal approval for step 14. Have a test folder under **Documents** with a text file containing the words `orchard gate`. Use only test files and indexes.
 

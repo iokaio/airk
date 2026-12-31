@@ -88,6 +88,7 @@ fn answer(proof: &MemberProof, publishes: Publishes<'_>) -> Option<EvidenceMembe
         return Some(EvidenceMemberReply::Refused {
             code: EvidenceRefused::LocationNotFound,
             evaluated,
+            total_lines: None,
         });
     }
     let MemberOperation::Locate { at, .. } = &member.operation else {

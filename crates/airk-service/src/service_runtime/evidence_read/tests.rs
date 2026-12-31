@@ -1601,71 +1601,103 @@ async fn map_refuses_a_mixed_publication_before_checking_the_agent_page() {
     assert_eq!(failure.code, "scoped_read_unavailable");
 }
 
-#[tokio::test]
-async fn a_changed_shared_citation_is_refused_like_a_removed_file() {
-    async fn read(
-        fixture: &mut AgentEvidenceFixture,
-        arguments: Value,
-        expected: Option<EvidenceRefused>,
-    ) -> std::result::Result<EvidenceReadReply, Stopped> {
-        let mut request = request();
-        request.operation =
-            serde_json::from_value(json!({"op": "read", "input": arguments})).unwrap();
-        let EvidenceOperation::Read(input) = &request.operation else {
-            panic!("expected a source read");
-        };
-        let cited = input
-            .reference
-            .as_deref()
-            .map(|reference| EvidenceReference::parse(reference).unwrap());
-        fixture.resolved.resolution.target = Some(match &cited {
-            Some(cited) => cited.at.clone(),
-            None => Location {
-                index_id: index(1),
-                source_root_id: root(2),
-                path: input.path.clone().unwrap(),
-            },
-        });
-        let digest = request.digest(&request.check().unwrap()).unwrap();
-        let context =
-            ReadAttemptContext::new(Instant::now() + Duration::from_secs(30), Default::default());
-        let call = Call {
-            request: &request,
-            request_digest: &digest,
-            reader: &Reader { agent: true },
-            cited: cited.as_ref(),
-            max_bytes: airk_core::evidence_read::MIN_REPLY_BYTES,
-            shape: Shape::Agent,
-            context: &context,
-        };
-        let resolved = &fixture.resolved;
-        let worker = &fixture.worker;
-        passage::read_with(
-            call,
-            resolved,
-            input,
-            &mut Evaluated::default(),
-            async |read: &ResolvedRead, operation, evaluated: &mut Evaluated| {
-                let reply = worker
-                    .scoped_evidence_member(
-                        read.index.backing.binding,
-                        &call.member(resolved, read, operation),
-                        context.deadline(),
-                    )
-                    .unwrap();
-                match expected {
-                    Some(wanted) => assert!(
-                        matches!(reply, EvidenceMemberReply::Refused { code, .. } if code == wanted),
-                        "{reply:?}",
-                    ),
-                    None => assert!(matches!(reply, EvidenceMemberReply::Page(_)), "{reply:?}"),
-                }
-                Ok(evaluated.answer(read.index.id, Ok(reply)))
-            },
-        )
-        .await
-    }
+/// What the folder's worker must answer in [`fixture_read`].
+#[derive(Clone, Copy)]
+enum WorkerSaid {
+    Page,
+    Refused(EvidenceRefused),
+}
 
+/// One `read` of the fixture's folder through the passage executor and the
+/// fixture's real worker.
+async fn fixture_read(
+    fixture: &mut AgentEvidenceFixture,
+    agent: bool,
+    arguments: Value,
+    expected: WorkerSaid,
+) -> std::result::Result<EvidenceReadReply, Stopped> {
+    let mut request = request();
+    request.operation = serde_json::from_value(json!({"op": "read", "input": arguments})).unwrap();
+    let EvidenceOperation::Read(input) = &request.operation else {
+        panic!("expected a source read");
+    };
+    let cited = input
+        .reference
+        .as_deref()
+        .map(|reference| EvidenceReference::parse(reference).unwrap());
+    fixture.resolved.resolution.target = Some(match &cited {
+        Some(cited) => cited.at.clone(),
+        None => Location {
+            index_id: index(1),
+            source_root_id: root(2),
+            path: input.path.clone().unwrap(),
+        },
+    });
+    let digest = request.digest(&request.check().unwrap()).unwrap();
+    let context =
+        ReadAttemptContext::new(Instant::now() + Duration::from_secs(30), Default::default());
+    let reader = Reader { agent };
+    let call = Call {
+        request: &request,
+        request_digest: &digest,
+        reader: &reader,
+        cited: cited.as_ref(),
+        max_bytes: airk_core::evidence_read::MIN_REPLY_BYTES,
+        shape: if agent { Shape::Agent } else { Shape::Native },
+        context: &context,
+    };
+    let resolved = &fixture.resolved;
+    let worker = &fixture.worker;
+    passage::read_with(
+        call,
+        resolved,
+        input,
+        &mut Evaluated::default(),
+        async |read: &ResolvedRead, operation, evaluated: &mut Evaluated| {
+            let reply = worker
+                .scoped_evidence_member(
+                    read.index.backing.binding,
+                    &call.member(resolved, read, operation),
+                    context.deadline(),
+                )
+                .unwrap();
+            match expected {
+                WorkerSaid::Refused(wanted) => assert!(
+                    matches!(reply, EvidenceMemberReply::Refused { code, .. } if code == wanted),
+                    "{reply:?}",
+                ),
+                WorkerSaid::Page => {
+                    assert!(matches!(reply, EvidenceMemberReply::Page(_)), "{reply:?}")
+                }
+            }
+            Ok(evaluated.answer(read.index.id, Ok(reply)))
+        },
+    )
+    .await
+}
+
+/// The reference of the first lines of a file that the agent may read.
+async fn fixture_reference(fixture: &mut AgentEvidenceFixture, path: &str) -> String {
+    let reply = fixture_read(fixture, true, json!({"path": path}), WorkerSaid::Page)
+        .await
+        .unwrap();
+    let EvidenceResult::Read(source) = reply.result else {
+        panic!("expected a passage");
+    };
+    let ReadOutput::Code(code) = *source else {
+        panic!("expected cited source lines");
+    };
+    code.reference.expect("the passage has a citation")
+}
+
+const AGENT_REFERENCE_CHANGED: &str =
+    "The file changed after this reference was issued. Read the file by `path`, or search again.";
+
+/// Feedback issue 45. An agent that may read a file is told that the file
+/// changed, before the index holds the edit and after. A file that is gone
+/// stays the refusal of a path that the agent may not read.
+#[tokio::test]
+async fn an_agent_is_told_that_a_cited_file_changed() {
     let mut fixture = evidence_fixture(
         &[
             ("visible.rs", "pub fn original() {}"),
@@ -1674,43 +1706,200 @@ async fn a_changed_shared_citation_is_refused_like_a_removed_file() {
         &[],
     );
     let path = fixture.source.path().join("visible.rs");
-    let original = read(&mut fixture, json!({"path":"visible.rs"}), None)
+    let reference = fixture_reference(&mut fixture, "visible.rs").await;
+    let arguments = json!({"ref": reference});
+    fixture_read(&mut fixture, true, arguments.clone(), WorkerSaid::Page)
         .await
         .unwrap();
-    let EvidenceResult::Read(source) = original.result else {
-        panic!("expected a passage");
-    };
-    let ReadOutput::Code(code) = *source else {
-        panic!("expected cited source lines");
-    };
-    let reference = code.reference.expect("the original passage has a citation");
-    let arguments = json!({"ref":reference});
-    read(&mut fixture, arguments.clone(), None).await.unwrap();
 
+    // The file is edited and the index still holds the cited content: the
+    // worker answers with the indexed lines and says that the file differs.
     std::fs::write(&path, "pub fn changed() {}").unwrap();
-    fixture.owner.index().unwrap();
-    read(&mut fixture, json!({"path":"visible.rs"}), None)
+    let edited = fixture_read(&mut fixture, true, arguments.clone(), WorkerSaid::Page)
+        .await
+        .unwrap_err();
+    assert_eq!(edited.code, "reference_changed");
+    // The owner still gets those lines with their state.
+    fixture_read(&mut fixture, false, arguments.clone(), WorkerSaid::Page)
         .await
         .unwrap();
-    let changed = read(
+
+    // The index holds the edit.
+    fixture.owner.index().unwrap();
+    fixture_read(
         &mut fixture,
+        true,
+        json!({"path": "visible.rs"}),
+        WorkerSaid::Page,
+    )
+    .await
+    .unwrap();
+    let changed = fixture_read(
+        &mut fixture,
+        true,
         arguments.clone(),
-        Some(EvidenceRefused::ReferenceChanged),
+        WorkerSaid::Refused(EvidenceRefused::ReferenceChanged),
     )
     .await
     .unwrap_err();
+    assert_eq!(changed.code, "reference_changed");
+    assert!(changed.details.is_none());
+    let told = agent::refused(*changed);
+    assert_eq!(told, agent::refused(*edited));
+    assert!(told.to_string().contains("reference_changed"), "{told}");
+    assert!(told.to_string().contains(AGENT_REFERENCE_CHANGED), "{told}");
+    assert!(
+        !told.to_string().contains("Available to AI agents"),
+        "{told}"
+    );
 
     std::fs::remove_file(path).unwrap();
     fixture.owner.index().unwrap();
-    let removed = read(
+    let removed = fixture_read(
         &mut fixture,
+        true,
         arguments,
-        Some(EvidenceRefused::ReferenceNotFound),
+        WorkerSaid::Refused(EvidenceRefused::ReferenceNotFound),
     )
     .await
     .unwrap_err();
-    assert_eq!(changed.code, "scoped_read_unavailable");
-    assert_eq!(agent::refused(*changed), agent::refused(*removed));
+    assert_eq!(removed.code, "scoped_read_unavailable");
+    let removed = agent::refused(*removed);
+    assert_ne!(told, removed);
+    assert!(
+        removed.to_string().contains("Available to AI agents"),
+        "{removed}"
+    );
+}
+
+/// A reference to a file that is withheld from the agent says nothing about
+/// the file: unchanged, edited and indexed again, it is the refusal of a
+/// reference to a file that the folder never held.
+#[tokio::test]
+async fn a_withheld_file_that_changed_is_refused_like_an_absent_one() {
+    let files = [
+        ("visible.rs", "pub fn visible() {}"),
+        ("secret.rs", "pub fn secret() {}"),
+    ];
+    // The same folder for a reader of everything issues the references.
+    let mut whole = evidence_fixture(
+        &[files[0], files[1], ("absent.rs", "pub fn absent() {}")],
+        &[],
+    );
+    let secret = json!({"ref": fixture_reference(&mut whole, "secret.rs").await});
+    let absent = json!({"ref": fixture_reference(&mut whole, "absent.rs").await});
+
+    let mut fixture = evidence_fixture(&files, &["secret.rs"]);
+    let refused = async |fixture: &mut AgentEvidenceFixture, arguments: &Value, expected| {
+        let refusal = fixture_read(fixture, true, arguments.clone(), expected)
+            .await
+            .unwrap_err();
+        assert_eq!(refusal.code, "scoped_read_unavailable");
+        agent::refused(*refusal)
+    };
+    let never_held = refused(
+        &mut fixture,
+        &absent,
+        WorkerSaid::Refused(EvidenceRefused::ReferenceNotFound),
+    )
+    .await;
+    let withheld = WorkerSaid::Refused(EvidenceRefused::LocationNotFound);
+    assert_eq!(refused(&mut fixture, &secret, withheld).await, never_held);
+
+    let path = fixture.source.path().join("secret.rs");
+    std::fs::write(&path, "pub fn secret_changed() {}").unwrap();
+    assert_eq!(refused(&mut fixture, &secret, withheld).await, never_held);
+    fixture.owner.index().unwrap();
+    assert_eq!(refused(&mut fixture, &secret, withheld).await, never_held);
+}
+
+/// Feedback issue 47. A read that starts after the last line says how many
+/// lines the indexed file has, to the owner and to an agent alike. An answer
+/// that is refused for another reason keeps the general text.
+#[tokio::test]
+async fn a_read_after_the_last_line_names_the_line_count() {
+    const FOUR: &str = "The indexed copy of this file has only 4 lines. Choose lines from 1 to 4.";
+    let mut fixture = evidence_fixture(
+        &[
+            (
+                "fees.rs",
+                "pub fn a() {}\npub fn b() {}\npub fn c() {}\npub fn d() {}\n",
+            ),
+            ("one.rs", "pub fn only() {}\n"),
+        ],
+        &[],
+    );
+    let invalid = WorkerSaid::Refused(EvidenceRefused::InvalidArguments);
+    for agent in [false, true] {
+        let past = fixture_read(
+            &mut fixture,
+            agent,
+            json!({"path": "fees.rs", "lines": {"start": 90, "end": 95}}),
+            invalid,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(past.code, "invalid_arguments", "agent {agent}");
+        assert_eq!(past.message, FOUR, "agent {agent}");
+        assert!(past.details.is_none() && !past.retryable, "agent {agent}");
+        // The last line itself is read, and the line after it is not.
+        fixture_read(
+            &mut fixture,
+            agent,
+            json!({"path": "fees.rs", "lines": {"start": 4, "end": 9}}),
+            WorkerSaid::Page,
+        )
+        .await
+        .unwrap();
+        let next = fixture_read(
+            &mut fixture,
+            agent,
+            json!({"path": "fees.rs", "lines": {"start": 5, "end": 5}}),
+            invalid,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(next.message, FOUR, "agent {agent}");
+        let single = fixture_read(
+            &mut fixture,
+            agent,
+            json!({"path": "one.rs", "lines": {"start": 2, "end": 2}}),
+            invalid,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            single.message, "The indexed copy of this file has only 1 line. Choose line 1.",
+            "agent {agent}"
+        );
+        // An agent keeps the sentence where its other refusals of an accepted
+        // request get the general one.
+        assert_eq!(agent::after_acceptance(past).message, FOUR);
+    }
+    assert_eq!(
+        passage::past_last_line(0),
+        "The indexed copy of this file has no lines."
+    );
+
+    // A selector that a code file does not take is refused without a count.
+    let selector = fixture_read(
+        &mut fixture,
+        true,
+        json!({"path": "fees.rs", "section": "Intro"}),
+        invalid,
+    )
+    .await
+    .unwrap_err();
+    let general = EvidenceRefused::InvalidArguments.to_string();
+    assert_eq!(selector.message, general);
+    let told = agent::after_acceptance(selector);
+    assert_eq!(told.code, "invalid_arguments");
+    assert!(
+        told.message
+            .starts_with("The answer does not fit `max_bytes`"),
+        "{}",
+        told.message
+    );
 }
 
 /// One look at a folder that contradicted the index stays the word on it for
