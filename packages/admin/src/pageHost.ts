@@ -23,6 +23,8 @@ export type PageHost = {
   /** False when nothing was copied. The page then selects the text for the person. */
   copy(text: string): Promise<boolean>;
   openAgentFile?(client: SkillClient, signal: AbortSignal): Promise<'opened' | 'missing' | null>;
+  /** The folders that an editor has open. A browser has none. */
+  workspaceFolders?(signal: AbortSignal): Promise<readonly string[] | null>;
   /** False when the file was not saved, also when the person cancelled. */
   saveText(name: string, text: string): Promise<boolean>;
   /** The requests for personal skills and Agent setup. */

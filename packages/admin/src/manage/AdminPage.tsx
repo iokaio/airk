@@ -107,7 +107,7 @@ export function AdminPage({ page, view, show, go, epoch, doubted: since = 0, sig
     {!hasOwnCatalog && <Trouble failure={catalog.failure} again={catalog.again} />}
     {page === 'usage' ? usageAvailable && <Usage key={usageSession} memory={usage} epoch={epoch + skillsRefresh} go={go} />
       : page === 'folders' && view.name === 'sharing' && view.fromUsage ? <UsageSharing key={view.folder} fresh={epoch} view={view} go={go} show={show} />
-      : page === 'agents' ? <AgentSetup view={view} show={show} go={go} epoch={epoch + skillsRefresh} /> : page === 'diagnostics' ? <Diagnostics catalog={catalog.value} health={health.health} reload={catalog.again} reloadHealth={health.again} epoch={epoch} checked={checked} signOut={signOut} />
+      : page === 'agents' ? <AgentSetup view={view} show={show} go={go} epoch={epoch + skillsRefresh} folders={folders} /> : page === 'diagnostics' ? <Diagnostics catalog={catalog.value} health={health.health} reload={catalog.again} reloadHealth={health.again} epoch={epoch} checked={checked} signOut={signOut} />
       : props === null ? catalog.failure ? null : <p class="muted" role="status">Reading your folders…</p>
       : page === 'folders' ? <Folders {...props} /> : <Groups {...props} />}
   </div></StaleCatalogContext.Provider>;

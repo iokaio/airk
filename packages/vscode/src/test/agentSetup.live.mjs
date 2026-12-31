@@ -140,6 +140,41 @@ assert.equal(agent.error.code, 'unknown_tool', JSON.stringify(agent));
 const final = await good('service.startup', {});
 assert.equal(final.login.registered, !before.login.registered);
 assert.equal(final.keep_running, !before.keep_running);
+// All clients: the page asks for every review before the first save, and then saves each file on its own.
+// Codex has its entry already. Claude Code, Copilot CLI and Grok CLI have a folder, and the other two were never started.
+await mkdir(join(profile, '.grok'));
+const connections = [];
+for (const client of ['codex', 'claude', 'vscode', 'copilot', 'grok', 'antigravity']) {
+  const request = { client, action: 'connect', default: place.id }, reply = await call('agents.preview', request);
+  if (reply.kind === 'ok') connections.push({ request, review: reply.envelope.result });
+  else assert.equal(reply.envelope.error.code, 'client_folder_missing', JSON.stringify(reply));
+}
+assert.deepEqual(connections.map(({ request, review }) => [request.client, review.change]), [['codex', 'none'], ['claude', 'add'], ['copilot', 'add'], ['grok', 'add']]);
+// The two folders that reach every client. Each review names its own skills.
+const installs = [];
+for (const folder of [{ client: 'codex', shared: false }, { client: 'claude', shared: false }]) {
+  const found = await good('skills.list', folder);
+  assert.ok(within(profile, found.destination.path));
+  const asked = { ...folder, action: 'install', selection: { kind: 'names', names: found.skills.filter(row => row.state === 'missing').map(row => row.name) } };
+  installs.push({ folder, asked, review: await good('skills.preview', asked) });
+}
+const entered = async () => (await good('agents.status', {})).clients.filter(row => row.in_settings_file).map(row => [row.client, row.default?.id]).sort();
+assert.deepEqual(await entered(), [['codex', place.id]]);
+for (const { request, review } of connections.slice(1)) await good('agents.apply', { ...request, request_id: review.request_id });
+for (const { folder, asked, review } of installs) {
+  assert.equal((await good('skills.apply', { ...asked, request_id: review.request_id, confirm: review.confirm ?? null })).complete, true);
+  assert.ok((await good('skills.list', folder)).skills.every(row => row.state === 'current'));
+}
+assert.deepEqual(await entered(), ['claude', 'codex', 'copilot', 'grok'].map(client => [client, place.id]));
+const removals = [];
+for (const client of ['claude', 'copilot', 'grok']) {
+  assert.equal((await good('agents.test', { client })).verified, true, client);
+  const request = { client, action: 'disconnect', default: null };
+  removals.push({ request, review: await good('agents.preview', request) });
+}
+for (const { request, review } of removals) await good('agents.apply', { ...request, request_id: review.request_id });
+assert.deepEqual(await entered(), [['codex', place.id]]);
+
 const disconnected = { client: 'codex', action: 'disconnect', default: null };
 const remove = await good('agents.preview', disconnected);
 await good('agents.apply', { ...disconnected, request_id: remove.request_id });

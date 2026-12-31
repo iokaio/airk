@@ -9,6 +9,19 @@ Open **Agent setup** in Admin or VS Code. Connect an installed client, then relo
 3. Check the before and after entry and the target file. To review in a script, use `--preview` and then `--apply <request-id>`. For a manual edit, `airk mcp config codex --in folder:Payments` prints the entry and its destination. To disconnect, review `airk mcp disconnect codex` with the same project selector. This removes all AIRK entries from that settings file.
 4. [Verify the connection](#actual-verification). AIRK preserves unrelated settings and refuses a change if the reviewed entry or file has changed. If the client already has an AIRK entry, saving updates it. If the file holds several AIRK entries, Connect makes no change. Save private copies before you disconnect, or remove just one in the client's settings editor. Keep your own private copy if you need to restore a prior entry.
 
+### Set up every client at once
+
+Choose **All clients** in the **Client** list to give every client the same default folder or group.
+
+1. Pick the default search location. In VS Code it starts at the approved folder that contains your open workspace folder. In the browser it starts at the location that the connected clients already share.
+2. Clear the box of any client you want to leave as it is, then choose **Review changes**. AIRK asks each settings file for its change and writes nothing.
+3. Read the review. It shows the before and after entry for each client, the skills that would be installed or updated by name, and what AIRK leaves alone with the reason. Clear any change you do not want.
+4. Save. AIRK changes the files one after another and reports each result, so a file that it refuses does not hold back the others. Nothing is undone when one change fails. If you open another page meanwhile, the save goes on, and Admin shows how it ended.
+
+AIRK leaves out a client whose settings folder does not exist, because that client was never started on this computer. Claude Code is the exception: its settings file lies in your home folder, so the review offers to create it and to install the skills for Claude Code even if you never used it. Clear its box to leave it out. AIRK also leaves out a file that it must not edit, such as one with another server named `airk`, and links to that client's page for a manual entry. A skill copy that you changed, or that AIRK did not install, stays as it is, and the review names it. **Test all connections** runs the [connection test](#actual-verification) for each client that has AIRK's entry. **Disconnect all** reviews the removal of AIRK's entry from each of them and keeps the skills.
+
+Every client still gets one personal entry on this computer. An entry for one project needs `--project-folder` in a terminal; see the [proposal for project entries in Agent setup](../../roadmap/agent-setup-projects.md).
+
 The selection is the client's starting location. Sharing still applies. If the entry has no scope, AIRK can use a default set with `airk group default --workspace <path> --in folder:Payments`. See [MCP scope and evidence](../interfaces/mcp.md#scope-and-evidence).
 
 ## Actual verification
@@ -24,6 +37,8 @@ If AIRK is stopped, run `airk service start`. Run `airk mcp status` to see the c
 ## Optional skills
 
 Review AIRK's optional skills in **Agent setup**, or use `airk skills list`, `airk skills show <name> --guide` and `airk skills install codex --recommended`. An agent can read the guides through `airk_help` without installing skills.
+
+The **All clients** review also installs the missing skills and updates the older ones, unless you clear **Install or update the skills**. Two folders reach all six clients: the shared folder `~/.agents/skills` and Claude Code's `~/.claude/skills`. AIRK uses only the folders that the selected clients need. Removing skills stays a choice for one client at a time.
 
 ## Standalone onboarding without VS Code
 

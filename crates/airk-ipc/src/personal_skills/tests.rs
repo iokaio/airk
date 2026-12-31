@@ -785,6 +785,35 @@ fn update_and_remove_change_only_airks_unchanged_copies() {
     );
 }
 
+#[test]
+fn reviews_of_other_names_in_one_folder_can_both_be_saved() {
+    // Admin's review for all clients shows the missing and the older skills of
+    // one folder together, and saves one after the other.
+    for update_first in [false, true] {
+        let account = Account::new().with("1.9.0");
+        account.run(Install, names(&["airk-alpha"]));
+        let account = account.with("1.10.0");
+        let install = account.approved(&operation(Install, names(&["airk-beta", "airk-gamma"])));
+        let update = account.approved(&operation(Update, names(&["airk-alpha"])));
+        let (first, second) = if update_first {
+            (&update, &install)
+        } else {
+            (&install, &update)
+        };
+        assert!(account.apply(first).unwrap().complete);
+        assert!(account.apply(second).unwrap().complete);
+        assert_eq!(
+            account.states(),
+            ["airk-alpha", "airk-beta", "airk-gamma"].map(|name| (
+                name.into(),
+                SkillState::Current,
+                true
+            ))
+        );
+        account.assert_settled();
+    }
+}
+
 /// The account before an operation, with a folder of the user's.
 fn before(action: SkillAction) -> Account {
     let account = Account::new().with("1.9.0");

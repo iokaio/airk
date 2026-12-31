@@ -199,6 +199,7 @@ packages/vscode/src/test/fixtures/**
 !packages/admin/src/manage/AdminPage.tsx
 !packages/admin/src/manage/AgentConnection.tsx
 !packages/admin/src/manage/AgentSetup.tsx
+!packages/admin/src/manage/AllClients.tsx
 !packages/admin/src/manage/Defaults.tsx
 !packages/admin/src/manage/Diagnostics.tsx
 !packages/admin/src/manage/Exclusions.tsx
@@ -220,6 +221,7 @@ packages/vscode/src/test/fixtures/**
 !packages/admin/src/manage/health.ts
 !packages/admin/src/manage/sizeCheck.ts
 !packages/admin/src/manage/native.ts
+!packages/admin/src/manage/openFolder.ts
 !packages/admin/src/manage/parts.tsx
 !packages/admin/src/manage/paths.tsx
 !packages/admin/src/manage/usage.css

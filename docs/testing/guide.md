@@ -37,15 +37,15 @@ We'll call the folder containing `trip.txt` **Trip** in AIRK. Make sure none of 
 
 ## Choose one download
 
-Use the signed **1.10.5** candidate for your computer, or download 1.10.5 from [AIRK downloads](https://airk.ioka.io/#downloads) once it is published. Use the row for your computer. The VS Code
+Use the signed **1.10.6** candidate for your computer, or download 1.10.6 from [AIRK downloads](https://airk.ioka.io/#downloads) once it is published. Use the row for your computer. The VS Code
 package includes the service installer. You need just one file.
 
 | System | VS Code package | Service alone |
 | --- | --- | --- |
-| Windows x64 | `airk-1.10.5-win32-x64.vsix` | `airk-1.10.5-x86_64-pc-windows-msvc-installer.exe` |
-| Mac with Apple silicon | `airk-1.10.5-darwin-arm64.vsix` | `airk-1.10.5-aarch64-apple-darwin-installer.dmg` |
-| Mac with Intel | `airk-1.10.5-darwin-x64.vsix` | `airk-1.10.5-x86_64-apple-darwin-installer.dmg` |
-| Ubuntu x64 | `airk-1.10.5-linux-x64.vsix` | `airk-1.10.5-x86_64-unknown-linux-gnu-installer.tar.gz` |
+| Windows x64 | `airk-1.10.6-win32-x64.vsix` | `airk-1.10.6-x86_64-pc-windows-msvc-installer.exe` |
+| Mac with Apple silicon | `airk-1.10.6-darwin-arm64.vsix` | `airk-1.10.6-aarch64-apple-darwin-installer.dmg` |
+| Mac with Intel | `airk-1.10.6-darwin-x64.vsix` | `airk-1.10.6-x86_64-apple-darwin-installer.dmg` |
+| Ubuntu x64 | `airk-1.10.6-linux-x64.vsix` | `airk-1.10.6-x86_64-unknown-linux-gnu-installer.tar.gz` |
 
 If you already use AIRK, read the [upgrade notes](../releases/README.md) first.
 Both routes use the same installation for your account.
@@ -56,7 +56,7 @@ Both routes use the same installation for your account.
    you're unsure about the project, use the three sample files in a new folder instead.
 2. In **Extensions**, choose **… → Install from VSIX…** and select your file. Alternatively, install
    [AIRK: Local Search for Coding Agents](https://marketplace.visualstudio.com/items?itemName=iokaio.airk)
-   from the Marketplace. Check that the extension version is 1.10.5.
+   from the Marketplace. Check that the extension version is 1.10.6.
 3. Open **AIRK Nav** in the Activity Bar and choose **Set up AIRK**. If you dismissed setup, press F1 and run
    **AIRK: Set Up or Repair AIRK**.
 4. Check the version and installation folder. Select **Choose shortcut**, keep `rk` or select
@@ -67,7 +67,7 @@ Both routes use the same installation for your account.
 
 ### Install the service alone
 
-Use a browser and a terminal for the AIRK 1.10.5 exercises below. Run the installer as yourself.
+Use a browser and a terminal for the AIRK 1.10.6 exercises below. Run the installer as yourself.
 
 - **Windows** — Open the `.exe`. Review the program and data folders and shortcut, then finish setup. Leave
   **Open AIRK Management to add your first folder** selected to open Admin. Open a new PowerShell window.
@@ -78,15 +78,15 @@ Use a browser and a terminal for the AIRK 1.10.5 exercises below. Run the instal
   each folder question to keep the location shown in brackets, then press Enter at `Continue? [Y/n]`.
 
   ```sh
-  tar -xzf airk-1.10.5-x86_64-unknown-linux-gnu-installer.tar.gz
-  cd airk-1.10.5-x86_64-unknown-linux-gnu-installer
+  tar -xzf airk-1.10.6-x86_64-unknown-linux-gnu-installer.tar.gz
+  cd airk-1.10.6-x86_64-unknown-linux-gnu-installer
   ./install.sh
   ```
 
 On Mac or Ubuntu, if setup prints an `export PATH=` line, run that line in the terminal you'll use. It
 applies to that session only.
 
-1. Run `airk service status`. Expect `Installation: complete` and `Service: running` with version 1.10.5. If
+1. Run `airk service status`. Expect `Installation: complete` and `Service: running` with version 1.10.6. If
    stopped, run `airk service start`.
 2. Run `airk open admin` if Admin hasn't opened. A fresh installation offers **Add your first folder**. Go
    to the [service cases](#service-cases).

@@ -54,7 +54,7 @@ AIRK checks saved files, not editor buffers. The extension never edits an indexe
 
 ## Coding agents
 
-In Management, open **Agent setup**, or run **AIRK: Open Agent Setup**. Select a client and its default search location. Review AIRK's entry in your personal client settings, then use **Test connection** to check it against AIRK. The same page manages optional skills. An agent can search only the folders that you share with AI agents. AIRK starts no agent programs.
+In Management, open **Agent setup**, or run **AIRK: Open Agent Setup**. Select a client and its default search location. Review AIRK's entry in your personal client settings, then use **Test connection** to check it against AIRK. Choose **All clients** to review and save the entries of every client at once; the default search location then starts at the approved folder that contains your open workspace folder. The same page manages optional skills. An agent can search only the folders that you share with AI agents. AIRK starts no agent programs.
 
 GitHub Copilot in VS Code can use AIRK without a configuration file. **AIRK: VS Code and Copilot MCP Server** turns the entry on or off for a workspace. See [agent setup](agent-integration.md).
 

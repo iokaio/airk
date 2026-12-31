@@ -230,7 +230,7 @@ input[type='checkbox'] { width: 16px; height: 16px; accent-color: var(--accent);
 .agent-startup-grid > .card { min-width: 0; }
 .agent-endpoint { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; padding: 14px 0; }
 .agent-endpoint dd { margin: 0; overflow-wrap: anywhere; }
-.agent-config pre, .agent-review pre { max-height: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-config pre, .agent-review pre, .agent-all-item pre { max-height: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-connection .field { max-width: 30rem; }
 .agent-config-text { padding: 14px; border: 1px solid var(--edge); border-radius: 7px; background: var(--canvas); }
 .agent-config > * + * { margin-top: 10px; }
@@ -241,6 +241,13 @@ input[type='checkbox'] { width: 16px; height: 16px; accent-color: var(--accent);
 .agent-radio .muted { grid-column: 2; }
 .agent-startup-divider { width: 100%; margin: 16px 0 0; border: 0; border-top: 1px solid var(--edge); }
 .agent-tested-location { margin-block-end: 8px; }
+.agent-all { margin-block: 18px; }
+.agent-all > * + * { margin-top: 12px; }
+.agent-all .field { max-width: 30rem; }
+.agent-check { display: inline-flex; align-items: center; gap: 8px; font-weight: 650; }
+.agent-all-clients td:first-child { width: 15rem; }
+.agent-all-item > :is(details, p) { flex-basis: 100%; }
+.agent-all-item summary { min-height: 34px; padding: 6px 0; cursor: pointer; }
 .agent-citation { color: var(--accent); font-weight: 650; }
 @media (forced-colors: active) {
   .agent-radio input { appearance: auto; }

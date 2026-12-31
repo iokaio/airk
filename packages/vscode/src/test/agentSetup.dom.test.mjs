@@ -53,6 +53,53 @@ async function capture(browser, theme, state) {
   }
 }
 
+test('All clients starts in the approved folder that holds the open folder, and one save changes each file once', options, async t => {
+  const browser = await browserHarness(), calls = [];
+  let page;
+  t.after(async () => {
+    try {
+      if (page) {
+        try { assert.deepEqual(await page.errors(), []); } finally { await page.close(); }
+      }
+    } finally { await browser.close(); }
+  });
+  // The fixture approves D:\\work\\payments as Specs. The window has a folder inside it open, spelled as another program would.
+  const specs = id => ({ id, kind: 'folder', name: 'Specs', available: 1, folders: 1 });
+  let approved;
+  page = await editorPage(browser, 'admin', { path: '/admin/manage/agents', size: { width: 1120, height: 850 },
+    async onAsk(question) {
+      if (question.kind === 'workspace-folders') return ['C:\\elsewhere', 'd:/WORK/Payments/docs/'];
+      if (question.kind !== 'agent-setup') return undefined;
+      const { operation, body } = question;
+      calls.push({ operation, body });
+      switch (operation) {
+        case 'skills.list': return ok(operation, { skills: [], left_behind: [], destination: { client: body.client, shared: false, path: 'C:\\Private fixture\\' + body.client, readers: body.client === 'codex' ? ['codex', 'vscode', 'copilot', 'grok', 'antigravity'] : ['claude'] } });
+        case 'agents.status': return ok(operation, { endpoint, choices: [place, specs(approved)], clients: [] });
+        case 'agents.preview': return body.client === 'codex' ? ok(operation, { ...review, request_id: 'review-codex' })
+          : refused('client_folder_missing', 'Start this client once, so that it makes its own folder.');
+        case 'agents.apply': return ok(operation, {});
+        default: return assert.fail('Unexpected request ' + operation);
+      }
+    },
+  });
+  approved = page.service.folders.find(folder => folder.name === 'Specs').id;
+  const press = name => page.user.press(named(name));
+  await page.user.choose(control('Client'), 'all');
+  await page.says('The folder that this window has open.');
+  assert.equal(await browser.evaluate(control('Default search location') + '.value'), approved);
+  assert.equal(page.asks.filter(question => question.kind === 'workspace-folders').length, 1);
+  await press('Review changes');
+  await page.says('Every client starts in Specs.');
+  await page.says('Start this client once, so that it makes its own folder.');
+  const asked = client => ({ client, action: 'connect', default: approved });
+  assert.deepEqual(calls.filter(call => call.operation === 'agents.preview').map(call => call.body), ['codex', 'claude', 'vscode', 'copilot', 'grok', 'antigravity'].map(asked));
+  assert.equal(calls.some(call => call.operation === 'agents.apply'), false);
+  await press('Save 1 change');
+  await page.says('1 change saved');
+  assert.deepEqual(calls.filter(call => call.operation === 'agents.apply').map(call => call.body), [{ ...asked('codex'), request_id: 'review-codex' }]);
+  assert.equal(page.actions.some(action => action.kind === 'browser'), false);
+});
+
 for (const theme of ['light', 'dark']) test('Management Agent setup in ' + theme, options, async t => {
   const browser = await browserHarness(), delayed = held(), old = held(), good = held();
   let tests = 0, previews = 0, keepPreviews = 0;

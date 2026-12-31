@@ -1,6 +1,6 @@
 # AIRK documentation
 
-AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes code and documents and returns cited evidence to people and coding agents. This page routes you to the right document and states which folders describe AIRK 1.10.5 and which are records of earlier work. A folder name alone does not tell you that, so use the [map](#map).
+AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes code and documents and returns cited evidence to people and coding agents. This page routes you to the right document and states which folders describe AIRK 1.10.6 and which are records of earlier work. A folder name alone does not tell you that, so use the [map](#map).
 
 ## Where to start
 
@@ -13,7 +13,7 @@ AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes co
 
 ## For reviewers
 
-- **AIRK 1.10.5.** Read the [release notes](releases/release-1.10.5.md), [upgrade warning for excluded folders](releases/known-issues.md#moving-an-excluded-folder-before-the-first-refresh) and [checks for each fix](campaigns/1.10.5/plan.md). The [release records](releases/README.md) distinguish the checkout from the latest published version.
+- **AIRK 1.10.6.** Read the [release notes](releases/release-1.10.6.md), [upgrade warning for excluded folders](releases/known-issues.md#moving-an-excluded-folder-before-the-first-refresh) and [checks for the change](campaigns/1.10.6/plan.md). The [release records](releases/README.md) distinguish the checkout from the latest published version.
 - **Claims and limits.** The [README](../README.md) says what AIRK does and what it does not do. [Trust and scope](ai/trust-and-scope.md) says who may read what, and which limits the owner accepted.
 - **What was checked for 1.10.2.** AIRK 1.10.2 is published as [v1.10.2](https://github.com/iokaio/airk/releases/tag/v1.10.2). On Windows, 441 VS Code, 494 Admin and 85 selected Rust tests, scoped Clippy and the repository checks passed. In a private VS Code 1.151.1, the first start wrote the routing setting and a value set by the user survived the next start. [1.10.2 record](campaigns/trim/ledger.md#airk-1102-agents-are-no-longer-told-that-airk-is-unavailable-24-december-generations-32-and-33)
 - **What was not checked.** For 1.10.2, no agent turn ran with the changed extension, the record names no Linux or macOS run, and no installed, upgrade or fresh-install test is recorded. AIRK 1.10.0 shipped on a qualification that the owner shortened on all three platforms. [1.10.0 record](campaigns/trim/ledger.md#the-owner-accepts-19207-and-asks-for-the-release-of-1100-23-december-generations-29-and-30)
@@ -27,7 +27,7 @@ AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes co
 
 ## Map
 
-**Current: these describe AIRK 1.10.5.** A page that keeps a passage about an earlier version marks it.
+**Current: these describe AIRK 1.10.6.** A page that keeps a passage about an earlier version marks it.
 
 | Folder or file | Holds |
 | --- | --- |
