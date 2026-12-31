@@ -56,6 +56,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
+    path::Path,
     str::FromStr,
     time::{Duration, Instant},
 };
@@ -939,40 +940,69 @@ pub(in crate::cli) fn receipt(native: &dyn Native, id: &RequestId) -> Result<Sav
 /// The setup that one command asks the service to review.
 pub(in crate::cli) struct SetupChange {
     pub method: ControlMethod,
-    /// Default CLI storage has a shared data root. Only its collection name can vary.
+    /// AIRK chooses the storage: the installation's data folder, or a folder
+    /// of the collection's name inside it.
     pub automatic_collection: bool,
     /// The storage that the index of an existing folder leaves.
     pub from: Option<String>,
 }
 
-/// Draft a free collection in default storage. A retry can change only the
-/// proposed collection, and all attempts are read-only at the original revision.
-/// The index of a removed folder is the person's to purge, so that refusal stays.
+/// Draft free default storage. All attempts are read-only at the original
+/// revision. The index of a removed folder is the person's to purge, so that
+/// refusal stays.
+///
+/// The first choice is the installation's data folder with the suggested
+/// collection. Where the same folder already has that collection there, the
+/// collection gets a number. Where the service calls the storage occupied, the
+/// index gets a folder of the collection's name inside the data folder, which
+/// is the place that Management chooses: the data folder holds other files,
+/// as it does when Management keeps each index in a folder of its own there,
+/// or another folder's index has the collection. Later choices stay inside
+/// the data folder and carry the number in the folder and in the collection.
 fn draft_default_collection(
     native: &dyn Native,
     mut selection: airk_core::catalog_setup::IndexSetupSelection,
 ) -> Result<ControlResponse, CliFailure> {
     const ATTEMPTS: u8 = 8;
     let suggested = selection.collection.clone();
+    let shared = selection.data_root.clone();
+    let (mut number, mut own_folder) = (1_u8, false);
     for attempt in 1..=ATTEMPTS {
-        if attempt != 1 {
-            let suffix = format!("-{attempt}");
+        if number != 1 {
+            let suffix = format!("-{number}");
             // Collection suggestions contain only ASCII.
             let prefix = &suggested[..suggested.len().min(64 - suffix.len())];
             selection.collection = format!("{}{suffix}", prefix.trim_end_matches('-'));
         }
+        if own_folder {
+            selection.data_root = Path::new(&shared)
+                .join(&selection.collection)
+                .to_str()
+                .ok_or_else(|| internal("default index storage"))?
+                .to_owned();
+        }
         let result = native.ask(ControlMethod::CatalogIndexSetupDraft {
             selection: selection.clone(),
         })?;
-        if !matches!(&result, ControlResponse::Failure { code } if matches!(code.as_str(),
-            "index_setup_already_registered" | "index_setup_storage_occupied"))
-        {
-            return Ok(result);
+        match &result {
+            ControlResponse::Failure { code }
+                if code == "index_setup_storage_occupied" && !own_folder =>
+            {
+                own_folder = true;
+            }
+            ControlResponse::Failure { code }
+                if matches!(
+                    code.as_str(),
+                    "index_setup_already_registered" | "index_setup_storage_occupied"
+                ) =>
+            {
+                number += 1;
+            }
+            _ => return Ok(result),
         }
         if attempt == ATTEMPTS {
             let mut failure = refusal(&result);
-            failure.error.message =
-                "AIRK could not find free storage for this name. Choose a different --name.".into();
+            failure.error.message = "AIRK could not find free storage for this name. Choose a different --name, or name a storage folder with --storage.".into();
             return Err(failure);
         }
     }

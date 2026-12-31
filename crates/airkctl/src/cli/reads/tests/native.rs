@@ -1218,6 +1218,12 @@ fn refusals_keep_the_native_code_and_name_the_next_step() {
             2,
             json!({"code": "invalid_arguments", "message": "The operation input or its limits are invalid.", "retryable": false}),
         ),
+        // A read after the last line keeps the sentence with the line count.
+        (
+            json!({"code": "invalid_arguments", "message": "The indexed copy of this file has only 4 lines. Choose lines from 1 to 4.", "retryable": false}),
+            2,
+            json!({"code": "invalid_arguments", "message": "The indexed copy of this file has only 4 lines. Choose lines from 1 to 4.", "retryable": false}),
+        ),
         (
             json!({"code": "registry_busy", "message": "the service is busy. Try again", "retryable": true, "retry_after_ms": 250}),
             1,

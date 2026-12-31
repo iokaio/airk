@@ -235,7 +235,7 @@ test('#23 Workbench Map change shows renamed import note, At least total, and co
     `expected At least total on Map change:\n${mapText}`,
   );
   assert.ok(
-    mapText.includes('A file imports this name, or may import it, under another name. AIRK does not follow uses under that name. See Exporter:src/use1.py, line 1.'),
+    mapText.includes('A file imports this name, or may import it, under another name or with a require call. AIRK does not follow those uses. See Exporter:src/use1.py, line 1.'),
     `expected renamed_import missing note with folder and site:\n${mapText}`,
   );
   assert.ok(

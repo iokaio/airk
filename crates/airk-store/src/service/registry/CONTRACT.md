@@ -46,8 +46,13 @@ When AIRK chose the storage, Add Folder may answer
 `index_setup_already_registered` and `index_setup_storage_occupied` with a
 different automatic location in a new read-only Draft at the same catalog
 revision, up to eight Drafts in total. Admin changes both the storage folder
-and the collection. The CLI changes the collection inside its default data root
-and its text names the changed one. `index_setup_storage_retained` always ends
+and the collection. The CLI first asks for its default data root. When that
+root is occupied, as it is once Admin has put the storage folder of an index
+inside it, the CLI asks for a folder of the collection's name inside the root,
+as Admin does. After that it changes the collection, and with it the folder.
+A collection that is already registered gets a number at once, in the place
+that was asked for last.
+Its text names a changed collection. `index_setup_storage_retained` always ends
 the search, for the first location and for a later one: the person decides
 whether to purge that index. An explicit storage path is reviewed once. Apply
 checks only the exact reviewed location and leaves an existing receipt tied to

@@ -278,7 +278,7 @@ export function gapText(gap: CoverageGap, status: ReadStatus, scopes: ScopeList 
       if (typeof gap.directories === 'number' && gap.directories > 0) return `AIRK does not follow links. ${plural(gap.links, 'link')} in ${folder} were skipped, ${gap.directories.toLocaleString('en-US')} of them to folders.`;
       return `AIRK does not follow links. ${plural(gap.links, 'link')} in ${folder} were skipped.`;
     }
-    case 'renamed_import': return `A file in ${named(gap.index_id)} imports this name, or may import it, under another name. AIRK does not follow uses under that name.`;
+    case 'renamed_import': return `A file in ${named(gap.index_id)} imports this name, or may import it, under another name or with a require call. AIRK does not follow those uses.`;
     case 'time_budget': return 'The time limit ended the read before everything was examined.';
     case 'size_budget': return 'The size limit ended the read before everything was examined.';
     case 'depth_limit': return 'Only the strongest matches were ranked. More may exist.';
@@ -365,7 +365,7 @@ const MISSING: Record<MissingKind, string> = {
   assertion: 'No assertion was found', requirement: 'No requirement was found', binding: 'The name could not be tied to one definition',
   condition: 'The condition is not settled', trace_step: 'A step of the trace is missing', coverage: 'Part of the selection was not examined',
   line_out_of_range: 'The requested line is past the end of the file',
-  renamed_import: 'A file imports this name, or may import it, under another name. AIRK does not follow uses under that name',
+  renamed_import: 'A file imports this name, or may import it, under another name or with a require call. AIRK does not follow those uses',
 };
 const RESOLVE: Record<ResolvingCheck, string> = {
   qualify_target: 'Name the folder or file of the target.', widen_selection: 'Search more locations.', consumer_check: 'Check the consumer.',

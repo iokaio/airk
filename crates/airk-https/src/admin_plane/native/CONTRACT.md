@@ -25,6 +25,17 @@ session lock. Expiry during dispatch or between chunks suppresses delivery
 with `admin_session_invalid`; callers treat an ended session after dispatch
 as an unknown outcome and never replay it automatically.
 
+A call or a read on a session that has already ended is answered in the same
+way. A session ends at its idle or absolute limit, by a close, and when a newer
+session takes its place. Nothing of that call runs: admission refuses it with
+status 401, and the service replaces the refusal by the failure
+`admin_session_invalid` where it finds no live session to deliver it to
+(`AdminPlane::native_ended`). Such a call always gets this answer, so the
+client ends its session and opens another one (feedback issue 33, 30 December
+2026). A reply that fails its delivery check while its session is still
+live, and one whose session ends after that check, are withheld as before: the
+connection closes without the reply.
+
 Before effects, two service-global response slots reserve bounded capacity.
 At most two pending or buffered responses occupy these slots, each bounded by
 the existing 32 MiB public response limit. Responses stream in 64 KiB chunks;

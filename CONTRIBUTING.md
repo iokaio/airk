@@ -129,11 +129,11 @@ On Unix, inspect the test shell's descriptor limits with `ulimit -Sn` and `ulimi
 
 ## Candidate and release versions
 
-Follow [versioning](docs/development/versioning.md) before distributing a changed installable candidate or preparing a feature/fix PR. The workspace version is **1.10.4**. [Release notes](docs/releases/README.md)
+Follow [versioning](docs/development/versioning.md) before distributing a changed installable candidate or preparing a feature/fix PR. The workspace version is **1.10.5**. [Release notes](docs/releases/README.md)
 
 Records of earlier versions, from 1.8.23 on, are dated history in the [release index](docs/releases/README.md). 1.8.28 was not used.
 
-The workspace, Admin and extension manifests and lockfiles are synchronized at 1.10.4. Verify agreement with `python -B scripts/release-version.py check --expected 1.10.4`. Keep the version for a rebuild of the same candidate from the same commit. Preserve the versions of earlier binaries. The [task ledger](docs/history/campaigns/simplify/one-process-ledger.md#manual-test-installer-correction-10-november-2026) and [release-readiness ledger](docs/history/campaigns/simplify/release-readiness.md) retain exact validation identities and limits. Candidate build, package checks, installed acceptance and platform qualification remain separate. Record the local qualification and successful main checks before nominating the release.
+The workspace, Admin and extension manifests and lockfiles are synchronized at 1.10.5. Verify agreement with `python -B scripts/release-version.py check --expected 1.10.5`. Keep the version for a rebuild of the same candidate from the same commit. Preserve the versions of earlier binaries. The [task ledger](docs/history/campaigns/simplify/one-process-ledger.md#manual-test-installer-correction-10-november-2026) and [release-readiness ledger](docs/history/campaigns/simplify/release-readiness.md) retain exact validation identities and limits. Candidate build, package checks, installed acceptance and platform qualification remain separate. Record the local qualification and successful main checks before nominating the release.
 
 ## Before a release PR
 

@@ -394,6 +394,11 @@ export class AirkctlSession {
                     const error = new SessionError('admin_session_ended_outcome_unknown', true, false, true);
                     Object.assign(error, { observedStatus: 401 }); throw error;
                 }
+                if (outcome.status === 'refused' && outcome.code === 'admin_session_closing') {
+                    // The session process ended its Admin session and opens no other one. It sent nothing of this call.
+                    owner.closed = true; owner.ended = true;
+                    throw new SessionError('admin_context_changed', false);
+                }
                 if (outcome.status !== 'admin_chunk') throw this.failure(outcome);
                 const full = chunks.accept(outcome.chunk);
                 if (full) return full;

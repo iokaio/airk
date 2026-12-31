@@ -832,17 +832,29 @@ fn a_code_range_is_read_from_the_publication_and_checked_live() -> Result<()> {
     assert_ne!(state, IndexFreshness::Current);
 
     // A start past the end, and document selectors on a code file, refuse.
-    for operation in [
-        code("src/lib.rs", Some(LineSpan { start: 9, end: 9 }))?,
-        MemberOperation::Read {
-            cited: None,
-            request: serde_json::from_value(
-                serde_json::json!({ "path": "src/lib.rs", "section": "Intro" }),
-            )?,
-            lines: None,
-            binding: Sha256Digest::from_bytes([9; 32]),
-            payload_bytes: DEFAULT_REPLY_BYTES,
-        },
+    // Only the first refusal carries the line count of the indexed file,
+    // which still has its five lines.
+    for (operation, counted) in [
+        (
+            code("src/lib.rs", Some(LineSpan { start: 9, end: 9 }))?,
+            Some(5),
+        ),
+        (
+            code("src/lib.rs", Some(LineSpan { start: 6, end: 6 }))?,
+            Some(5),
+        ),
+        (
+            MemberOperation::Read {
+                cited: None,
+                request: serde_json::from_value(
+                    serde_json::json!({ "path": "src/lib.rs", "section": "Intro" }),
+                )?,
+                lines: None,
+                binding: Sha256Digest::from_bytes([9; 32]),
+                payload_bytes: DEFAULT_REPLY_BYTES,
+            },
+            None,
+        ),
     ] {
         let reply = folder.reply(&whole, operation, Instant::now() + LIMIT)?;
         assert!(
@@ -850,8 +862,9 @@ fn a_code_range_is_read_from_the_publication_and_checked_live() -> Result<()> {
                 reply,
                 EvidenceMemberReply::Refused {
                     code: airk_core::evidence_read::EvidenceRefused::InvalidArguments,
+                    total_lines,
                     ..
-                }
+                } if total_lines == counted
             ),
             "{reply:?}"
         );

@@ -171,8 +171,10 @@ fn owner_and_agent_reads_recover_captured_updates_and_refuse_changed_citations()
             let (exit, error, _) = common::ctl::error(&command)?;
             assert_eq!(exit, 1);
             assert_eq!(error["code"], "reference_changed");
+            // The agent may read this file, so it is told that the file
+            // changed, as the owner is.
             let refusal = call(&mut agent, 3, "read_source", json!({"ref":reference}))?;
-            assert_eq!(refusal["error"]["code"], "scoped_read_unavailable");
+            assert_eq!(refusal["error"]["code"], "reference_changed");
             let refreshed = call(&mut agent, 4, "read_source", args)?;
             assert_eq!(
                 refreshed["result"]["output"]["citation"]["revision"],

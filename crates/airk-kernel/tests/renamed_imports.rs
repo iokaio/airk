@@ -7,6 +7,10 @@
 //! test file suppression of MissingKind::Test, focus/filter/second-page
 //! preservation, restricted agent zero-leak over withheld aliasing file, and
 //! unchanged parity when no renamed import exists.
+//!
+//! Feedback issue 34 is reported through the same note: a script that loads
+//! the target's file with `require()` makes the map partial, and the names
+//! that it takes from the call are not followed.
 use airk_core::{
     change_map::{
         ChangeMapReply, ChangeMapRequest, MissingKind, RenamedImportSite, member::MemberMapAsk,
@@ -217,7 +221,7 @@ fn python_renamed_import_marks_partial_and_suppresses_missing_test() -> Result<(
         reply
             .rules
             .iter()
-            .any(|r| r.id == "map.binding" && r.version.get() == 2)
+            .any(|r| r.id == "map.binding" && r.version.get() == 3)
     );
     Ok(())
 }
@@ -969,5 +973,237 @@ fn focus_filters_pagination_and_restricted_agent_isolation() -> Result<()> {
     );
     assert!(!has_missing(&agent_rep, MissingKind::RenamedImport));
     assert!(matches!(agent_rep.total, ResultTotal::Exact { .. }));
+    Ok(())
+}
+
+const FORMAT_PRICE: &str = "function formatPrice(amount) {
+  return '$' + amount.toFixed(2);
+}
+module.exports = { formatPrice };
+";
+
+/// Feedback issue 34: a caller that takes a function by its own name with
+/// `require()` was not listed, while the map said that it had read everything.
+#[test]
+fn a_script_that_requires_the_targets_file_makes_the_map_partial() -> Result<()> {
+    let callers = [
+        // The reported form: the function under its own name.
+        (
+            "cart.js",
+            "const { formatPrice } = require('./formatPrice');\nmodule.exports = (cart) => formatPrice(cart.total);\n",
+            1,
+        ),
+        // Under another name, through the module, and without a name for it.
+        (
+            "cart.js",
+            "const { formatPrice: price } = require('./formatPrice');\nmodule.exports = (cart) => price(cart.total);\n",
+            1,
+        ),
+        (
+            "cart.js",
+            "'use strict';\nconst money = require('./formatPrice.js');\nmodule.exports = (cart) => money.formatPrice(cart.total);\n",
+            2,
+        ),
+        (
+            "cart.js",
+            "module.exports = (cart) =>\n  require(\"./formatPrice\").formatPrice(cart.total);\n",
+            2,
+        ),
+        // From another folder, in TypeScript.
+        (
+            "shop/cart.ts",
+            "const { formatPrice } = require('../formatPrice');\nexport const label = (total: number) => formatPrice(total);\n",
+            1,
+        ),
+    ];
+    for (path, caller, line) in callers {
+        let answer = map_answer_with(
+            &[("formatPrice.js", FORMAT_PRICE), (path, caller)],
+            &target_req("formatPrice.js:1")?,
+            ReadAudience::Owner,
+            &[],
+        )?;
+        let reply = answer.page(0, 32)?;
+        assert_eq!(answer.renamed_import_indexes, vec![index_id()], "{caller}");
+        assert!(
+            matches!(reply.total, ResultTotal::AtLeast { .. }),
+            "{caller}: {:?}",
+            reply.total
+        );
+        assert_eq!(
+            renamed_site(&reply),
+            Some(&RenamedImportSite { at: at(path), line }),
+            "{caller}"
+        );
+        assert!(
+            reply
+                .rules
+                .iter()
+                .any(|rule| rule.id == "map.binding" && rule.version.get() == 3),
+            "{caller}"
+        );
+    }
+
+    // The first of two such files is named, and a test among them is a
+    // reason not to say that no test names the target.
+    let answer = map_answer_with(
+        &[
+            ("formatPrice.js", FORMAT_PRICE),
+            (
+                "cart.js",
+                "const { formatPrice } = require('./formatPrice');\nmodule.exports = (cart) => formatPrice(cart.total);\n",
+            ),
+            (
+                "tests/formatPrice.test.js",
+                "const { formatPrice } = require('../formatPrice');\ntest('two places', () => {\n  expect(formatPrice(1)).toBe('$1.00');\n});\n",
+            ),
+        ],
+        &target_req("formatPrice.js:1")?,
+        ReadAudience::Owner,
+        &[],
+    )?;
+    let reply = answer.page(0, 32)?;
+    assert_eq!(
+        renamed_site(&reply),
+        Some(&RenamedImportSite {
+            at: at("cart.js"),
+            line: 1,
+        })
+    );
+    assert!(
+        !has_missing(&reply, MissingKind::Test),
+        "{:?}",
+        reply.missing
+    );
+    Ok(())
+}
+
+/// What a `require()` does not show stays as it was: the map of a target that
+/// no script loads in this way is exact.
+#[test]
+fn a_require_of_another_module_leaves_the_map_exact() -> Result<()> {
+    let answer = map_answer_with(
+        &[
+            ("formatPrice.js", FORMAT_PRICE),
+            // Another file with a function of the same name.
+            (
+                "other.js",
+                "function formatPrice(amount) {\n  return String(amount);\n}\nmodule.exports = { formatPrice };\n",
+            ),
+            (
+                "uses_other.js",
+                "const { formatPrice } = require('./other');\nmodule.exports = formatPrice(1);\n",
+            ),
+            // A library, and a package that the folder does not hold.
+            (
+                "library.js",
+                "const { formatPrice } = require('fs');\nconst { format } = require('price-tools');\nmodule.exports = [formatPrice, format];\n",
+            ),
+            // A module that is known only when the script runs.
+            (
+                "computed.js",
+                "const name = './formatPrice';\nconst { formatPrice } = require(name);\nconst again = require(`./${'formatPrice'}`);\nmodule.exports = [formatPrice, again];\n",
+            ),
+            // A `require` of the file's own.
+            (
+                "own.js",
+                "function require(name) {\n  return { formatPrice: name };\n}\nconst { formatPrice } = require('./formatPrice');\nmodule.exports = formatPrice;\n",
+            ),
+            // A comment and a text.
+            (
+                "notes.js",
+                "// const { formatPrice } = require('./formatPrice');\nconst text = \"require('./formatPrice').formatPrice\";\nmodule.exports = text;\n",
+            ),
+        ],
+        &target_req("formatPrice.js:1")?,
+        ReadAudience::Owner,
+        &[],
+    )?;
+    let reply = answer.page(0, 32)?;
+    assert!(
+        answer.renamed_import_indexes.is_empty(),
+        "{:?}",
+        renamed_site(&reply)
+    );
+    assert!(!has_missing(&reply, MissingKind::RenamedImport));
+    assert!(
+        matches!(reply.total, ResultTotal::Exact { .. }),
+        "{:?}",
+        reply.total
+    );
+
+    // The same caller written with `import` is still followed and counted.
+    let imported = map_answer_with(
+        &[
+            (
+                "formatPrice.js",
+                "export function formatPrice(amount) {\n  return '$' + amount.toFixed(2);\n}\n",
+            ),
+            (
+                "cart.js",
+                "import { formatPrice } from './formatPrice.js';\nexport const label = (cart) => formatPrice(cart.total);\n",
+            ),
+        ],
+        &target_req("formatPrice.js:1")?,
+        ReadAudience::Owner,
+        &[],
+    )?;
+    let reply = imported.page(0, 32)?;
+    assert!(imported.renamed_import_indexes.is_empty());
+    assert!(
+        matches!(reply.total, ResultTotal::Exact { .. }),
+        "{:?}",
+        reply.total
+    );
+    assert!(
+        reply
+            .relationships
+            .iter()
+            .any(|row| row.citations.iter().any(|cited| cited.at == at("cart.js"))),
+        "{:?}",
+        reply.relationships
+    );
+    Ok(())
+}
+
+/// A file that the agent may not read tells it nothing, also not that it loads
+/// the target's file.
+#[test]
+fn a_withheld_file_that_requires_the_targets_file_tells_an_agent_nothing() -> Result<()> {
+    let files = [
+        ("formatPrice.js", FORMAT_PRICE),
+        (
+            "private/cart.js",
+            "const { formatPrice } = require('../formatPrice');\nmodule.exports = (cart) => formatPrice(cart.total);\n",
+        ),
+    ];
+    let request = target_req("formatPrice.js:1")?;
+    for (audience, withheld, told) in [
+        (ReadAudience::Owner, &[][..], true),
+        (ReadAudience::Agent, &[][..], true),
+        (ReadAudience::Agent, &["private"][..], false),
+    ] {
+        let answer = map_answer_with(&files, &request, audience, withheld)?;
+        let reply = answer.page(0, 32)?;
+        assert_eq!(
+            renamed_site(&reply),
+            told.then_some(&RenamedImportSite {
+                at: at("private/cart.js"),
+                line: 1,
+            }),
+            "{audience:?} {withheld:?}"
+        );
+        assert_eq!(
+            !answer.renamed_import_indexes.is_empty(),
+            told,
+            "{audience:?} {withheld:?}"
+        );
+        assert_eq!(
+            matches!(reply.total, ResultTotal::Exact { .. }),
+            !told,
+            "{audience:?} {withheld:?}: {:?}",
+            reply.total
+        );
+    }
     Ok(())
 }

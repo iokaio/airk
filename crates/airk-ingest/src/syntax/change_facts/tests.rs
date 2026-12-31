@@ -155,6 +155,57 @@ fn python_and_script_imports_keep_the_written_module() {
 }
 
 #[test]
+fn a_script_names_the_modules_that_it_loads_with_require() {
+    let text = "\
+const { formatPrice } = require('./formatPrice');
+const money = require(\"../money\");
+const late = require(`./late`);
+const built = require('./' + name);
+const chosen = require(`./${name}`);
+const two = require('./a', './b');
+const other = loader.require('./other');
+// require('./comment')
+const text = \"require('./text')\";
+function f() { return require('./inner').total; }
+";
+    assert_eq!(
+        facts("javascript", text, |facts| facts.requires()),
+        [
+            (1, "./formatPrice".to_owned()),
+            (2, "../money".to_owned()),
+            (3, "./late".to_owned()),
+            (10, "./inner".to_owned()),
+        ]
+    );
+    assert_eq!(
+        facts(
+            "typescript",
+            "const { total } = require('./money');\n",
+            |facts| facts.requires()
+        ),
+        [(1, "./money".to_owned())]
+    );
+    // A `require` that the file declares is not known to load a module.
+    for own in [
+        "function require(name) { return name; }\nrequire('./money');\n",
+        "import { createRequire } from 'module';\nconst require = createRequire(import.meta.url);\nrequire('./money');\n",
+        "function f(require) { return require('./money'); }\n",
+    ] {
+        assert_eq!(
+            facts("javascript", own, |facts| facts.requires()),
+            [],
+            "{own}"
+        );
+    }
+    // Another language has no such call.
+    assert_eq!(
+        facts("python", "total = require('./money')\n", |facts| facts
+            .requires()),
+        []
+    );
+}
+
+#[test]
 fn a_path_through_std_is_elsewhere_and_an_unknown_path_is_open() {
     let text = "fn f() { std::mem::swap(a, b); other::swap(a, b); }\n";
     assert_eq!(

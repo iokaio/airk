@@ -679,7 +679,9 @@ impl Proofs {
                     _ => return Err(EvidenceRefused::ScopedReadUnavailable.into()),
                 }
             }
-            Some(EvidenceMemberReply::Refused { code, evaluated }) => {
+            Some(EvidenceMemberReply::Refused {
+                code, evaluated, ..
+            }) => {
                 self.answer(index_id, Some(evaluated))?;
                 return Err(code.into());
             }

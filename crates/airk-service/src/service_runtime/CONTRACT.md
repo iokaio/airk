@@ -794,7 +794,13 @@ uses the same map with a required relationship focus.
 `read_source` accepts an issued `ref` instead of `path` and passage selectors.
 The reference grants no access. An agent opens the cited passage only when
 the source can be confirmed. Withheld, removed and unknown citations return
-the same `scoped_read_unavailable` reply.
+the same `scoped_read_unavailable` reply. A citation to a file that the agent
+may read, whose content changed after the reference was issued, returns
+`reference_changed`. That holds when the index holds the new content and when
+a code file on disk differs from its indexed copy. The text tells the agent to
+read the file by `path` or to search again. The worker compares content only
+after the agent's access to the path, so a withheld file answers the same
+whether it changed or not.
 The reply leaves out `context`, also in an error, and `max_bytes` bounds the
 reply without it. The session relay and the remote console refuse `AgentTool`.
 
@@ -1353,6 +1359,11 @@ byte limit and delivery. The shapes, the reference token and the rules are in
 - `read` takes exactly one of a path and a reference. A reference is read only
   while the index holds the cited content at the cited place. Otherwise the
   refusal is `reference_changed`.
+- A read whose first line lies after the last line of the indexed file is
+  `invalid_arguments`. Its text gives the number of indexed lines and the
+  lines to choose from, for the owner and for an agent. The worker counts the
+  lines after the reader's access to the file, and sends the count only with
+  this refusal.
 - An outline lists the definitions of a code file or the headings of a document
   in file order, up to 100 entries on a page, with common page tokens. A file without
   either gives an exact total of zero.
@@ -1365,9 +1376,12 @@ byte limit and delivery. The shapes, the reference token and the rules are in
 | `reference_changed` | The index holds other content at the cited place. The guidance names `airk verify` |
 | `reference_not_found` | The owner's selection has no such place |
 
-An agent gets `scoped_read_unavailable` for a reference outside its access and for
-one that never existed. Access is checked before anything is looked up and again
-at delivery, as for every read.
+An agent gets `scoped_read_unavailable` for a reference outside its access, for
+one to a file that was removed and for one that names no indexed place. For a
+file that it may read and whose content changed, it gets `reference_changed`
+with text that names a read by `path` and a new search, because an agent has no
+tool that verifies a reference. Access is checked before anything is looked up
+and again at delivery, as for every read.
 
 `crates/airk-core/src/evidence_read/schema.rs` emits the schema of the evidence
 request, reply and error and of the folder tree's request and reply, as they

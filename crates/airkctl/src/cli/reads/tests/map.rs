@@ -408,7 +408,7 @@ fn renamed_import_missing_note_and_coverage_gaps_render_plain_text() {
     ]);
     let (code, stdout, stderr) = map(output.clone(), &[]);
     assert_eq!((code, stderr.as_str()), (0, ""));
-    let expected_with_site = "Note  Open: A file imports this name, or may import it, under another name. AIRK does not follow uses under that name. See use1.py, line 1.";
+    let expected_with_site = "Note  Open: A file imports this name, or may import it, under another name or with a require call. AIRK does not follow those uses. See use1.py, line 1.";
     assert!(
         stdout.lines().any(|line| line == expected_with_site),
         "expected `{expected_with_site}` in:\n{stdout}"
@@ -435,7 +435,7 @@ fn renamed_import_missing_note_and_coverage_gaps_render_plain_text() {
         }));
     let (code, stdout, stderr) = ask(&mut scripted([multi]), &["map", "settlement_date"]);
     assert_eq!((code, stderr.as_str()), (0, ""));
-    let expected_multi = "Note  Open: A file imports this name, or may import it, under another name. AIRK does not follow uses under that name. See Payments:use1.py, line 1.";
+    let expected_multi = "Note  Open: A file imports this name, or may import it, under another name or with a require call. AIRK does not follow those uses. See Payments:use1.py, line 1.";
     assert!(
         stdout.lines().any(|line| line == expected_multi),
         "expected `{expected_multi}` in:\n{stdout}"
@@ -447,7 +447,7 @@ fn renamed_import_missing_note_and_coverage_gaps_render_plain_text() {
     ]);
     let (code, stdout, stderr) = map(output, &[]);
     assert_eq!((code, stderr.as_str()), (0, ""));
-    let expected_legacy = "Note  Open: A file imports this name, or may import it, under another name. AIRK does not follow uses under that name. To settle it, read the cited source.";
+    let expected_legacy = "Note  Open: A file imports this name, or may import it, under another name or with a require call. AIRK does not follow those uses. To settle it, read the cited source.";
     assert!(
         stdout.lines().any(|line| line == expected_legacy),
         "expected `{expected_legacy}` in:\n{stdout}"

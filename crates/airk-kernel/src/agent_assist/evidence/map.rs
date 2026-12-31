@@ -1063,6 +1063,25 @@ impl<'a> Maps<'a> {
                     );
                 }
             }
+            // A script also takes a name from a module that it loads with
+            // `require()`, and nothing follows the name through that call. The
+            // first call that loads the target's own file is told like an
+            // import that may name the target: the map is partial and names
+            // the line.
+            for (line, written) in facts.requires() {
+                maps.check()?;
+                if maps.requires_file_of(file, &written, target)? {
+                    MemberRenamedImport::keep_earlier(
+                        &mut best_alias,
+                        MemberRenamedImport {
+                            bound: false,
+                            at: file.at.clone(),
+                            line: line as u64,
+                        },
+                    );
+                    break;
+                }
+            }
             // A scan ends early when the time is up.
             maps.check()?;
             Ok((found, best_alias))
@@ -1077,6 +1096,32 @@ impl<'a> Maps<'a> {
                 None,
             )),
         }
+    }
+
+    /// Whether `file` loads the file that defines `target` with a `require()`
+    /// of the module `written`. Only a file that the selection admits is
+    /// found, so the answer says nothing about a file outside it.
+    fn requires_file_of(
+        &mut self,
+        file: &File,
+        written: &str,
+        target: &DefinitionSite,
+    ) -> Result<bool> {
+        if file.at == target.citation.at {
+            return Ok(false);
+        }
+        let selected = &mut Reach {
+            maps: self,
+            whole: false,
+            test: file.role == FileRole::Test,
+        };
+        let origin = Origin::Script(written.to_owned());
+        let Module::File { path, .. } = modules::resolve(&file.path, &origin, selected)? else {
+            return Ok(false);
+        };
+        Ok(self
+            .file(&path)?
+            .is_some_and(|loaded| loaded.at == target.citation.at))
     }
 
     /// One use, unless it lies in the target itself.

@@ -964,7 +964,7 @@ fn one_writer_and_two_readers() -> Result<()> {
         answer.version_names(),
         [
             "airk.map.assignment/1",
-            "airk.map.binding/2",
+            "airk.map.binding/3",
             "airk.map.call/1",
             "airk.map.configuration/1",
             "airk.map.definition/1",

@@ -377,6 +377,69 @@ test('closing Admin does not wait for a place, and the waiting calls are not sen
     } finally { at.session.dispose(); }
 });
 
+// The service ends an Admin session after 30 minutes without a call. Its session process then answers no
+// further Admin call, so the window ends its own session and takes another process for the next one.
+test('an Admin session that the service ended is replaced with another session process', async () => {
+    const at = await adminFixture();
+    try {
+        const statuses: number[] = [];
+        at.call('first', { onStatus: status => statuses.push(status) });
+        at.call('second', { onStatus: status => statuses.push(status) });
+        // As the session process says when the service refuses the session of a call.
+        at.children[0].send({ id: at.frame('first').id, outcome: { status: 'failed', code: 'admin_session_ended_outcome_unknown', retryable: false } });
+        // It refuses what it gets after that, and sends nothing of it to the service.
+        at.children[0].send({ id: at.frame('second').id, outcome: { status: 'refused', code: 'admin_session_closing', retryable: false } });
+        await at.turn();
+        assert.deepEqual({ ...at.ended }, { first: 'admin_session_ended_outcome_unknown, sent, unknown', second: 'admin_context_changed, not sent, definite' });
+        assert.deepEqual(statuses, [401]);
+        assert.equal(at.session.adminCurrent(at.identity), false);
+        // The process of the ended session gives no other session.
+        assert.throws(() => at.session.captureAdmin(), (error: SessionError) => error.code === 'admin_close_unconfirmed');
+        at.session.alignAdminService(undefined, true);
+        assert.throws(() => at.session.captureAdmin(), (error: SessionError) => error.code === 'admin_context_unavailable');
+        await at.session.control('health');
+        assert.equal(at.children.length, 2);
+        const next = at.session.captureAdmin();
+        assert.notEqual(next, at.identity);
+        at.call('third', {}, next);
+        at.chunk(at.frame('third', at.children[1]).id, '{"a":3}', 0, 7, at.children[1]);
+        await at.turn();
+        assert.equal(at.ended.third, '{"a":3}');
+        // A second page that asks for the same finds the new session and leaves its process alone.
+        at.session.alignAdminService(undefined, true);
+        assert.equal(at.session.adminCurrent(next), true);
+        assert.equal(at.session.launches, 2);
+        assert.deepEqual(at.sent(), ['first', 'second']);
+    } finally { at.session.dispose(); }
+});
+
+test('only a session process that closes its Admin session ends the session of the window', async () => {
+    const at = await adminFixture();
+    try {
+        const statuses: number[] = [];
+        // Another refusal leaves the session as it is. What became of the call is not known.
+        at.call('other', { onStatus: status => statuses.push(status) });
+        at.children[0].send({ id: at.frame('other').id, outcome: { status: 'refused', code: 'admin_response_unavailable', retryable: false } });
+        await at.turn();
+        assert.equal(at.ended.other, 'session_cancelled, sent, unknown');
+        assert.equal(at.session.adminCurrent(at.identity), true);
+        at.call('closing', { onStatus: status => statuses.push(status) });
+        at.children[0].send({ id: at.frame('closing').id, outcome: { status: 'refused', code: 'admin_session_closing', retryable: false } });
+        await at.turn();
+        // The process sent nothing, so the call has no status and its failure is definite.
+        assert.equal(at.ended.closing, 'admin_context_changed, not sent, definite');
+        assert.deepEqual(statuses, []);
+        assert.equal(at.session.adminCurrent(at.identity), false);
+        at.call('late');
+        await at.turn();
+        assert.equal(at.ended.late, 'admin_context_changed, not sent, definite');
+        assert.deepEqual(at.sent(), ['other', 'closing']);
+        at.session.alignAdminService(undefined, true);
+        await at.session.control('health');
+        assert.equal(at.session.launches, 2);
+    } finally { at.session.dispose(); }
+});
+
 test('a lost child and a disposed session end every Admin call and free both places', async () => {
     const at = await adminFixture();
     try {

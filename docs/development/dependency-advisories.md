@@ -156,6 +156,22 @@ locked audit confirmed they were unused.
 [parse5 advisory](https://github.com/advisories/GHSA-wp8c-jm64-5g84) ·
 [semver advisory](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)
 
+### 1.10.5 dependency repair
+
+The dependency audit of the 1.10.5 pull request reported an advisory that was
+published on 30 December 2026, after the 1.10.4 audit had passed:
+[GHSA-p9q2-3w37-w9wr](https://github.com/advisories/GHSA-p9q2-3w37-w9wr), a
+moderate denial of service in `minimatch` from 11.0.0 to 11.0.24, by a glob
+pattern that takes very long to compile. The disposition is a compatible
+update. The locked VS Code development graph now uses `minimatch` 11.0.31,
+with `brace-expansion` 5.1.6 and `@isaacs/nonrecursive-glob-match` 1.1.14,
+which that version needs. All three stay within their declared ranges and
+keep their licenses, and no other locked package changed.
+
+The only path to `minimatch` is `@vscode/vsce`, which matches AIRK's own fixed
+`.vscodeignore` and `files` patterns when it packages the extension. None of
+the three packages is in the installed extension. No exception was recorded.
+
 ### Publishing credential assessment
 
 `@vscode/vsce` uses `@azure/identity` and MSAL only in the Marketplace publish job of [extension-release.yml](../../.github/workflows/extension-release.yml), through `packages/vscode/scripts/publish.cjs`. That job:

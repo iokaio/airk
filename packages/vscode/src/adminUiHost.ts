@@ -40,6 +40,10 @@ export class AdminUiHost {
         const refusal = admitAdminUiRequest(request, context());
         if (refusal) throw Error(refusal);
         if (request.type === 'admin.session') {
+            // A page asks when it has no session. If the service ended the last one, its session process answers
+            // no further Admin call, so the next session takes another process. The page need not wait for the
+            // window's next check of the service.
+            this.alignService(undefined, true);
             if (!this.session.hello) await this.session.control('health');
             const current = context();
             if (admitAdminUiRequest(request, current)

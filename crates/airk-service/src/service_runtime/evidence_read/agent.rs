@@ -27,6 +27,9 @@ pub(in crate::service_runtime) struct AgentCall {
 
 const UNAVAILABLE: &str = "Nothing that agents may read is there. Check the path, or ask the user to check the default search location and Available to AI agents in Admin.";
 const UNFIT: &str = "The answer does not fit `max_bytes`, or the place is not in this file. Give a larger `max_bytes`, narrower places or other `lines`.";
+/// An agent has no tool that verifies a reference, so its text names what it can do.
+const CHANGED: &str =
+    "The file changed after this reference was issued. Read the file by `path`, or search again.";
 
 /// Establish the native attempt before dispatch, using the typed read errors.
 pub(in crate::service_runtime) fn read_context(
@@ -83,8 +86,22 @@ pub(in crate::service_runtime) fn refused(mut error: EvidenceReadError) -> Value
     error.context = None;
     if error.code == EvidenceRefused::ScopedReadUnavailable.code() {
         error.message = UNAVAILABLE.into();
+    } else if error.code == EvidenceRefused::ReferenceChanged.code() {
+        error.message = CHANGED.into();
     }
     tool_failure(&error)
+}
+
+/// A refusal of a request whose arguments were valid, so only the answer can
+/// be wrong. A read that starts after the last line of the file says so
+/// itself and keeps its text.
+pub(in crate::service_runtime) fn after_acceptance(mut error: Stopped) -> Stopped {
+    if error.code == EvidenceRefused::InvalidArguments.code()
+        && error.message == EvidenceRefused::InvalidArguments.to_string()
+    {
+        error.message = UNFIT.into();
+    }
+    error
 }
 
 async fn evidence(
@@ -115,13 +132,7 @@ async fn evidence(
         ReadAudience::Agent,
         &mut asked.evaluated,
     );
-    let reply = deliverable(&context, Box::pin(reading).await).map_err(|mut error| {
-        // The arguments were valid, so only the answer can be wrong.
-        if error.code == EvidenceRefused::InvalidArguments.code() {
-            error.message = UNFIT.into();
-        }
-        error
-    })?;
+    let reply = deliverable(&context, Box::pin(reading).await).map_err(after_acceptance)?;
     // The page token binds the state, and the context would name what each
     // folder answered from.
     let mut reply = serde_json::to_value(&reply).map_err(|error| failed(&error.into()))?;

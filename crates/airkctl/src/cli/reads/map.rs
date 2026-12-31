@@ -219,11 +219,11 @@ fn missing(status: &ReadStatus, entry: &MissingEvidence, several: bool) -> Strin
     if entry.evidence == MissingKind::RenamedImport {
         return match &entry.renamed_import {
             Some(site) => format!(
-                "Open: A file imports this name, or may import it, under another name. AIRK does not follow uses under that name. See {}, line {}.",
+                "Open: A file imports this name, or may import it, under another name or with a require call. AIRK does not follow those uses. See {}, line {}.",
                 path(status, &site.at, Style::Text),
                 site.line
             ),
-            None => "Open: A file imports this name, or may import it, under another name. AIRK does not follow uses under that name. To settle it, read the cited source.".into(),
+            None => "Open: A file imports this name, or may import it, under another name or with a require call. AIRK does not follow those uses. To settle it, read the cited source.".into(),
         };
     }
     let lacks = match entry.evidence {
@@ -244,7 +244,7 @@ fn missing(status: &ReadStatus, entry: &MissingEvidence, several: bool) -> Strin
         MissingKind::Coverage => "not all evidence was read, so more can exist",
         MissingKind::LineOutOfRange => "the requested line is past the end of the file",
         MissingKind::RenamedImport => {
-            "a file imports the target under another name; AIRK does not follow uses under that name"
+            "a file imports the target under another name or with a require call; AIRK does not follow those uses"
         }
     };
     let why = match entry.gap {

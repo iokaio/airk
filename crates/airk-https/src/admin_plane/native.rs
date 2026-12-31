@@ -135,6 +135,13 @@ impl AdminPlane {
             .native_valid(session.cookie(), session.csrf(), (self.clock)())
     }
 
+    /// Whether the service ended this session or never opened it. A session
+    /// ends at its idle or absolute limit, by a close, and when a newer
+    /// session takes its place.
+    pub fn native_ended(&self, session: &NativeAdminSessionSecret) -> bool {
+        !self.native_valid(session)
+    }
+
     /// Only the authenticated owner control endpoint may call this entry.
     /// The native session count, expiry and A2 authority apply to this slot.
     pub fn native_open(&self, deadline_ns: u64) -> ControlResponse {

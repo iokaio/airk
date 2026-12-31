@@ -1,12 +1,12 @@
 # Current agent assignment
 
-**AIRK 1.10.4 · fixes · `fix/1.10.4-fixes` · 26 December 2026**
+**AIRK 1.10.5 · fixes · `fix/1.10.5-fixes` · 30 December 2026**
 
-AIRK 1.10.3 is published. The current work is the [1.10.4 plan](1.10.4/plan.md), which holds the fixes, their status and acceptance checks.
+AIRK 1.10.4 is published. The current work is the [1.10.5 plan](1.10.5/plan.md), which holds the fixes, their status and acceptance checks.
 
-**Authority.** The owner authorized the branch, the plan, the implementation by pairs of Opus 5.6 and GPT-6.2 Sol, local commits, every needed test on the Mac Neo, and sending reviewed test candidates of the Mac installer to Apple for notarization. A push, pull request, merge or publication needs a new yes: the owner decides together with the coordinator when to release. The branches of 1.10.3 and earlier are closed: do not commit to them, push them or branch from them. Never start `extension-release.yml` again with `publish=true` for a published version: it would open a pull request for the next version.
+**Authority.** On 30 December 2026 the owner authorized fixes for feedback issues 33, 35, 45 and 47 and a mitigation for issue 34, with local tests on Windows only. Issue 49 is excluded. Once the change is reviewed and tested, the owner authorized version 1.10.5, the commit, the push, the pull request, following CI through to the release, and a comment on each of the five feedback issues, closing those that are resolved. Anything beyond that needs a new yes. The branches of 1.10.4 and earlier are closed: do not commit to them, push them or branch from them. Never start `extension-release.yml` again with `publish=true` for a published version: it would open a pull request for the next version.
 
-A release follows [Before a release PR](../../CONTRIBUTING.md#before-a-release-pr) on its exact final commit, then the [release procedure](../development/release-workflow.md). The sections below come from the Trim campaign. Their protections, costs and host rules still apply. For the pair, version and branch, this section and the 1.10.4 plan take precedence.
+A release follows [Before a release PR](../../CONTRIBUTING.md#before-a-release-pr) on its exact final commit, then the [release procedure](../development/release-workflow.md). The 1.10.5 plan records which steps the owner left out for this release. The sections below come from the Trim campaign. Their protections, costs and host rules still apply. For the version and branch, this section and the 1.10.5 plan take precedence.
 
 ## Where to start
 

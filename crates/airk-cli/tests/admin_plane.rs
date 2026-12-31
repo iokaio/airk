@@ -266,6 +266,98 @@ fn management_agent_settings_preserve_full_reads_and_owner_revision() -> Result<
     service.shutdown()
 }
 
+/// A native Admin call on a session that the service ended is told that it
+/// ended. A session ends at its idle or absolute limit, by a close, and when a
+/// newer session takes its place, as here. The reply used to stop at the
+/// delivery check of the ended session, the connection closed without one, and
+/// the editor kept a session that answered nothing.
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+#[test]
+fn a_native_admin_call_on_an_ended_session_is_told_that_it_ended() -> Result<()> {
+    use airk_core::identity::Incarnation;
+
+    let airkctl =
+        common::i4_fixture::isolated_client(std::env::var_os("AIRK_ISOLATED_FIXTURE_CLIENT"))?;
+    let parent = std::env::temp_dir().canonicalize()?;
+    let fixture = common::i4_fixture::I4Fixture::prepare(&parent, &airkctl)?;
+    drop(airk_host::catalog_test_fixture::authority_one(
+        &fixture.control,
+        Incarnation::from_bytes([0x63; 16]),
+    )?);
+    let service = fixture.start()?;
+    let result = (|| -> Result<()> {
+        let request = |method| service.request(method);
+        let deadline = || -> Result<u64> {
+            airk_process::monotonic::now_ns()?
+                .checked_add(30_000_000_000)
+                .context("Admin deadline")
+        };
+        let open = || -> Result<airk_core::native_admin::NativeAdminSessionSecret> {
+            match request(ControlMethod::AdminNativeOpen {
+                deadline_ns: deadline()?,
+            })? {
+                ControlResponse::AdminNativeOpened { session, .. } => Ok(session),
+                other => anyhow::bail!(
+                    "no native Admin session: {}",
+                    serde_json::to_string(&other)?
+                ),
+            }
+        };
+        let health = |session, identity| {
+            native_admin_call_with(
+                &request,
+                session,
+                identity,
+                "service.health",
+                "\"health\"".into(),
+                deadline()?,
+            )
+        };
+        let window = open()?;
+        let answer = health(&window, 0xa1)?;
+        ensure!(answer["ok"] == true, "{answer}");
+
+        // The service keeps this many sessions. One more takes the place of
+        // the oldest one, which is the window's.
+        for _ in 0..airk_endpoint::admin_contract::MAX_SESSIONS {
+            open()?;
+        }
+        let ended = |response: ControlResponse| -> Result<()> {
+            ensure!(
+                matches!(&response, ControlResponse::Failure { code } if code == "admin_session_invalid"),
+                "{}",
+                serde_json::to_string(&response)?
+            );
+            Ok(())
+        };
+        // Every call says so, the second as the first. Nothing of it ran.
+        for identity in [0xa2, 0xa3] {
+            ended(request(ControlMethod::AdminNativeCall {
+                session: window.clone(),
+                request_id: Incarnation::from_bytes([identity; 16]),
+                operation: "service.health".into(),
+                body: serde_json::value::RawValue::from_string("\"health\"".into())?,
+                deadline_ns: deadline()?,
+            })?)?;
+        }
+        ended(request(ControlMethod::AdminNativeRead {
+            session: window.clone(),
+            request_id: Incarnation::from_bytes([0xa2; 16]),
+            offset: 0,
+        })?)?;
+        ended(request(ControlMethod::AdminNativeClose {
+            session: window.clone(),
+        })?)?;
+
+        // The next session of the same client answers at once.
+        let answer = health(&open()?, 0xa4)?;
+        ensure!(answer["ok"] == true, "{answer}");
+        Ok(())
+    })();
+    service.shutdown()?;
+    result
+}
+
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 fn compare_agent_management_transports(
     control: &Path,
