@@ -1,19 +1,20 @@
 # Release records
 
-See [GitHub Releases](https://github.com/iokaio/airk/releases/latest) for the latest published version. This workspace contains [AIRK 1.10.5](release-1.10.5.md). Open issues are in [known issues](known-issues.md), which is updated with each release note.
+See [GitHub Releases](https://github.com/iokaio/airk/releases/latest) for the latest published version. This workspace contains [AIRK 1.10.6](release-1.10.6.md). Open issues are in [known issues](known-issues.md), which is updated with each release note.
 
 ## Current: AIRK 1.10
 
 | Version | Published | Changes |
 | --- | --- | --- |
-| [1.10.5](release-1.10.5.md) | [Release status](https://github.com/iokaio/airk/releases) | Lets AIRK in VS Code recover after a long break, tells agents when a cited file changed, and makes Map change say when it cannot follow `require()` |
+| [1.10.6](release-1.10.6.md) | [Release status](https://github.com/iokaio/airk/releases) | Connects every coding agent in one review in Agent setup, with the skills, and starts at the open project in VS Code |
+| [1.10.5](release-1.10.5.md) | 30 December 2026 | Lets AIRK in VS Code recover after a long break, tells agents when a cited file changed, and makes Map change say when it cannot follow `require()` |
 | [1.10.4](release-1.10.4.md) | 28 December 2026 | Adds a signed Mac installer app, improves repair and refresh messages, and tracks individually excluded folders after a rename |
 | [1.10.3](release-1.10.3.md) | 26 December 2026 | Measures large folders before indexing, shows why index changes are blocked and cleans up finished Setup files |
 | [1.10.2](release-1.10.2.md) | 24 December 2026 | Changes how VS Code shows MCP tools, explains how agents connect and removes duplicate skill warnings |
 | [1.10.1](release-1.10.1.md) | 24 December 2026 | Gives Workbench a shorter VS Code tab and explains how to replace AIRK 1.9 |
 | [1.10.0](release-1.10.0.md) | 24 December 2026 | Deterministic local search, the simplified Workbench, agent setup and upgrading from 1.9 |
 
-The [1.10 delivery record](../campaigns/trim/ledger.md#airk-1100-is-published-24-december-generations-30-and-31) holds the publication evidence for 1.10.0 and 1.10.1. The 1.10.2 release is on [GitHub Releases](https://github.com/iokaio/airk/releases/tag/v1.10.2); its publication record is not yet in the repository. To check a download, follow [release verification](../product/setup/release-verification.md).
+The [1.10 delivery record](../campaigns/trim/ledger.md#airk-1100-is-published-24-december-generations-30-and-31) holds the publication evidence for 1.10.0 and 1.10.1. The 1.10.2 release is on [GitHub Releases](https://github.com/iokaio/airk/releases/tag/v1.10.2); its publication record is not yet in the repository. The [1.10.6 plan](../campaigns/1.10.6/plan.md#publication-of-1105) holds the publication record of 1.10.5. To check a download, follow [release verification](../product/setup/release-verification.md).
 
 ## Earlier versions
 

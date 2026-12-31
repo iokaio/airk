@@ -14,6 +14,10 @@ export const editorPages: PageHost = {
   openWorkbench: opening => act({ kind: 'workbench', opening }),
   copy,
   openAgentFile: (client, signal) => ask<'opened' | 'missing'>({ kind: 'open-agent-file', client }, signal),
+  workspaceFolders: async signal => {
+    const found = await ask<unknown>({ kind: 'workspace-folders' }, signal);
+    return Array.isArray(found) ? found.filter((path): path is string => typeof path === 'string') : null;
+  },
   saveText: async (name, text) => await ask<boolean>({ kind: 'save', name, text }) === true,
   skills: {
     list: agent(CALLS.skillsList), preview: agent(CALLS.skillsPreview),

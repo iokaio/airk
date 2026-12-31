@@ -34,7 +34,7 @@ export const ALLOWED: Readonly<Record<ViewName, Allowed>> = {
         operations: named('catalogPage', 'catalogPreview', 'catalogApply', 'jobsEnqueue', 'jobsGet', 'jobsCancel', 'indexProgress'),
     },
     admin: {
-        messages: [...ALWAYS, 'ask', 'cancel'], asks: ['copy', 'save', 'agent-setup', 'open-agent-file'],
+        messages: [...ALWAYS, 'ask', 'cancel'], asks: ['copy', 'save', 'agent-setup', 'open-agent-file', 'workspace-folders'],
         actions: [...SERVICE, 'appearance', 'workbench', 'update-extension', 'setup-open', 'setup-review', 'setup-approve', 'setup-guide', 'setup-log', 'setup-later'],
         operations: OPERATIONS,
     },
@@ -86,6 +86,7 @@ function askAllowed(view: ViewName, value: unknown): boolean {
         case 'evidence': case 'tree': case 'expression': return record(exact(value, 'kind', 'request')?.request) !== null;
         case 'copy': return typeof exact(value, 'kind', 'text')?.text === 'string';
         case 'open-agent-file': return one(exact(value, 'kind', 'client')?.client, SKILL_CLIENTS);
+        case 'workspace-folders': return exact(value, 'kind') !== null;
         case 'agent-setup': {
             const row = exact(value, 'kind', 'operation', 'body');
             return text(row?.operation, 64) && record(row?.body) !== null;

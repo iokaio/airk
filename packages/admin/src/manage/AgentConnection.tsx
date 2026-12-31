@@ -18,7 +18,7 @@ type Operation = keyof AgentSetupCalls;
 type Review = { kind: 'entry'; requested: AgentSetupPreview; shown: ClientReview }
   | { kind: 'startup'; shown: StartupReview };
 
-async function request<T>(calls: AgentSetupCalls, operation: Operation, body: object, test: (value: Record<string, unknown>) => boolean, signal?: AbortSignal): Promise<Reply<T>> {
+export async function request<T>(calls: AgentSetupCalls, operation: Operation, body: object, test: (value: Record<string, unknown>) => boolean, signal?: AbortSignal): Promise<Reply<T>> {
   const reply = await calls[operation](body, signal);
   if (reply.kind === 'failed') {
     const message = str(rec(reply.envelope.error.native)?.message);
@@ -33,13 +33,13 @@ async function request<T>(calls: AgentSetupCalls, operation: Operation, body: ob
   return pickReply(reply, 'checking Agent setup', value => test(value) ? value as unknown as T : null);
 }
 
-const setupStatus = (data: Record<string, unknown>) => !!str(data.endpoint) && Array.isArray(data.clients) && Array.isArray(data.choices);
+export const setupStatus = (data: Record<string, unknown>) => !!str(data.endpoint) && Array.isArray(data.clients) && Array.isArray(data.choices);
 const startupStatus = (data: Record<string, unknown>) => !!rec(data.login) && typeof data.keep_running === 'boolean' && Array.isArray(data.needed_by);
 const configuration = (data: Record<string, unknown>) => typeof data.file === 'string' && typeof data.text === 'string';
-const connectionReport = (data: Record<string, unknown>) => Array.isArray(data.stages) && data.stages.length === 5 && typeof data.verified === 'boolean';
-const stageNames: Readonly<Record<string, string>> = { service: 'Local service', endpoint: 'Endpoint', access: 'Default search location', index: 'Index', retrieval: 'Read a citation' };
+export const connectionReport = (data: Record<string, unknown>) => Array.isArray(data.stages) && data.stages.length === 5 && typeof data.verified === 'boolean';
+export const stageNames: Readonly<Record<string, string>> = { service: 'Local service', endpoint: 'Endpoint', access: 'Default search location', index: 'Index', retrieval: 'Read a citation' };
 const stageWords: Readonly<Record<string, string>> = { passed: 'Passed', failed: 'Failed', skipped: 'Skipped', not_testable: 'Could not test' };
-const manualOnly = new Set(['client_file_unreadable', 'client_edit_refused', 'client_change_unfinished', 'client_folder_missing', 'client_entry_unsupported']);
+export const manualOnly = new Set(['client_file_unreadable', 'client_edit_refused', 'client_change_unfinished', 'client_folder_missing', 'client_entry_unsupported']);
 
 const reviewConnection = new Set(['client_entry_missing', 'client_entry_outdated', 'default_not_set']);
 const runningReasons: Readonly<Record<ServiceNeed, string>> = {

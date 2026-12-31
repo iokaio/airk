@@ -96,6 +96,7 @@ const MESSAGES: [string, object, string][] = [
     ['evidence', ask(EVIDENCE), 'workbench'], ['locations', ask({ kind: 'tree', request: {} }), 'workbench'], ['an original', ask(ORIGINAL), 'workbench'],
     ['Open settings file', ask({ kind: 'open-agent-file', client: 'codex' }), 'admin'],
     ['Agent setup', ask({ kind: 'agent-setup', operation: 'service.startup', body: {} }), 'admin'],
+    ['the open folders', ask({ kind: 'workspace-folders' }), 'admin'],
     ['copy', ask({ kind: 'copy', text: 'a' }), 'workbench admin'], ['save', ask({ kind: 'save', name: 'a.md', text: '' }), 'admin'],
     ['appearance', act({ kind: 'appearance', value: 'dark' }), 'folders workbench admin'], ['preferences', act({ kind: 'preferences', value: {} }), 'workbench'],
     ['an Admin page', act({ kind: 'admin', path: '/admin/manage/folders#add' }), 'folders workbench admin'], ['the Workbench', act({ kind: 'workbench', opening: NAMED }), 'folders admin'],
@@ -132,7 +133,7 @@ test('a message with a field that the window uses wrongly, or with one that it d
         ask({ ...ORIGINAL, path: 'C:\\tool.exe' }), ask({ kind: 'open-original', path: 'C:\\tool.exe', location: null }), ask({ ...ORIGINAL, at: { ...ORIGINAL.at, path: 7 } }), ask({ ...ORIGINAL, shown: { base: {}, locations: {} } }), ask({ kind: 'copy', text: { a: 1 } }),
         act({ kind: 'admin', path: 'https://example.test/admin' }), act({ kind: 'admin', path: '/admin/../x' }), act({ kind: 'appearance', value: 'blue' }), act({ kind: 'preferences', value: 'x' }), act({ kind: 'start', now: true }),
         calls('shell.execute'), { type: 'admin.call' }, { ...calls('catalog.page'), type: 'admin.page' }]) { assert.equal(passes('workbench', message), false, JSON.stringify(message)); }
-    for (const message of [ask({ kind: 'open-agent-file', client: 'codex', path: '/other' }), ask({ kind: 'open-agent-file', client: 'other' }),
+    for (const message of [ask({ kind: 'open-agent-file', client: 'codex', path: '/other' }), ask({ kind: 'open-agent-file', client: 'other' }), ask({ kind: 'workspace-folders', path: 'C:\\' }),
         act({ ...APPROVAL, review: undefined }), act({ ...APPROVAL, action: 'remove' }), act({ ...APPROVAL, acknowledged: 'yes' }), act({ ...APPROVAL, shortcut: { kind: 'named' } }), act({ ...APPROVAL, shortcut: { kind: 'other' } }),
         act({ kind: 'workbench', opening: { base: { kind: 'workspace', path: 'C:\\' } } }), act({ kind: 'workbench', opening: { ...NAMED, tab: 'find' } })]) { assert.equal(passes('admin', message), false, JSON.stringify(message)); }
     // Whoever waits for an answer gets one, and the log says what happened.

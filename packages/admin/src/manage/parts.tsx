@@ -66,7 +66,7 @@ export function useAction(): { busy: boolean; failure: Failure | null; clear(): 
 }
 
 /** The answer to a change that the end of its session or of the service took away says nothing about the change. */
-function sure<T>(reply: Reply<T>): Reply<T> {
+export function sure<T>(reply: Reply<T>): Reply<T> {
   return reply.ok || reply.failure.code !== 'signed_out' || currentSession() === null ? reply
     : { ok: false, failure: { code: 'no_answer', message: 'AIRK restarted before it answered.', unknown: true } };
 }

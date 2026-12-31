@@ -16,7 +16,7 @@ Remove the folder in Admin or with `airk folder remove <folder>`. Review the sto
 
 ## Connect MCP over the shared service
 
-Turn on **Available to AI agents** for the folders agents can read. In **Agent setup**, choose which folder or group each client starts with and review the entry. Use the endpoint from `airk mcp status` for manual configuration. [Agent setup and scope](agent-integration.md)
+Turn on **Available to AI agents** for the folders agents can read. In **Agent setup**, choose which folder or group each client starts with and review the entry. **All clients** sets the same one for every client in a single review. Use the endpoint from `airk mcp status` for manual configuration. [Agent setup and scope](agent-integration.md)
 
 ## Historical registration checkpoints
 

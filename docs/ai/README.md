@@ -4,7 +4,7 @@ You are an AI agent that has been pointed at this repository. This page is the o
 
 ## Version and status rule
 
-These pages describe AIRK 1.10.5, the source in this checkout. [Release notes](../releases/README.md)
+These pages describe AIRK 1.10.6, the source in this checkout. [Release notes](../releases/README.md)
 
 - Treat a statement about the product as current only when an owner in the table below supports it.
 - Decisions 176 to 210 in the [decision record](../campaigns/workbench-v2/decisions.md#decision-176--rebuild-every-index-for-110) govern 1.10. Decisions below 176 were made for 1.9 or earlier. Rely on one only where a current contract or current page cites it. Decisions 8 and 64, for example, added the tools `read_work` and `read_document`, and neither exists in 1.10: the current tool list is in [agent_tools.rs](../../crates/airk-core/src/agent_tools.rs).

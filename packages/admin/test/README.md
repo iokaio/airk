@@ -15,6 +15,8 @@ The Usage tests use the Payments study and hand-written owner reads in `usageFix
 | `health.test.mjs` | Each state and failure of an index has its word and its next step |
 | `shell.dom.test.mjs` | The first page, the header, the appearance menu, sign-out, a stopped or replaced service |
 | `admin.dom.test.mjs` | Folders, Add folder, sharing with AI agents, exclusions, removal, groups |
+| `allClients.dom.test.mjs` | Agent setup for all clients: one default search location, one review of every settings file and skills folder, a save that sends only what stayed selected, a lost answer, a save that goes on after the page is left, a service that stops answering, and the test and removal of every entry |
+| `openFolder.test.mjs` | Which approved folder an editor window has open: the folder itself or the deepest one that holds it |
 | `skills.dom.test.mjs` | The AIRK skills in Agent setup: the choice, the review, a change, what is left alone, a lost answer, and the guides in Help. `skillsFixture.mjs` holds the replies |
 | `diagnostics.dom.test.mjs` | The service, its log, storage and repair |
 | `help.dom.test.mjs` | Search in the offline Help, topics, commands, and the way back |

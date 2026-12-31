@@ -1,6 +1,6 @@
 # AIRK: Local Search for Coding Agents
 
-AIRK 1.10.5 indexes folders you approve and finds cited passages in code and documents. Indexing and search run on your computer, without a cloud service or API key.
+AIRK 1.10.6 indexes folders you approve and finds cited passages in code and documents. Indexing and search run on your computer, without a cloud service or API key.
 
 ## Set up AIRK
 
@@ -19,7 +19,7 @@ To use AIRK without VS Code, choose a standalone installer or portable ZIP from 
 
 ## Install the VS Code extension from a VSIX
 
-For an offline installation, get the 1.10.5 VSIX for your platform. In VS Code, open **Extensions**, then **…** and **Install from VSIX…**, and choose the file. Continue with **Set up AIRK**.
+For an offline installation, get the 1.10.6 VSIX for your platform. In VS Code, open **Extensions**, then **…** and **Install from VSIX…**, and choose the file. Continue with **Set up AIRK**.
 
 ## Upgrade from an earlier AIRK 1.10 release
 
@@ -53,7 +53,7 @@ Results carry the indexed revision and citations back to the source. Open **Deta
 
 **Usage** shows agent tool calls and failures by agent program, tool and indexed folder over the last 7 or 30 UTC days. You can copy the current view as CSV.
 
-**Agent setup** lets you review and test the MCP entry for Claude Code, Codex, GitHub Copilot, Grok or Google Antigravity, and manage optional skills. Open it with **AIRK: Open Agent Setup**. Start agents in their own clients. When an agent reads evidence, its provider’s privacy rules apply.
+**Agent setup** lets you review and test the MCP entry for Claude Code, Codex, GitHub Copilot, Grok or Google Antigravity, for one client or for all of them at once, and manage optional skills. Open it with **AIRK: Open Agent Setup**. Start agents in their own clients. When an agent reads evidence, its provider’s privacy rules apply.
 
 GitHub Copilot can use the extension’s MCP server in VS Code. Use **AIRK: VS Code and Copilot MCP Server** to change workspace registration. Set `airk.mcp.registrationEnabled` to false to disable registration.
 

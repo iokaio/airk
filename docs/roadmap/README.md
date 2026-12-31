@@ -30,6 +30,7 @@ This folder holds proposals and follow-up lists. None of them is a commitment, a
 
 | File | Contents |
 | --- | --- |
+| [agent-setup-projects.md](agent-setup-projects.md) | Agent setup that writes an entry for one project, as phase 2 of **All clients** in 1.10.6, with the wire change it needs and questions for the owner |
 | [codemode.md](codemode.md) | A Code Mode experiment for cited searches, with JavaScript examples, a sequence diagram and a design for running scripts locally in a WebAssembly sandbox. |
 | [more-cli.md](more-cli.md) | Seven small additions to the `airk` command line that make indexing and managing indexes easier, with questions for the owner |
 | [architecture.md](architecture.md) | A staged reorganization of the code (generated lists, test seams, narrower crate boundaries) that keeps every behavior and makes change safer |

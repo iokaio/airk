@@ -195,6 +195,9 @@ export class AirkWindow implements vscode.Disposable, PageHost {
                     return code === 'ENOENT' || code === 'FileNotFound' ? 'missing' : null;
                 }
             }
+            // Only folders on this computer, and only in a window that the user trusts.
+            case 'workspace-folders': return vscode.workspace.isTrusted
+                ? (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file').slice(0, 16).map(folder => folder.uri.fsPath) : [];
             case 'copy': if (signal.aborted) { return false; } await vscode.env.clipboard.writeText(String(ask.text)); return true;
             case 'save': {
                 const folder = vscode.workspace.workspaceFolders?.[0]?.uri, name = path.basename(String(ask.name));

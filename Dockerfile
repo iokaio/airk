@@ -160,6 +160,7 @@ COPY packages/admin/src/manage/AddFolder.tsx ./packages/admin/src/manage/AddFold
 COPY packages/admin/src/manage/AdminPage.tsx ./packages/admin/src/manage/AdminPage.tsx
 COPY packages/admin/src/manage/AgentConnection.tsx ./packages/admin/src/manage/AgentConnection.tsx
 COPY packages/admin/src/manage/AgentSetup.tsx ./packages/admin/src/manage/AgentSetup.tsx
+COPY packages/admin/src/manage/AllClients.tsx ./packages/admin/src/manage/AllClients.tsx
 COPY packages/admin/src/manage/Defaults.tsx ./packages/admin/src/manage/Defaults.tsx
 COPY packages/admin/src/manage/Diagnostics.tsx ./packages/admin/src/manage/Diagnostics.tsx
 COPY packages/admin/src/manage/Exclusions.tsx ./packages/admin/src/manage/Exclusions.tsx
@@ -181,6 +182,7 @@ COPY packages/admin/src/manage/generatedFiles.ts ./packages/admin/src/manage/gen
 COPY packages/admin/src/manage/health.ts ./packages/admin/src/manage/health.ts
 COPY packages/admin/src/manage/sizeCheck.ts ./packages/admin/src/manage/sizeCheck.ts
 COPY packages/admin/src/manage/native.ts ./packages/admin/src/manage/native.ts
+COPY packages/admin/src/manage/openFolder.ts ./packages/admin/src/manage/openFolder.ts
 COPY packages/admin/src/manage/parts.tsx ./packages/admin/src/manage/parts.tsx
 COPY packages/admin/src/manage/paths.tsx ./packages/admin/src/manage/paths.tsx
 COPY packages/admin/src/manage/usage.css ./packages/admin/src/manage/usage.css

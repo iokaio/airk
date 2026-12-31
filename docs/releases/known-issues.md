@@ -1,8 +1,8 @@
 # Known issues
 
-This page covers [AIRK 1.10.5](release-1.10.5.md) and earlier versions. See the [release records](README.md) for publication dates. An entry applies on every platform unless it names a platform. Each entry states which versions it covers when its scope is known. "No change planned yet" means that no work on the issue is scheduled. To report a new problem, run `airk help report-a-problem` or [open an issue](https://github.com/iokaio/airk-feedback/issues/new). Report a security problem as [SECURITY.md](../../SECURITY.md) describes, not in a public issue.
+This page covers [AIRK 1.10.6](release-1.10.6.md) and earlier versions. See the [release records](README.md) for publication dates. An entry applies on every platform unless it names a platform. Each entry states which versions it covers when its scope is known. "No change planned yet" means that no work on the issue is scheduled. To report a new problem, run `airk help report-a-problem` or [open an issue](https://github.com/iokaio/airk-feedback/issues/new). Report a security problem as [SECURITY.md](../../SECURITY.md) describes, not in a public issue.
 
-For maintainers: this page owns the list of open issues, and other pages link to it. Update it in the same pull request as each release note. Check the [1.10.5 plan](../campaigns/1.10.5/plan.md), the [1.10.4 plan](../campaigns/1.10.4/plan.md) and the earlier [1.10 delivery record](../campaigns/trim/ledger.md) for context. The notes for [1.10.0](release-1.10.0.md#known-issues), [1.10.1](release-1.10.1.md#known-issues), [1.10.2](release-1.10.2.md#known-issues) and [1.10.3](release-1.10.3.md#known-issues) keep the lists as published.
+For maintainers: this page owns the list of open issues, and other pages link to it. Update it in the same pull request as each release note. Check the [1.10.6 plan](../campaigns/1.10.6/plan.md), the [1.10.5 plan](../campaigns/1.10.5/plan.md), the [1.10.4 plan](../campaigns/1.10.4/plan.md) and the earlier [1.10 delivery record](../campaigns/trim/ledger.md) for context. The notes for [1.10.0](release-1.10.0.md#known-issues), [1.10.1](release-1.10.1.md#known-issues), [1.10.2](release-1.10.2.md#known-issues) and [1.10.3](release-1.10.3.md#known-issues) keep the lists as published.
 
 ## Install, upgrade and repair
 
@@ -388,6 +388,14 @@ If a folder you added becomes unreachable, or an online network folder is withhe
 **Workaround.** Add the entry yourself: `airk mcp config <client> --in folder:<name>` prints it and names its file, and `airk skills guide <client>` gives the steps for skills. If Setup refuses the home folder, make the real folder your account's home folder, then run Setup again.
 
 **Status.** Open. No change planned yet.
+
+### Agent setup cannot write an entry for one project
+
+Agent setup, also with **All clients**, writes each client's personal settings file. A client has one such file on a computer, and AIRK's entry in it names one folder or group. When you change to another project, the entry still names the first one until you review and save again.
+
+**Workaround.** For Codex, Claude Code and VS Code, write the project's own file from a terminal: `airk mcp connect <client> --in <folder-or-group> --project-folder <path>`. Copilot CLI, Grok CLI and Antigravity CLI have no project file that AIRK knows. Or make a group of the folders that you work on together and set it as the default once.
+
+**Status.** Open in 1.10.6. A [proposal](../roadmap/agent-setup-projects.md) describes the change. It is not scheduled.
 
 ## VS Code
 

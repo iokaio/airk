@@ -65,6 +65,8 @@ export type Ask =
     | { readonly kind: 'copy'; readonly text: string }
     | { readonly kind: 'save'; readonly name: string; readonly text: string }
     | { readonly kind: 'open-agent-file'; readonly client: SkillClient }
+    /** The folders that this window has open, so that Agent setup can offer the one that AIRK indexes. */
+    | { readonly kind: 'workspace-folders' }
     | { readonly kind: 'agent-setup'; readonly operation: string; readonly body: unknown };
 export type Action =
     | { readonly kind: 'appearance'; readonly value: Appearance }

@@ -320,6 +320,15 @@ test('Agent setup opens only the existing service-selected settings file while a
     assert.deepEqual(calls, Array(3).fill(['mcp', 'config', 'codex', '--setup']));
     assert.equal(fs.readFileSync(file, 'utf8'), 'existing');
 });
+test('Agent setup learns the open folders of a trusted window on this computer, and nothing else', async t => {
+    const { vscode, window } = over(t), open = () => window.ask({ kind: 'workspace-folders' }, new AbortController().signal);
+    assert.deepEqual(await open(), []);
+    const local = path.join(os.tmpdir(), 'airk-open-folder');
+    vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(local) }, { uri: vscode.Uri.parse('vscode-remote://host/work') }];
+    assert.deepEqual(await open(), [local]);
+    vscode.workspace.isTrusted = false;
+    assert.deepEqual(await open(), []);
+});
 
 for (const [name, withdrawal, expected] of [
     ['a refusal of the service', refused('scoped_read_unavailable'), { kind: 'refused', code: 'scoped_read_unavailable', message: 'scoped_read_unavailable.', retryable: false }],

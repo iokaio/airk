@@ -907,10 +907,10 @@ An exception is not an exclusion. To keep a path out of the index completely, se
 
 ## agents
 action: Connect a coding agent
-words: agent, connect, codex, claude code, copilot, vs code, grok, antigravity, configuration, set up agent, disconnect, default search location, project instructions
+words: agent, connect, codex, claude code, copilot, vs code, grok, antigravity, configuration, set up agent, disconnect, default search location, project instructions, all clients, every client
 
 1. Make at least one folder available to agents: `airk help sharing`.
-2. In browser **Admin** or VS Code Management, open **Agent setup** and choose your client and where it starts to search.
+2. In browser **Admin** or VS Code Management, open **Agent setup** and choose your client and where it starts to search. Choose **All clients** to review and save every client at once.
 3. Review the exact change to the client's configuration, then save it.
 4. Reload the client and accept its question about the new tools.
 
@@ -951,7 +951,7 @@ A skill is a written procedure that a coding agent can follow, for example how t
 - **See what differs in a copy.** `airk skills compare <client> <name>` lists its files. With `--json` it prints both texts.
 - **Do it by hand.** `airk skills guide <client>` prints the steps.
 
-Skills are separate from the connection. Installing AIRK, updating it or connecting an agent never adds, changes or removes a skill.
+Skills are separate from the connection. Installing AIRK, updating it or connecting one agent never adds, changes or removes a skill. The review for **All clients** in **Agent setup** lists the skills as changes of their own, and you can leave them out.
 
 A skill reads through the same tools as the agent. It cannot reach a folder that you closed to agents.
 

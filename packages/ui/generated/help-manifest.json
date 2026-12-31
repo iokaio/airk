@@ -1,8 +1,8 @@
 {
   "schema": "airk.help.manifest/1",
   "catalogVersion": 1,
-  "productVersion": "1.10.5",
-  "extensionVersion": "1.10.5",
+  "productVersion": "1.10.6",
+  "extensionVersion": "1.10.6",
   "channel": null,
   "topics": [
     {
@@ -1063,14 +1063,16 @@
         "set up agent",
         "disconnect",
         "default search location",
-        "project instructions"
+        "project instructions",
+        "all clients",
+        "every client"
       ],
       "applicability": "implemented",
       "relatedAirkHelp": [
         "agents"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# Connect a coding agent\n\n1. Make at least one folder available to agents: `airk help sharing`.\n2. In browser **Admin** or VS Code Management, open **Agent setup** and choose your client and where it starts to search.\n3. Review the exact change to the client's configuration, then save it.\n4. Reload the client and accept its question about the new tools.\n\nIn a terminal:\n\n```\nairk mcp connect codex --in group:Payments\nairk mcp config claude --in group:Payments\nairk mcp disconnect codex\n```\n\n`config` only prints the entry, so that you can add it yourself. `connect` shows the change and asks first. `disconnect` removes only the AIRK entry of that client.\n\nThe client reads the folder or group where it starts, and nothing else. A request can narrow that to some paths, and never widen it.\n\nIf the service is stopped, an agent cannot start it. Start it with `airk service start`. See `airk help service` for the sign-in and idle settings.\n\nUse `--project-folder PATH` for a Codex, Claude Code or VS Code project. Review the resolved folder. If the file or its link changes before you apply, review again.\n\n### Test the connection\n\nRun `airk mcp test CLIENT` with optional `--project-folder PATH`. The report covers service, address, access, index and reading. The first step that cannot pass gives a next action. A partial or outdated index passes with a note.\n\nFor code, AIRK checks the file hash and reports the lines it opened. For a document, AIRK confirms the place by its path. The test sends requests only to AIRK and leaves service and access as they are. Start a new client session to check that it uses the entry.\n\nIf the agent shows no AIRK tools, see `airk help ts-agent-no-tools`."
+      "body": "# Connect a coding agent\n\n1. Make at least one folder available to agents: `airk help sharing`.\n2. In browser **Admin** or VS Code Management, open **Agent setup** and choose your client and where it starts to search. Choose **All clients** to review and save every client at once.\n3. Review the exact change to the client's configuration, then save it.\n4. Reload the client and accept its question about the new tools.\n\nIn a terminal:\n\n```\nairk mcp connect codex --in group:Payments\nairk mcp config claude --in group:Payments\nairk mcp disconnect codex\n```\n\n`config` only prints the entry, so that you can add it yourself. `connect` shows the change and asks first. `disconnect` removes only the AIRK entry of that client.\n\nThe client reads the folder or group where it starts, and nothing else. A request can narrow that to some paths, and never widen it.\n\nIf the service is stopped, an agent cannot start it. Start it with `airk service start`. See `airk help service` for the sign-in and idle settings.\n\nUse `--project-folder PATH` for a Codex, Claude Code or VS Code project. Review the resolved folder. If the file or its link changes before you apply, review again.\n\n### Test the connection\n\nRun `airk mcp test CLIENT` with optional `--project-folder PATH`. The report covers service, address, access, index and reading. The first step that cannot pass gives a next action. A partial or outdated index passes with a note.\n\nFor code, AIRK checks the file hash and reports the lines it opened. For a document, AIRK confirms the place by its path. The test sends requests only to AIRK and leaves service and access as they are. Start a new client session to check that it uses the entry.\n\nIf the agent shows no AIRK tools, see `airk help ts-agent-no-tools`."
     },
     {
       "id": "skills",
@@ -1092,7 +1094,7 @@
         "skills"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# Use the AIRK skills\n\nA skill is a written procedure that a coding agent can follow, for example how to review a change with cited evidence. AIRK includes a set of them. They are text only. They start nothing and give no access.\n\n- **Use one without installing.** Ask your agent: \"Ask AIRK for its Review guide and follow it for this change without installing anything.\"\n- **See what is included.** `airk skills list`. To print one complete guide: `airk skills show <name> --guide`.\n- **Install them for your agent.** `airk skills install <client> --recommended` shows the changes and asks first. `airk skills update` and `airk skills remove` change only copies that AIRK installed and nobody edited.\n- **Install them in Admin or VS Code Management.** Open **Agent setup**. It shows the same changes and asks first.\n- **See what differs in a copy.** `airk skills compare <client> <name>` lists its files. With `--json` it prints both texts.\n- **Do it by hand.** `airk skills guide <client>` prints the steps.\n\nSkills are separate from the connection. Installing AIRK, updating it or connecting an agent never adds, changes or removes a skill.\n\nA skill reads through the same tools as the agent. It cannot reach a folder that you closed to agents."
+      "body": "# Use the AIRK skills\n\nA skill is a written procedure that a coding agent can follow, for example how to review a change with cited evidence. AIRK includes a set of them. They are text only. They start nothing and give no access.\n\n- **Use one without installing.** Ask your agent: \"Ask AIRK for its Review guide and follow it for this change without installing anything.\"\n- **See what is included.** `airk skills list`. To print one complete guide: `airk skills show <name> --guide`.\n- **Install them for your agent.** `airk skills install <client> --recommended` shows the changes and asks first. `airk skills update` and `airk skills remove` change only copies that AIRK installed and nobody edited.\n- **Install them in Admin or VS Code Management.** Open **Agent setup**. It shows the same changes and asks first.\n- **See what differs in a copy.** `airk skills compare <client> <name>` lists its files. With `--json` it prints both texts.\n- **Do it by hand.** `airk skills guide <client>` prints the steps.\n\nSkills are separate from the connection. Installing AIRK, updating it or connecting one agent never adds, changes or removes a skill. The review for **All clients** in **Agent setup** lists the skills as changes of their own, and you can leave them out.\n\nA skill reads through the same tools as the agent. It cannot reach a folder that you closed to agents."
     },
     {
       "id": "usage",
@@ -3641,7 +3643,9 @@
             "set up agent",
             "disconnect",
             "default search location",
-            "project instructions"
+            "project instructions",
+            "all clients",
+            "every client"
           ],
           "architecture": [
             "architecture",
@@ -5228,12 +5232,12 @@
       },
       {
         "id": "agents",
-        "text": "1. Make at least one folder available to agents: `airk help sharing`.\n2. In browser **Admin** or VS Code Management, open **Agent setup** and choose your client and where it starts to search.\n3. Review the exact change to the client's configuration, then save it.\n4. Reload the client and accept its question about the new tools.\n\nIn a terminal:\n\n```\nairk mcp connect codex --in group:Payments\nairk mcp config claude --in group:Payments\nairk mcp disconnect codex\n```\n\n`config` only prints the entry, so that you can add it yourself. `connect` shows the change and asks first. `disconnect` removes only the AIRK entry of that client.\n\nThe client reads the folder or group where it starts, and nothing else. A request can narrow that to some paths, and never widen it.\n\nIf the service is stopped, an agent cannot start it. Start it with `airk service start`. See `airk help service` for the sign-in and idle settings.\n\nUse `--project-folder PATH` for a Codex, Claude Code or VS Code project. Review the resolved folder. If the file or its link changes before you apply, review again.\n\n### Test the connection\n\nRun `airk mcp test CLIENT` with optional `--project-folder PATH`. The report covers service, address, access, index and reading. The first step that cannot pass gives a next action. A partial or outdated index passes with a note.\n\nFor code, AIRK checks the file hash and reports the lines it opened. For a document, AIRK confirms the place by its path. The test sends requests only to AIRK and leaves service and access as they are. Start a new client session to check that it uses the entry.\n\nIf the agent shows no AIRK tools, see `airk help ts-agent-no-tools`.",
+        "text": "1. Make at least one folder available to agents: `airk help sharing`.\n2. In browser **Admin** or VS Code Management, open **Agent setup** and choose your client and where it starts to search. Choose **All clients** to review and save every client at once.\n3. Review the exact change to the client's configuration, then save it.\n4. Reload the client and accept its question about the new tools.\n\nIn a terminal:\n\n```\nairk mcp connect codex --in group:Payments\nairk mcp config claude --in group:Payments\nairk mcp disconnect codex\n```\n\n`config` only prints the entry, so that you can add it yourself. `connect` shows the change and asks first. `disconnect` removes only the AIRK entry of that client.\n\nThe client reads the folder or group where it starts, and nothing else. A request can narrow that to some paths, and never widen it.\n\nIf the service is stopped, an agent cannot start it. Start it with `airk service start`. See `airk help service` for the sign-in and idle settings.\n\nUse `--project-folder PATH` for a Codex, Claude Code or VS Code project. Review the resolved folder. If the file or its link changes before you apply, review again.\n\n### Test the connection\n\nRun `airk mcp test CLIENT` with optional `--project-folder PATH`. The report covers service, address, access, index and reading. The first step that cannot pass gives a next action. A partial or outdated index passes with a note.\n\nFor code, AIRK checks the file hash and reports the lines it opened. For a document, AIRK confirms the place by its path. The test sends requests only to AIRK and leaves service and access as they are. Start a new client session to check that it uses the entry.\n\nIf the agent shows no AIRK tools, see `airk help ts-agent-no-tools`.",
         "title": "Connect a coding agent"
       },
       {
         "id": "skills",
-        "text": "A skill is a written procedure that a coding agent can follow, for example how to review a change with cited evidence. AIRK includes a set of them. They are text only. They start nothing and give no access.\n\n- **Use one without installing.** Ask your agent: \"Ask AIRK for its Review guide and follow it for this change without installing anything.\"\n- **See what is included.** `airk skills list`. To print one complete guide: `airk skills show <name> --guide`.\n- **Install them for your agent.** `airk skills install <client> --recommended` shows the changes and asks first. `airk skills update` and `airk skills remove` change only copies that AIRK installed and nobody edited.\n- **Install them in Admin or VS Code Management.** Open **Agent setup**. It shows the same changes and asks first.\n- **See what differs in a copy.** `airk skills compare <client> <name>` lists its files. With `--json` it prints both texts.\n- **Do it by hand.** `airk skills guide <client>` prints the steps.\n\nSkills are separate from the connection. Installing AIRK, updating it or connecting an agent never adds, changes or removes a skill.\n\nA skill reads through the same tools as the agent. It cannot reach a folder that you closed to agents.",
+        "text": "A skill is a written procedure that a coding agent can follow, for example how to review a change with cited evidence. AIRK includes a set of them. They are text only. They start nothing and give no access.\n\n- **Use one without installing.** Ask your agent: \"Ask AIRK for its Review guide and follow it for this change without installing anything.\"\n- **See what is included.** `airk skills list`. To print one complete guide: `airk skills show <name> --guide`.\n- **Install them for your agent.** `airk skills install <client> --recommended` shows the changes and asks first. `airk skills update` and `airk skills remove` change only copies that AIRK installed and nobody edited.\n- **Install them in Admin or VS Code Management.** Open **Agent setup**. It shows the same changes and asks first.\n- **See what differs in a copy.** `airk skills compare <client> <name>` lists its files. With `--json` it prints both texts.\n- **Do it by hand.** `airk skills guide <client>` prints the steps.\n\nSkills are separate from the connection. Installing AIRK, updating it or connecting one agent never adds, changes or removes a skill. The review for **All clients** in **Agent setup** lists the skills as changes of their own, and you can leave them out.\n\nA skill reads through the same tools as the agent. It cannot reach a folder that you closed to agents.",
         "title": "Use the AIRK skills"
       },
       {
@@ -5282,6 +5286,6 @@
         "title": "Start, stop and check the service"
       }
     ],
-    "version": "1.10.5"
+    "version": "1.10.6"
   }
 }
