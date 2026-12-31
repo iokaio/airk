@@ -120,7 +120,17 @@ Everything ran on 30 December on Windows 11, as the owner's account, on the fina
 | Boundaries, archive, whitespace, version | `python scripts/dev/boundary_check.py`, `python scripts/dev/d6_archive_docs.py --check`, `git diff --check`, `python scripts/release-version.py check --expected 1.10.5` | Passed |
 | Service and clients | `python scripts/build-service-runtime.py --destination target/service-runtime --profile debug`, then `python scripts/check-service-clients.py --runtime-dir target/service-runtime --files 16 --preserve-pair-metadata` | Passed: build 210 s, check 216 s |
 
-`python scripts/license-notices.py` and `python scripts/dependency-audit.py` did not run: no dependency changed, and `Cargo.lock` differs only in the version of AIRK's own crates.
+### Dependency audit
+
+`Cargo.lock` differs only in the version of AIRK's own crates, so `python scripts/license-notices.py` and `python scripts/dependency-audit.py` did not run before the pull request. The hosted audit of the pull request then failed: an advisory published that day, [GHSA-p9q2-3w37-w9wr](https://github.com/advisories/GHSA-p9q2-3w37-w9wr), names `minimatch` 11.0.12, which the extension's packaging tool uses. The release did not bring that package in. An unresolved vulnerability blocks a release, so a second commit moves the extension's lockfile to `minimatch` 11.0.31 and the two packages that it needs. [Record](../../development/dependency-advisories.md#1105-dependency-repair)
+
+| Check with the new lockfile | Result |
+| --- | --- |
+| `npm audit --package-lock-only` in `packages/vscode` | No vulnerability |
+| `npm ci --ignore-scripts --no-audit --no-fund --prefix packages/vscode`, then `npm test --prefix packages/vscode` | 125 packages installed, 454 passed |
+| `python -m unittest discover -s scripts/tests -p test_package_extension.py` and `-p test_dependency_audit.py` | 29 and 15 passed |
+
+`cargo-audit` and `cargo-vet` are not installed on this workstation, so the whole audit ran only in hosted CI.
 
 ### The 242 failed tests
 
